@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ibm-cloud-vpc"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ibm-cloud-vpc/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "IBM Cloud VPC API key"
+      help: "API credential from your IBM Cloud VPC developer settings."
+      helpUrl: "https://cloud.ibm.com/apidocs/vpc/latest"
+  verify:
+    tool: "list_ibm_vsis"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloud.ibm.com/apidocs/vpc/latest"
+    format: "openapi-3"
+    sha256: "ee92e7eab1d3a49028425a6d2bfd7d3357204d7a4f259797bdc2d4422295f9dd"
+    licence: "Vendor API specification at ibm.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloud.ibm.com/apidocs/vpc/latest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

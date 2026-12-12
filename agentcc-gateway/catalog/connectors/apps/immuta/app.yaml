@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "immuta"
+version: "1.0.0"
+name: "Immuta"
+description: "Automated cloud data access control, dynamic masking, and ABAC policy engine."
+vendor:
+  name: "Immuta"
+  domains:
+    - "immuta.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-governance"
+  - "data-security"
+  - "access-control"
+tags:
+  - "immuta"
+  - "abac"
+  - "masking"
+  - "governance"
+docsUrl: "https://docs.immuta.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.immuta.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

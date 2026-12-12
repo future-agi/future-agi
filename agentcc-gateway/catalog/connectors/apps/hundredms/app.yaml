@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hundredms"
+version: "1.0.0"
+name: "100ms"
+description: "Live video, audio room, and interactive HLS streaming SDK API with roles and recordings."
+vendor:
+  name: "100ms"
+  domains:
+    - "100ms.live"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video-sdk"
+  - "live-streaming"
+  - "webrtc"
+tags:
+  - "video-rooms"
+  - "hls"
+  - "polls"
+  - "webrtc"
+docsUrl: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

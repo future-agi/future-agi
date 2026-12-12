@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://doc.toasttab.com/openapi/",
+    "sha256": "64bf645e23ba829fa542bb486aa315a80e1ea0f55a24b24973bfc028484c2aae"
+  },
+  "tools": [
+    {
+      "name": "list_toast_orders",
+      "title": "List Toast POS toast orders",
+      "description": "Retrieve a paginated list of toast orders from Toast POS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toast orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toast_order",
+      "title": "Get Toast POS toast order",
+      "description": "Fetch full details for one Toast POS toast order by order_guid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/v2/orders/{order_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_guid": {
+            "type": "string",
+            "description": "Toast POS toast order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "order_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_toast_order",
+      "title": "Create Toast POS toast order",
+      "description": "Create a new toast order record in Toast POS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "Order"
+          },
+          "dining_option": {
+            "type": "object",
+            "description": "Takeout, Delivery, or Dine-In"
+          },
+          "checks": {
+            "type": "array",
+            "description": "Order check items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "entity_type",
+          "dining_option",
+          "checks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_toast_order",
+      "title": "Update Toast POS toast order",
+      "description": "Update fields on an existing Toast POS toast order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/v2/orders/{order_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_guid": {
+            "type": "string",
+            "description": "Toast POS toast order identifier"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Order"
+          },
+          "dining_option": {
+            "type": "object",
+            "description": "Takeout, Delivery, or Dine-In"
+          },
+          "checks": {
+            "type": "array",
+            "description": "Order check items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "order_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_toast_menus",
+      "title": "List Toast POS toast menus",
+      "description": "Retrieve a paginated list of toast menus from Toast POS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/menus/v2/menus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toast menus per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toast_menu",
+      "title": "Get Toast POS toast menu",
+      "description": "Fetch full details for one Toast POS toast menu by menu_guid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/menus/v2/menus/{menu_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "menu_guid": {
+            "type": "string",
+            "description": "Toast POS toast menu identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "menu_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_toast_menus",
+      "title": "Search Toast POS toast menus",
+      "description": "Search and filter Toast POS toast menus by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/menus/v2/menus/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for toast menus"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_toast_menu",
+      "title": "Update Toast POS toast menu",
+      "description": "Update fields on an existing Toast POS toast menu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/menus/v2/menus/{menu_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "menu_guid": {
+            "type": "string",
+            "description": "Toast POS toast menu identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Menu title e.g. Dinner"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "menu_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_menu_stock_items",
+      "title": "List Toast POS menu stock items",
+      "description": "Retrieve a paginated list of menu stock items from Toast POS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stock/v1/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum menu stock items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_menu_stock_item",
+      "title": "Get Toast POS menu stock item",
+      "description": "Fetch full details for one Toast POS menu stock item by item_guid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stock/v1/inventory/{item_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_guid": {
+            "type": "string",
+            "description": "Toast POS menu stock item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "item_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_menu_stock_item",
+      "title": "Update Toast POS menu stock item",
+      "description": "Update fields on an existing Toast POS menu stock item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stock/v1/inventory/{item_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_guid": {
+            "type": "string",
+            "description": "Toast POS menu stock item identifier"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "86 or remaining portion count"
+          },
+          "status": {
+            "type": "string",
+            "description": "IN_STOCK or OUT_OF_STOCK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "item_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_menu_stock_item",
+      "title": "Delete Toast POS menu stock item",
+      "description": "Permanently delete a menu stock item from Toast POS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/stock/v1/inventory/{item_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_guid": {
+            "type": "string",
+            "description": "Toast POS menu stock item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "item_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_toast_discounts",
+      "title": "List Toast POS toast discounts",
+      "description": "Retrieve a paginated list of toast discounts from Toast POS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config/v2/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum toast discounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toast_discount",
+      "title": "Get Toast POS toast discount",
+      "description": "Fetch full details for one Toast POS toast discount by discount_guid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config/v2/discounts/{discount_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_guid": {
+            "type": "string",
+            "description": "Toast POS toast discount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "discount_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_toast_discount",
+      "title": "Create Toast POS toast discount",
+      "description": "Create a new toast discount record in Toast POS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config/v2/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Promo discount label"
+          },
+          "percentage": {
+            "type": "number",
+            "description": "Discount percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_toast_discount",
+      "title": "Delete Toast POS toast discount",
+      "description": "Permanently delete a toast discount from Toast POS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/config/v2/discounts/{discount_guid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_guid": {
+            "type": "string",
+            "description": "Toast POS toast discount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "discount_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_toast_item_out_of_stock",
+      "title": "86 Toast menu item out of stock",
+      "description": "Immediately mark a restaurant menu item out of stock across POS and online ordering.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/stock/v1/inventory/update"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guid": {
+            "type": "string",
+            "description": "Menu item GUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "OUT_OF_STOCK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "guid",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_toast_daily_sales",
+      "title": "Get Toast restaurant daily sales",
+      "description": "Retrieve net sales, tips, and order counts for a restaurant business date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/v2/ordersBulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_date": {
+            "type": "string",
+            "description": "YYYYMMDD date"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-api.toasttab.com",
+        "required": [
+          "business_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

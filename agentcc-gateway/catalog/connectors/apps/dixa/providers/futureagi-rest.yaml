@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dixa"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dixa/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dixa API key"
+      help: "API credential from your Dixa developer settings."
+      helpUrl: "https://docs.dixa.io/openapi/dixa-api/v1/"
+  verify:
+    tool: "list_dixa_conversations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.dixa.io/openapi/dixa-api/v1/"
+    format: "openapi-3"
+    sha256: "66daf8546b60b3aaa0e1b12ae6e60d18211e7f7df45801d679469737e1202666"
+    licence: "Vendor API specification at dixa.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.dixa.io/openapi/dixa-api/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

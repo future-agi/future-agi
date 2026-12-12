@@ -12,17 +12,27 @@ type GlobalBudgetBackend interface {
 	RecordSpend(org, level, key, period, model string, cost float64) (float64, bool)
 }
 
+// GlobalBudgetHoldBackend is an optional extension of GlobalBudgetBackend that
+// coordinates atomic cross-replica pre-flight budget holds with bounded TTLs.
+type GlobalBudgetHoldBackend interface {
+	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration) (total float64, allowed, ok bool)
+	ReleaseHold(org, level, key, period, model, holdID string) bool
+}
+
 // SetGlobalBudgetBackend is startup-only, before requests or workers start.
 func (t *Tracker) SetGlobalBudgetBackend(r GlobalBudgetBackend) { t.durable = r }
 
 // spend returns a level's spend for checks. Without a shared ledger it is the
 // pod-local counter, as before the ledger existed. With one attached and
-// readable, the ledger is authoritative: it holds every replica's ordinary
-// spend and every durable video reservation and settlement. If the ledger read
-// fails, the pod-local counter (which records every ordinary response on this
-// replica) is used instead and unavailable reports the fallback, as tenant
-// budgets do. The ledger is read before the level lock is taken, so a slow
-// Redis round trip never blocks other requests on the same level.
+// readable, it is the larger of the ledger and the pod-local counter, per
+// total and per model: the ledger holds every replica's ordinary spend and
+// every durable video reservation and settlement, and the local counter holds
+// everything this replica recorded, including writes the ledger refused (a
+// noeviction Redis at its memory cap refuses them while reads still answer).
+// If the ledger read fails, the pod-local counter is used and unavailable
+// reports the fallback, as tenant budgets do. The ledger is read before the
+// level lock is taken, so a slow Redis round trip never blocks other requests
+// on the same level.
 func (t *Tracker) spend(lb *levelBudget, level, key string, now time.Time) (total float64, perModel map[string]float64, unavailable bool) {
 	var shared float64
 	var sharedModels map[string]float64
@@ -33,21 +43,67 @@ func (t *Tracker) spend(lb *levelBudget, level, key string, now time.Time) (tota
 		}
 		shared, sharedModels, ok = t.durable.GetSpend("", "global_"+level, key, lb.period)
 	}
-	if ok {
-		perModel = make(map[string]float64, len(sharedModels))
-		for m, v := range sharedModels {
-			perModel[m] = v
-		}
-		return shared, perModel, false
-	}
 	lb.counter.mu.Lock()
 	defer lb.counter.mu.Unlock()
 	lb.counter.maybeReset(lb.period, now)
-	perModel = make(map[string]float64, len(lb.counter.modelSpend))
+	perModel = make(map[string]float64, len(lb.counter.modelSpend)+len(sharedModels))
 	for m, v := range lb.counter.modelSpend {
 		perModel[m] = v
 	}
-	return lb.counter.totalSpend, perModel, t.durable != nil
+	total = lb.counter.totalSpend
+	if !ok {
+		return total, perModel, t.durable != nil
+	}
+	for m, v := range sharedModels {
+		if v > perModel[m] {
+			perModel[m] = v
+		}
+	}
+	if shared > total {
+		total = shared
+	}
+	return total, perModel, false
+}
+
+// effectiveSpend returns a level's recorded spend PLUS active in-flight holds.
+func (t *Tracker) effectiveSpend(lb *levelBudget, level, key string, now time.Time) (total float64, perModel map[string]float64, unavailable bool) {
+	var shared float64
+	var sharedModels map[string]float64
+	ok := false
+	if t.durable != nil {
+		if level == "org" {
+			key = ""
+		}
+		shared, sharedModels, ok = t.durable.GetSpend("", "global_"+level, key, lb.period)
+	}
+	return t.effectiveSpendFromSnapshot(lb, shared, sharedModels, ok, now)
+}
+
+func (t *Tracker) effectiveSpendFromSnapshot(lb *levelBudget, shared float64, sharedModels map[string]float64, sharedOK bool, now time.Time) (total float64, perModel map[string]float64, unavailable bool) {
+	lb.counter.mu.Lock()
+	defer lb.counter.mu.Unlock()
+	lb.counter.maybeReset(lb.period, now)
+	perModel = make(map[string]float64, len(lb.counter.modelSpend)+len(sharedModels)+len(lb.counter.heldModel))
+	for m, v := range lb.counter.modelSpend {
+		perModel[m] = v
+	}
+	total = lb.counter.totalSpend
+	if sharedOK {
+		for m, v := range sharedModels {
+			if v > perModel[m] {
+				perModel[m] = v
+			}
+		}
+		if shared > total {
+			total = shared
+		}
+	}
+	// Add pod-local in-flight pre-flight holds on top of recorded spend.
+	total += lb.counter.heldTotal
+	for m, h := range lb.counter.heldModel {
+		perModel[m] += h
+	}
+	return total, perModel, t.durable != nil && !sharedOK
 }
 
 type VideoScope struct {

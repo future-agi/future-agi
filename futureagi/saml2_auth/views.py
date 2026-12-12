@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import secrets
 import traceback
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import jwt
@@ -11,6 +12,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
@@ -33,7 +35,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
-from accounts.permissions import RequiresUserSignIn
+from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -52,6 +54,8 @@ from saml2_auth.oauth_state import (
     OAuthStateRefused,
     begin_oauth_login,
     consume_oauth_login,
+    cookie_path,
+    cookie_secure,
 )
 from saml2_auth.permissions import SAMLConfigPermission
 from saml2_auth.serializers import (
@@ -82,6 +86,7 @@ from saml2_auth.services import (
     validate_next_path,
     verify_assertion_bindings,
 )
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.settings.settings import (
     AUTH0_CALLBACK_URL,
     AUTH0_CLIENT_ID,
@@ -201,6 +206,38 @@ def _saml_denial_redirect(reason):
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
 
 
+def _require_saml_sso_entitlement(org_id):
+    """Gate Cloud SAML IdP management and ACS on Security Pack (has_saml_sso).
+
+    Self-hosted OSS/EE deployments are allowed via the two-tier capability
+    registry (`oss_locked=False`). On Cloud, an org without `has_saml_sso`
+    receives HTTP 402 with an 'Add Security Pack' upgrade CTA.
+    """
+    if org_id is None:
+        return
+    try:
+        check_ee_feature(EEFeature.SAML_SSO, org_id=str(org_id))
+    except FeatureUnavailable as exc:
+        detail = str(getattr(exc, "detail", "") or "")
+        if "Security Pack" not in detail:
+            detail = (
+                "SAML SSO requires the Security Pack. "
+                "Add Security Pack to enable SAML SSO for your organization."
+            )
+        cta = exc.upgrade_cta or {
+            "label": "Add Security Pack",
+            "addon": "security_pack",
+            "feature": EEFeature.SAML_SSO.value,
+        }
+        raise FeatureUnavailable(
+            EEFeature.SAML_SSO,
+            detail=detail,
+            code=getattr(exc, "error_code", None),
+            upgrade_cta=cta,
+            metadata=getattr(exc, "metadata", None),
+        ) from exc
+
+
 OAUTH_DENIED_WORK_EMAIL = "work_email_required"
 
 
@@ -227,6 +264,9 @@ OAUTH_ACCOUNT_INACTIVE_MESSAGE = (
     "Your account is inactive. Please contact your administrator."
 )
 OAUTH_ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
+OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE = (
+    "We could not sign you in with this email. Please contact support."
+)
 OAUTH_MARKETPLACE_SIGNUP_EXPIRED = "marketplace_signup_expired"
 OAUTH_MARKETPLACE_SIGNUP_EXPIRED_MESSAGE = (
     "This Google Cloud Marketplace sign-up link has expired or was already used."
@@ -245,6 +285,36 @@ class OAuthDenied(Exception):
         super().__init__(reason)
         self.reason = reason
         self.message = message
+
+
+def match_sso_account(email):
+    """The stored account for a provider email, ignoring case, or None.
+
+    An empty or non-ASCII address is refused before the lookup, so case
+    folding never matches more than an ASCII case change. Only accounts that
+    are or once were active count: more than one is refused, never resolved by
+    picking one. A pending invitee row is not such an account, so it can neither
+    make the sign-in ambiguous nor hide the real account. With no live account
+    the first row at that address (a pending invitee) is returned, so it is
+    never given a second account.
+    """
+    if not email or not email.isascii():
+        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
+    # The database may fold non-ASCII letters onto ASCII ones, so keep only
+    # stored addresses that are ASCII and equal after an ASCII case change.
+    wanted = email.lower()
+    pks = [
+        pk
+        for pk, stored in User.objects.filter(email__iexact=email).values_list(
+            "pk", "email"
+        )
+        if stored.isascii() and stored.lower() == wanted
+    ]
+    rows = User.objects.filter(pk__in=pks).order_by("pk")
+    live = list(rows.filter(Q(is_active=True) | User.ever_activated_q())[:2])
+    if len(live) > 1:
+        raise OAuthDenied("account_ambiguous", OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE)
+    return live[0] if live else rows.first()
 
 
 # Authorize-step error codes from RFC 6749 section 4.1.2.1, other than
@@ -364,6 +434,51 @@ def _code_refused(response):
     return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
+def _saml_sso_entitled() -> bool:
+    """True when SAML SSO is permitted on this deployment.
+
+    Cloud deployments manage per-org SAML IdPs via admin onboarding.
+    Self-hosted Community OSS (no active Enterprise license) denies SAML SSO,
+    matching Error Feed and other Enterprise Security Pack features.
+    """
+    from tfc.capabilities import service as capability_service
+    from tfc.ee_gating import is_oss
+    from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+
+    if capability_service.is_configured():
+        if capability_service.get_deployment_location() == DeploymentLocation.CLOUD:
+            return True
+        if capability_service.get_deployment_flavor() == DeploymentFlavor.OSS:
+            return False
+        snapshot = capability_service.get_license_snapshot()
+        return snapshot is not None and snapshot.is_usable
+    return not is_oss()
+
+
+if TYPE_CHECKING:
+    _SamlMixinBase = APIView
+else:
+    _SamlMixinBase = object
+
+
+class SamlSSOLicenseRequired(_SamlMixinBase):
+    """Mixin denying SAML SSO management APIs without an Enterprise license.
+
+    Raises FeatureUnavailable (HTTP 402 ENTITLEMENT_DENIED) on Community OSS
+    or unlicensed self-hosted deployments, matching ErrorFeedLicenseRequired.
+    """
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not _saml_sso_entitled():
+            from tfc.ee_gating import FeatureUnavailable
+
+            raise FeatureUnavailable(
+                "saml_sso",
+                detail="SAML SSO needs an Enterprise license.",
+            )
+
+
 class ACSView(APIView):
     _gm = GeneralMethods()
     parser_classes = [FormParser, MultiPartParser]
@@ -378,7 +493,7 @@ class ACSView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             content_length = request.META.get("CONTENT_LENGTH")
             if (
@@ -405,6 +520,7 @@ class ACSView(APIView):
             ).first()
             if attempt is None:
                 raise SamlDenied("attempt_unavailable")
+            _require_saml_sso_entitlement(attempt.idp.organization_id)
             candidate = store_candidate(attempt=attempt, payload=payload)
             response = HttpResponseRedirect(
                 f"/saml2_auth/complete/?{urlencode({'c': candidate.candidate_key})}"
@@ -430,7 +546,7 @@ class CompleteView(APIView):
         cookie_name = None
         claimed_attempt_id = None
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             candidate = SamlResponseCandidate.objects.only("attempt_id").get(
                 candidate_key=candidate_key
@@ -495,7 +611,9 @@ class CompleteView(APIView):
                 record_failure(claimed_attempt_id, "response_invalid")
             response = _saml_denial_redirect("response_invalid")
         if cookie_name:
-            response.delete_cookie(cookie_name, path="/saml2_auth/")
+            # One cookie jar entry per name: a second delete would replace
+            # this one, so clear it at the path it was set with.
+            response.delete_cookie(cookie_name, path=cookie_path())
         return response
 
 
@@ -513,7 +631,7 @@ class IDPLoginView(APIView):
         msg = "SSO is not enabled for your organisation. Please contact to your administration."
         stale_cookie_names = []
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             stale_cookie_names = stale_binder_cookies(request.COOKIES)
             work_email = request.validated_query_data.get("email", "")
@@ -553,8 +671,8 @@ class IDPLoginView(APIView):
                 max_age=settings.SAML_ATTEMPT_TTL_SECONDS,
                 httponly=True,
                 samesite="Lax",
-                secure=settings.ENV_TYPE not in {"local", "test", "development"},
-                path="/saml2_auth/",
+                secure=cookie_secure(),
+                path=cookie_path(),
             )
         except SamlDenied as exc:
             security_logger.warning("saml_login_denied", reason=exc.reason)
@@ -570,7 +688,7 @@ class IDPLoginView(APIView):
             )
             response = self._gm.bad_request(msg)
         for name in stale_cookie_names:
-            response.delete_cookie(name, path="/saml2_auth/")
+            response.delete_cookie(name, path=cookie_path())
         return response
 
 
@@ -602,7 +720,7 @@ class AvailableIDPs(APIView):
             return self._gm.bad_request(f"error: {e}")
 
 
-class IDPUploadViews(viewsets.ModelViewSet):
+class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     form = IDPUploadForm
     _gm = GeneralMethods()
     parser_classes = (FormParser, MultiPartParser)
@@ -620,6 +738,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
         if self.request.method not in ("GET", "HEAD", "OPTIONS"):
             # Changing how the organization signs in needs an admin's own sign-in.
             permission_classes.append(RequiresUserSignIn)
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     def get_queryset(self):
@@ -763,8 +882,10 @@ class IDPUploadViews(viewsets.ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        data, error = self._request_data(request)
         organization = get_request_organization(request)
+        if organization is not None:
+            _require_saml_sso_entitlement(organization.id)
+        data, error = self._request_data(request)
         if data is None or organization is None:
             return self._gm.bad_request(error or "Please select a XML file.")
         if SAMLMetadataModel.objects.filter(
@@ -815,6 +936,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
+        _require_saml_sso_entitlement(obj.organization_id)
         with transaction.atomic():
             obj = self.get_queryset().select_for_update().get(id=obj.id)
             obj.deleted = True
@@ -844,6 +966,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     )
     def update(self, request, *args, **kwargs):
         original = self.get_object()
+        _require_saml_sso_entitlement(original.organization_id)
         data, error = self._request_data(request)
         if data is None:
             return self._gm.bad_request(error)
@@ -974,8 +1097,15 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
 
     Returns (user, next_url, new_org).
     """
-    try:
-        user_model = User.objects.get(email=user_email)
+    # Sign-up stores lower-case emails, so match without regard to case. Two
+    # live accounts that differ only by case are never resolved by picking one.
+    # The non-ASCII check runs on the un-lowercased value, because lower()
+    # maps some non-ASCII characters (KELVIN SIGN) to ASCII ones.
+    user_email = (user_email or "").strip()
+    user_model = match_sso_account(user_email)
+    user_email = user_email.lower()
+
+    if user_model is not None:
         if not user_model.is_active:
             raise OAuthDenied("account_inactive", OAUTH_ACCOUNT_INACTIVE_MESSAGE)
 
@@ -985,8 +1115,7 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
         properties = get_mixpanel_properties(user=user_model, mode=mode)
         track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
         return user_model, default_next_url, "false"
-
-    except User.DoesNotExist:
+    else:
         if onboarding_token:
             user_model = marketplace_signup(onboarding_token, user_email, name)
             properties = get_mixpanel_properties(user=user_model, mode=mode)
@@ -1430,7 +1559,12 @@ def _microsoft_email(claims, profile, domains):
         seen.add(email.lower())
         if not _microsoft_domain_proven(claims, email, source, domains):
             continue
-        user = User.objects.filter(email__iexact=email).order_by("-is_active").first()
+        # Case folding is ASCII only: a non-ASCII candidate is never matched
+        # or used for sign-up, and the next candidate is tried.
+        if not email.isascii():
+            continue
+        # Live accounts differing only by case: never pick one.
+        user = match_sso_account(email)
         if user is not None and user.is_active:
             return email, user
         if user is not None:
@@ -1691,6 +1825,8 @@ class MicrosoftCallbackView(APIView):
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("microsoft", exc)
+        except OAuthDenied as exc:
+            return _oauth_denied_redirect("microsoft", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",

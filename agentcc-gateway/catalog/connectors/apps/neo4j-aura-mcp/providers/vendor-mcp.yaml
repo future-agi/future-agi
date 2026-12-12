@@ -1,0 +1,43 @@
+schema: "connector-manifest/v1#provider"
+app: "neo4j-aura-mcp"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.neo4j.io/mcp"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Neo4j Aura MCP Server MCP token"
+      help: "MCP access token from your Neo4j Aura MCP Server workspace."
+      helpUrl: "https://neo4j.com/labs/genai-ecosystem/mcp/"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://neo4j.com/labs/genai-ecosystem/mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

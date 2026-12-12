@@ -357,6 +357,7 @@ def test_wrapped_bare_get_keeps_legacy_reader_and_enrichment_shape(monkeypatch):
                 )
             ],
             evals=[],
+            has_unserved_span_rows=False,
         )
     )
     monkeypatch.setattr(trace_detail_reads, "read_span_detail", old_reader)

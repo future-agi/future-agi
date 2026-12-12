@@ -1,0 +1,534 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://datahelpdesk.worldbank.org/knowledgebase/topics/125589",
+    "sha256": "aeadf72c948231f280aab1b2840c73f954a35cacf00088ba814776859fa42fd8"
+  },
+  "tools": [
+    {
+      "name": "list_wb_countries",
+      "title": "List World Bank Open Data wb countries",
+      "description": "Retrieve a paginated list of wb countries from World Bank Open Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/country"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb countries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_country",
+      "title": "Get World Bank Open Data wb country",
+      "description": "Fetch full details for one World Bank Open Data wb country by country_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/country/{country_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "World Bank Open Data wb country identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "country_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wb_countries",
+      "title": "Search World Bank Open Data wb countries",
+      "description": "Search and filter World Bank Open Data wb countries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/country/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wb countries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wb_indicators",
+      "title": "List World Bank Open Data wb indicators",
+      "description": "Retrieve a paginated list of wb indicators from World Bank Open Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/indicator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb indicators per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_indicator",
+      "title": "Get World Bank Open Data wb indicator",
+      "description": "Fetch full details for one World Bank Open Data wb indicator by indicator_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/indicator/{indicator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "indicator_id": {
+            "type": "string",
+            "description": "World Bank Open Data wb indicator identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "indicator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wb_indicators",
+      "title": "Search World Bank Open Data wb indicators",
+      "description": "Search and filter World Bank Open Data wb indicators by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/indicator/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wb indicators"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wb_topics",
+      "title": "List World Bank Open Data wb topics",
+      "description": "Retrieve a paginated list of wb topics from World Bank Open Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/topic"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_topic",
+      "title": "Get World Bank Open Data wb topic",
+      "description": "Fetch full details for one World Bank Open Data wb topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/topic/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "World Bank Open Data wb topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wb_topics",
+      "title": "Search World Bank Open Data wb topics",
+      "description": "Search and filter World Bank Open Data wb topics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/topic/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wb topics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wb_sources",
+      "title": "List World Bank Open Data wb sources",
+      "description": "Retrieve a paginated list of wb sources from World Bank Open Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wb sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wb_source",
+      "title": "Get World Bank Open Data wb source",
+      "description": "Fetch full details for one World Bank Open Data wb source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "World Bank Open Data wb source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wb_sources",
+      "title": "Search World Bank Open Data wb sources",
+      "description": "Search and filter World Bank Open Data wb sources by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sources/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wb sources"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_country_indicator",
+      "title": "Fetch World Bank country indicator",
+      "description": "Retrieve multi-year country values for any WDI indicator such as GDP per capita.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/country/{country_code}/indicator/{indicator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "ISO-3 country code or all"
+          },
+          "indicator_id": {
+            "type": "string",
+            "description": "WDI code e.g. NY.GDP.MKTP.CD"
+          },
+          "date": {
+            "type": "string",
+            "description": "Year range e.g. 2015:2024"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "country_code",
+          "indicator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_topic_indicators",
+      "title": "List indicators in World Bank topic",
+      "description": "Browse all standardized economic or climate indicators within a topic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/topic/{topic_id}/indicator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Topic numeric ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lending_projects",
+      "title": "Search World Bank funded projects",
+      "description": "Query sovereign infrastructure and development lending projects by country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "countrycode": {
+            "type": "string",
+            "description": "ISO-2 country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org",
+        "required": [
+          "countrycode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_income_classifications",
+      "title": "List World Bank income tiers",
+      "description": "Retrieve official country income group and lending eligibility metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/incomeLevel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.worldbank.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "vertex-tax"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vertex-tax/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Vertex Indirect Tax API key"
+      help: "API credential from your Vertex Indirect Tax developer settings."
+      helpUrl: "https://developer.vertexinc.com/"
+  verify:
+    tool: "list_vertex_tax_quotes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.vertexinc.com/"
+    format: "openapi-3"
+    sha256: "008c29a684922bce93fa27165427da55dfd810a946017d77de3270dfe1ed733f"
+    licence: "Vendor API specification at vertexinc.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.vertexinc.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.glean.com",
+    "sha256": "4c5b8f51c3fdb7d1286523011fa5e5e783b55fa0d57fbd399560b520c8a3b267"
+  },
+  "tools": [
+    {
+      "name": "list_indexed_datasources",
+      "title": "List Glean indexed datasources",
+      "description": "Retrieve a paginated list of indexed datasources from Glean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/index/v1/adddatasource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum indexed datasources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_indexed_datasource",
+      "title": "Get Glean indexed datasource",
+      "description": "Fetch full details for one Glean indexed datasource by indexed_datasource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/index/v1/adddatasource/{indexed_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "indexed_datasource_id": {
+            "type": "string",
+            "description": "Glean indexed datasource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "indexed_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_indexed_datasource",
+      "title": "Create Glean indexed datasource",
+      "description": "Create a new indexed datasource record in Glean.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/index/v1/adddatasource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom datasource slug"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "url_regex": {
+            "type": "string",
+            "description": "Document URL pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "name",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_indexed_datasource",
+      "title": "Update Glean indexed datasource",
+      "description": "Update fields on an existing Glean indexed datasource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/index/v1/adddatasource/{indexed_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "indexed_datasource_id": {
+            "type": "string",
+            "description": "Glean indexed datasource identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom datasource slug"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "url_regex": {
+            "type": "string",
+            "description": "Document URL pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "indexed_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_glean_collections",
+      "title": "List Glean glean collections",
+      "description": "Retrieve a paginated list of glean collections from Glean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/client/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum glean collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_glean_collection",
+      "title": "Get Glean glean collection",
+      "description": "Fetch full details for one Glean glean collection by glean_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/client/v1/collections/{glean_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_collection_id": {
+            "type": "string",
+            "description": "Glean glean collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_glean_collection",
+      "title": "Create Glean glean collection",
+      "description": "Create a new glean collection record in Glean.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/client/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Curated collection name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Collection summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_glean_collection",
+      "title": "Update Glean glean collection",
+      "description": "Update fields on an existing Glean glean collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/client/v1/collections/{glean_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_collection_id": {
+            "type": "string",
+            "description": "Glean glean collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curated collection name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Collection summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_glean_collection",
+      "title": "Delete Glean glean collection",
+      "description": "Permanently delete a glean collection from Glean.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/client/v1/collections/{glean_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_collection_id": {
+            "type": "string",
+            "description": "Glean glean collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_glean_shortcuts",
+      "title": "List Glean glean shortcuts",
+      "description": "Retrieve a paginated list of glean shortcuts from Glean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/client/v1/shortcuts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum glean shortcuts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_glean_shortcut",
+      "title": "Get Glean glean shortcut",
+      "description": "Fetch full details for one Glean glean shortcut by glean_shortcut_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/client/v1/shortcuts/{glean_shortcut_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_shortcut_id": {
+            "type": "string",
+            "description": "Glean glean shortcut identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_shortcut_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_glean_shortcut",
+      "title": "Create Glean glean shortcut",
+      "description": "Create a new glean shortcut record in Glean.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/client/v1/shortcuts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_alias": {
+            "type": "string",
+            "description": "Go-link alias"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "input_alias",
+          "destination_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_glean_shortcut",
+      "title": "Update Glean glean shortcut",
+      "description": "Update fields on an existing Glean glean shortcut.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/client/v1/shortcuts/{glean_shortcut_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_shortcut_id": {
+            "type": "string",
+            "description": "Glean glean shortcut identifier"
+          },
+          "input_alias": {
+            "type": "string",
+            "description": "Go-link alias"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_shortcut_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_glean_answers",
+      "title": "List Glean glean answers",
+      "description": "Retrieve a paginated list of glean answers from Glean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/client/v1/answers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum glean answers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_glean_answer",
+      "title": "Get Glean glean answer",
+      "description": "Fetch full details for one Glean glean answer by glean_answer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/client/v1/answers/{glean_answer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_answer_id": {
+            "type": "string",
+            "description": "Glean glean answer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_answer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_glean_answer",
+      "title": "Create Glean glean answer",
+      "description": "Create a new glean answer record in Glean.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/client/v1/answers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "Canonical workplace Q&A"
+          },
+          "body_text": {
+            "type": "string",
+            "description": "Verified answer text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "question",
+          "body_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_glean_answer",
+      "title": "Update Glean glean answer",
+      "description": "Update fields on an existing Glean glean answer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/client/v1/answers/{glean_answer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glean_answer_id": {
+            "type": "string",
+            "description": "Glean glean answer identifier"
+          },
+          "question": {
+            "type": "string",
+            "description": "Canonical workplace Q&A"
+          },
+          "body_text": {
+            "type": "string",
+            "description": "Verified answer text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "glean_answer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_glean_workplace",
+      "title": "Search Glean workplace index",
+      "description": "Execute permission-aware enterprise search across connected SaaS apps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/client/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Number of results",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "request_options": {
+            "type": "object",
+            "description": "Datasource and facet filters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "chat_glean_assistant",
+      "title": "Chat with Glean Work AI",
+      "description": "Send a grounded question to Glean Assistant across company knowledge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/client/v1/chat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "description": "Chat turn messages",
+            "items": {
+              "type": "string"
+            }
+          },
+          "agent_config": {
+            "type": "object",
+            "description": "Retrieval mode config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.glean.com",
+        "required": [
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

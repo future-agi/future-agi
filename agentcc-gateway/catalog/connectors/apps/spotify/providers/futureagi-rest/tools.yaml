@@ -1,0 +1,161 @@
+# The curated overlay for the Spotify tools that FutureAGI's own connector
+# runtime serves (connector-gen/rest-overlay/v1): which Web API operations
+# become tools, and how. generate.py turns it and Spotify's own pinned
+# OpenAPI file into tools.generated.json.
+#
+# Every tool is a GET, so each one is read-only. Each tool's scope is the one
+# the spec lists for its operation; the catalog calls need none. Tools reach
+# only Spotify, so none is openWorld.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/spotify-web-api.openapi.yaml.gz
+tools:
+  - name: get_profile
+    title: Get the connected profile
+    description: >-
+      Return the connected Spotify user's profile: display name, user id, country and product tier,
+      for example {"id": "alice", "display_name": "Alice", "country": "US", "product": "premium"}.
+      Use it to learn which account is connected.
+    operation: { operationId: get-current-users-profile }
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [user-read-private]
+
+  - name: search
+    title: Search the catalog
+    description: >-
+      Search Spotify's catalog for tracks, albums, artists, playlists, shows, episodes or audiobooks.
+      q takes plain words or field filters, for example `artist:radiohead track:creep` or `year:1990-1995 genre:jazz`.
+      type is a comma-separated list of item types, for example `track,artist`. Use limit and offset to page.
+    operation: { operationId: search }
+    params:
+      exclude: [market, include_external]
+      describe:
+        q: "Search query, for example `artist:radiohead track:creep` or plain words like `blue in green`."
+        type: "Comma-separated item types to search: album, artist, playlist, track, show, episode, audiobook."
+        limit: "Results per type, 1-50 (default 20). Use 10 for a first look."
+        offset: "Index of the first result to return, for paging."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: []
+    response: { maxBytes: 50000 }
+
+  - name: get_track
+    title: Get a track
+    description: >-
+      Return one track by its Spotify id: name, artists, album, duration and popularity,
+      for example the id 11dFghVXANMlKmJXsNCbNl.
+    operation: { operationId: get-track }
+    params:
+      exclude: [market]
+      describe:
+        id: "The Spotify id of the track, the 22 characters after /track/ in its link."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: []
+    response: { maxBytes: 25000 }
+
+  - name: get_artist
+    title: Get an artist
+    description: >-
+      Return one artist by its Spotify id: name, genres, followers and popularity,
+      for example the id 0TnOYISbd1XYRBk9myaseg.
+    operation: { operationId: get-an-artist }
+    params:
+      describe:
+        id: "The Spotify id of the artist, the 22 characters after /artist/ in its link."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: []
+    response: { maxBytes: 25000 }
+
+  - name: list_my_playlists
+    title: List my playlists
+    description: >-
+      List the playlists the connected user owns or follows, including private ones, as ids, names and
+      track counts. Pass an item's id to list_playlist_items to read its tracks. Use limit and offset to page.
+    operation: { operationId: get-a-list-of-current-users-playlists }
+    params:
+      describe:
+        limit: "Playlists per page, 1-50 (default 20)."
+        offset: "Index of the first playlist to return, for paging."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [playlist-read-private]
+    response: { maxBytes: 50000 }
+
+  - name: list_playlist_items
+    title: List a playlist's items
+    description: >-
+      List the tracks and episodes of one playlist by its Spotify id, in playlist order, for example the
+      id 37i9dQZF1DXcBWIGoYBM5M. Use limit and offset to page.
+    operation: { operationId: get-playlists-items }
+    params:
+      exclude: [market, fields, additional_types]
+      describe:
+        playlist_id: "The Spotify id of the playlist, the 22 characters after /playlist/ in its link."
+        limit: "Items per page, 1-50 (default 20)."
+        offset: "Index of the first item to return, for paging."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [playlist-read-private]
+    response: { maxBytes: 50000 }
+
+  - name: list_saved_tracks
+    title: List my saved tracks
+    description: >-
+      List the tracks in the connected user's library (Liked Songs), most recently saved first, with the
+      time each was saved. Use limit and offset to page.
+    operation: { operationId: get-users-saved-tracks }
+    params:
+      exclude: [market]
+      describe:
+        limit: "Tracks per page, 1-50 (default 20)."
+        offset: "Index of the first track to return, for paging."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [user-library-read]
+    response: { maxBytes: 50000 }
+
+  - name: get_top_items
+    title: Get my top artists or tracks
+    description: >-
+      Return the connected user's most listened-to artists or tracks. type is `artists` or `tracks`;
+      time_range is `short_term` (about 4 weeks), `medium_term` (about 6 months, the default) or
+      `long_term` (about a year).
+    operation: { operationId: get-users-top-artists-and-tracks }
+    params:
+      describe:
+        type: "Which top items to return: artists or tracks."
+        time_range: "short_term (about 4 weeks), medium_term (about 6 months, default) or long_term (about a year)."
+        limit: "Items per page, 1-50 (default 20)."
+        offset: "Index of the first item to return, for paging."
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [user-top-read]
+    response: { maxBytes: 50000 }
+
+  - name: get_playback_state
+    title: Get the playback state
+    description: >-
+      Return the connected user's current playback: the device, whether it is playing, the progress and
+      the track or episode. It returns nothing when no device is active. It only reads; it never plays or pauses.
+    operation: { operationId: get-information-about-the-users-current-playback }
+    params:
+      exclude: [market, additional_types]
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [user-read-playback-state]
+    response: { maxBytes: 25000 }
+
+  - name: get_currently_playing
+    title: Get the currently playing item
+    description: >-
+      Return the track or episode the connected user is playing right now, with its progress. It returns
+      nothing when nothing is playing. It only reads.
+    operation: { operationId: get-the-users-currently-playing-track }
+    params:
+      exclude: [market, additional_types]
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [user-read-currently-playing]
+    response: { maxBytes: 25000 }

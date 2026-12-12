@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "judge-me"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/judge-me/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-JudgeMe-Token"
+      secret: true
+      label: "Judge.me API key"
+      help: "API credential from your Judge.me developer settings."
+      helpUrl: "https://judge.me/api/docs"
+  verify:
+    tool: "list_jm_reviews"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://judge.me/api/docs"
+    format: "openapi-3"
+    sha256: "5a922df92fa29000875530d9462f2c6cf9a62235f620a48c9b710f81e7c8891f"
+    licence: "Vendor API specification at judge.me"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://judge.me/api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.usemultiplier.com",
+    "sha256": "a733d94ba558a67c2625c0f1fa43853cbe7f871cde3176f355d231ec75a6360e"
+  },
+  "tools": [
+    {
+      "name": "list_mult_contracts",
+      "title": "List Multiplier mult contracts",
+      "description": "Retrieve a paginated list of mult contracts from Multiplier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mult contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mult_contract",
+      "title": "Get Multiplier mult contract",
+      "description": "Fetch full details for one Multiplier mult contract by mult_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/{mult_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_contract_id": {
+            "type": "string",
+            "description": "Multiplier mult contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mult_contract",
+      "title": "Create Multiplier mult contract",
+      "description": "Create a new mult contract record in Multiplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_email": {
+            "type": "string",
+            "description": "Worker email"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Employment country"
+          },
+          "contract_type": {
+            "type": "string",
+            "description": "EOR or FREELANCER"
+          },
+          "salary_amount": {
+            "type": "number",
+            "description": "Annual salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "employee_email",
+          "country_code",
+          "contract_type",
+          "salary_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mult_contract",
+      "title": "Update Multiplier mult contract",
+      "description": "Update fields on an existing Multiplier mult contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contracts/{mult_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_contract_id": {
+            "type": "string",
+            "description": "Multiplier mult contract identifier"
+          },
+          "employee_email": {
+            "type": "string",
+            "description": "Worker email"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Employment country"
+          },
+          "contract_type": {
+            "type": "string",
+            "description": "EOR or FREELANCER"
+          },
+          "salary_amount": {
+            "type": "number",
+            "description": "Annual salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mult_contract",
+      "title": "Delete Multiplier mult contract",
+      "description": "Permanently delete a mult contract from Multiplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contracts/{mult_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_contract_id": {
+            "type": "string",
+            "description": "Multiplier mult contract identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mult_leaves",
+      "title": "List Multiplier mult leaves",
+      "description": "Retrieve a paginated list of mult leaves from Multiplier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leaves"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mult leaves per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mult_leave",
+      "title": "Get Multiplier mult leave",
+      "description": "Fetch full details for one Multiplier mult leave by mult_leave_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leaves/{mult_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_leave_id": {
+            "type": "string",
+            "description": "Multiplier mult leave identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mult_leave",
+      "title": "Create Multiplier mult leave",
+      "description": "Create a new mult leave record in Multiplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leaves"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contract ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "contract_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mult_leave",
+      "title": "Update Multiplier mult leave",
+      "description": "Update fields on an existing Multiplier mult leave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leaves/{mult_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_leave_id": {
+            "type": "string",
+            "description": "Multiplier mult leave identifier"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Contract ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mult_expenses",
+      "title": "List Multiplier mult expenses",
+      "description": "Retrieve a paginated list of mult expenses from Multiplier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mult expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mult_expense",
+      "title": "Get Multiplier mult expense",
+      "description": "Fetch full details for one Multiplier mult expense by mult_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses/{mult_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_expense_id": {
+            "type": "string",
+            "description": "Multiplier mult expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mult_expense",
+      "title": "Create Multiplier mult expense",
+      "description": "Create a new mult expense record in Multiplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contract ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Claim amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "contract_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mult_expense",
+      "title": "Update Multiplier mult expense",
+      "description": "Update fields on an existing Multiplier mult expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expenses/{mult_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mult_expense_id": {
+            "type": "string",
+            "description": "Multiplier mult expense identifier"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Contract ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Claim amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mult_invoices",
+      "title": "List Multiplier mult invoices",
+      "description": "Retrieve a paginated list of mult invoices from Multiplier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID or PENDING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mult invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mult_invoice",
+      "title": "Get Multiplier mult invoice",
+      "description": "Fetch full details for one Multiplier mult invoice by mult_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{mult_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID or PENDING"
+          },
+          "mult_invoice_id": {
+            "type": "string",
+            "description": "Multiplier mult invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "mult_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mult_invoices",
+      "title": "Search Multiplier mult invoices",
+      "description": "Search and filter Multiplier mult invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID or PENDING"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mult invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_mult_salary_cost",
+      "title": "Calculate Multiplier EOR cost",
+      "description": "Estimate statutory benefits and total employer cost in 150+ countries.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cost-estimator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "gross_salary": {
+            "type": "number",
+            "description": "Annual gross salary"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "country_code",
+          "gross_salary",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_mult_offer_letter",
+      "title": "Send Multiplier employment contract",
+      "description": "Dispatch a localized compliant EOR contract for candidate signature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts/{contract_id}/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usemultiplier.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

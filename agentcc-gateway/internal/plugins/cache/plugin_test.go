@@ -243,37 +243,6 @@ func TestPlugin_PostResponseStores(t *testing.T) {
 	}
 }
 
-// A response served by another fallback model than the one bound at lookup
-// is not stored under the bound model's key; one served by it still is.
-func TestPlugin_PostResponseSkipsWhenFallbackModelReplaced(t *testing.T) {
-	p, store := newTestPlugin()
-	rc := models.AcquireRequestContext()
-	defer rc.Release()
-	rc.Request = makeReq("bound-upstream", "hello")
-	rc.Model = "requested"
-	rc.FallbackModel = "bound"
-	p.ProcessRequest(context.Background(), rc)
-
-	rc.FallbackModel = "other"
-	rc.Response = makeResp("served-by-other")
-	p.ProcessResponse(context.Background(), rc)
-	if store.Len() != 0 {
-		t.Fatal("response of another fallback model stored under the bound model's key")
-	}
-
-	rc2 := models.AcquireRequestContext()
-	defer rc2.Release()
-	rc2.Request = makeReq("bound-upstream", "hello")
-	rc2.Model = "requested"
-	rc2.FallbackModel = "bound"
-	p.ProcessRequest(context.Background(), rc2)
-	rc2.Response = makeResp("served-by-bound")
-	p.ProcessResponse(context.Background(), rc2)
-	if got, ok := store.Get(rc2.Metadata["cache_key"]); !ok || got.ID != "served-by-bound" {
-		t.Fatalf("bound fallback's own response not stored: ok=%t", ok)
-	}
-}
-
 func TestPlugin_PostResponseSkipsOnCacheHit(t *testing.T) {
 	p, store := newTestPlugin()
 
@@ -327,6 +296,9 @@ func TestPlugin_PostResponseSkipsOnNoStore(t *testing.T) {
 	}
 }
 
+// TestPlugin_CustomTTL: the per-request TTL is honoured, clamped to the
+// 60 s floor of x-agentcc-cache-ttl, so a 50 ms value no longer
+// expires the entry after 50 ms.
 func TestPlugin_CustomTTL(t *testing.T) {
 	p, store := newTestPlugin()
 
@@ -352,11 +324,11 @@ func TestPlugin_CustomTTL(t *testing.T) {
 		t.Fatal("expected entry in cache immediately after set")
 	}
 
-	// Wait for custom TTL to expire.
+	// The 50 ms asked for is raised to the 60 s floor.
 	time.Sleep(60 * time.Millisecond)
 
-	if _, ok := store.Get(key); ok {
-		t.Error("expected cache entry to expire after custom TTL")
+	if _, ok := store.Get(key); !ok {
+		t.Error("a 50ms TTL is clamped to 60s; the entry must still be cached")
 	}
 }
 

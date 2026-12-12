@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.nextiva.com/",
+    "sha256": "1f0d486d53e70182bf41b03b3d72ab164014e0c648bfbf416f20536729e1510d"
+  },
+  "tools": [
+    {
+      "name": "list_nx_calls",
+      "title": "List Nextiva nx calls",
+      "description": "Retrieve a paginated list of nx calls from Nextiva.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nx_call",
+      "title": "Get Nextiva nx call",
+      "description": "Fetch full details for one Nextiva nx call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Nextiva nx call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nx_call",
+      "title": "Create Nextiva nx call",
+      "description": "Create a new nx call record in Nextiva.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_extension": {
+            "type": "string",
+            "description": "Caller extension"
+          },
+          "to_number": {
+            "type": "string",
+            "description": "Destination phone E.164"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "from_extension",
+          "to_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nx_call",
+      "title": "Delete Nextiva nx call",
+      "description": "Permanently delete a nx call from Nextiva.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Nextiva nx call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_users",
+      "title": "List Nextiva nx users",
+      "description": "Retrieve a paginated list of nx users from Nextiva.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nx_user",
+      "title": "Get Nextiva nx user",
+      "description": "Fetch full details for one Nextiva nx user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Nextiva nx user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nx_user",
+      "title": "Create Nextiva nx user",
+      "description": "Create a new nx user record in Nextiva.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "extension": {
+            "type": "string",
+            "description": "Phone extension"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "extension"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nx_user",
+      "title": "Update Nextiva nx user",
+      "description": "Update fields on an existing Nextiva nx user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Nextiva nx user identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "extension": {
+            "type": "string",
+            "description": "Phone extension"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nx_user",
+      "title": "Delete Nextiva nx user",
+      "description": "Permanently delete a nx user from Nextiva.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Nextiva nx user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_auto_attendants",
+      "title": "List Nextiva auto attendants",
+      "description": "Retrieve a paginated list of auto attendants from Nextiva.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/auto-attendants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum auto attendants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_auto_attendant",
+      "title": "Get Nextiva auto attendant",
+      "description": "Fetch full details for one Nextiva auto attendant by attendant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/auto-attendants/{attendant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attendant_id": {
+            "type": "string",
+            "description": "Nextiva auto attendant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "attendant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_auto_attendant",
+      "title": "Create Nextiva auto attendant",
+      "description": "Create a new auto attendant record in Nextiva.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/auto-attendants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Main greeting auto-attendant"
+          },
+          "extension": {
+            "type": "string",
+            "description": "Extension code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "name",
+          "extension"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_auto_attendant",
+      "title": "Update Nextiva auto attendant",
+      "description": "Update fields on an existing Nextiva auto attendant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/auto-attendants/{attendant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attendant_id": {
+            "type": "string",
+            "description": "Nextiva auto attendant identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Main greeting auto-attendant"
+          },
+          "extension": {
+            "type": "string",
+            "description": "Extension code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "attendant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_voicemails",
+      "title": "List Nextiva nx voicemails",
+      "description": "Retrieve a paginated list of nx voicemails from Nextiva.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx voicemails per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nx_voicemail",
+      "title": "Get Nextiva nx voicemail",
+      "description": "Fetch full details for one Nextiva nx voicemail by voicemail_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails/{voicemail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Nextiva nx voicemail identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nx_voicemails",
+      "title": "Search Nextiva nx voicemails",
+      "description": "Search and filter Nextiva nx voicemails by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nx voicemails"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nx_voicemail",
+      "title": "Delete Nextiva nx voicemail",
+      "description": "Permanently delete a nx voicemail from Nextiva.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/voicemails/{voicemail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Nextiva nx voicemail identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nextiva_call_analytics",
+      "title": "Get Nextiva call volume analytics",
+      "description": "Retrieve answered, missed, and average handle time voice metrics by group.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "ISO start datetime"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_nextiva_business_sms",
+      "title": "Send Nextiva business text message",
+      "description": "Send a business SMS from a provisioned Nextiva DID to a customer phone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sms/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Business line E.164"
+          },
+          "to": {
+            "type": "string",
+            "description": "Customer E.164"
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nextiva.com",
+        "required": [
+          "from",
+          "to",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

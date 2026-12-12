@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference",
+    "sha256": "98290a61fdc56aa46619f7e834951fcf58c8cf2f8dcbbc10a526f537db2ae39c"
+  },
+  "tools": [
+    {
+      "name": "list_wave_invoices",
+      "title": "List Wave Accounting wave invoices",
+      "description": "Retrieve a paginated list of wave invoices from Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SENT/OVERDUE/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wave invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wave_invoice",
+      "title": "Get Wave Accounting wave invoice",
+      "description": "Fetch full details for one Wave Accounting wave invoice by wave_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{wave_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SENT/OVERDUE/PAID"
+          },
+          "wave_invoice_id": {
+            "type": "string",
+            "description": "Wave Accounting wave invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wave_invoice",
+      "title": "Create Wave Accounting wave invoice",
+      "description": "Create a new wave invoice record in Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SENT/OVERDUE/PAID"
+          },
+          "business_id": {
+            "type": "string",
+            "description": "Wave business ID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Invoice product items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "business_id",
+          "customer_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wave_invoice",
+      "title": "Delete Wave Accounting wave invoice",
+      "description": "Permanently delete a wave invoice from Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/invoices/{wave_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SENT/OVERDUE/PAID"
+          },
+          "wave_invoice_id": {
+            "type": "string",
+            "description": "Wave Accounting wave invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wave_customers",
+      "title": "List Wave Accounting wave customers",
+      "description": "Retrieve a paginated list of wave customers from Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wave customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wave_customer",
+      "title": "Get Wave Accounting wave customer",
+      "description": "Fetch full details for one Wave Accounting wave customer by wave_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{wave_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_customer_id": {
+            "type": "string",
+            "description": "Wave Accounting wave customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wave_customer",
+      "title": "Create Wave Accounting wave customer",
+      "description": "Create a new wave customer record in Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "Wave business ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Billing email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "business_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wave_customer",
+      "title": "Delete Wave Accounting wave customer",
+      "description": "Permanently delete a wave customer from Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customers/{wave_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_customer_id": {
+            "type": "string",
+            "description": "Wave Accounting wave customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wave_accounts",
+      "title": "List Wave Accounting wave accounts",
+      "description": "Retrieve a paginated list of wave accounts from Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "ASSET/LIABILITY/INCOME/EXPENSE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wave accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wave_account",
+      "title": "Get Wave Accounting wave account",
+      "description": "Fetch full details for one Wave Accounting wave account by wave_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{wave_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "ASSET/LIABILITY/INCOME/EXPENSE"
+          },
+          "wave_account_id": {
+            "type": "string",
+            "description": "Wave Accounting wave account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wave_account",
+      "title": "Create Wave Accounting wave account",
+      "description": "Create a new wave account record in Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "ASSET/LIABILITY/INCOME/EXPENSE"
+          },
+          "business_id": {
+            "type": "string",
+            "description": "Business ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "COA account title"
+          },
+          "subtype": {
+            "type": "string",
+            "description": "INCOME/EXPENSE/ASSET"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "business_id",
+          "name",
+          "subtype"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wave_account",
+      "title": "Update Wave Accounting wave account",
+      "description": "Update fields on an existing Wave Accounting wave account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{wave_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "ASSET/LIABILITY/INCOME/EXPENSE"
+          },
+          "wave_account_id": {
+            "type": "string",
+            "description": "Wave Accounting wave account identifier"
+          },
+          "business_id": {
+            "type": "string",
+            "description": "Business ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "COA account title"
+          },
+          "subtype": {
+            "type": "string",
+            "description": "INCOME/EXPENSE/ASSET"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wave_money_txns",
+      "title": "List Wave Accounting wave money txns",
+      "description": "Retrieve a paginated list of wave money txns from Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/money-transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wave money txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wave_money_txn",
+      "title": "Get Wave Accounting wave money txn",
+      "description": "Fetch full details for one Wave Accounting wave money txn by wave_money_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/money-transactions/{wave_money_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_money_txn_id": {
+            "type": "string",
+            "description": "Wave Accounting wave money txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_money_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wave_money_txn",
+      "title": "Create Wave Accounting wave money txn",
+      "description": "Create a new wave money txn record in Wave Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/money-transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "Business ID"
+          },
+          "anchor_account_id": {
+            "type": "string",
+            "description": "Bank/card account ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transaction total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "business_id",
+          "anchor_account_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wave_money_txn",
+      "title": "Update Wave Accounting wave money txn",
+      "description": "Update fields on an existing Wave Accounting wave money txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/money-transactions/{wave_money_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_money_txn_id": {
+            "type": "string",
+            "description": "Wave Accounting wave money txn identifier"
+          },
+          "business_id": {
+            "type": "string",
+            "description": "Business ID"
+          },
+          "anchor_account_id": {
+            "type": "string",
+            "description": "Bank/card account ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transaction total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "wave_money_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_wave_invoice",
+      "title": "Approve Wave Draft Invoice",
+      "description": "Approve a draft Wave invoice so it posts to Accounts Receivable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices/{invoice_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Wave invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_wave_invoice",
+      "title": "Send Wave Customer Invoice",
+      "description": "Deliver an approved Wave invoice with online payment link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices/{invoice_id}/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Wave invoice ID"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.waveapps.com",
+        "required": [
+          "invoice_id",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

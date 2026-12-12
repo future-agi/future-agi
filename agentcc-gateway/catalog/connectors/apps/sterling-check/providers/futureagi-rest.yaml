@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sterling-check"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sterling-check/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Sterling Background API key"
+      help: "API credential from your Sterling Background developer settings."
+      helpUrl: "https://developer.sterlingcheck.com/"
+  verify:
+    tool: "list_screen_candidates"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.sterlingcheck.com/"
+    format: "openapi-3"
+    sha256: "3918791eaca73c634db643bafeedf2db52e2f78aae54003f15cd91d6656356fb"
+    licence: "Vendor API specification at sterlingcheck.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.sterlingcheck.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

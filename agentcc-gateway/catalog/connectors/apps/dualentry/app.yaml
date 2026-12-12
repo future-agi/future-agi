@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dualentry"
+version: "1.0.0"
+name: "DualEntry"
+description: "AI-native ERP with automated journal entries, multi-entity consolidation, and audit trail."
+vendor:
+  name: "DualEntry"
+  domains:
+    - "dualentry.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "ai-accounting"
+tags:
+  - "dualentry"
+  - "ai-erp"
+  - "multi-entity"
+  - "close"
+docsUrl: "https://docs.dualentry.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dualentry.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

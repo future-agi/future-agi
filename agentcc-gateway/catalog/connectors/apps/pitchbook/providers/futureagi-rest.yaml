@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "pitchbook"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pitchbook/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "PitchBook API key"
+      help: "API credential from your PitchBook developer settings."
+      helpUrl: "https://pitchbook.com/products/direct-data/api"
+  verify:
+    tool: "list_pb_companies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://pitchbook.com/products/direct-data/api"
+    format: "openapi-3"
+    sha256: "1c1258d13274d1c4a66e11ed0be1c2edba483f9b47b7bd1c32d892e0cc747a11"
+    licence: "Vendor API specification at pitchbook.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://pitchbook.com/products/direct-data/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

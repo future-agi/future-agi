@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "particle-health"
+version: "1.0.0"
+name: "Particle Health"
+description: "Locate, normalize, and stream nationwide longitudinal medical records via Particle Health."
+vendor:
+  name: "Particle Health"
+  domains:
+    - "particlehealth.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "hie"
+  - "clinical-data"
+tags:
+  - "particle"
+  - "flat-data"
+  - "record-locator"
+  - "signal"
+docsUrl: "https://docs.particlehealth.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.particlehealth.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

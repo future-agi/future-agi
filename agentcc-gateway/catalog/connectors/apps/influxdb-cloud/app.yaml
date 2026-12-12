@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "influxdb-cloud"
+version: "1.0.0"
+name: "InfluxDB Cloud"
+description: "Manage InfluxDB Cloud time-series buckets, Flux tasks, write tokens, and Telegraf scraper configs."
+vendor:
+  name: "InfluxData"
+  domains:
+    - "influxdata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "time-series"
+  - "metrics-db"
+  - "databases"
+tags:
+  - "influxdb"
+  - "buckets"
+  - "flux"
+  - "time-series"
+docsUrl: "https://docs.influxdata.com/influxdb/cloud/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.influxdata.com/influxdb/cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
