@@ -17,6 +17,7 @@ from model_hub.services.skills_hub.v11.types import (
     SkillScope,
 )
 from tfc.constants.levels import Level
+from tfc.routers import force_primary
 
 
 class AuthenticatedRequest(Protocol):
@@ -33,30 +34,31 @@ def _deny(
 
 
 def require_valid_scope(*, scope: SkillScope) -> None:
-    if (
-        not scope.organization_id
-        or not scope.workspace_id
-        or not Workspace.no_workspace_objects.filter(
+    if not scope.organization_id or not scope.workspace_id:
+        _deny("workspace_required", "Select an active workspace in this organization.")
+    with force_primary():
+        valid = Workspace.no_workspace_objects.filter(
             pk=scope.workspace_id,
             organization_id=scope.organization_id,
             is_active=True,
         ).exists()
-    ):
+    if not valid:
         _deny("workspace_required", "Select an active workspace in this organization.")
 
 
 def _current_key(*, principal: SkillPrincipal) -> OrgApiKey:
     if principal.api_key_id is None:
         _deny()
-    key = (
-        OrgApiKey.no_workspace_objects.filter(
-            pk=principal.api_key_id,
-            organization_id=principal.scope.organization_id,
-            enabled=True,
+    with force_primary():
+        key = (
+            OrgApiKey.no_workspace_objects.filter(
+                pk=principal.api_key_id,
+                organization_id=principal.scope.organization_id,
+                enabled=True,
+            )
+            .only("id", "organization_id", "workspace_id", "user_id", "type")
+            .first()
         )
-        .only("id", "organization_id", "workspace_id", "user_id", "type")
-        .first()
-    )
     if key is None or (
         key.workspace_id is not None
         and key.workspace_id != principal.scope.workspace_id
@@ -126,39 +128,40 @@ def require_private_principal(*, principal: SkillPrincipal) -> None:
 
 def effective_scope_level(*, principal: SkillPrincipal) -> int:
     """Match central RBAC without ambient organization or synthetic-user fallback."""
-    require_valid_scope(scope=principal.scope)
-    require_private_principal(principal=principal)
-    user_id = principal.user_id
-    assert user_id is not None
-    if principal.kind == "human":
-        if principal.api_key_id is not None:
+    with force_primary():
+        require_valid_scope(scope=principal.scope)
+        require_private_principal(principal=principal)
+        user_id = principal.user_id
+        assert user_id is not None
+        if principal.kind == "human":
+            if principal.api_key_id is not None:
+                _deny()
+        else:
+            _current_key(principal=principal)
+        if not User.objects.filter(pk=user_id, is_active=True).exists():
             _deny()
-    else:
-        _current_key(principal=principal)
-    if not User.objects.filter(pk=user_id, is_active=True).exists():
-        _deny()
-    membership = OrganizationMembership.no_workspace_objects.filter(
-        organization_id=principal.scope.organization_id,
-        user_id=user_id,
-        is_active=True,
-    ).first()
-    if membership is None:
-        _deny()
-    org_level = int(membership.level_or_legacy)
-    if org_level >= Level.ADMIN:
-        return org_level
-    workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
-        workspace_id=principal.scope.workspace_id,
-        workspace__organization_id=principal.scope.organization_id,
-        user_id=user_id,
-        is_active=True,
-    ).first()
-    if workspace_membership is None or (
-        workspace_membership.organization_membership_id is not None
-        and workspace_membership.organization_membership_id != membership.pk
-    ):
-        _deny()
-    return max(org_level, int(workspace_membership.level_or_legacy))
+        membership = OrganizationMembership.no_workspace_objects.filter(
+            organization_id=principal.scope.organization_id,
+            user_id=user_id,
+            is_active=True,
+        ).first()
+        if membership is None:
+            _deny()
+        org_level = int(membership.level_or_legacy)
+        if org_level >= Level.ADMIN:
+            return org_level
+        workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=principal.scope.workspace_id,
+            workspace__organization_id=principal.scope.organization_id,
+            user_id=user_id,
+            is_active=True,
+        ).first()
+        if workspace_membership is None or (
+            workspace_membership.organization_membership_id is not None
+            and workspace_membership.organization_membership_id != membership.pk
+        ):
+            _deny()
+        return max(org_level, int(workspace_membership.level_or_legacy))
 
 
 def require_scope_access(*, principal: SkillPrincipal, write: bool) -> None:
