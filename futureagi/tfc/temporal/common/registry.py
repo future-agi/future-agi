@@ -94,6 +94,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.temporal.activities",
     "integrations.services.langfuse_service",
     "integrations.transformers.langfuse_transformer",
+    # Managed gateway credits and reservations
+    "tfc.temporal.schedules.agentcc_managed",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
     # Self-hosted deployment registration and usage heartbeat
