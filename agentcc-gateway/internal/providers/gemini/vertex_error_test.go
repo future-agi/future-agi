@@ -554,3 +554,165 @@ func TestVertexOAuthErrorConcurrentTokenRotation(t *testing.T) {
 	assertWithheldRejection(t, err2, http.StatusUnauthorized, capturedLogs, token1, token2, "details-other")
 	assertWithheldRejection(t, err3, http.StatusUnauthorized, capturedLogs, token1, token2, "details-other")
 }
+
+func TestVertexPartialTokenEchoOmitted(t *testing.T) {
+	const token = "ya29.a0AbPartialEchoVertexOAuthToken998877"
+	prefix := token[:20]
+
+	t.Run("401 json ending in ellipsis", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		newVertexMetadataServer(t, func(int32) string { return token })
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":401,"message":"invalid token %s...","status":"UNAUTHENTICATED"}}`, prefix)
+		}))
+		defer upstream.Close()
+
+		p := newVertexProviderWithMetadata(t, upstream)
+		_, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+			Model:    "gemini-2.5-flash",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), prefix, token)
+	})
+
+	t.Run("non-json 401 stopping at prefix", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		newVertexMetadataServer(t, func(int32) string { return token })
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, "unauthorized: %s", prefix)
+		}))
+		defer upstream.Close()
+
+		p := newVertexProviderWithMetadata(t, upstream)
+		_, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+			Model:    "gemini-2.5-flash",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), prefix, token)
+	})
+
+	t.Run("mid-stream UNAUTHENTICATED with prefix", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		newVertexMetadataServer(t, func(int32) string { return token })
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}\n\n")
+			_, _ = fmt.Fprintf(w, "data: {\"error\":{\"code\":401,\"message\":\"revoked %s...\",\"status\":\"UNAUTHENTICATED\"}}\n\n", prefix)
+		}))
+		defer upstream.Close()
+
+		p := newVertexProviderWithMetadata(t, upstream)
+		chunks, errs := p.StreamChatCompletion(context.Background(), &models.ChatCompletionRequest{
+			Model:    "gemini-2.5-flash",
+			Stream:   true,
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		for range chunks {
+		}
+		err := <-errs
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), prefix, token)
+	})
+}
+
+func TestVertexConfiguredAuthorizationHeaderErrorOmitted(t *testing.T) {
+	const (
+		headerToken   = "ya29.a0ConfiguredHeaderOverrideToken6655"
+		upstreamNoise = "vertex-header-override-detail-9091"
+	)
+
+	newHeaderProvider := func(t *testing.T, upstream *httptest.Server) *Provider {
+		t.Helper()
+		p, err := New("vertex-header-auth", config.ProviderConfig{
+			BaseURL: "http://us-central1-aiplatform.googleapis.com",
+			Headers: map[string]string{
+				"x-gcp-project":  "proj-1",
+				"x-gcp-location": "us-central1",
+				"Authorization":  "Bearer " + headerToken,
+			},
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
+			},
+		})
+		if err != nil {
+			t.Fatalf("gemini.New: %v", err)
+		}
+		return p
+	}
+
+	echoHandler := func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":401,"message":"header token rejected %s (%s)","status":"UNAUTHENTICATED"}}`, tok, upstreamNoise)
+	}
+
+	t.Run("chat", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		upstream := httptest.NewServer(http.HandlerFunc(echoHandler))
+		defer upstream.Close()
+		p := newHeaderProvider(t, upstream)
+		_, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+			Model:    "gemini-2.5-flash",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), headerToken, upstreamNoise)
+	})
+
+	t.Run("stream", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		upstream := httptest.NewServer(http.HandlerFunc(echoHandler))
+		defer upstream.Close()
+		p := newHeaderProvider(t, upstream)
+		chunks, errs := p.StreamChatCompletion(context.Background(), &models.ChatCompletionRequest{
+			Model:    "gemini-2.5-flash",
+			Stream:   true,
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		for range chunks {
+		}
+		assertWithheldRejection(t, <-errs, http.StatusUnauthorized, logs(), headerToken, upstreamNoise)
+	})
+
+	t.Run("embeddings", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		upstream := httptest.NewServer(http.HandlerFunc(echoHandler))
+		defer upstream.Close()
+		p := newHeaderProvider(t, upstream)
+		_, err := p.CreateEmbedding(context.Background(), &models.EmbeddingRequest{
+			Model: "text-embedding-004",
+			Input: json.RawMessage(`"hello"`),
+		})
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), headerToken, upstreamNoise)
+	})
+
+	t.Run("image", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		upstream := httptest.NewServer(http.HandlerFunc(echoHandler))
+		defer upstream.Close()
+		p := newHeaderProvider(t, upstream)
+		_, err := p.CreateImage(context.Background(), &models.ImageRequest{
+			Model:  "imagen-3.0-generate-001",
+			Prompt: "a lighthouse",
+		})
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), headerToken, upstreamNoise)
+	})
+
+	t.Run("speech", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		upstream := httptest.NewServer(http.HandlerFunc(echoHandler))
+		defer upstream.Close()
+		p := newHeaderProvider(t, upstream)
+		_, _, err := p.CreateSpeech(context.Background(), &models.SpeechRequest{
+			Model:          "gemini-2.5-flash",
+			Input:          "hello",
+			Voice:          "alloy",
+			ResponseFormat: "pcm",
+		})
+		assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), headerToken, upstreamNoise)
+	})
+}

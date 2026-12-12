@@ -77,10 +77,11 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	sentSecret := p.setAPIKey(httpReq)
+	p.setAPIKey(httpReq)
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {

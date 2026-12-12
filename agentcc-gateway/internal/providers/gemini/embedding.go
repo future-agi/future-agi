@@ -195,14 +195,15 @@ func (p *Provider) buildModelURL(model string, action string) string {
 }
 
 // setAuthHeaders sets Content-Type and authentication headers for Gemini
-// requests and returns any Vertex bearer token placed on the request.
+// requests and returns the bearer token on the wire after all provider headers
+// are applied.
 func (p *Provider) setAuthHeaders(req *http.Request) string {
 	req.Header.Set("Content-Type", "application/json")
-	sentSecret := p.setAPIKey(req)
+	p.setAPIKey(req)
 	for k, v := range p.headers {
 		req.Header.Set(k, v)
 	}
-	return sentSecret
+	return sentToken(req)
 }
 
 // --- Input parsing ---

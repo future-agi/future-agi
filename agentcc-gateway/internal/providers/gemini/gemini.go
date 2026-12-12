@@ -182,9 +182,15 @@ func (p *Provider) bearerToken() string {
 	return p.apiKey
 }
 
-// sentToken is the access token a request carried, so a rejection invalidates only that token.
+// sentToken is the access token a request carried after all headers are set, so
+// token invalidation and Vertex error withholding inspect the exact credential
+// sent on the wire.
 func sentToken(req *http.Request) string {
-	return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return auth
 }
 
 // maxRedirects is what net/http's own default policy allows.
@@ -221,27 +227,23 @@ func keepCredentialInOrigin(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// setAPIKey puts this provider's credential on the request and returns the
-// Vertex bearer token placed on it, if any, so error handling can withhold an
-// upstream error body that echoes that per-request credential.
+// setAPIKey puts this provider's credential on the request.
 //
 // The key goes in a header, never in the URL. A failed call surfaces as a
 // *url.Error carrying the whole URL, and that error reaches the client's 502
 // body and the request log — so a key in the query string is a key published
 // to anyone who can read either. The native pass-through path has always used
 // this header; everything else used to append ?key= and leak it.
-func (p *Provider) setAPIKey(req *http.Request) string {
+func (p *Provider) setAPIKey(req *http.Request) {
 	if p.vertexAI {
 		if tok := p.bearerToken(); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
-			return tok
 		}
-		return ""
+		return
 	}
 	if p.apiKey != "" {
 		req.Header.Set("x-goog-api-key", p.apiKey)
 	}
-	return ""
 }
 
 func (p *Provider) acquireSemaphore(ctx context.Context) error {
@@ -394,10 +396,11 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	sentSecret := p.setAPIKey(httpReq)
+	p.setAPIKey(httpReq)
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
@@ -474,10 +477,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "text/event-stream")
-		sentSecret := p.setAPIKey(httpReq)
+		p.setAPIKey(httpReq)
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
+		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
 		resp, err := p.httpClient.Do(httpReq)

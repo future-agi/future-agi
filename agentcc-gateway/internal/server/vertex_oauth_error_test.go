@@ -98,6 +98,11 @@ func (e *vertexTestEnv) drainLogsAndAudit() (string, string) {
 
 func newVertexTestGateway(t *testing.T, bearerToken string, upstreamHandler http.HandlerFunc) *vertexTestEnv {
 	t.Helper()
+	return newVertexTestGatewayWithHeaders(t, bearerToken, nil, upstreamHandler)
+}
+
+func newVertexTestGatewayWithHeaders(t *testing.T, bearerToken string, extraHeaders map[string]string, upstreamHandler http.HandlerFunc) *vertexTestEnv {
+	t.Helper()
 	// Install slog capture first so LIFO t.Cleanup restores slog.Default()
 	// after the gateway, logging plugin, and audit logger have drained.
 	logs := captureVertexTestLogs(t)
@@ -117,6 +122,14 @@ func newVertexTestGateway(t *testing.T, bearerToken string, upstreamHandler http
 	}, nil)
 	t.Cleanup(lp.Close)
 
+	headers := map[string]string{
+		"x-gcp-project":  "proj-vertex",
+		"x-gcp-location": "us-central1",
+	}
+	for k, v := range extraHeaders {
+		headers[k] = v
+	}
+
 	cfg := config.DefaultConfig()
 	// Register a Vertex AI provider with a bearer token that is NOT added to
 	// models.AddConfigSecrets or rc.AddLogSecrets, matching per-request OAuth
@@ -125,10 +138,7 @@ func newVertexTestGateway(t *testing.T, bearerToken string, upstreamHandler http
 		BaseURL:   "http://us-central1-aiplatform.googleapis.com",
 		APIKey:    bearerToken,
 		APIFormat: "gemini",
-		Headers: map[string]string{
-			"x-gcp-project":  "proj-vertex",
-			"x-gcp-location": "us-central1",
-		},
+		Headers:   headers,
 		Models: []string{"vertex-gemini"},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
@@ -494,5 +504,115 @@ func TestGatewayHTTP_VertexNonEchoingErrorPreserved(t *testing.T) {
 	assertNoSecretInResponseOrLogs(t, respBody, slogText, auditText, token)
 	if strings.Contains(slogText, "gemini: upstream error body withheld") {
 		t.Errorf("unexpected withheld log for non-echoing upstream error")
+	}
+}
+
+func TestGatewayHTTP_VertexPartialTokenEchoOmitted(t *testing.T) {
+	const token = "ya29.a0AbGatewayPartialEchoVertexToken4411"
+	prefix := token[:20]
+
+	t.Run("401 json ending in ellipsis", func(t *testing.T) {
+		env := newVertexTestGateway(t, token, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":401,"message":"invalid token %s...","status":"UNAUTHENTICATED"}}`, prefix)
+		})
+		status, respBody := postVertexGateway(t, env, "/v1/chat/completions", `{"model":"vertex-gemini","messages":[{"role":"user","content":"hi"}]}`)
+		slogText, auditText := env.drainLogsAndAudit()
+		if status != http.StatusUnauthorized {
+			t.Fatalf("HTTP status = %d, want 401; body = %s", status, respBody)
+		}
+		assertNoSecretInResponseOrLogs(t, respBody, slogText, auditText, prefix, token)
+	})
+
+	t.Run("non-json 401 stopping at prefix", func(t *testing.T) {
+		env := newVertexTestGateway(t, token, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, "unauthorized: %s", prefix)
+		})
+		status, respBody := postVertexGateway(t, env, "/v1/chat/completions", `{"model":"vertex-gemini","messages":[{"role":"user","content":"hi"}]}`)
+		slogText, auditText := env.drainLogsAndAudit()
+		if status != http.StatusUnauthorized {
+			t.Fatalf("HTTP status = %d, want 401; body = %s", status, respBody)
+		}
+		assertNoSecretInResponseOrLogs(t, respBody, slogText, auditText, prefix, token)
+	})
+
+	t.Run("mid-stream UNAUTHENTICATED with prefix", func(t *testing.T) {
+		env := newVertexTestGateway(t, token, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}\n\n")
+			_, _ = fmt.Fprintf(w, "data: {\"error\":{\"code\":401,\"message\":\"revoked %s...\",\"status\":\"UNAUTHENTICATED\"}}\n\n", prefix)
+		})
+		_, respBody := postVertexGateway(t, env, "/v1/chat/completions", `{"model":"vertex-gemini","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		slogText, auditText := env.drainLogsAndAudit()
+		assertNoSecretInResponseOrLogs(t, respBody, slogText, auditText, prefix, token)
+		if !strings.Contains(slogText, "gemini: upstream error body withheld") {
+			t.Errorf("expected withheld warning in logs")
+		}
+	})
+}
+
+func TestGatewayHTTP_VertexConfiguredAuthorizationHeaderErrorOmitted(t *testing.T) {
+	const (
+		headerToken   = "ya29.a0GatewayHeaderOverrideVertexToken8822"
+		upstreamNoise = "vertex-http-header-override-detail-7171"
+	)
+
+	routes := []struct {
+		name string
+		path string
+		body string
+	}{
+		{
+			name: "chat",
+			path: "/v1/chat/completions",
+			body: `{"model":"vertex-gemini","messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name: "stream",
+			path: "/v1/chat/completions",
+			body: `{"model":"vertex-gemini","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name: "embeddings",
+			path: "/v1/embeddings",
+			body: `{"model":"vertex-gemini","input":"hello"}`,
+		},
+		{
+			name: "image",
+			path: "/v1/images/generations",
+			body: `{"model":"vertex-gemini","prompt":"a lighthouse"}`,
+		},
+		{
+			name: "speech",
+			path: "/v1/audio/speech",
+			body: `{"model":"vertex-gemini","input":"hello","voice":"alloy"}`,
+		},
+	}
+
+	for _, tc := range routes {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newVertexTestGatewayWithHeaders(t, "", map[string]string{
+				"Authorization": "Bearer " + headerToken,
+			}, func(w http.ResponseWriter, r *http.Request) {
+				tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":401,"message":"header token rejected %s (%s)","status":"UNAUTHENTICATED"}}`, tok, upstreamNoise)
+			})
+
+			status, respBody := postVertexGateway(t, env, tc.path, tc.body)
+			slogText, auditText := env.drainLogsAndAudit()
+			if status != http.StatusUnauthorized {
+				t.Fatalf("%s: HTTP status = %d, want 401; body = %s", tc.name, status, respBody)
+			}
+			assertNoSecretInResponseOrLogs(t, respBody, slogText, auditText, headerToken, upstreamNoise)
+			if !strings.Contains(slogText, "gemini: upstream error body withheld") {
+				t.Errorf("%s: expected withheld warning in logs", tc.name)
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,14 +18,17 @@ const minVertexSecretLen = 8
 
 // parseError turns an upstream error response into an *models.APIError. When
 // the request carried a Vertex bearer credential (such as a per-request OAuth
-// access token) and the upstream error echoes it — verbatim, JSON-escaped,
-// slash-escaped, URL-encoded, or after JSON string decoding — the upstream
-// body is withheld and replaced with a gateway-owned rejection carrying only
-// the mapped status, type, code and fixed message. Nothing from the body
-// reaches the caller or any log sink.
+// access token or a configured Authorization header), any 401/403 upstream
+// error — determined from effectiveGeminiErrorStatus so mid-stream
+// UNAUTHENTICATED/PERMISSION_DENIED events are included — and any other error
+// whose body echoes the sent credential is withheld and replaced with a
+// gateway-owned rejection carrying only the mapped status, type, code and fixed
+// message. Nothing from the body reaches the caller or any log sink.
 func (p *Provider) parseError(status int, body []byte, sentSecret string) *models.APIError {
-	if errorBodyEchoesSecret(body, sentSecret) {
-		effectiveStatus := effectiveGeminiErrorStatus(status, body)
+	effectiveStatus := effectiveGeminiErrorStatus(status, body)
+	withholdAuthStatus := p.vertexAI && strings.TrimSpace(sentSecret) != "" &&
+		(effectiveStatus == http.StatusUnauthorized || effectiveStatus == http.StatusForbidden)
+	if withholdAuthStatus || errorBodyEchoesSecret(body, sentSecret) {
 		slog.Warn("gemini: upstream error body withheld",
 			"provider", p.id,
 			"upstream_status", status,
