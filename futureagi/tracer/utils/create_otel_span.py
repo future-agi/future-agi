@@ -708,6 +708,17 @@ def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
     }
 
 
+def _scrub_call_logs_attribute(attributes: dict) -> dict:
+    """Scrub Vapi ``call_logs`` in *attributes* using the voice-call rules."""
+    if "call_logs" not in attributes or attributes["call_logs"] is None:
+        return attributes
+    from tracer.utils.observability_provider import scrub_call_logs
+
+    updated = dict(attributes)
+    updated["call_logs"] = scrub_call_logs(attributes["call_logs"])
+    return updated
+
+
 def _scrub_row_field(
     field: str,
     value: object,
@@ -740,13 +751,14 @@ def _scrub_row_field(
             # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
-            return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            scrubbed = _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            return _scrub_call_logs_attribute(scrubbed)
         return view[key]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
         # The legacy copy of the attributes, which reads fall back to: the same
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
-        return _scrub_keyed_ids(scrubbed, sign)
+        return _scrub_call_logs_attribute(_scrub_keyed_ids(scrubbed, sign))
     return _scrub_whole(field, value, cache)
 
 
