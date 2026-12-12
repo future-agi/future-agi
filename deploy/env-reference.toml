@@ -1265,7 +1265,7 @@ pseudonymized. What it sends and how to control it:
     keys = ["FUTURE_AGI_DEPLOYMENT_TYPE"]
     default = { "S D" = "`docker`", H = "detected: `kubernetes`" }
     setups = ["S", "D", "H"]
-    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `kubernetes`, `docker` or `bare_metal`."
+    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `ci` (a CI variable such as `CI` is set), `kubernetes`, `docker` or `bare_metal`. Set to `docker` or `kubernetes` while a CI variable is set, it is reported as `ci`; any other value is reported as set. The compose files do not pass CI variables into the app container, so a CI job that runs a compose stack should set this to `ci`."
     tag = "telemetry"
 
   [[part.section]]
