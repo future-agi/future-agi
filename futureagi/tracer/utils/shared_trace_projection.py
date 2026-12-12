@@ -332,7 +332,6 @@ def _project(detail, redact):
 def _redaction_mode(project_id):
     """None (disabled), "mask_pii" or "hide_io", from the primary database."""
     from tfc.routers import force_primary
-
     from tracer.models.project import Project
 
     # Primary: a policy enabled a moment ago must not be missed on a lagging

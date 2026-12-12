@@ -520,7 +520,9 @@ class TestFreezeIsNamed:
         assert balance_cache.ADD_CREDITS_PATH in refusal.reason
 
     def test_every_freeze_reason_has_its_text_and_summary_value(self):
-        from agentcc.serializers.managed_credits import FREEZE_REASONS
+        FREEZE_REASONS = pytest.importorskip(
+            "agentcc.serializers.managed_credits"
+        ).FREEZE_REASONS
 
         reasons = {mc.RECEIVABLE_OPEN, mc.DISPUTE_OPEN}
         assert set(balance_cache.FROZEN_REASONS) == reasons

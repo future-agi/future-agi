@@ -28,10 +28,11 @@ own Observe project, made with the agent).
 from dataclasses import dataclass
 
 import structlog
-from accounts.models import Organization, User
-from accounts.models.workspace import Workspace
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.omega_deployment_link import (
     ObserveLinkKind,

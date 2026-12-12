@@ -16,13 +16,13 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from tfc.constants.roles import OrganizationRoles
 
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
@@ -194,7 +194,6 @@ def _retire_ch_only_dependents(
     span (its trace left empty) is retired with them.
     """
     from model_hub.models.score import Score
-
     from tracer.models.eval_task import EvalTask
     from tracer.models.observation_span import EvalLogger
     from tracer.models.trace_annotation import TraceAnnotation
