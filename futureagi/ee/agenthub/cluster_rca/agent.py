@@ -39,6 +39,12 @@ from ee.agenthub.cluster_rca.constants import (
 )
 from ee.agenthub.cluster_rca.context_builder import build_project_schema_context
 from ee.agenthub.cluster_rca.filter_adapter import resolve_group_by, to_canonical
+from ee.agenthub.cluster_rca.grounding import (
+    EvidenceCorpus,
+    check_submission_grounding,
+    describe_tool_call_target,
+    format_grounding_error,
+)
 from ee.agenthub.cluster_rca.prompts import SYSTEM_PROMPT, TOOL_RESULT_LABEL
 from ee.agenthub.cluster_rca.tools import (
     CLUSTER_RCA_TOOLS,
@@ -399,6 +405,18 @@ class ClusterAnalysisAgent:
         "prior_analysis": "An",
     }
 
+    # Synthesis grounding & payload re-injection state (None/0 class defaults
+    # keep __new__-constructed unit test harnesses safe without __init__).
+    _evidence_corpus: EvidenceCorpus | None = None
+    _reasoning_trail: list[str] | None = None
+    _tool_call_keys: dict[str, str] | None = None
+    _tool_call_targets: dict[str, str] | None = None
+    _compacted_tool_call_ids: set[str] | None = None
+    _last_executed_call_key: str | None = None
+    _payload_version: int = 0
+    _reinjected_payload_version: int = 0
+    _recorded_result_count: int = 0
+
     # Filter keys whose values the LLM passes as minted labels (T01/Sess01/…);
     # must be resolved to UUIDs before the WHERE, else it matches nothing. Key
     # -> alias entity.
@@ -544,6 +562,18 @@ class ClusterAnalysisAgent:
 
         # Total cost accumulator from agentcc-gateway's x-agentcc-cost header.
         self.total_cost_usd: float = 0.0
+
+        # Grounding corpus (tool results only) and compaction re-injection state.
+        self._evidence_corpus = EvidenceCorpus()
+        self._evidence_corpus.add_schema_context(self.project_schema_context)
+        self._reasoning_trail = []
+        self._tool_call_keys = {}
+        self._tool_call_targets = {}
+        self._compacted_tool_call_ids = set()
+        self._last_executed_call_key = None
+        self._payload_version = 0
+        self._reinjected_payload_version = 0
+        self._recorded_result_count = 0
 
         # Gateway-resolved OpenAI-compatible client. The gateway routes to
         # the right provider (Vertex global endpoint for 3.5-flash) and
@@ -891,6 +921,7 @@ class ClusterAnalysisAgent:
                     and self.synthesis is None
                 ):
                     wrapup_nudged = True
+                    self._maybe_reinject_payloads(messages, force=False)
                     messages.append(
                         {
                             "role": "user",
@@ -939,6 +970,7 @@ class ClusterAnalysisAgent:
                     choice.message, "reasoning_content", None
                 )
                 if _reasoning or choice.message.content:
+                    self._record_reasoning_frame(_reasoning, choice.message.content)
                     self.on_event(
                         "reasoning",
                         {
@@ -984,7 +1016,27 @@ class ClusterAnalysisAgent:
                     if not self._step_allowed(tool_name, tool_args, turn + 1):
                         terminated_reason = "stopped"
                         break
+                    self._last_executed_call_key = None
+                    before_recorded = self._recorded_result_count
                     result = self._execute_tool(tool_name, tool_args)
+                    if tool_name not in (TERMINAL_TOOL_NAME, "submit_finding"):
+                        if self._tool_call_targets is None:
+                            self._tool_call_targets = {}
+                        self._tool_call_targets[str(tool_call.id)] = (
+                            describe_tool_call_target(tool_name, tool_args)
+                        )
+                        if self._last_executed_call_key is not None:
+                            if self._tool_call_keys is None:
+                                self._tool_call_keys = {}
+                            self._tool_call_keys[str(tool_call.id)] = (
+                                self._last_executed_call_key
+                            )
+                        if self._recorded_result_count == before_recorded:
+                            self._record_tool_evidence(tool_name, tool_args, result)
+                    elif tool_name == "submit_finding" and isinstance(tool_args, dict):
+                        self._record_reasoning_frame(
+                            tool_args.get("title"), tool_args.get("description")
+                        )
                     self.on_event(
                         "tool_result",
                         {
@@ -1027,6 +1079,8 @@ class ClusterAnalysisAgent:
                     len(self._dominant_dims) >= CLUSTER_RCA_CONVERGENCE_DIMS
                 ):
                     self._converged_at_turn = turn
+                    if self._compacted_tool_call_ids:
+                        self._maybe_reinject_payloads(messages, force=False)
                 if (
                     self._converged_at_turn is not None
                     and turn - self._converged_at_turn >= CLUSTER_RCA_CONVERGENCE_GRACE
@@ -1129,7 +1183,11 @@ class ClusterAnalysisAgent:
                 "content": None,
             },
         )
-        forced_messages = messages + [
+        forced_messages = list(messages)
+        reinject_msg = self._build_synthesis_reinject_message()
+        if reinject_msg is not None:
+            forced_messages.append(reinject_msg)
+        forced_messages.append(
             {
                 "role": "user",
                 "content": (
@@ -1139,7 +1197,7 @@ class ClusterAnalysisAgent:
                     "describe the observable failure and set confidence to L."
                 ),
             }
-        ]
+        )
         submit_only = [
             t for t in CLUSTER_RCA_TOOLS if t["function"]["name"] == TERMINAL_TOOL_NAME
         ]
@@ -1341,6 +1399,7 @@ class ClusterAnalysisAgent:
 
         if debounced and not (isinstance(result, dict) and result.get("is_error")):
             self._call_history[call_key] = 1
+            self._last_executed_call_key = call_key
 
         # Event-triggered convergence. Track dimensions where the cluster
         # collapses to one dominant value; once two agree the cause is
@@ -1348,6 +1407,8 @@ class ClusterAnalysisAgent:
         # on the triggering aggregate AND re-fires on any later investigative
         # call before synthesis — those extra calls ARE the over-run we stop.
         if isinstance(result, dict) and not result.get("is_error"):
+            if tool_name not in (TERMINAL_TOOL_NAME, "submit_finding"):
+                self._record_tool_evidence(tool_name, args, result)
             if tool_name == "aggregate":
                 self._record_dominant_dimension(args.get("group_by"), result)
             if (
@@ -3012,7 +3073,27 @@ class ClusterAnalysisAgent:
             evidence_trace_ids=self._evidence_uuids(finding.get("evidence_trace_ids")),
             evidence_span_ids=self._evidence_uuids(finding.get("evidence_span_ids")),
         )
+        raw_trace_refs = finding.get("evidence_trace_ids")
+        raw_span_refs = finding.get("evidence_span_ids")
+        cited_refs = [
+            ref
+            for seq in (raw_trace_refs, raw_span_refs)
+            if isinstance(seq, (list, tuple))
+            for ref in seq
+            if isinstance(ref, str)
+        ]
+        grounding_err = self._grounding_gate_error(
+            primary_texts=[new_finding.title, new_finding.description],
+            cited_aliases=cited_refs,
+        )
+        if grounding_err is not None:
+            with self._counter_lock:
+                self._finding_counter -= 1
+            self._record_reasoning_frame(new_finding.title, new_finding.description)
+            return grounding_err
+
         self.findings.append(new_finding)
+        self._record_reasoning_frame(new_finding.title, new_finding.description)
         self.on_event(
             "finding",
             {"finding_id": finding_id, **asdict(new_finding)},
@@ -3047,8 +3128,24 @@ class ClusterAnalysisAgent:
                 if isinstance(q, str) and q.strip()
             ][:3],
         )
+        synthesis_obj = self.synthesis
+        raw_synth_refs = payload.get("evidence_trace_ids")
+        cited_synth_refs = (
+            [r for r in raw_synth_refs if isinstance(r, str)]
+            if isinstance(raw_synth_refs, (list, tuple))
+            else []
+        )
+        grounding_err = self._grounding_gate_error(
+            primary_texts=[synthesis_obj.synthesis],
+            secondary_texts=[synthesis_obj.fix],
+            cited_aliases=cited_synth_refs,
+        )
+        if grounding_err is not None:
+            self.synthesis = None
+            return grounding_err
+
         self._investigation_complete = True
-        self.on_event("synthesis", asdict(self.synthesis))
+        self.on_event("synthesis", asdict(synthesis_obj))
         return {"status": "accepted", "investigation_complete": True}
 
     # ------------------------------------------------------------------------
@@ -3078,32 +3175,178 @@ class ClusterAnalysisAgent:
 
         SUBMIT_TOOLS = {"submit_finding", "submit_synthesis"}
 
-        tool_msg_indices: list[tuple[int, str]] = []
+        tool_msg_indices: list[tuple[int, str, str]] = []
         for i, m in enumerate(messages):
             if m.get("role") == "tool":
-                tc_id = m.get("tool_call_id")
+                tc_id = str(m.get("tool_call_id") or "")
                 name = tool_call_id_to_name.get(tc_id, "")
-                tool_msg_indices.append((i, name))
+                tool_msg_indices.append((i, name, tc_id))
 
-        non_submit = [(i, n) for i, n in tool_msg_indices if n not in SUBMIT_TOOLS]
+        non_submit = [
+            (i, n, tc_id) for i, n, tc_id in tool_msg_indices if n not in SUBMIT_TOOLS
+        ]
         if len(non_submit) <= CLUSTER_RCA_COMPACT_KEEP_RECENT:
             return
 
         to_compact = non_submit[:-CLUSTER_RCA_COMPACT_KEEP_RECENT]
-        for idx, name in to_compact:
+        for idx, name, tc_id in to_compact:
             msg = messages[idx]
             content = msg.get("content", "")
-            if isinstance(content, str) and "[compacted]" not in content:
+            if (
+                isinstance(content, str)
+                and '"compacted": true' not in content
+                and "[compacted]" not in content
+            ):
+                if tc_id:
+                    call_key = (self._tool_call_keys or {}).pop(tc_id, None)
+                    call_history = getattr(self, "_call_history", None)
+                    if call_key and isinstance(call_history, dict):
+                        call_history.pop(call_key, None)
+                    if self._compacted_tool_call_ids is None:
+                        self._compacted_tool_call_ids = set()
+                    self._compacted_tool_call_ids.add(tc_id)
+                self._payload_version += 1
+                target = (self._tool_call_targets or {}).get(tc_id) if tc_id else None
+                if target:
+                    note = (
+                        f"Older tool result compacted ({target}). "
+                        "Do not reconstruct its contents from memory — re-call "
+                        "the tool if you need exact values."
+                    )
+                else:
+                    note = (
+                        "Older tool result compacted. Do not reconstruct its "
+                        "contents from memory — re-call the tool if you need "
+                        "exact values."
+                    )
                 messages[idx]["content"] = json.dumps(
                     {
                         "compacted": True,
                         "tool": name or "unknown",
-                        "note": (
-                            "Older tool result compacted. Re-call the tool "
-                            "if you need this data."
-                        ),
+                        "note": note,
                     }
                 )
+
+    def _get_evidence_corpus(self) -> EvidenceCorpus:
+        """Lazily initialize the tool-result grounding corpus (__new__-safe)."""
+        if self._evidence_corpus is None:
+            corpus = EvidenceCorpus()
+            schema_ctx = getattr(self, "project_schema_context", "")
+            if isinstance(schema_ctx, str) and schema_ctx:
+                corpus.add_schema_context(schema_ctx)
+            self._evidence_corpus = corpus
+        return self._evidence_corpus
+
+    def _record_tool_evidence(self, tool_name: str, args: Any, result: Any) -> None:
+        """Record a non-error investigative tool result for grounding & reinject."""
+        if not isinstance(result, dict) or result.get("is_error"):
+            return
+        corpus = self._get_evidence_corpus()
+        before_payloads = len(corpus.observed_payloads)
+        corpus.add_tool_result(tool_name, args, result)
+        self._recorded_result_count += 1
+        if len(corpus.observed_payloads) != before_payloads or tool_name == "read":
+            self._payload_version += 1
+
+    def _record_reasoning_frame(self, *texts: Any) -> None:
+        """Track reasoning/finding text separately to flag reasoning-only claims."""
+        if self._reasoning_trail is None:
+            self._reasoning_trail = []
+        for text in texts:
+            if isinstance(text, str):
+                cleaned = text.strip()
+                if cleaned and cleaned not in self._reasoning_trail:
+                    self._reasoning_trail.append(cleaned)
+
+    def _finding_priority_aliases(self) -> list[str]:
+        """Collect entity aliases referenced across accepted findings."""
+        aliases: list[str] = []
+        uuid_to_alias = getattr(self, "_uuid_to_alias", None) or {}
+        for f in getattr(self, "findings", None) or []:
+            for uid in list(f.evidence_span_ids) + list(f.evidence_trace_ids):
+                alias = uuid_to_alias.get(uid)
+                if alias and alias not in aliases:
+                    aliases.append(alias)
+            for txt in (f.title, f.description):
+                if not txt:
+                    continue
+                for m in re.finditer(
+                    r"(?<![A-Za-z0-9_:])(?:Sp|Sess|Ver|Cfg|An|T|V|I)\d{2,}"
+                    r"(?![A-Za-z0-9_:])",
+                    txt,
+                ):
+                    tok = m.group(0)
+                    if tok not in aliases:
+                        aliases.append(tok)
+        return aliases
+
+    def _build_synthesis_reinject_message(
+        self, extra_aliases: list[str] | None = None
+    ) -> dict[str, Any] | None:
+        """Build a marked data-block message re-injecting verbatim span payloads."""
+        corpus = self._get_evidence_corpus()
+        priority = self._finding_priority_aliases()
+        for alias in extra_aliases or []:
+            if alias and alias not in priority:
+                priority.append(alias)
+        selected = corpus.select_reinject_payloads(priority_aliases=priority)
+        if not selected:
+            return None
+        block = json_data_block(TOOL_RESULT_LABEL, {"reinjected_payloads": selected})
+        header = (
+            "Verbatim telemetry payloads from earlier tool results in this "
+            "run (re-injected so you do not rely on compacted memory — "
+            "cite ONLY fields, values, tool names/descriptions, and "
+            "numbers present verbatim in tool results; Sp01/Sp02/... are "
+            "span aliases, not medical SpO2 readings):"
+        )
+        return {"role": "user", "content": f"{header}\n{block}"}
+
+    def _maybe_reinject_payloads(
+        self, messages: list[dict], *, force: bool = False
+    ) -> bool:
+        """Append verbatim observed payloads before synthesis when stale/needed."""
+        if not force and self._reinjected_payload_version >= self._payload_version:
+            return False
+        reinject_msg = self._build_synthesis_reinject_message()
+        if reinject_msg is None:
+            return False
+        messages.append(reinject_msg)
+        self._reinjected_payload_version = self._payload_version
+        return True
+
+    def _grounding_gate_error(
+        self,
+        *,
+        primary_texts: list[str],
+        secondary_texts: list[str] | None = None,
+        cited_aliases: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        """Reject findings/synthesis citing ungrounded fields, tools, or numbers."""
+        corpus = self._get_evidence_corpus()
+        reasoning_norm = (
+            re.sub(r"\s+", " ", "\n".join(self._reasoning_trail)).casefold().strip()
+            if self._reasoning_trail
+            else ""
+        )
+        known_aliases = set((getattr(self, "_alias_to_uuid", None) or {}).keys())
+        check = check_submission_grounding(
+            primary_texts=primary_texts,
+            secondary_texts=secondary_texts or (),
+            cited_aliases=cited_aliases or (),
+            corpus=corpus,
+            reasoning_corpus_norm=reasoning_norm,
+            known_aliases=known_aliases,
+            cluster_id=str(getattr(self, "cluster_id", "") or ""),
+        )
+        if check.ok:
+            return None
+        priority = list(check.referenced_aliases)
+        for alias in self._finding_priority_aliases():
+            if alias not in priority:
+                priority.append(alias)
+        reinjected = corpus.select_reinject_payloads(priority_aliases=priority)
+        return format_grounding_error(check, reinjected_payloads=reinjected)
 
     @property
     def cost_usd(self) -> float:
