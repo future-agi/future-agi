@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -107,10 +110,14 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 			continue
 		}
 		switch item.Type {
-		case "function_call_output", "custom_tool_call_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output":
+		case "function_call_output":
 			appendText("tool", "", toolOutputText(item.Output))
+			continue
 		case "function_call":
 			appendText("assistant", "", rawArgumentText(item.Arguments))
+			continue
+		case "custom_tool_call_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output":
+			appendText("tool", "", toolOutputText(item.Output))
 		case "custom_tool_call":
 			appendText("assistant", "", toolOutputText(item.Input))
 		case "local_shell_call", "shell_call":
@@ -129,60 +136,96 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		case "code_interpreter_call":
 			appendText("assistant", "", rawString(item.Code))
 			appendText("tool", "", toolOutputText(item.Outputs))
-		default:
-			role, text := rawString(item.Role), contentText(item.Content)
-			if role == "" {
-				role = "user"
-			}
-			if text != "" || (selected && (item.Type == "" || item.Type == "message")) {
-				out.Messages = append(out.Messages, textMessage(role, text))
-			}
+		}
+		// Tool-specific fields supplement the item's own message content.
+		// Only the two function items above historically replace content.
+		role, text := rawString(item.Role), contentText(item.Content)
+		if role == "" {
+			role = "user"
+		}
+		if text != "" || (selected && (item.Type == "" || item.Type == "message")) {
+			out.Messages = append(out.Messages, textMessage(role, text))
 		}
 	}
 	return out
 }
 
-const maxToolOutputDepth = 6
-
-// toolOutputText extracts readable text from a Responses tool, MCP, or shell
-// output or error payload: plain strings, arrays of text parts or shell output
-// chunks (stdout/stderr), and objects carrying text, stdout, stderr, logs,
-// message, content, output, or error fields.
 func toolOutputText(raw json.RawMessage) string {
-	return extractToolOutputText(raw, 0)
+	return structuredToolText(raw, true)
 }
 
-func extractToolOutputText(raw json.RawMessage, depth int) string {
-	if len(raw) == 0 || depth > maxToolOutputDepth {
+// Decode once, then visit string leaves at every depth accepted by encoding/json.
+// UseNumber keeps unrelated numeric fields out of floating-point conversion.
+func structuredToolText(raw json.RawMessage, outputParts bool) string {
+	if len(raw) == 0 {
 		return ""
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
-	}
-	var list []json.RawMessage
-	if json.Unmarshal(raw, &list) == nil {
-		texts := make([]string, 0, len(list))
-		for _, elem := range list {
-			if t := extractToolOutputText(elem, depth+1); t != "" {
-				texts = append(texts, t)
-			}
-		}
-		return strings.Join(texts, "\n")
-	}
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
 		return ""
 	}
 	var texts []string
-	for _, key := range []string{"text", "stdout", "stderr", "logs", "message", "content", "output", "error"} {
-		if val, ok := obj[key]; ok {
-			if t := extractToolOutputText(val, depth+1); t != "" {
-				texts = append(texts, t)
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			if v != "" {
+				texts = append(texts, v)
+			}
+		case []any:
+			for _, elem := range v {
+				walk(elem)
+			}
+		case map[string]any:
+			// Keep the established order for known fields, then visit all
+			// remaining fields in stable order on this private decoded copy.
+			if outputParts {
+				stripToolPartMetadata(v)
+			}
+			for _, key := range []string{"text", "stdout", "stderr", "logs", "message", "content", "output", "error"} {
+				if child, ok := v[key]; ok {
+					walk(child)
+					delete(v, key)
+				}
+			}
+			for _, key := range slices.Sorted(maps.Keys(v)) {
+				walk(v[key])
 			}
 		}
 	}
+	walk(value)
 	return strings.Join(texts, "\n")
+}
+
+// Keep captions, descriptions and arbitrary structured data. Only remove
+// binary strings and the fixed wire labels of recognized output parts.
+func stripToolPartMetadata(obj map[string]any) {
+	kind, _ := obj["type"].(string)
+	switch kind {
+	case "image", "input_image", "audio", "input_audio":
+		if obj["data"] != nil || obj["image_url"] != nil || obj["audio_base64"] != nil || obj["image_base64"] != nil {
+			for _, key := range []string{"type", "data", "mimeType", "mime_type"} {
+				if _, ok := obj[key].(string); ok {
+					delete(obj, key)
+				}
+			}
+		}
+	case "text", "input_text", "output_text":
+		if obj["text"] != nil {
+			delete(obj, "type")
+		}
+	case "logs", "exit", "mcp_tool_error":
+		if obj["logs"] != nil || obj["exit_code"] != nil || obj["message"] != nil {
+			delete(obj, "type")
+		}
+	}
+	for _, key := range []string{"image_url", "file_data", "b64_json", "image_base64", "audio_base64"} {
+		if _, ok := obj[key].(string); ok {
+			delete(obj, key)
+		}
+	}
 }
 
 func rawString(raw json.RawMessage) string {
@@ -258,13 +301,17 @@ func mcpToolsText(raw json.RawMessage) string {
 	var parts []string
 	for _, rawTool := range rawTools {
 		var tool struct {
+			Name        json.RawMessage `json:"name"`
 			Description json.RawMessage `json:"description"`
+			InputSchema json.RawMessage `json:"input_schema"`
 		}
 		if json.Unmarshal(rawTool, &tool) != nil {
 			continue
 		}
-		if desc := rawString(tool.Description); desc != "" {
-			parts = append(parts, desc)
+		// Schema examples and property values are text, not output parts.
+		schema := structuredToolText(tool.InputSchema, false)
+		if text := joinNonEmpty(rawString(tool.Name), rawString(tool.Description), schema); text != "" {
+			parts = append(parts, text)
 		}
 	}
 	return strings.Join(parts, "\n")

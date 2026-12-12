@@ -57,6 +57,69 @@ func assertExtractedMessages(t *testing.T, inputJSON string, want []extractedMes
 	}
 }
 
+func TestResponsesNamedItemsKeepContent(t *testing.T) {
+	for _, kind := range []string{
+		"custom_tool_call", "custom_tool_call_output",
+		"local_shell_call", "local_shell_call_output",
+		"shell_call", "shell_call_output", "apply_patch_call_output",
+		"mcp_call", "mcp_call_output", "mcp_approval_request",
+		"mcp_approval_response", "mcp_list_tools", "code_interpreter_call",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			input := fmt.Sprintf(`[
+				{"type":%q,"role":"developer","content":[{"type":"input_text","text":"metric units"}]},
+				{"type":%q,"content":"daily summary"}
+			]`, kind, kind)
+			assertExtractedMessages(t, input, []extractedMessage{
+				{role: "developer", text: "metric units"},
+				{role: "user", text: "daily summary"},
+			})
+		})
+	}
+}
+
+func TestResponsesToolTextAndItemContentStaySeparate(t *testing.T) {
+	assertExtractedMessages(t, `[
+		{"type":"mcp_call","name":"forecast","arguments":"Paris","output":"sunny","content":"weekend"},
+		{"type":"custom_tool_call_output","output":"18 degrees","role":"assistant","content":"Celsius"}
+	]`, []extractedMessage{
+		{role: "assistant", text: "Paris"},
+		{role: "tool", name: "forecast", text: "sunny"},
+		{role: "user", text: "weekend"},
+		{role: "tool", text: "18 degrees"},
+		{role: "assistant", text: "Celsius"},
+	})
+}
+
+func TestResponsesStructuredToolOutputStringLeaves(t *testing.T) {
+	assertExtractedMessages(t, `[
+		{"type":"custom_tool_call_output","output":{
+			"rows":[{"caption":"Lake","data":{"label":"North"}},{"caption":"Forest"}],
+			"details":{"type":"itinerary","duration":2,"available":true},
+			"media":{"type":"image","data":"AAAA","mimeType":"image/png","caption":"Map"},
+			"attachments":[{"file_data":"AAAA","title":"Guide"}]
+		}},
+		{"type":"mcp_call_output","output":[[[[[[[["deep note"]]]]]]]]}
+	]`, []extractedMessage{
+		{role: "tool", text: "Guide\nitinerary\nMap\nLake\nNorth\nForest"},
+		{role: "tool", text: "deep note"},
+	})
+}
+
+func TestResponsesMCPListIncludesToolNamesAndInputSchema(t *testing.T) {
+	assertExtractedMessages(t, `[
+		{"type":"mcp_list_tools","tools":[
+			{"name":"forecast","description":"Daily weather","input_schema":{
+				"type":"object","properties":{"city":{"type":"string","description":"City name"}},
+				"required":["city"]
+			}},
+			{"name":"units","input_schema":{"enum":["metric","imperial"]}}
+		]}
+	]`, []extractedMessage{
+		{role: "tool", text: "forecast\nDaily weather\nCity name\nstring\ncity\nobject\nunits\nmetric\nimperial"},
+	})
+}
+
 func TestResponsesGuardrailRequestExtractsCustomToolOutputs(t *testing.T) {
 	t.Run("string output", func(t *testing.T) {
 		assertExtractedMessages(t, `[
@@ -120,7 +183,7 @@ func TestResponsesGuardrailRequestExtractsMCPOutputs(t *testing.T) {
 			{"type":"mcp_approval_response","approval_request_id":"req_1","approve":true,"reason":"approved note"}
 		]`, []extractedMessage{
 			{role: "tool", name: "lookup", text: "explicit mcp output"},
-			{role: "tool", text: "tool description text\nlist warning"},
+			{role: "tool", text: "read\ntool description text\nlist warning"},
 			{role: "assistant", text: `{"id":1}`},
 			{role: "user", text: "approved note"},
 		})
