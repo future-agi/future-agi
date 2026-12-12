@@ -123,6 +123,7 @@ def serialize_conversation(
     conversation: HostedHarnessConversation,
     *,
     events_after: int | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     """The conversation with its newest messages and events. Messages change in place (a streamed reply, a state), so
     every read carries the newest ones whole. Events never change, so `events_after` limits them to the ones past the
@@ -164,11 +165,13 @@ def serialize_conversation(
         "blocking_input": conversation.blocking_input,
         "messages": [
             _serialize_message(
-                message, acked_through=conversation.command_acked_through
+                message,
+                acked_through=conversation.command_acked_through,
+                audience=audience,
             )
             for message in messages
         ],
-        "events": [_serialize_event(event) for event in events],
+        "events": [_serialize_event(event, audience=audience) for event in events],
         "event_watermark": conversation.event_acked_through,
         "history": {
             "messages": _history(messages, older_messages),
@@ -198,6 +201,7 @@ def conversation_history(
     kind: str,
     before: int | None = None,
     around: uuid.UUID | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     """One page of `EVENT_LIMIT` messages or events, oldest first: the ones just before sequence `before`, for reading
     back past the window a conversation read carries, or, with `around`, the messages around that message, so a change
@@ -236,9 +240,15 @@ def conversation_history(
     return {
         "kind": kind,
         "messages": (
-            [_serialize_message(row) for row in rows] if kind == "messages" else []
+            [_serialize_message(row, audience=audience) for row in rows]
+            if kind == "messages"
+            else []
         ),
-        "events": [_serialize_event(row) for row in rows] if kind == "events" else [],
+        "events": (
+            [_serialize_event(row, audience=audience) for row in rows]
+            if kind == "events"
+            else []
+        ),
         "oldest_sequence": oldest,
         "newest_sequence": newest,
         "has_older": oldest is not None
@@ -3347,9 +3357,36 @@ def _shown_state(message: HostedHarnessConversationMessage, acked_through: int) 
     return message.state
 
 
+_SANITIZED_CONVERSATION_KINDS = frozenset(
+    {"tool_result", "authoring_activity", "turn_interrupted"}
+)
+
+
 def _serialize_message(
-    message: HostedHarnessConversationMessage, *, acked_through: int = 0
+    message: HostedHarnessConversationMessage,
+    *,
+    acked_through: int = 0,
+    audience: str = "customer",
 ) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        sanitize_payload_strings,
+        sanitize_public_text,
+    )
+
+    content = (
+        ""
+        if (message.payload or {}).get("command_kind") == "nudge"
+        else message.content
+    )
+    payload = message.payload
+    if (
+        attribution_enabled()
+        and audience != "staff"
+        and message.kind in _SANITIZED_CONVERSATION_KINDS
+    ):
+        content = sanitize_public_text(content, limit=2000)
+        payload = sanitize_payload_strings(payload, limit=2000)
     return {
         "message_id": str(message.id),
         "sequence": message.sequence,
@@ -3358,12 +3395,8 @@ def _serialize_message(
         "state": _shown_state(message, acked_through),
         "stage": message.stage,
         # A rebuild's briefing is for its sandbox; the workspace shows its labels.
-        "content": (
-            ""
-            if (message.payload or {}).get("command_kind") == "nudge"
-            else message.content
-        ),
-        "payload": message.payload,
+        "content": content,
+        "payload": payload,
         "invocation_id": message.invocation_id,
         "function_call_id": message.function_call_id,
         "reply_to": str(message.reply_to) if message.reply_to else None,
@@ -3371,7 +3404,23 @@ def _serialize_message(
     }
 
 
-def _serialize_event(event: HostedHarnessConversationEvent) -> dict[str, Any]:
+def _serialize_event(
+    event: HostedHarnessConversationEvent,
+    *,
+    audience: str = "customer",
+) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        sanitize_payload_strings,
+    )
+
+    payload = event.payload
+    if (
+        attribution_enabled()
+        and audience != "staff"
+        and event.kind in _SANITIZED_CONVERSATION_KINDS
+    ):
+        payload = sanitize_payload_strings(payload, limit=2000)
     return {
         "event_id": event.event_id,
         "sequence": event.sequence,
@@ -3380,7 +3429,7 @@ def _serialize_event(event: HostedHarnessConversationEvent) -> dict[str, Any]:
         "stage": event.stage,
         "invocation_id": event.invocation_id,
         "function_call_id": event.function_call_id,
-        "payload": event.payload,
+        "payload": payload,
         "emitted_at": event.emitted_at.isoformat(),
     }
 

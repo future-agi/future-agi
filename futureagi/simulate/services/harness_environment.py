@@ -1528,7 +1528,7 @@ _PERSONA_COLUMNS = ("persona", "situation", "outcome")
 
 
 def environment_detail(
-    job: HostedHarnessJob, *, contract_version: int = 1
+    job: HostedHarnessJob, *, contract_version: int = 1, audience: str = "customer"
 ) -> dict[str, Any]:
     """The whole environment, section by section, from what the job already holds.
 
@@ -1591,7 +1591,7 @@ def environment_detail(
             "run": _run_link(job),
             "agent": _agent(job),
             "container_image": _container_image_provenance(job),
-            "connect": connect_status(job),
+            "connect": connect_status(job, audience=audience),
         }
     )
     contract_section = _contract_section(

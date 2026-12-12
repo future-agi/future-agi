@@ -4649,6 +4649,8 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
 def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     exit_code, result, cause
 ):
+    from simulate.services.harness_failure_attribution import GuestFailureRecord
+
     commands = []
 
     def run(command, **kwargs):
@@ -4658,8 +4660,9 @@ def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     sandbox = SimpleNamespace(process=SimpleNamespace(exec=run))
     attempt = SimpleNamespace(id="attempt-1")
 
-    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == cause
-    assert commands == ["head -c 512 /run/futureagi/failure-cause.json 2>/dev/null"]
+    expected = GuestFailureRecord(cause=cause) if cause is not None else None
+    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == expected
+    assert commands == ["head -c 8193 /run/futureagi/failure-cause.json 2>/dev/null"]
 
 
 def test_guest_failure_cause_reads_none_when_the_provider_fails():

@@ -1751,6 +1751,11 @@ HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = os.getenv(
 HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED = os.getenv(
     "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Structured harness failure attribution, customer-safe public failure projection,
+# platform-internal incident refs, and billing relief for platform faults.
+HARNESS_FAILURE_ATTRIBUTION_ENABLED = os.getenv(
+    "HARNESS_FAILURE_ATTRIBUTION_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # Reading every new code version of an Agents-page agent in the sandbox before its
 # check; only once the sandbox's agent-learning-kit has the read-only mode. Off, a
 # version keeps today's check and its document arrives with its first build.
