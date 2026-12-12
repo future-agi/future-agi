@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 import requests
 import structlog
+from opentelemetry import trace
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
@@ -17,6 +18,7 @@ logger = structlog.get_logger(__name__)
 
 BRAVE_WEB_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 BRAVE_LLM_CONTEXT_URL = "https://api.search.brave.com/res/v1/llm/context"
+BRAVE_LLM_CONTEXT_ENDPOINT = "brave_llm_context"
 BRAVE_DEFAULT_COUNTRY = "US"
 BRAVE_DEFAULT_SEARCH_LANG = "en"
 MAX_RESULTS_FOR_LLM = 3
@@ -148,6 +150,21 @@ def _sort_key(item: dict) -> tuple[int, int]:
     return priority.get(item["source_type"], 3), item["rank"]
 
 
+def _correlation_id() -> str | None:
+    context_vars = structlog.contextvars.get_contextvars()
+    for key in ("request_id", "correlation_id", "trace_id"):
+        value = context_vars.get(key)
+        if value is not None:
+            text = str(value).strip()
+            if text:
+                return text
+    span = trace.get_current_span()
+    span_context = span.get_span_context() if span else None
+    if span_context and span_context.is_valid:
+        return format(span_context.trace_id, "032x")
+    return None
+
+
 class BraveSearchInput(PydanticBaseModel):
     query: str = Field(description="Search query to look up on the web")
     count: int = Field(
@@ -245,15 +262,29 @@ class BraveSearchTool(BaseTool):
                 error_code="TIMEOUT",
             )
         except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response is not None else "unknown"
-            logger.warning(
-                "brave_llm_context_unavailable",
-                status=status,
-                query=params.query,
-            )
+            status = e.response.status_code if e.response is not None else None
+            if status is not None:
+                logger.warning(
+                    "brave_llm_context_unavailable",
+                    endpoint=BRAVE_LLM_CONTEXT_ENDPOINT,
+                    status=status,
+                    correlation_id=_correlation_id(),
+                )
+            else:
+                logger.warning(
+                    "brave_llm_context_unavailable",
+                    endpoint=BRAVE_LLM_CONTEXT_ENDPOINT,
+                    error_type=type(e).__name__,
+                    correlation_id=_correlation_id(),
+                )
             return None
         except Exception as e:
-            logger.warning("brave_llm_context_error", error=str(e), query=params.query)
+            logger.warning(
+                "brave_llm_context_error",
+                endpoint=BRAVE_LLM_CONTEXT_ENDPOINT,
+                error_type=type(e).__name__,
+                correlation_id=_correlation_id(),
+            )
             return None
 
         generic_results = data.get("grounding", {}).get("generic", []) or []
