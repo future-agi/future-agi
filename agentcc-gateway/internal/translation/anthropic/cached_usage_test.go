@@ -84,7 +84,7 @@ func TestStream_MessageDeltaSplitsTheCachedCountFromTheInputCount(t *testing.T) 
 			Usage:   cachedUsage(80000, 120, `{"cached_tokens":40000}`),
 		},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	var deltas int
 	for _, e := range collectEvents(t, events, errs) {
 		if e["_event"] != "message_delta" {
@@ -112,7 +112,7 @@ func TestStream_MessageStartSplitsTheCachedCountFromTheInputCount(t *testing.T) 
 			Usage:   cachedUsage(300, 40, `{"cached_tokens":200}`),
 		},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	var starts int
 	for _, e := range collectEvents(t, events, errs) {
 		if e["_event"] != "message_start" {
@@ -185,7 +185,7 @@ func TestStream_MessageDeltaStatesTheCachedCountOnceMessageStartHas(t *testing.T
 			Usage:   cachedUsage(300, 40, ""),
 		},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	// Lay each event's usage over the last, as a client that merges them does.
 	overlaid := map[string]interface{}{}
 	var deltas int
