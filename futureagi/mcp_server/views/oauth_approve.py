@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
-from mcp_server.constants import TOOL_GROUPS
+from mcp_server.constants import build_oauth_consent_groups
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
     CODE_PREFIX,
@@ -87,16 +87,7 @@ class MCPOAuthApproveInfoView(APIView):
 
         # Build available tool groups with checked status
         requested_scopes = data.get("scopes", [])
-        available_groups = []
-        for slug, meta in TOOL_GROUPS.items():
-            available_groups.append(
-                {
-                    "slug": slug,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "checked": slug in requested_scopes if requested_scopes else True,
-                }
-            )
+        available_groups = build_oauth_consent_groups(requested_scopes)
 
         return Response(
             {

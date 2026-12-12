@@ -4408,7 +4408,7 @@
     {
       "name": "create_eval_task",
       "description": "Create an online evaluation task.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5083,7 +5083,7 @@
     {
       "name": "update_eval_task",
       "description": "Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5765,7 +5765,7 @@
     {
       "name": "create_eval_config",
       "description": "Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6226,7 +6226,7 @@
     {
       "name": "pause_eval_task",
       "description": "Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6267,7 +6267,7 @@
     {
       "name": "resume_eval_task",
       "description": "Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
