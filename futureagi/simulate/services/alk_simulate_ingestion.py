@@ -944,6 +944,9 @@ def _grouped_persona_rows(scenario: Scenarios) -> dict[str, set[str]]:
     from model_hub.models.develop_dataset import Cell
 
     rows_by_name: dict[str, set[str]] = defaultdict(set)
+    if scenario.dataset_id is None:
+        # Every row belongs to a dataset, so without one there is no persona cell.
+        return rows_by_name
     cells = Cell.objects.filter(
         row__dataset_id=scenario.dataset_id,
         row__deleted=False,
@@ -998,12 +1001,15 @@ def _grouped_selector_metadata(
     from model_hub.models.develop_dataset import Row
 
     scenario_id = str(scenario.id)
-    rows = {
-        str(row.id): (row.metadata or {}).get("scenario_name")
-        for row in Row.objects.filter(
-            dataset_id=scenario.dataset_id, dataset__deleted=False, deleted=False
-        ).order_by("order", "id")
-    }
+    rows: dict[str, Any] = {}
+    if scenario.dataset_id is not None:
+        # Every row belongs to a dataset, so without one the suite has no rows.
+        rows = {
+            str(row.id): (row.metadata or {}).get("scenario_name")
+            for row in Row.objects.filter(
+                dataset_id=scenario.dataset_id, dataset__deleted=False, deleted=False
+            ).order_by("order", "id")
+        }
     keys = [str(selector.get("scenario_key") or "").strip() for selector in selectors]
     saved = (
         run_test.executions.filter(
