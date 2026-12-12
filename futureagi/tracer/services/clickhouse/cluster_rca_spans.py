@@ -21,6 +21,7 @@ from typing import Any
 
 import structlog
 
+from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
@@ -107,17 +108,31 @@ def _ids_list(trace_ids: Iterable[str]) -> list[str]:
 # raw-SQL reads share it instead of opening a fresh HTTP client per query.
 _analytics = AnalyticsQueryService()
 
-# Per-query CH timeout for the agent's aggregation reads (ms).
-_READ_TIMEOUT_MS = 10000
+# Server-side ClickHouse max_execution_time cap (ms) for cluster_rca reads.
+# Passed as server_execution_cap_ms (while timeout_ms stays for legacy executor
+# compatibility) so ClickHouse bounds statement execution directly, not only
+# the client socket wall and memory ceiling.
+_READ_EXECUTION_CAP_MS = 10000
+_READ_TIMEOUT_MS = _READ_EXECUTION_CAP_MS
 
 
-def _execute_read(query: str, params: dict) -> list:
+def _execute_read(
+    query: str,
+    params: dict,
+    *,
+    server_execution_cap_ms: int = _READ_EXECUTION_CAP_MS,
+) -> list:
     # Route through AnalyticsQueryService (pooled clickhouse-driver). It returns
     # column-keyed dicts; re-tuple in driver column order so the positional
     # consumers in this file keep working unchanged. clickhouse-driver binds a
     # list directly for ``IN %(x)s``, so no tuple normalization is needed.
     try:
-        result = _analytics.execute_ch_query(query, params, timeout_ms=_READ_TIMEOUT_MS)
+        result = _analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            server_execution_cap_ms=server_execution_cap_ms,
+        )
         cols = result.columns or []
         return [tuple(row[c] for c in cols) for row in result.data]
     except Exception as e:
@@ -136,11 +151,12 @@ def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
     # Delegate to the canonical CHSpanReader (v2, FINAL-deduped, project-scoped)
     # instead of a parallel raw-SQL read; alias CHSpan → the agent dict shape.
     try:
-        reader = get_reader()
-        try:
-            spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
-        finally:
-            reader.close()
+        with application_read_context(execution_cap_ms=_READ_EXECUTION_CAP_MS):
+            reader = get_reader()
+            try:
+                spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
+            finally:
+                reader.close()
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
         return []
@@ -153,11 +169,12 @@ def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
     if not span_id:
         return None
     try:
-        reader = get_reader()
-        try:
-            span = reader.get(str(span_id), project_id=str(project_id))
-        finally:
-            reader.close()
+        with application_read_context(execution_cap_ms=_READ_EXECUTION_CAP_MS):
+            reader = get_reader()
+            try:
+                span = reader.get(str(span_id), project_id=str(project_id))
+            finally:
+                reader.close()
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
         return None
