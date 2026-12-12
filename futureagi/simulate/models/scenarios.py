@@ -6,7 +6,7 @@ from django.db import models
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import BaseModel, workspace_scope_q
 
 
 class Scenarios(BaseModel):
@@ -134,3 +134,12 @@ class Scenarios(BaseModel):
             raise ValidationError(
                 {"source": "Source cannot be empty or just whitespace."}
             )
+
+
+def run_test_scenario_scope(run_test) -> models.Q:
+    """Scenarios a run of ``run_test`` may load: those of its organization and,
+    when the run test has a workspace, inside that workspace's scope."""
+    scope = models.Q(organization_id=run_test.organization_id)
+    if run_test.workspace_id:
+        scope &= workspace_scope_q(Scenarios, run_test.workspace)
+    return scope

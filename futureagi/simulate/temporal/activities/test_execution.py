@@ -56,6 +56,7 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
         )
 
         from simulate.models import Scenarios
+        from simulate.models.scenarios import run_test_scenario_scope
         from simulate.models.test_execution import TestExecution
 
         # Fetch test execution with agent_version
@@ -70,9 +71,10 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
         test_execution.picked_up_by_executor = True
         await test_execution.asave(update_fields=["picked_up_by_executor"])
 
-        # Load scenarios
+        # Load scenarios of the run test's organization and workspace only
         scenarios_data = []
         scenarios = Scenarios.objects.filter(
+            run_test_scenario_scope(test_execution.run_test),
             id__in=input.scenario_ids,
             deleted=False,
         ).select_related("dataset", "simulator_agent")
@@ -326,6 +328,7 @@ async def create_call_execution_records(
         from model_hub.models.develop_dataset import Cell, Row
         from simulate.models import Scenarios
         from simulate.models.run_test import CreateCallExecution
+        from simulate.models.scenarios import run_test_scenario_scope
         from simulate.models.test_execution import CallExecution, TestExecution
         from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
         from tfc.temporal.common.heartbeat import Heartbeater
@@ -347,6 +350,7 @@ async def create_call_execution_records(
 
         call_ids = []
         total_to_create = sum(len(s.get("row_ids", [])) or 1 for s in input.scenarios)
+        scenario_scope = run_test_scenario_scope(test_execution.run_test)
 
         # Use heartbeat for long-running record creation
         async with Heartbeater() as heartbeater:
@@ -356,7 +360,7 @@ async def create_call_execution_records(
                 scenario = await Scenarios.objects.select_related(
                     "simulator_agent",
                     "dataset",
-                ).aget(id=scenario_data["id"])
+                ).aget(scenario_scope, id=scenario_data["id"])
 
                 simulator_agent = scenario.simulator_agent
                 base_prompt = simulator_agent.prompt if simulator_agent else ""

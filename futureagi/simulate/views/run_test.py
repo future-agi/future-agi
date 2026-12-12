@@ -1241,6 +1241,15 @@ class RunTestExecutionView(APIView):
             )
 
             if scenario_ids:
+                # A run executes only scenarios attached to this run test.
+                attached_ids = {
+                    str(scenario_id) for scenario_id in run_test_scenario_ids
+                }
+                requested_ids = {str(scenario_id) for scenario_id in scenario_ids}
+                if not requested_ids <= attached_ids:
+                    return self.gm.not_found(
+                        "One or more selected scenarios are not attached to this run test."
+                    )
                 final_scenario_ids = scenario_ids
             else:
                 final_scenario_ids = [

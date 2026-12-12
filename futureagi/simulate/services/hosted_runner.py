@@ -36,6 +36,7 @@ from django.conf import settings
 
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.services.call_provider import record_hosted_voice_target
 
 logger = structlog.get_logger(__name__)
@@ -291,7 +292,7 @@ def build_start_runner_job(
         raise HostedRunnerBuildError("run test has no agent definition")
 
     ordered_ids = [str(sid) for sid in (scenario_ids or test_execution.scenario_ids)]
-    scenarios = _load_scenarios(ordered_ids)
+    scenarios = _load_scenarios(ordered_ids, run_test)
     if not scenarios:
         raise HostedRunnerBuildError("no scenarios available for the runner job")
 
@@ -406,10 +407,14 @@ def build_start_runner_job(
     return job
 
 
-def _load_scenarios(scenario_ids: list[str]) -> list[Scenarios]:
+def _load_scenarios(scenario_ids: list[str], run_test) -> list[Scenarios]:
+    """The named scenarios of the run test's organization and workspace, in
+    the given order; any other id is left out."""
     by_id = {
         str(scenario.id): scenario
-        for scenario in Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+        for scenario in Scenarios.objects.filter(
+            run_test_scenario_scope(run_test), id__in=scenario_ids, deleted=False
+        )
     }
     return [by_id[sid] for sid in scenario_ids if sid in by_id]
 
