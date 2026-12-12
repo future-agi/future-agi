@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "intrinio"
+version: "1.0.0"
+name: "Intrinio"
+description: "Institutional financial data API offering standardized XBRL fundamentals, options Greeks, and ESG."
+vendor:
+  name: "Intrinio"
+  domains:
+    - "intrinio.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "fundamentals"
+  - "options"
+tags:
+  - "intrinio"
+  - "xbrl"
+  - "options-greeks"
+  - "esg"
+docsUrl: "https://docs.intrinio.com/documentation/api_v2"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.intrinio.com/documentation/api_v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

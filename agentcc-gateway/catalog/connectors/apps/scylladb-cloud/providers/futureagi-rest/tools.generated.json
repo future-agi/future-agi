@@ -1,0 +1,755 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.docs.scylladb.com/stable/cloud-api/",
+    "sha256": "0fdc6738ff6160fdffaf28416df9eec8f28373ab384ff6654d186f2b25a90122"
+  },
+  "tools": [
+    {
+      "name": "list_scylla_clusters",
+      "title": "List ScyllaDB Cloud scylla clusters",
+      "description": "Retrieve a paginated list of scylla clusters from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "ScyllaDB account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scylla clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scylla_cluster",
+      "title": "Get ScyllaDB Cloud scylla cluster",
+      "description": "Fetch full details for one ScyllaDB Cloud scylla cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "ScyllaDB account ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scylla_cluster",
+      "title": "Create ScyllaDB Cloud scylla cluster",
+      "description": "Create a new scylla cluster record in ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/account/{account_id}/cluster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "ScyllaDB account ID"
+          },
+          "clusterName": {
+            "type": "string",
+            "description": "ScyllaDB cluster name"
+          },
+          "cloudProviderId": {
+            "type": "integer",
+            "description": "Cloud provider ID"
+          },
+          "regionId": {
+            "type": "integer",
+            "description": "Region ID"
+          },
+          "numberOfNodes": {
+            "type": "integer",
+            "description": "Node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "clusterName",
+          "cloudProviderId",
+          "regionId",
+          "numberOfNodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scylla_cluster",
+      "title": "Delete ScyllaDB Cloud scylla cluster",
+      "description": "Permanently delete a scylla cluster from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/account/{account_id}/cluster/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "ScyllaDB account ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scylla_peerings",
+      "title": "List ScyllaDB Cloud scylla peerings",
+      "description": "Retrieve a paginated list of scylla peerings from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/vpc/peering"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scylla peerings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scylla_peering",
+      "title": "Get ScyllaDB Cloud scylla peering",
+      "description": "Fetch full details for one ScyllaDB Cloud scylla peering by peering_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/vpc/peering/{peering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "peering_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla peering identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "peering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scylla_peering",
+      "title": "Create ScyllaDB Cloud scylla peering",
+      "description": "Create a new scylla peering record in ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/vpc/peering"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "datacenterId": {
+            "type": "integer",
+            "description": "Datacenter ID"
+          },
+          "vpcId": {
+            "type": "string",
+            "description": "Target cloud VPC ID"
+          },
+          "vpcCidrBlock": {
+            "type": "string",
+            "description": "Peer CIDR block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "datacenterId",
+          "vpcId",
+          "vpcCidrBlock"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scylla_peering",
+      "title": "Delete ScyllaDB Cloud scylla peering",
+      "description": "Permanently delete a scylla peering from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/vpc/peering/{peering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "peering_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla peering identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "peering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scylla_allowlists",
+      "title": "List ScyllaDB Cloud scylla allowlists",
+      "description": "Retrieve a paginated list of scylla allowlists from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/firewall/allowed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scylla allowlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scylla_allowlist",
+      "title": "Create ScyllaDB Cloud scylla allowlist",
+      "description": "Create a new scylla allowlist record in ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/firewall/allowed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "address": {
+            "type": "string",
+            "description": "Allowed CIDR block"
+          },
+          "description": {
+            "type": "string",
+            "description": "Rule note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scylla_allowlist",
+      "title": "Delete ScyllaDB Cloud scylla allowlist",
+      "description": "Permanently delete a scylla allowlist from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/account/{account_id}/cluster/{cluster_id}/network/firewall/allowed/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla allowlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scylla_backups",
+      "title": "List ScyllaDB Cloud scylla backups",
+      "description": "Retrieve a paginated list of scylla backups from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scylla backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scylla_backup",
+      "title": "Get ScyllaDB Cloud scylla backup",
+      "description": "Fetch full details for one ScyllaDB Cloud scylla backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scylla_backup",
+      "title": "Create ScyllaDB Cloud scylla backup",
+      "description": "Create a new scylla backup record in ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/account/{account_id}/cluster/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "dcId": {
+            "type": "integer",
+            "description": "Datacenter ID"
+          },
+          "keyspace": {
+            "type": "array",
+            "description": "Keyspaces to back up",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "dcId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scylla_backup",
+      "title": "Delete ScyllaDB Cloud scylla backup",
+      "description": "Permanently delete a scylla backup from ScyllaDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/account/{account_id}/cluster/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "ScyllaDB Cloud scylla backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_scylla_cluster",
+      "title": "Scale ScyllaDB cluster nodes",
+      "description": "Expand node count or instance size for a ScyllaDB Cloud datacenter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/account/{account_id}/cluster/{cluster_id}/scale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "numberOfNodes": {
+            "type": "integer",
+            "description": "New node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id",
+          "numberOfNodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_scylla_connect_info",
+      "title": "Get ScyllaDB CQL connect info",
+      "description": "Retrieve CQL seed node addresses and DynamoDB Alternator endpoints.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/account/{account_id}/cluster/{cluster_id}/connect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.scylladb.com",
+        "required": [
+          "account_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

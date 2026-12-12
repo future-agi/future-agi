@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 type nativeRelayTransport struct {
@@ -49,7 +48,9 @@ func NewNativeRelayClient(transport http.RoundTripper, timeout time.Duration) *h
 // for each kind of failure they tell apart; RelayRequestNotSent for any other
 // failure of a call that got no response; and RelayResponseIncomplete for any
 // other failure to read what an upstream sent after its status. They return
-// nothing else.
+// nothing else. A stream relay that reads events with the streaming package
+// names an event over its size bound itself, before it asks RelayReadFailure:
+// this package cannot import that one.
 const (
 	RelayTimedOut           = "timed out"
 	RelayConnectionRefused  = "connection refused"
@@ -59,7 +60,6 @@ const (
 	RelayTLSHandshakeFailed = "TLS handshake failed"
 	RelayInvalidAddress     = "invalid address"
 	RelayRequestNotSent     = "the request could not be sent"
-	RelayEventTooLarge      = "a stream event was too large"
 	RelayResponseIncomplete = "the response ended early"
 )
 
@@ -113,15 +113,11 @@ func tlsFailure(err error) bool {
 
 // RelayReadFailure is the text a relay reports for err, a failure to read what
 // an upstream sent after its status: one of the Relay constants above, and
-// none of err's own text, as NativeRelayFailure gives it. A stream event over
-// streaming.MaxEventBytes is RelayEventTooLarge. Any failure of no kind told
-// apart, such as a body that ends before its length or an HTTP/2 stream
-// reset, is RelayResponseIncomplete: the request was sent and answered, so
-// RelayRequestNotSent would not describe it.
+// none of err's own text, as NativeRelayFailure gives it. Any failure of no
+// kind told apart, such as a body that ends before its length or an HTTP/2
+// stream reset, is RelayResponseIncomplete: the request was sent and
+// answered, so RelayRequestNotSent would not describe it.
 func RelayReadFailure(err error) string {
-	if errors.Is(err, streaming.ErrEventTooLarge) {
-		return RelayEventTooLarge
-	}
 	if kind := NativeRelayFailure(err); kind != RelayRequestNotSent {
 		return kind
 	}

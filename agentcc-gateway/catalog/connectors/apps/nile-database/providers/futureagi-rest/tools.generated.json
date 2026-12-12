@@ -1,0 +1,794 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.thenile.dev/docs/reference/api-reference",
+    "sha256": "5eba475f22cc66ad1bdb16bcc9747989c1f0ecb9bc19f8ed2014f02b93d6d7cb"
+  },
+  "tools": [
+    {
+      "name": "list_nile_databases",
+      "title": "List Nile Postgres nile databases",
+      "description": "Retrieve a paginated list of nile databases from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Nile workspace slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nile databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nile_database",
+      "title": "Get Nile Postgres nile database",
+      "description": "Fetch full details for one Nile Postgres nile database by database_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Nile workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Nile Postgres nile database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nile_database",
+      "title": "Create Nile Postgres nile database",
+      "description": "Create a new nile database record in Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_slug}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Nile workspace slug"
+          },
+          "databaseName": {
+            "type": "string",
+            "description": "Nile database name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "databaseName",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nile_database",
+      "title": "Delete Nile Postgres nile database",
+      "description": "Permanently delete a nile database from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Nile workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Nile Postgres nile database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nile_tenants",
+      "title": "List Nile Postgres nile tenants",
+      "description": "Retrieve a paginated list of nile tenants from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nile tenants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nile_tenant",
+      "title": "Get Nile Postgres nile tenant",
+      "description": "Fetch full details for one Nile Postgres nile tenant by tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Nile Postgres nile tenant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nile_tenant",
+      "title": "Create Nile Postgres nile tenant",
+      "description": "Create a new nile tenant record in Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nile_tenant",
+      "title": "Update Nile Postgres nile tenant",
+      "description": "Update fields on an existing Nile Postgres nile tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Nile Postgres nile tenant identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nile_tenant",
+      "title": "Delete Nile Postgres nile tenant",
+      "description": "Permanently delete a nile tenant from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Nile Postgres nile tenant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nile_credentials",
+      "title": "List Nile Postgres nile credentials",
+      "description": "Retrieve a paginated list of nile credentials from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nile credentials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nile_credential",
+      "title": "Create Nile Postgres nile credential",
+      "description": "Create a new nile credential record in Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Credential label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nile_credential",
+      "title": "Delete Nile Postgres nile credential",
+      "description": "Permanently delete a nile credential from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/credentials/{credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "credential_id": {
+            "type": "string",
+            "description": "Nile Postgres nile credential identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nile_tenant_users",
+      "title": "List Nile Postgres nile tenant users",
+      "description": "Retrieve a paginated list of nile tenant users from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nile tenant users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nile_tenant_user",
+      "title": "Get Nile Postgres nile tenant user",
+      "description": "Fetch full details for one Nile Postgres nile tenant user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Nile Postgres nile tenant user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nile_tenant_user",
+      "title": "Create Nile Postgres nile tenant user",
+      "description": "Create a new nile tenant user record in Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Tenant user email"
+          },
+          "name": {
+            "type": "string",
+            "description": "User display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nile_tenant_user",
+      "title": "Delete Nile Postgres nile tenant user",
+      "description": "Permanently delete a nile tenant user from Nile Postgres.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/tenants/{tenant_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Nile Postgres nile tenant user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "tenant_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nile_db_metrics",
+      "title": "Get Nile database usage metrics",
+      "description": "Retrieve tenant counts, active connections, and storage usage for a Nile DB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_nile_credential",
+      "title": "Rotate Nile Postgres credential",
+      "description": "Revoke and reissue password credentials for a Nile Postgres database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_slug}/databases/{database_name}/credentials/{credential_id}/rotate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_slug": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "credential_id": {
+            "type": "string",
+            "description": "Credential ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.thenile.dev",
+        "required": [
+          "workspace_slug",
+          "database_name",
+          "credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

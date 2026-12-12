@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/",
+    "sha256": "7e18b69669d7868b19933879cbd57ccc65acd78c45736522d9d5a4dbbe28855e"
+  },
+  "tools": [
+    {
+      "name": "list_event_buses",
+      "title": "List Amazon EventBridge event buses",
+      "description": "Retrieve a paginated list of event buses from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/event-buses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum event buses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_event_bus",
+      "title": "Get Amazon EventBridge event bus",
+      "description": "Fetch full details for one Amazon EventBridge event bus by bus_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/event-buses/{bus_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bus_name": {
+            "type": "string",
+            "description": "Amazon EventBridge event bus identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "bus_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_event_bus",
+      "title": "Create Amazon EventBridge event bus",
+      "description": "Create a new event bus record in Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/event-buses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Event bus name"
+          },
+          "EventSourceName": {
+            "type": "string",
+            "description": "Partner event source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "Name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_event_bus",
+      "title": "Delete Amazon EventBridge event bus",
+      "description": "Permanently delete a event bus from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/event-buses/{bus_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bus_name": {
+            "type": "string",
+            "description": "Amazon EventBridge event bus identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "bus_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eb_rules",
+      "title": "List Amazon EventBridge eb rules",
+      "description": "Retrieve a paginated list of eb rules from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eb rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eb_rule",
+      "title": "Get Amazon EventBridge eb rule",
+      "description": "Fetch full details for one Amazon EventBridge eb rule by rule_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rules/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eb_rule",
+      "title": "Create Amazon EventBridge eb rule",
+      "description": "Create a new eb rule record in Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Rule name"
+          },
+          "EventBusName": {
+            "type": "string",
+            "description": "Target event bus"
+          },
+          "EventPattern": {
+            "type": "string",
+            "description": "JSON event matching pattern"
+          },
+          "ScheduleExpression": {
+            "type": "string",
+            "description": "Cron or rate expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "Name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eb_rule",
+      "title": "Update Amazon EventBridge eb rule",
+      "description": "Update fields on an existing Amazon EventBridge eb rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/rules/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb rule identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Rule name"
+          },
+          "EventBusName": {
+            "type": "string",
+            "description": "Target event bus"
+          },
+          "EventPattern": {
+            "type": "string",
+            "description": "JSON event matching pattern"
+          },
+          "ScheduleExpression": {
+            "type": "string",
+            "description": "Cron or rate expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eb_rule",
+      "title": "Delete Amazon EventBridge eb rule",
+      "description": "Permanently delete a eb rule from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/rules/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eb_archives",
+      "title": "List Amazon EventBridge eb archives",
+      "description": "Retrieve a paginated list of eb archives from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/archives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eb archives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eb_archive",
+      "title": "Get Amazon EventBridge eb archive",
+      "description": "Fetch full details for one Amazon EventBridge eb archive by archive_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/archives/{archive_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archive_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb archive identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "archive_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eb_archive",
+      "title": "Create Amazon EventBridge eb archive",
+      "description": "Create a new eb archive record in Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/archives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ArchiveName": {
+            "type": "string",
+            "description": "Archive name"
+          },
+          "EventSourceArn": {
+            "type": "string",
+            "description": "Source bus ARN"
+          },
+          "RetentionDays": {
+            "type": "integer",
+            "description": "Retention period in days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "ArchiveName",
+          "EventSourceArn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eb_archive",
+      "title": "Delete Amazon EventBridge eb archive",
+      "description": "Permanently delete a eb archive from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/archives/{archive_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archive_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb archive identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "archive_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eb_api_destinations",
+      "title": "List Amazon EventBridge eb api destinations",
+      "description": "Retrieve a paginated list of eb api destinations from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api-destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eb api destinations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eb_api_destination",
+      "title": "Get Amazon EventBridge eb api destination",
+      "description": "Fetch full details for one Amazon EventBridge eb api destination by destination_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api-destinations/{destination_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb api destination identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "destination_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eb_api_destination",
+      "title": "Create Amazon EventBridge eb api destination",
+      "description": "Create a new eb api destination record in Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api-destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Destination name"
+          },
+          "ConnectionArn": {
+            "type": "string",
+            "description": "Auth connection ARN"
+          },
+          "InvocationEndpoint": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "HttpMethod": {
+            "type": "string",
+            "description": "HTTP verb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "Name",
+          "ConnectionArn",
+          "InvocationEndpoint",
+          "HttpMethod"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eb_api_destination",
+      "title": "Delete Amazon EventBridge eb api destination",
+      "description": "Permanently delete a eb api destination from Amazon EventBridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api-destinations/{destination_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination_name": {
+            "type": "string",
+            "description": "Amazon EventBridge eb api destination identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "destination_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "put_eb_events",
+      "title": "Put EventBridge custom events",
+      "description": "Publish one or more custom JSON events to an Amazon EventBridge bus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Entries": {
+            "type": "array",
+            "description": "Array of event entries with Source, DetailType, and Detail",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "Entries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_eb_replay",
+      "title": "Start EventBridge archive replay",
+      "description": "Replay historical archived events back onto an EventBridge bus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/replays"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ReplayName": {
+            "type": "string",
+            "description": "Replay job name"
+          },
+          "EventSourceArn": {
+            "type": "string",
+            "description": "Archive ARN"
+          },
+          "EventStartTime": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "EventEndTime": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.us-east-1.amazonaws.com",
+        "required": [
+          "ReplayName",
+          "EventSourceArn",
+          "EventStartTime",
+          "EventEndTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "malomo"
+version: "1.0.0"
+name: "Malomo"
+description: "Branded post-purchase order tracking platform turning shipment status checks into repeat sales."
+vendor:
+  name: "Malomo"
+  domains:
+    - "gomalomo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "post-purchase"
+  - "order-tracking"
+  - "dtc"
+tags:
+  - "tracking-pages"
+  - "shipment-events"
+  - "shopify"
+  - "retention"
+docsUrl: "https://docs.gomalomo.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gomalomo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

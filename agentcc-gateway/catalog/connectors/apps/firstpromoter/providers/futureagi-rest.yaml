@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "firstpromoter"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/firstpromoter/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "FirstPromoter API key"
+      help: "API credential from your FirstPromoter developer settings."
+      helpUrl: "https://docs.firstpromoter.com/"
+  verify:
+    tool: "list_fp_promoters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.firstpromoter.com/"
+    format: "openapi-3"
+    sha256: "7db3fd24e59587029237141aaed00d7b061630691cc69b92acc19be4db46b60a"
+    licence: "Vendor API specification at firstpromoter.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.firstpromoter.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

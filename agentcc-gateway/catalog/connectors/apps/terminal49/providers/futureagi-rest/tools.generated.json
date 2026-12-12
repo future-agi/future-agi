@@ -1,0 +1,562 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://terminal49.com/docs/api-docs/",
+    "sha256": "e0ae6faa8ad0803fa9ad6e14a77e3a37c5fb04cc90f677ccfa75575accf865a9"
+  },
+  "tools": [
+    {
+      "name": "list_t49_requests",
+      "title": "List Terminal49 t49 requests",
+      "description": "Retrieve a paginated list of t49 requests from Terminal49.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tracking_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum t49 requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_t49_request",
+      "title": "Get Terminal49 t49 request",
+      "description": "Fetch full details for one Terminal49 t49 request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tracking_requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Terminal49 t49 request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_t49_request",
+      "title": "Create Terminal49 t49 request",
+      "description": "Create a new t49 request record in Terminal49.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tracking_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_number": {
+            "type": "string",
+            "description": "Master BOL or booking number"
+          },
+          "scac": {
+            "type": "string",
+            "description": "Steamship SCAC code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "request_number",
+          "scac"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_t49_request",
+      "title": "Delete Terminal49 t49 request",
+      "description": "Permanently delete a t49 request from Terminal49.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/tracking_requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Terminal49 t49 request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_t49_shipments",
+      "title": "List Terminal49 t49 shipments",
+      "description": "Retrieve a paginated list of t49 shipments from Terminal49.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum t49 shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_t49_shipment",
+      "title": "Get Terminal49 t49 shipment",
+      "description": "Fetch full details for one Terminal49 t49 shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Terminal49 t49 shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_t49_shipments",
+      "title": "Search Terminal49 t49 shipments",
+      "description": "Search and filter Terminal49 t49 shipments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shipments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for t49 shipments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_t49_shipment",
+      "title": "Update Terminal49 t49 shipment",
+      "description": "Update fields on an existing Terminal49 t49 shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Terminal49 t49 shipment identifier"
+          },
+          "ref_numbers": {
+            "type": "array",
+            "description": "Custom importer PO reference numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_t49_containers",
+      "title": "List Terminal49 t49 containers",
+      "description": "Retrieve a paginated list of t49 containers from Terminal49.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum t49 containers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_t49_container",
+      "title": "Get Terminal49 t49 container",
+      "description": "Fetch full details for one Terminal49 t49 container by container_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers/{container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "Terminal49 t49 container identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_t49_containers",
+      "title": "Search Terminal49 t49 containers",
+      "description": "Search and filter Terminal49 t49 containers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for t49 containers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rail_events",
+      "title": "List Terminal49 rail events",
+      "description": "Retrieve a paginated list of rail events from Terminal49.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers/{container_id}/transport_events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "Terminal49 container UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rail events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rail_event",
+      "title": "Get Terminal49 rail event",
+      "description": "Fetch full details for one Terminal49 rail event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers/{container_id}/transport_events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "Terminal49 container UUID"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Terminal49 rail event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "container_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rail_events",
+      "title": "Search Terminal49 rail events",
+      "description": "Search and filter Terminal49 rail events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers/{container_id}/transport_events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "Terminal49 container UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rail events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "container_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_terminal_lfd",
+      "title": "Check port terminal Last Free Day",
+      "description": "Inspect container pickup availability, customs/freight holds, and LFD date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/containers/{container_id}/availability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "Terminal49 container UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vessel_route",
+      "title": "Fetch Terminal49 vessel AIS route",
+      "description": "Retrieve port-of-loading, transshipment calls, and berth arrival ETA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shipments/{shipment_id}/route"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Terminal49 shipment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.terminal49.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

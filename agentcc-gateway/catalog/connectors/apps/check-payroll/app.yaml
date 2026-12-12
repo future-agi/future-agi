@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "check-payroll"
+version: "1.0.0"
+name: "Check"
+description: "Embedded payroll infrastructure API for companies, paydays, taxes, and filings."
+vendor:
+  name: "Check Technologies"
+  domains:
+    - "checkhq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "embedded-payroll"
+  - "payroll-api"
+  - "tax-filings"
+tags:
+  - "check"
+  - "embedded-payroll"
+  - "payrolls"
+  - "contractors"
+docsUrl: "https://docs.checkhq.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.checkhq.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

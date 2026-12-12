@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.runway.com/api",
+    "sha256": "1073ef5062e4265b96dd0af549280447902db0d936f2f558040dbf447ee833b3"
+  },
+  "tools": [
+    {
+      "name": "list_rwf_models",
+      "title": "List Runway Finance rwf models",
+      "description": "Retrieve a paginated list of rwf models from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwf models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwf_model",
+      "title": "Get Runway Finance rwf model",
+      "description": "Fetch full details for one Runway Finance rwf model by rwf_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{rwf_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "rwf_model_id": {
+            "type": "string",
+            "description": "Runway Finance rwf model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rwf_model",
+      "title": "Create Runway Finance rwf model",
+      "description": "Create a new rwf model record in Runway Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Financial model name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Reporting currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "name",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rwf_model",
+      "title": "Delete Runway Finance rwf model",
+      "description": "Permanently delete a rwf model from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/models/{rwf_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "rwf_model_id": {
+            "type": "string",
+            "description": "Runway Finance rwf model identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rwf_drivers",
+      "title": "List Runway Finance rwf drivers",
+      "description": "Retrieve a paginated list of rwf drivers from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwf drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwf_driver",
+      "title": "Get Runway Finance rwf driver",
+      "description": "Fetch full details for one Runway Finance rwf driver by rwf_driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers/{rwf_driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rwf_driver_id": {
+            "type": "string",
+            "description": "Runway Finance rwf driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rwf_driver",
+      "title": "Create Runway Finance rwf driver",
+      "description": "Create a new rwf driver record in Runway Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Driver variable name"
+          },
+          "formula": {
+            "type": "string",
+            "description": "Driver formula string"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Parent model UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "name",
+          "formula",
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rwf_driver",
+      "title": "Delete Runway Finance rwf driver",
+      "description": "Permanently delete a rwf driver from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/drivers/{rwf_driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rwf_driver_id": {
+            "type": "string",
+            "description": "Runway Finance rwf driver identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rwf_scenarios",
+      "title": "List Runway Finance rwf scenarios",
+      "description": "Retrieve a paginated list of rwf scenarios from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwf scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwf_scenario",
+      "title": "Get Runway Finance rwf scenario",
+      "description": "Fetch full details for one Runway Finance rwf scenario by rwf_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenarios/{rwf_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rwf_scenario_id": {
+            "type": "string",
+            "description": "Runway Finance rwf scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rwf_scenario",
+      "title": "Create Runway Finance rwf scenario",
+      "description": "Create a new rwf scenario record in Runway Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scenario label"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Parent model UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "name",
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rwf_scenario",
+      "title": "Delete Runway Finance rwf scenario",
+      "description": "Permanently delete a rwf scenario from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/scenarios/{rwf_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rwf_scenario_id": {
+            "type": "string",
+            "description": "Runway Finance rwf scenario identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rwf_pages",
+      "title": "List Runway Finance rwf pages",
+      "description": "Retrieve a paginated list of rwf pages from Runway Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter shared board decks"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwf pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwf_page",
+      "title": "Get Runway Finance rwf page",
+      "description": "Fetch full details for one Runway Finance rwf page by rwf_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{rwf_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter shared board decks"
+          },
+          "rwf_page_id": {
+            "type": "string",
+            "description": "Runway Finance rwf page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "rwf_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rwf_pages",
+      "title": "Search Runway Finance rwf pages",
+      "description": "Search and filter Runway Finance rwf pages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter shared board decks"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rwf pages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_rwf_forecast",
+      "title": "Evaluate Runway Finance Forecast",
+      "description": "Compute projected cash runway, burn rate, and EBITDA for a scenario.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenarios/{scenario_id}/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario UUID"
+          },
+          "months": {
+            "type": "integer",
+            "description": "Projection horizon months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "scenario_id",
+          "months"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_rwf_snapshot",
+      "title": "Publish Runway Finance Snapshot",
+      "description": "Freeze a point-in-time board forecast snapshot for executive sharing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenarios/{scenario_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario UUID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Snapshot version label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.com",
+        "required": [
+          "scenario_id",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

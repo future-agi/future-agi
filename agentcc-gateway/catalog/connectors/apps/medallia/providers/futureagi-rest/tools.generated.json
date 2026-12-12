@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.medallia.com/",
+    "sha256": "24b2f3d2b2243c37c65c10696a05db8447fb0caa1fdac1f150b790ae8be366a7"
+  },
+  "tools": [
+    {
+      "name": "list_feedback_records",
+      "title": "List Medallia feedback records",
+      "description": "Retrieve a paginated list of feedback records from Medallia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feedback records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feedback_record",
+      "title": "Get Medallia feedback record",
+      "description": "Fetch full details for one Medallia feedback record by record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Medallia feedback record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feedback_record",
+      "title": "Create Medallia feedback record",
+      "description": "Create a new feedback record record in Medallia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "CX program ID"
+          },
+          "nps_score": {
+            "type": "integer",
+            "description": "0-10 NPS score"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Verbatim feedback"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feedback_record",
+      "title": "Update Medallia feedback record",
+      "description": "Update fields on an existing Medallia feedback record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Medallia feedback record identifier"
+          },
+          "program_id": {
+            "type": "string",
+            "description": "CX program ID"
+          },
+          "nps_score": {
+            "type": "integer",
+            "description": "0-10 NPS score"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Verbatim feedback"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_detractor_alerts",
+      "title": "List Medallia detractor alerts",
+      "description": "Retrieve a paginated list of detractor alerts from Medallia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum detractor alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_detractor_alert",
+      "title": "Get Medallia detractor alert",
+      "description": "Fetch full details for one Medallia detractor alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Medallia detractor alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_detractor_alert",
+      "title": "Create Medallia detractor alert",
+      "description": "Create a new detractor alert record in Medallia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Feedback record ID"
+          },
+          "severity": {
+            "type": "string",
+            "description": "Alert severity"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Assigned manager ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "record_id",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_detractor_alert",
+      "title": "Update Medallia detractor alert",
+      "description": "Update fields on an existing Medallia detractor alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Medallia detractor alert identifier"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Feedback record ID"
+          },
+          "severity": {
+            "type": "string",
+            "description": "Alert severity"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Assigned manager ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_detractor_alert",
+      "title": "Delete Medallia detractor alert",
+      "description": "Permanently delete a detractor alert from Medallia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Medallia detractor alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cx_programs",
+      "title": "List Medallia cx programs",
+      "description": "Retrieve a paginated list of cx programs from Medallia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/programs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx programs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_program",
+      "title": "Get Medallia cx program",
+      "description": "Fetch full details for one Medallia cx program by program_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/programs/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Medallia cx program identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cx_program",
+      "title": "Create Medallia cx program",
+      "description": "Create a new cx program record in Medallia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/programs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Listening program title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Web, email, SMS, or IVR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cx_program",
+      "title": "Update Medallia cx program",
+      "description": "Update fields on an existing Medallia cx program.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/programs/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Medallia cx program identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Listening program title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Web, email, SMS, or IVR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_org_units",
+      "title": "List Medallia org units",
+      "description": "Retrieve a paginated list of org units from Medallia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/units"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum org units per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_org_unit",
+      "title": "Get Medallia org unit",
+      "description": "Fetch full details for one Medallia org unit by unit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/units/{unit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "description": "Medallia org unit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_org_unit",
+      "title": "Create Medallia org unit",
+      "description": "Create a new org unit record in Medallia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/units"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Store or region unit name"
+          },
+          "parent_unit_id": {
+            "type": "string",
+            "description": "Parent hierarchy ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_org_unit",
+      "title": "Delete Medallia org unit",
+      "description": "Permanently delete a org unit from Medallia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/units/{unit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "description": "Medallia org unit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_medallia_mql",
+      "title": "Query Medallia feedback with MQL",
+      "description": "Execute a Medallia Query Language read query over customer feedback records.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mql": {
+            "type": "string",
+            "description": "MQL SELECT query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "mql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_medallia_invite",
+      "title": "Trigger Medallia survey invitation",
+      "description": "Send a post-interaction CX survey invitation after a support touchpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Program ID"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medallia.com",
+        "required": [
+          "program_id",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

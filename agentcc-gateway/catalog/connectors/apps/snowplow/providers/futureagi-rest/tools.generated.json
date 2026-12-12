@@ -1,0 +1,664 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.snowplow.io",
+    "sha256": "9e8c830af1044b24a99f5d6629cedd8d1f7dd262e67a32778ca0f69c0bdbcd66"
+  },
+  "tools": [
+    {
+      "name": "list_iglu_schemas",
+      "title": "List Snowplow iglu schemas",
+      "description": "Retrieve a paginated list of iglu schemas from Snowplow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/data-structures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iglu schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iglu_schema",
+      "title": "Get Snowplow iglu schema",
+      "description": "Fetch full details for one Snowplow iglu schema by iglu_schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/data-structures/{iglu_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "iglu_schema_id": {
+            "type": "string",
+            "description": "Snowplow iglu schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "iglu_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iglu_schema",
+      "title": "Create Snowplow iglu schema",
+      "description": "Create a new iglu schema record in Snowplow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/msc/v1/data-structures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "string",
+            "description": "Reverse-DNS schema vendor"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schema name"
+          },
+          "schema_json": {
+            "type": "object",
+            "description": "Self-describing JSON schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "vendor",
+          "name",
+          "schema_json"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_iglu_schema",
+      "title": "Update Snowplow iglu schema",
+      "description": "Update fields on an existing Snowplow iglu schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/msc/v1/data-structures/{iglu_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "iglu_schema_id": {
+            "type": "string",
+            "description": "Snowplow iglu schema identifier"
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Reverse-DNS schema vendor"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schema name"
+          },
+          "schema_json": {
+            "type": "object",
+            "description": "Self-describing JSON schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "iglu_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_iglu_schema",
+      "title": "Delete Snowplow iglu schema",
+      "description": "Permanently delete a iglu schema from Snowplow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/msc/v1/data-structures/{iglu_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "iglu_schema_id": {
+            "type": "string",
+            "description": "Snowplow iglu schema identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "iglu_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tracking_plans",
+      "title": "List Snowplow tracking plans",
+      "description": "Retrieve a paginated list of tracking plans from Snowplow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/tracking-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tracking plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tracking_plan",
+      "title": "Get Snowplow tracking plan",
+      "description": "Fetch full details for one Snowplow tracking plan by tracking_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/tracking-plans/{tracking_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_plan_id": {
+            "type": "string",
+            "description": "Snowplow tracking plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "tracking_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tracking_plan",
+      "title": "Create Snowplow tracking plan",
+      "description": "Create a new tracking plan record in Snowplow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/msc/v1/tracking-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Data product tracking plan name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Business domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tracking_plan",
+      "title": "Update Snowplow tracking plan",
+      "description": "Update fields on an existing Snowplow tracking plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/msc/v1/tracking-plans/{tracking_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_plan_id": {
+            "type": "string",
+            "description": "Snowplow tracking plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data product tracking plan name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Business domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "tracking_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_event_enrichments",
+      "title": "List Snowplow event enrichments",
+      "description": "Retrieve a paginated list of event enrichments from Snowplow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/enrichments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum event enrichments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_event_enrichment",
+      "title": "Get Snowplow event enrichment",
+      "description": "Fetch full details for one Snowplow event enrichment by event_enrichment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/enrichments/{event_enrichment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_enrichment_id": {
+            "type": "string",
+            "description": "Snowplow event enrichment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "event_enrichment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_event_enrichment",
+      "title": "Create Snowplow event enrichment",
+      "description": "Create a new event enrichment record in Snowplow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/msc/v1/enrichments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Enrichment name"
+          },
+          "enrichment_type": {
+            "type": "string",
+            "description": "ua_parser, ip_lookups, or campaign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "name",
+          "enrichment_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_event_enrichment",
+      "title": "Update Snowplow event enrichment",
+      "description": "Update fields on an existing Snowplow event enrichment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/msc/v1/enrichments/{event_enrichment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_enrichment_id": {
+            "type": "string",
+            "description": "Snowplow event enrichment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Enrichment name"
+          },
+          "enrichment_type": {
+            "type": "string",
+            "description": "ua_parser, ip_lookups, or campaign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "event_enrichment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_snowplow_pipelines",
+      "title": "List Snowplow snowplow pipelines",
+      "description": "Retrieve a paginated list of snowplow pipelines from Snowplow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snowplow pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snowplow_pipeline",
+      "title": "Get Snowplow snowplow pipeline",
+      "description": "Fetch full details for one Snowplow snowplow pipeline by snowplow_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/pipelines/{snowplow_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "snowplow_pipeline_id": {
+            "type": "string",
+            "description": "Snowplow snowplow pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "snowplow_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_snowplow_pipelines",
+      "title": "Search Snowplow snowplow pipelines",
+      "description": "Search and filter Snowplow snowplow pipelines by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/msc/v1/pipelines/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for snowplow pipelines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_iglu_schema",
+      "title": "Deploy Iglu schema to prod",
+      "description": "Promote a validated Iglu event schema from dev to production.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/msc/v1/data-structures/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_hash": {
+            "type": "string",
+            "description": "Schema content hash"
+          },
+          "env": {
+            "type": "string",
+            "description": "DEV or PROD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "schema_hash",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_event_schema",
+      "title": "Validate Snowplow Iglu schema",
+      "description": "Lint a self-describing JSON schema for breaking changes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/msc/v1/data-structures/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_json": {
+            "type": "object",
+            "description": "JSON schema document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.snowplowanalytics.com",
+        "required": [
+          "schema_json"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

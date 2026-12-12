@@ -15,8 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-
-	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // relayFailures is the fixed set of texts NativeRelayFailure and
@@ -30,13 +28,12 @@ var relayFailures = []string{
 	RelayTLSHandshakeFailed,
 	RelayInvalidAddress,
 	RelayRequestNotSent,
-	RelayEventTooLarge,
 	RelayResponseIncomplete,
 }
 
 // readOnlyFailures are the texts in relayFailures that only RelayReadFailure
 // reports: they describe an answer, which a call that got none does not have.
-var readOnlyFailures = []string{RelayEventTooLarge, RelayResponseIncomplete}
+var readOnlyFailures = []string{RelayResponseIncomplete}
 
 // relayPathKey is shaped like an Anthropic key, for a base URL's path.
 var relayPathKey = "sk-ant-" + strings.Repeat("Ab3", 13) + "Z"
@@ -159,10 +156,9 @@ func (h2StreamReset) Error() string {
 // status, type and code ReadError gives the same failure, says what could not
 // be read, and names the kind of failure only: exactly one of the fixed
 // texts, and none of the read error's own text, such as the connection's
-// addresses. A stream event over the size cap has its own text. Any other
-// failure of no kind told apart, a body cut short among them, says the
-// response ended early, not that the request could not be sent. A read that
-// ran out of time keeps ReadError's message too.
+// addresses. Any other failure of no kind told apart, a body cut short among
+// them, says the response ended early, not that the request could not be
+// sent. A read that ran out of time keeps ReadError's message too.
 func TestRelayReadErrorNamesTheKindOnly(t *testing.T) {
 	reset := &net.OpError{
 		Op:     "read",
@@ -185,7 +181,6 @@ func TestRelayReadErrorNamesTheKindOnly(t *testing.T) {
 		{"a body cut short, wrapped", fmt.Errorf("reading: %w", io.ErrUnexpectedEOF), RelayResponseIncomplete, ""},
 		{"an end of the body before its length", io.EOF, RelayResponseIncomplete, ""},
 		{"an HTTP/2 stream reset", h2StreamReset{}, RelayResponseIncomplete, ""},
-		{"a stream event over the size cap", streaming.ErrEventTooLarge, RelayEventTooLarge, ""},
 		{"a read deadline", &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, "", "reading " + what + " timed out"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

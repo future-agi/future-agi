@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "torq"
+version: "1.0.0"
+name: "Torq"
+description: "No-code security hyperautomation platform orchestrating SecOps workflows and AI case triage."
+vendor:
+  name: "Torq"
+  domains:
+    - "torq.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "soar"
+  - "secops"
+  - "security"
+tags:
+  - "torq"
+  - "hyperautomation"
+  - "workflows"
+  - "cases"
+docsUrl: "https://docs.torq.io/en/articles/5047717-torq-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.torq.io/en/articles/5047717-torq-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

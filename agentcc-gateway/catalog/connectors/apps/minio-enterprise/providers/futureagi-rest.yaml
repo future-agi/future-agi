@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "minio-enterprise"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/minio-enterprise/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "MinIO Enterprise API key"
+      help: "API credential from your MinIO Enterprise developer settings."
+      helpUrl: "https://min.io/docs/minio/linux/developers/minio-drivers.html"
+  verify:
+    tool: "list_minio_buckets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://min.io/docs/minio/linux/developers/minio-drivers.html"
+    format: "openapi-3"
+    sha256: "91ce63e1b4108f1e4c77bf7beae3483f4e85a0f3851373c8a7b86a4720807482"
+    licence: "Vendor API specification at min.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://min.io/docs/minio/linux/developers/minio-drivers.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.vonage.com/en/documentation",
+    "sha256": "50f7fae34e4691b911c7d89e20c4d011a8fdea7de156c207d6565ef88e61857b"
+  },
+  "tools": [
+    {
+      "name": "list_vonage_calls",
+      "title": "List Vonage vonage calls",
+      "description": "Retrieve a paginated list of vonage calls from Vonage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vonage calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vonage_call",
+      "title": "Get Vonage vonage call",
+      "description": "Fetch full details for one Vonage vonage call by call_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_uuid": {
+            "type": "string",
+            "description": "Vonage vonage call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "call_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vonage_call",
+      "title": "Create Vonage vonage call",
+      "description": "Create a new vonage call record in Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "description": "Callee endpoint objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "type": "object",
+            "description": "Caller phone object"
+          },
+          "ncco": {
+            "type": "array",
+            "description": "Call Control Object actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "to",
+          "from"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vonage_call",
+      "title": "Update Vonage vonage call",
+      "description": "Update fields on an existing Vonage vonage call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/calls/{call_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_uuid": {
+            "type": "string",
+            "description": "Vonage vonage call identifier"
+          },
+          "to": {
+            "type": "array",
+            "description": "Callee endpoint objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "type": "object",
+            "description": "Caller phone object"
+          },
+          "ncco": {
+            "type": "array",
+            "description": "Call Control Object actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "call_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vonage_messages",
+      "title": "List Vonage vonage messages",
+      "description": "Retrieve a paginated list of vonage messages from Vonage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vonage messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vonage_message",
+      "title": "Get Vonage vonage message",
+      "description": "Fetch full details for one Vonage vonage message by message_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_uuid": {
+            "type": "string",
+            "description": "Vonage vonage message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "message_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vonage_message",
+      "title": "Create Vonage vonage message",
+      "description": "Create a new vonage message record in Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "sms, whatsapp, or mms"
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient number"
+          },
+          "from": {
+            "type": "string",
+            "description": "Sender ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "channel",
+          "to",
+          "from",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vonage_message",
+      "title": "Delete Vonage vonage message",
+      "description": "Permanently delete a vonage message from Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/messages/{message_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_uuid": {
+            "type": "string",
+            "description": "Vonage vonage message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "message_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vonage_apps",
+      "title": "List Vonage vonage apps",
+      "description": "Retrieve a paginated list of vonage apps from Vonage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/v2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vonage apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vonage_app",
+      "title": "Get Vonage vonage app",
+      "description": "Fetch full details for one Vonage vonage app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/v2/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Vonage vonage app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vonage_app",
+      "title": "Create Vonage vonage app",
+      "description": "Create a new vonage app record in Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/v2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Vonage application name"
+          },
+          "capabilities": {
+            "type": "object",
+            "description": "Voice/Messages webhook config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "name",
+          "capabilities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vonage_app",
+      "title": "Update Vonage vonage app",
+      "description": "Update fields on an existing Vonage vonage app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/v2/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Vonage vonage app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vonage application name"
+          },
+          "capabilities": {
+            "type": "object",
+            "description": "Voice/Messages webhook config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vonage_app",
+      "title": "Delete Vonage vonage app",
+      "description": "Permanently delete a vonage app from Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/v2/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Vonage vonage app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_verify_requests",
+      "title": "List Vonage verify requests",
+      "description": "Retrieve a paginated list of verify requests from Vonage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/v2/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum verify requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_verify_request",
+      "title": "Get Vonage verify request",
+      "description": "Fetch full details for one Vonage verify request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/v2/verify/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Vonage verify request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_verify_request",
+      "title": "Create Vonage verify request",
+      "description": "Create a new verify request record in Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/v2/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand": {
+            "type": "string",
+            "description": "Sender brand label"
+          },
+          "workflow": {
+            "type": "array",
+            "description": "Fallback SMS/voice/WhatsApp channels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "brand",
+          "workflow"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_verify_request",
+      "title": "Delete Vonage verify request",
+      "description": "Permanently delete a verify request from Vonage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/v2/verify/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Vonage verify request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "play_vonage_call_tts",
+      "title": "Stream TTS audio into Vonage call",
+      "description": "Synthesize and play text-to-speech audio into an active programmable voice call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/calls/{call_uuid}/talk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_uuid": {
+            "type": "string",
+            "description": "Call UUID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Spoken prompt text"
+          },
+          "language": {
+            "type": "string",
+            "description": "Voice locale e.g. en-US"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "call_uuid",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_vonage_verify_code",
+      "title": "Verify Vonage 2FA PIN code",
+      "description": "Validate a user-entered OTP code against an active Vonage Verify v2 request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/v2/verify/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Verify request ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Entered OTP code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nexmo.com",
+        "required": [
+          "request_id",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

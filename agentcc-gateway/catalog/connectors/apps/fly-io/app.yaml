@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fly-io"
+version: "1.0.0"
+name: "Fly.io"
+description: "Manage Fly.io apps and Firecracker microVM Machines via the Fly Machines REST API v1."
+vendor:
+  name: "Fly.io"
+  domains:
+    - "fly.io"
+    - "machines.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+docsUrl: "https://fly.io/docs/machines/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fly.io/docs/machines/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://fly.io/docs/machines/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

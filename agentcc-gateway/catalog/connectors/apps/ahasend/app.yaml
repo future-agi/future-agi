@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ahasend"
+version: "1.0.0"
+name: "AhaSend"
+description: "High-speed transactional email API designed for low-latency alerts, receipts, and auth emails."
+vendor:
+  name: "AhaSend"
+  domains:
+    - "ahasend.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "transactional-email"
+  - "email-api"
+  - "communications"
+tags:
+  - "transactional-email"
+  - "webhooks"
+  - "smtp"
+  - "deliverability"
+docsUrl: "https://ahasend.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ahasend.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

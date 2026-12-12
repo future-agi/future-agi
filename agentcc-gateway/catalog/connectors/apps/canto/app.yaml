@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "canto"
+version: "1.0.0"
+name: "Canto"
+description: "Index, search, and distribute visual media libraries, portals, and albums in Canto DAM."
+vendor:
+  name: "Canto"
+  domains:
+    - "canto.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "dam"
+  - "creative"
+  - "media-library"
+tags:
+  - "canto"
+  - "portals"
+  - "albums"
+  - "smart-tags"
+docsUrl: "https://api.canto.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.canto.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

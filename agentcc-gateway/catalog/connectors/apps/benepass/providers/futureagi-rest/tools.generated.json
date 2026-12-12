@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getbenepass.com/",
+    "sha256": "ee3a25e77fae283688ca9f8476f505bec1a5e75b8177cd0675910221e1db9efa"
+  },
+  "tools": [
+    {
+      "name": "list_benefit_employees",
+      "title": "List Benepass benefit employees",
+      "description": "Retrieve a paginated list of benefit employees from Benepass.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_employee",
+      "title": "Get Benepass benefit employee",
+      "description": "Fetch full details for one Benepass benefit employee by employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Benepass benefit employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_benefit_employees",
+      "title": "Search Benepass benefit employees",
+      "description": "Search and filter Benepass benefit employees by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for benefit employees"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_employee",
+      "title": "Create Benepass benefit employee",
+      "description": "Create a new benefit employee record in Benepass.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Employee corporate email"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "HRIS worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "email",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_benefit_employee",
+      "title": "Update Benepass benefit employee",
+      "description": "Update fields on an existing Benepass benefit employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employees/{employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Benepass benefit employee identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee corporate email"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "HRIS worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_benefit_accounts",
+      "title": "List Benepass benefit accounts",
+      "description": "Retrieve a paginated list of benefit accounts from Benepass.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_account",
+      "title": "Get Benepass benefit account",
+      "description": "Fetch full details for one Benepass benefit account by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Benepass benefit account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_account",
+      "title": "Create Benepass benefit account",
+      "description": "Create a new benefit account record in Benepass.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Wellness, WFH, or Learning stipend name"
+          },
+          "monthly_amount_cents": {
+            "type": "integer",
+            "description": "Monthly allowance cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "name",
+          "monthly_amount_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_benefit_account",
+      "title": "Update Benepass benefit account",
+      "description": "Update fields on an existing Benepass benefit account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Benepass benefit account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Wellness, WFH, or Learning stipend name"
+          },
+          "monthly_amount_cents": {
+            "type": "integer",
+            "description": "Monthly allowance cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_benefit_cards",
+      "title": "List Benepass benefit cards",
+      "description": "Retrieve a paginated list of benefit cards from Benepass.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_card",
+      "title": "Get Benepass benefit card",
+      "description": "Fetch full details for one Benepass benefit card by card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards/{card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Benepass benefit card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_card",
+      "title": "Create Benepass benefit card",
+      "description": "Create a new benefit card record in Benepass.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Benepass employee UUID"
+          },
+          "card_type": {
+            "type": "string",
+            "description": "VIRTUAL or PHYSICAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "employee_id",
+          "card_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_benefit_card",
+      "title": "Update Benepass benefit card",
+      "description": "Update fields on an existing Benepass benefit card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cards/{card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Benepass benefit card identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Benepass employee UUID"
+          },
+          "card_type": {
+            "type": "string",
+            "description": "VIRTUAL or PHYSICAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_benefit_card",
+      "title": "Delete Benepass benefit card",
+      "description": "Permanently delete a benefit card from Benepass.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cards/{card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Benepass benefit card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_expense_claims",
+      "title": "List Benepass expense claims",
+      "description": "Retrieve a paginated list of expense claims from Benepass.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum expense claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_expense_claim",
+      "title": "Get Benepass expense claim",
+      "description": "Fetch full details for one Benepass expense claim by expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses/{expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expense_id": {
+            "type": "string",
+            "description": "Benepass expense claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_expense_claims",
+      "title": "Search Benepass expense claims",
+      "description": "Search and filter Benepass expense claims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for expense claims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_expense_claim",
+      "title": "Update Benepass expense claim",
+      "description": "Update fields on an existing Benepass expense claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expenses/{expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expense_id": {
+            "type": "string",
+            "description": "Benepass expense claim identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "APPROVED or REJECTED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fund_stipend_bonus",
+      "title": "Issue one-time Benepass bonus",
+      "description": "Credit a one-off WFH equipment or relocation stipend to an employee wallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees/{employee_id}/credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee UUID"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Benefit program ID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Credit amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com",
+        "required": [
+          "employee_id",
+          "account_id",
+          "amount_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_utilization_report",
+      "title": "Fetch Benepass stipend utilization",
+      "description": "Retrieve active spend rates and unspent accrual balances per benefit program.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/utilization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Optional benefit program ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getbenepass.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

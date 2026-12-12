@@ -88,7 +88,7 @@ def _trusted_self_hosted_https_fallback() -> str:
     return ""
 
 
-def _public_base_url(request, *, status_code: int = 500) -> str:
+def _public_base_url(request, *, status_code: int = 400) -> str:
     configured = (
         str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
     )

@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: line
+version: 1.0.0
+name: LINE
+description: "Send LINE messages and read profiles, quotas and rich menus for a LINE Official Account."
+vendor:
+  name: LY Corporation
+  domains: [line.me]
+eeCategory: communication
+group: other
+categories: [communication, messaging]
+tags: [messaging, chatbot, line]
+docsUrl: https://developers.line.biz/en/reference/messaging-api/
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.line.biz/en/docs/messaging-api/sending-messages/
+    fetchedAt: 2026-11-22
+  - fact: description
+    url: https://developers.line.biz/en/docs/messaging-api/overview/
+    fetchedAt: 2026-11-22

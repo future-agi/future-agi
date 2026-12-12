@@ -5,6 +5,8 @@ import (
 	"log/slog"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // upstreamErrorWithheld is the message a caller gets, in its route's own error
@@ -62,4 +64,28 @@ func withheldProviderError(rc *models.RequestContext, statusCode int, err error)
 	withheld := *apiErr
 	withheld.Message = upstreamErrorWithheld
 	return &withheld
+}
+
+// relayStreamReadFailure is the text a stream relay reports for err, a
+// failure to read the next event of a relayed stream: for an event over
+// streaming.MaxEventBytes, the text of streaming.ErrEventTooLarge, a fixed
+// one; for any other failure, what common.RelayReadFailure gives it. Neither
+// holds any of a read error's own text, such as the connection's addresses.
+func relayStreamReadFailure(err error) string {
+	if errors.Is(err, streaming.ErrEventTooLarge) {
+		return streaming.ErrEventTooLarge.Error()
+	}
+	return common.RelayReadFailure(err)
+}
+
+// relayStreamReadError is the error for err, a failure to read the next
+// event of a relayed stream; what names the stream, such as "anthropic
+// stream". It is common.RelayReadError's error for err, and for an event over
+// streaming.MaxEventBytes the same 502 naming that failure
+// (relayStreamReadFailure).
+func relayStreamReadError(err error, what string) *models.APIError {
+	if errors.Is(err, streaming.ErrEventTooLarge) {
+		return models.ErrUpstreamProvider(0, what+" could not be read: "+relayStreamReadFailure(err))
+	}
+	return common.RelayReadError(err, 0, what)
 }

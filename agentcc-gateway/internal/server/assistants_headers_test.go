@@ -12,6 +12,7 @@ import (
 // timing and version headers, but not the provider account's organization,
 // and their x-request-id is the gateway's own request id.
 func TestAssistantsAndVectorStoresResponsesCarryOnlyGatewayIdentity(t *testing.T) {
+	const runQueued = `{"id":"run_1","object":"thread.run","status":"queued","model":"gpt-4o","usage":null}`
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("openai-organization", "org-upstream-account")

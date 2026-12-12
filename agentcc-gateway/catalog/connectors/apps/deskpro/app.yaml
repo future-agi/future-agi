@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "deskpro"
+version: "1.0.0"
+name: "Deskpro"
+description: "Multi-brand helpdesk supporting omnichannel ticketing, snippets, and self-service portals."
+vendor:
+  name: "Deskpro"
+  domains:
+    - "deskpro.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "omnichannel"
+  - "knowledge-base"
+tags:
+  - "helpdesk"
+  - "multi-brand"
+  - "tickets"
+  - "snippets"
+docsUrl: "https://www.deskpro.com/developers/api-v2"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.deskpro.com/developers/api-v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

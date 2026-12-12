@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "brandfolder"
+version: "1.0.0"
+name: "Brandfolder"
+description: "Organize brand portals, approved collateral, custom fields, and CDN attachments in Brandfolder."
+vendor:
+  name: "Smartsheet Brandfolder"
+  domains:
+    - "brandfolder.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "dam"
+  - "branding"
+  - "creative"
+tags:
+  - "brandfolder"
+  - "cdn-links"
+  - "attachments"
+  - "sections"
+docsUrl: "https://developer.brandfolder.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.brandfolder.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

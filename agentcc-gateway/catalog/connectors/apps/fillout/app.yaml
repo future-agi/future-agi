@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fillout"
+version: "1.0.0"
+name: "Fillout"
+description: "Smart multi-page forms, scheduling links, and conditional submission workflows."
+vendor:
+  name: "Fillout"
+  domains:
+    - "fillout.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "forms"
+  - "scheduling"
+  - "surveys"
+tags:
+  - "fillout"
+  - "forms"
+  - "submissions"
+  - "workflows"
+docsUrl: "https://www.fillout.com/help/fillout-rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.fillout.com/help/fillout-rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -543,6 +543,7 @@ export function stopSentence(status, step) {
     const tool = rejectedTool(status?.failure);
     if (tool) return words.toolUntruthful(tool);
     if (status?.failure?.person_message) return status.failure.person_message;
+    if (status?.failure?.cause === "tool_not_bound") return words.toolNotBound;
     return words.worldCheck;
   }
   return (

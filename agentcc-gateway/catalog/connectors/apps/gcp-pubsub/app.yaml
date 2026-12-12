@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "gcp-pubsub"
+version: "1.0.0"
+name: "Google Cloud Pub/Sub"
+description: "List topics and subscriptions, publish messages, pull batches, and acknowledge deliveries via."
+vendor:
+  name: "Google Cloud Pub/Sub"
+  domains:
+    - "googleapis.com"
+    - "cloud.google.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+  - "messaging"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+  - "messaging"
+docsUrl: "https://cloud.google.com/pubsub/docs/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/pubsub/docs/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://cloud.google.com/pubsub/docs/reference/rest"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,614 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://grafana.com/docs/loki/latest/reference/loki-http-api/",
+    "sha256": "4bd2feb94100c3ef18ddef88c2a856a470363149fd4a20f2c3ae104af94861fb"
+  },
+  "tools": [
+    {
+      "name": "list_loki_labels",
+      "title": "List Grafana Loki loki labels",
+      "description": "Retrieve a paginated list of loki labels from Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loki labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loki_label",
+      "title": "Get Grafana Loki loki label",
+      "description": "Fetch full details for one Grafana Loki loki label by label_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/labels/{label_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_name": {
+            "type": "string",
+            "description": "Grafana Loki loki label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "label_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_loki_rule_groups",
+      "title": "List Grafana Loki loki rule groups",
+      "description": "Retrieve a paginated list of loki rule groups from Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/rules/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Loki ruler namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loki rule groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loki_rule_group",
+      "title": "Get Grafana Loki loki rule group",
+      "description": "Fetch full details for one Grafana Loki loki rule group by group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/rules/{namespace}/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Loki ruler namespace"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Grafana Loki loki rule group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "namespace",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_loki_rule_group",
+      "title": "Create Grafana Loki loki rule group",
+      "description": "Create a new loki rule group record in Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loki/api/v1/rules/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Loki ruler namespace"
+          },
+          "name": {
+            "type": "string",
+            "description": "LogQL rule group name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "LogQL alert/metric rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "namespace",
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_loki_rule_group",
+      "title": "Delete Grafana Loki loki rule group",
+      "description": "Permanently delete a loki rule group from Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/loki/api/v1/rules/{namespace}/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Loki ruler namespace"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Grafana Loki loki rule group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "namespace",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_loki_delete_reqs",
+      "title": "List Grafana Loki loki delete reqs",
+      "description": "Retrieve a paginated list of loki delete reqs from Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/delete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loki delete reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_loki_delete_req",
+      "title": "Create Grafana Loki loki delete req",
+      "description": "Create a new loki delete req record in Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loki/api/v1/delete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "LogQL stream selector to purge"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start epoch seconds"
+          },
+          "end": {
+            "type": "string",
+            "description": "End epoch seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "query",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_loki_delete_req",
+      "title": "Delete Grafana Loki loki delete req",
+      "description": "Permanently delete a loki delete req from Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/loki/api/v1/delete/{delete_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delete_id": {
+            "type": "string",
+            "description": "Grafana Loki loki delete req identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "delete_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_loki_patterns",
+      "title": "List Grafana Loki loki patterns",
+      "description": "Retrieve a paginated list of loki patterns from Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/patterns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "LogQL stream selector"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loki patterns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loki_pattern",
+      "title": "Get Grafana Loki loki pattern",
+      "description": "Fetch full details for one Grafana Loki loki pattern by pattern_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/patterns/{pattern_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "LogQL stream selector"
+          },
+          "pattern_id": {
+            "type": "string",
+            "description": "Grafana Loki loki pattern identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "query",
+          "pattern_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_loki_logql",
+      "title": "Run Grafana Loki LogQL range query",
+      "description": "Search log lines and metric aggregations across Loki streams via LogQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "LogQL query expression"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start timestamp"
+          },
+          "end": {
+            "type": "string",
+            "description": "End timestamp"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max returned lines",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "query",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_loki_log_batch",
+      "title": "Push log streams to Grafana Loki",
+      "description": "Ingest timestamped structured log streams into Grafana Loki.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/loki/api/v1/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "streams": {
+            "type": "array",
+            "description": "Stream labels and [ns, line] tuples",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "streams"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_loki_volume",
+      "title": "Inspect Loki index log volume",
+      "description": "Estimate indexed log volume by label combination before querying.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/index/volume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "LogQL stream selector"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start timestamp"
+          },
+          "end": {
+            "type": "string",
+            "description": "End timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "query",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_loki_series",
+      "title": "List Loki log stream series",
+      "description": "List unique label sets matching a LogQL selector in a time window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match": {
+            "type": "string",
+            "description": "LogQL stream selector"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "match"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_loki_index_stats",
+      "title": "Fetch Loki log index stats",
+      "description": "Retrieve stream, chunk, and byte statistics for a LogQL stream selector.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/loki/api/v1/index/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "LogQL stream selector"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://logs-prod.grafana.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

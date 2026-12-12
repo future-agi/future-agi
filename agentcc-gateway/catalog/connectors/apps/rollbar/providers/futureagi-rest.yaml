@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rollbar"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rollbar/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Rollbar-Access-Token"
+      secret: true
+      label: "Rollbar API key"
+      help: "API credential from your Rollbar developer settings."
+      helpUrl: "https://docs.rollbar.com/reference/getting-started"
+  verify:
+    tool: "list_rollbar_items"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.rollbar.com/reference/getting-started"
+    format: "openapi-3"
+    sha256: "903e94027399255f78a0290d539eb88f8864fdca97f53fcffa2f415e36318257"
+    licence: "Vendor API specification at rollbar.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.rollbar.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

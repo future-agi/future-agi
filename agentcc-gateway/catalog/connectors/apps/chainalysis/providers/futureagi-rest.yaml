@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "chainalysis"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/chainalysis/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Token"
+      secret: true
+      label: "Chainalysis API key"
+      help: "API credential from your Chainalysis developer settings."
+      helpUrl: "https://docs.chainalysis.com/api/"
+  verify:
+    tool: "list_ch_kyt_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.chainalysis.com/api/"
+    format: "openapi-3"
+    sha256: "a89532feab9d0d157a7cbdbd63f4410f348e2794acd6051100ae590490046f68"
+    licence: "Vendor API specification at chainalysis.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.chainalysis.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

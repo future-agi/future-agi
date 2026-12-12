@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "alienvault-otx"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/alienvault-otx/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-OTX-API-KEY"
+      secret: true
+      label: "AlienVault OTX API key"
+      help: "API credential from your AlienVault OTX developer settings."
+      helpUrl: "https://otx.alienvault.com/assets/static/external_api.html"
+  verify:
+    tool: "list_otx_pulses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://otx.alienvault.com/assets/static/external_api.html"
+    format: "openapi-3"
+    sha256: "8b8f69081b19e956921b6d7365ca2e38f4539c71a1a6a134f96bc346de369c97"
+    licence: "Vendor API specification at otx.alienvault.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://otx.alienvault.com/assets/static/external_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
