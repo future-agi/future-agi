@@ -350,10 +350,13 @@ class OTelContextMiddleware:
             # Route/path, with a link token in the path shown as "[token]".
             path = redact_token_path(recorded_path(request))
             span.set_attribute("http.route", path)
+            span.set_attribute("http.target", path)
+            span.set_attribute("url.path", path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
             url: str = redact_token_path(request.build_absolute_uri(path))
             span.set_attribute("http.url", url)
+            span.set_attribute("url.full", url)
 
             # Query parameters (masked)
             if request.GET:
@@ -518,8 +521,10 @@ class OTelContextMiddleware:
                 headers[header] = request.META[meta_key]
         if "referer" in headers:
             # The page a browser came from: its query can hold a signed link
-            # token (an unsubscribe page posting its own form), as http.url can.
-            headers["referer"] = headers["referer"].split("?", 1)[0].split("#", 1)[0]
+            # token (an unsubscribe page posting its own form), and its path
+            # can carry a capability-link token, as http.url can.
+            referer = headers["referer"].split("?", 1)[0].split("#", 1)[0]
+            headers["referer"] = redact_token_path(referer)
 
         # Direct META keys
         if "CONTENT_TYPE" in request.META:
