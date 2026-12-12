@@ -644,3 +644,71 @@ class SpendSummaryResultSerializer(serializers.Serializer):
 class SpendSummaryResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = SpendSummaryResultSerializer()
+
+
+# --- Gateway V2 additive helpers ---
+class AgentccDecisionModelPricingSerializer(serializers.Serializer):
+    input_per_mtok = serializers.FloatField(help_text="USD per million input tokens.")
+    output_per_mtok = serializers.FloatField(help_text="USD per million output tokens.")
+
+
+class AgentccDecisionModelSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    object = serializers.CharField()
+    provider = serializers.CharField(help_text=PROVIDER_KEY_HELP_TEXT)
+    format = serializers.CharField()
+    pricing = AgentccDecisionModelPricingSerializer(
+        required=False,
+        help_text="Absent when the gateway has no price for the model.",
+    )
+
+
+class AgentccDecisionModelListSerializer(serializers.Serializer):
+    object = serializers.CharField()
+    data = AgentccDecisionModelSerializer(many=True)
+
+
+class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccDecisionModelListSerializer()
+
+
+class CapDailyQuerySerializer(serializers.Serializer):
+    # Optional here so a missing or malformed day is the view's one
+    # ``invalid_day`` answer, the same as the gateway's.
+    day = serializers.CharField(required=False, allow_blank=True)
+    organization_id = serializers.UUIDField(
+        required=False,
+        help_text="Admin token only: the organization to read.",
+    )
+
+
+class CapDailyLevelSerializer(serializers.Serializer):
+    level = serializers.CharField(help_text="agent:<id> or key_id:<id>.")
+    kind = serializers.ChoiceField(choices=("agent", "key"))
+    limit_micros = serializers.IntegerField(
+        allow_null=True,
+        help_text="The saved config's daily limit in micro-USD; null when the "
+        "level is no longer configured.",
+    )
+    admitted_micros = serializers.IntegerField(
+        help_text="Model spend the cap admitted on the day, in micro-USD."
+    )
+    held_micros = serializers.IntegerField(
+        help_text="Spend held by requests still in flight, in micro-USD."
+    )
+    activated_at = serializers.CharField(allow_null=True)
+    refusals = serializers.IntegerField(
+        help_text="Calls this org's request log shows refused at this level "
+        "(org_budget_exceeded) on the UTC day."
+    )
+    last_refusal_at = serializers.CharField(allow_null=True)
+
+
+class CapDailyResponseSerializer(serializers.Serializer):
+    day = serializers.CharField(help_text="The UTC day, YYYY-MM-DD.")
+    enabled = serializers.BooleanField()
+    revision = serializers.IntegerField(
+        help_text="The saved policy revision; 0 when none."
+    )
+    levels = CapDailyLevelSerializer(many=True)

@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import re
 from datetime import timedelta
 
 import requests as http_requests
@@ -13,6 +14,9 @@ from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
     build_ssrf_safe_session,
     ensure_public_http_url,
+)
+from agentcc.services.webhook_credential_access import (
+    WEBHOOK_CREDENTIALS_UNAVAILABLE,
 )
 
 logger = structlog.get_logger(__name__)
@@ -147,3 +151,52 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
         immediate=bool(event_ids),
     )
     return {"delivered": delivered, "failed": failed}
+
+
+# --- Gateway V2 additive helpers ---
+
+
+WEBHOOK_INACTIVE = "Webhook is inactive or deleted"
+
+WEBHOOK_TIMEOUT = "The webhook URL did not answer in time."
+
+WEBHOOK_UNREACHABLE = "Could not connect to the webhook URL."
+
+WEBHOOK_FAILED = "The request to the webhook URL failed."
+
+WEBHOOK_HEADERS_INVALID = (
+    "The webhook's saved headers are not a JSON object: enter them again."
+)
+
+WEBHOOK_REDIRECTED = "The webhook URL answered with a redirect. Save the final URL."
+
+_PUBLIC_ERRORS = frozenset(
+    {
+        WEBHOOK_INACTIVE,
+        WEBHOOK_TIMEOUT,
+        WEBHOOK_UNREACHABLE,
+        WEBHOOK_FAILED,
+        WEBHOOK_HEADERS_INVALID,
+        WEBHOOK_REDIRECTED,
+        WEBHOOK_CREDENTIALS_UNAVAILABLE,
+        WEBHOOK_PRIVATE_URL_ERROR,
+    }
+)
+
+_HTTP_STATUS = re.compile(r"HTTP (\d{3})\b")
+
+
+def http_status_error(status_code):
+    """What a non-2xx answer records: the status code, never the body."""
+    return f"HTTP {int(status_code)}"
+
+
+def shown_delivery_error(text):
+    """``last_error`` as a read shows it: a fixed message as saved; a value
+    saved before ALERT-ACCESS-1 round 2 as "HTTP <status>" when it began with
+    one (the receiver's body dropped), else WEBHOOK_FAILED. Empty stays
+    empty."""
+    if not text or text in _PUBLIC_ERRORS:
+        return text
+    status = _HTTP_STATUS.match(text)
+    return http_status_error(status.group(1)) if status else WEBHOOK_FAILED

@@ -1,0 +1,2595 @@
+"""Per-user upstream OAuth for MCP servers, Django half (M25x).
+
+The gateway is an OAuth client of each vendor MCP server's authorization
+server. A member connects their own account once; the gateway then fetches
+that member's token just in time (``mcp-upstream-token-v1``, the token fetch
+below) and sends it only to that server.
+
+Connect (``start`` then ``complete``):
+
+1. The start is an authenticated API call from the console (a FutureAGI
+   login). With a ``binding`` (the sealed link a gateway ``auth_required``
+   carries), the binding must open and name this org, this server and the
+   logged-in user, or nothing starts. The server must be one of the org's
+   servers whose credential mode is ``per_user``.
+2. Discovery, every fetch through ``mcp_safe_fetch``: the server's
+   protected-resource metadata (RFC 9728), then its authorization server's
+   metadata (RFC 8414, or OpenID discovery), whose ``issuer`` must be the
+   authorization server the resource named. PKCE S256 must be supported.
+   The sign-in asks for the scopes the resource metadata lists; for a server
+   added from a catalog record that lists its own, only those of the
+   record's the metadata also lists, in the record's order, and none at all
+   refuses the sign-in (``cap_scopes``). A pilot connector (``connector_k2``)
+   and a vendor MCP server that takes only the organization's own OAuth app
+   (``connector_org_app_oauth``) discover nothing: their authorization server
+   is the one the catalog declares.
+3. The client: the org's own OAuth client, else FutureAGI's platform client
+   (CN11 and CN3, in ``mcp_connect_clients``' order, both confidential); else
+   our client metadata document (CIMD) where the authorization server takes
+   one, else a client it registers for us (DCR), else the connect is refused.
+   ``choose_client`` is the one place that decides. An app's end user's
+   sign-in (hosted connect) never uses Future AGI's own metadata document or
+   registered client: it uses the organization's own app's, named for the
+   app alone, with the app's logo (else its mark), website, terms and privacy
+   pages and a software statement that names Future AGI as its publisher,
+   whose redirect URI is the neutral ``/connect/callback/``
+   (``app_client_metadata``; one registered client per issuer and
+   organization, registered again when the app is renamed or its profile
+   changes).
+   Organization and platform clients keep ``callback_url()``.
+4. A connect row holds what the callback needs: ``state`` and the browser
+   cookie only as hashes, the PKCE verifier encrypted. The response sets a
+   ``__Host-`` cookie (Secure, HttpOnly, SameSite=Lax) on the browser that
+   made the authenticated start, and returns the authorize URL (PKCE S256,
+   ``state``, RFC 8707 ``resource``).
+5. The callback consumes the row on any attempt, so ``state`` works once. It
+   completes only in the browser holding the start's cookie, within 10
+   minutes, for an issuer that matches the one discovered (``iss``, RFC 9207,
+   required where the server advertises it). The code is exchanged with the
+   verifier, as the client the start chose (a confidential client's secret
+   is resolved again for the exchange, never stored with the connect), and
+   the token pair is stored as the member's own vault row (scope ``user``,
+   kind ``oauth``), bound to the server's origin. The connect row keeps the
+   redirect URI its authorize request named, and the exchange names it again.
+   An end user's page may show the account they connected, masked, from the
+   ID token the token response carried (never stored), and a declined end
+   user may try again while their link can still go on.
+
+A link therefore grants nothing to whoever holds it: the start needs the
+member's own login, and the callback needs the cookie their browser got.
+
+The organization's one account (``mode: shared``, CN24) runs the same
+flow on a shared server whose credential kind is ``oauth``: only an Owner or
+Admin starts it, it takes no person's connect link, it completes only while
+the one who started is still an Owner or Admin, and the token pair becomes
+the organization's row, which the config names (``mcp_shared_oauth``).
+
+Disconnect revokes the token upstream where the server supports it, marks the
+row revoked and asks the gateway to drop what it cached.
+
+Secrets. Tokens, the verifier and the client metadata never appear in a log
+line, a response other than the token fetch's, or an error. A function here
+that holds a token in clear returns a result or a reason and never raises:
+the app's error reports carry every frame's local variables (the rule of
+``connector_oauth_clients``).
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import uuid
+from dataclasses import dataclass, field, replace
+from datetime import timedelta
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+
+import structlog
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from django.conf import settings
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError, IntegrityError, transaction
+from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
+from django.utils.crypto import salted_hmac
+
+from accounts.models import Organization, User
+from agentcc import mcp_features
+from agentcc.mcp_personal_auth import is_individual_member
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_upstream_oauth import (
+    AgentccMCPConnectState,
+    AgentccMCPRegistrationHost,
+    AgentccMCPUpstreamClient,
+)
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services import (
+    connector_catalog,
+    connector_icon,
+    connector_k2,
+    connector_oauth_clients,
+    connector_org_app_oauth,
+    mcp_oauth_cancellation,
+    mcp_safe_fetch,
+)
+from agentcc.services import mcp_connect_clients as connect_clients
+from agentcc.services import mcp_shared_oauth as shared_account
+from agentcc.services.credential_manager import decrypt_token, encrypt_token
+from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
+from agentcc.services.mcp_credentials import SERVER_ID, origin_of
+from agentcc.services.mcp_user_credential_lifecycle import lock_identity
+from agentcc.services.org_config_writer import lock_org
+
+logger = structlog.get_logger(__name__)
+
+Kind = AgentccMCPCredential.Kind
+Scope = AgentccMCPCredential.Scope
+Status = AgentccMCPCredential.Status
+
+CONNECT_TTL = timedelta(minutes=10)
+CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
+CLIENT_METADATA_PATH = "/agentcc/mcp/connect/client.json"
+COOKIE_PREFIX = "__Host-agentcc_mcp_connect_"
+CLIENT_NAME = "Future AGI"
+PER_USER = "per_user"
+
+# An organization's own app's client, for its end users' hosted sign-ins: the
+# vendor's consent page names the app, shows its logo (else its mark) and
+# sends the person back to a path that names no internal product. Every path
+# is on the host that serves the callback.
+HOSTED_CALLBACK_PATH = "/connect/callback/"
+APP_CLIENT_PATH = "/connect/clients/{}.json"
+APP_MARK_PATH = "/connect/app-mark/{}.svg"
+APP_LOGO_PATH = "/connect/app-logo/{}.png"
+CLIENT_NAME_MAX = 100
+_APP_MARK_SALT = "agentcc.hosted-connect.app-mark"
+_APP_LOGO_SALT = "agentcc.hosted-connect.app-logo"
+_APP_CLIENT_SALT = "agentcc.hosted-connect.app-client"
+# The app's client's software statement (RFC 7591 section 2.3): who publishes
+# the software the app's sign-in runs on, for a vendor that shows it ("via
+# Future AGI"). Its software_id is a name-based UUID under this namespace.
+SOFTWARE_PUBLISHER = CLIENT_NAME
+_SOFTWARE_STATEMENT_SALT = "agentcc.hosted-connect.software-statement"
+_SOFTWARE_ID_NAMESPACE = uuid.UUID("6f1d2c4e-8a3b-5c7d-9e0f-a1b2c3d4e5f6")
+# The RFC 7591 (3.2.2) errors by which a vendor refuses a software statement.
+_STATEMENT_ERRORS = ("invalid_software_statement", "unapproved_software_statement")
+_MAX_SIGNED_CHARS = 1024
+# The end user's account at the vendor, shown masked on the success page.
+MAX_ACCOUNT_CHARS = 64
+MAX_ID_TOKEN_CHARS = 16 * 1024
+
+# The gateway-to-Django secret (M25's mcp.django.internal_token_secret): it
+# authenticates the token fetch and keys the connect binding.
+INTERNAL_SECRET_ENV = "AGENTCC_MCP_DJANGO_SECRET"
+MIN_INTERNAL_SECRET_CHARS = 32
+
+# The gateway's state token layout (agentcc-gateway/internal/mcp/statecodec.go)
+# for the "connect" purpose: version | nonce | AES-256-GCM(expiry || payload).
+_STATE_VERSION = 1
+_STATE_SALT = b"agentcc-mcp-state"
+_STATE_INFO = b"agentcc-mcp-state/v1/"
+_BINDING_PURPOSE = "connect"
+_NONCE_BYTES = 12
+_EXPIRY_BYTES = 8
+_MAX_BINDING_CHARS = 4096
+
+METADATA_LIMIT = 256 * 1024
+# An issuer's stored client is registered again at most once in this long,
+# whichever organization's sign-in asks: its row's ``registered_at`` is set
+# when a re-registration is claimed, before the vendor answers it, so one that
+# fails counts too, and a further refusal within it is told, not retried.
+CLIENT_RETRY_AFTER = timedelta(minutes=10)
+# The vendor's answer to a look at an authorize request is read to this much.
+LOOK_LIMIT = 4096
+# The RFC 6749 error codes (5.2, 4.1.2.1) by which an authorization server
+# says it does not know, or will not take, the client. Only the code counts,
+# never words on a page.
+_CLIENT_ERRORS = ("invalid_client", "unauthorized_client")
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+SCOPES_NOT_OFFERED = (
+    "the server offers none of the access this connector asks for, so the "
+    "sign-in did not start"
+)
+
+
+class ConnectRefused(Exception):
+    """The connect did not start. ``code`` is for the client; the message
+    names what failed, never a value that could be secret."""
+
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+class Sealed:
+    """A token on its way through: never in a repr, a str or a pickle."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str):
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    def __repr__(self) -> str:
+        return "<redacted>"
+
+    __str__ = __repr__
+
+    def __reduce__(self):
+        raise TypeError("a token is not serialisable")
+
+
+@dataclass(frozen=True)
+class Discovery:
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    registration_endpoint: str
+    revocation_endpoint: str
+    cimd_supported: bool
+    iss_required: bool
+    resource: str
+    scopes: tuple[str, ...]
+    # token_endpoint_auth_methods_supported; None where the metadata omits it.
+    auth_methods: tuple[str, ...] | None = None
+    # A declared spec's extra authorize parameters (connector_k2); never core ones.
+    authorize_params: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class StartResult:
+    authorize_url: str
+    cookie_name: str
+    cookie_value: str = field(repr=False)
+    max_age: int
+    connect_id: str
+
+
+@dataclass(frozen=True)
+class CompleteResult:
+    ok: bool
+    reason: str
+    server_id: str = ""
+    cookie_name: str = ""
+    # Set only for an organization's end user, whose page must name that
+    # organization (never the console) and may lead back to its app: the
+    # organization's display name, and the success redirect its backend chose
+    # when it minted the link (an allow-listed URL, or "").
+    end_user_org: str = ""
+    return_to: str = ""
+    # What the end user knows the vendor as (its catalog name, title, name or
+    # host) and the catalog's mark for it (``server_identity``).
+    end_user_server: str = ""
+    end_user_icon: dict | None = None
+    # The end user's account at the vendor, already masked (``mask_account``),
+    # plain text, on a connected end user's page; "" when the vendor did not
+    # say. Never stored, never logged.
+    end_user_account: str = ""
+    # For an end user who declined at the vendor while their hosted link can
+    # still go on: the path of the hosted continue page a "Try again" form
+    # posts to; "" otherwise.
+    end_user_retry: str = ""
+    # Console-only completion evidence. Storage and absence of a known
+    # gateway blocker do not prove agent access.
+    stored: bool = False
+    app_id: str = ""
+    app_name: str = ""
+    account_mode: str = ""
+
+
+@dataclass(frozen=True)
+class _Tokens:
+    access: Sealed
+    refresh: Sealed | None
+    expires_at: object
+    scopes: tuple[str, ...]
+    # The OpenID Connect ID token the token response carried, read only to
+    # show the end user which account they connected; never stored.
+    id_token: Sealed | None = None
+
+
+# --- Settings ----------------------------------------------------------------
+
+
+def callback_url() -> str:
+    """The one redirect URI every vendor app registers (AM-C19): a configured
+    value, never fetched."""
+    configured = getattr(settings, "AGENTCC_MCP_CONNECT_CALLBACK_URL", "") or ""
+    configured = configured or os.environ.get("AGENTCC_MCP_CONNECT_CALLBACK_URL", "")
+    if configured:
+        return configured
+    return settings.BASE_URL.rstrip("/") + CALLBACK_PATH
+
+
+def client_metadata_url() -> str:
+    """Our CIMD client id: the client metadata document, on the host that
+    serves the callback."""
+    parts = urlsplit(callback_url())
+    return urlunsplit((parts.scheme, parts.netloc, CLIENT_METADATA_PATH, "", ""))
+
+
+def client_metadata() -> dict:
+    """Our client metadata document (CIMD): a public client with one
+    redirect URI."""
+    document = {
+        "client_id": client_metadata_url(),
+        "client_name": CLIENT_NAME,
+        "redirect_uris": [callback_url()],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+    # The deployment's public console origin, from configuration only, so a
+    # vendor's consent page can say who is asking.
+    console = urlsplit(getattr(settings, "FRONTEND_BASE_URL", "") or "")
+    if console.scheme in ("http", "https") and console.netloc:
+        document["client_uri"] = urlunsplit(
+            (console.scheme, console.netloc, "", "", "")
+        )
+    return document
+
+
+def _callback_origin() -> str:
+    """The scheme and host that serve the callback."""
+    parts = urlsplit(callback_url())
+    return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+
+
+def hosted_callback_url() -> str:
+    """The redirect URI of an organization's own app's client (an end user's
+    hosted sign-in): ``/connect/callback/`` on the host that serves the
+    callback, a path that names no internal product. The same view answers it
+    as ``callback_url()``; every other client keeps that one."""
+    return _callback_origin() + HOSTED_CALLBACK_PATH
+
+
+# --- An organization's own app's client (hosted connect) ------------------------
+
+
+def app_label(org) -> str:
+    """The app's name as its end users know it, plain text on one line."""
+    return " ".join(str(org.display_name or org.name or "").split())
+
+
+def app_client_name(org) -> str:
+    """The app's name alone, trimmed to ``CLIENT_NAME_MAX``, so a vendor's
+    consent heading names only the app; just ``Future AGI`` for an app with
+    no name. That Future AGI runs the sign-in is said in the software
+    statement (``app_software_statement``), not in the name."""
+    app = app_label(org)
+    if not app:
+        return CLIENT_NAME
+    return app[:CLIENT_NAME_MAX].rstrip()
+
+
+def app_software_id(org) -> str:
+    """The app's client's ``software_id``: the same UUID for the organization
+    every time, whatever its name."""
+    return str(uuid.uuid5(_SOFTWARE_ID_NAMESPACE, str(org.pk)))
+
+
+def _b64url_json(value: dict) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def app_software_statement(org) -> str:
+    """The app's client's software statement (RFC 7591 section 2.3): a
+    compact JWS (HS256, keyed from the deployment's secret key with a salt of
+    its own) whose claims say Future AGI publishes the software (``iss``),
+    the app's ``software_id`` and its ``client_name``, so a vendor can show
+    "via Future AGI" beside the app's name. No issue time, expiry or token
+    id: the same app gets the same statement, so its metadata (and the
+    metadata digest) stays put between sign-ins until the app is renamed."""
+    claims = {
+        "iss": SOFTWARE_PUBLISHER,
+        "software_id": app_software_id(org),
+        "client_name": app_client_name(org),
+    }
+    signing_input = (
+        _b64url_json({"alg": "HS256", "typ": "JWT"}) + "." + _b64url_json(claims)
+    )
+    mac = salted_hmac(
+        _SOFTWARE_STATEMENT_SALT, signing_input, algorithm="sha256"
+    ).digest()
+    return signing_input + "." + base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
+
+
+def _signed(value, salt: str) -> str:
+    """``value`` sealed with ``salt``, the same string every time: no
+    timestamp, so the mark URL and the CIMD client id an app's client is
+    known by (and the metadata digest over them) stay put between sign-ins."""
+    return signing.Signer(salt=salt).sign_object(value, compress=True)
+
+
+def _unsigned(signed, salt: str):
+    """What ``_signed`` sealed, or None for anything else."""
+    if not isinstance(signed, str) or not signed or len(signed) > _MAX_SIGNED_CHARS:
+        return None
+    try:
+        return signing.Signer(salt=salt).unsign_object(signed)
+    except (signing.BadSignature, ValueError):
+        return None
+
+
+def app_mark_url(org) -> str:
+    """The app's mark (its monogram), on the host that serves the callback:
+    the ``logo_uri`` a vendor's consent page shows. Signed, so the URL names
+    only an organization we made it for."""
+    return _callback_origin() + APP_MARK_PATH.format(
+        _signed(str(org.pk), _APP_MARK_SALT)
+    )
+
+
+def app_mark_org(signed) -> Organization | None:
+    """The organization an app mark URL was made for, or None."""
+    org_id = _unsigned(signed, _APP_MARK_SALT)
+    return _organization(org_id) if isinstance(org_id, str) else None
+
+
+def _organization(org_id: str) -> Organization | None:
+    try:
+        return Organization.objects.filter(pk=org_id).first()
+    except (ValueError, TypeError, ValidationError):
+        return None
+
+
+def app_logo_url(org, profile=None) -> str | None:
+    """The app's own logo, on the host that serves the callback, when its
+    profile has one (``hosted_connect.app_profile``; ``profile`` when the
+    caller read it already), else None. Signed, and naming a digest of the
+    logo's bytes: the same URL while the logo stays, a new one (and so new
+    client metadata) when it changes."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    if profile is None:
+        profile = hosted_connect.app_profile(org)
+    raw = profile.get("logo_png")
+    if not raw:
+        return None
+    signed = _signed(
+        {"o": str(org.pk), "d": hosted_connect.logo_digest(raw)}, _APP_LOGO_SALT
+    )
+    return _callback_origin() + APP_LOGO_PATH.format(signed)
+
+
+def app_logo(signed) -> bytes | None:
+    """The PNG an ``app_logo_url`` names, while it is still the app's logo;
+    None for a URL we did not make, an organization that is gone, or a logo
+    since changed or removed."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    payload = _unsigned(signed, _APP_LOGO_SALT)
+    if not isinstance(payload, dict):
+        return None
+    org_id, digest = payload.get("o"), payload.get("d")
+    if not isinstance(org_id, str) or not isinstance(digest, str):
+        return None
+    org = _organization(org_id)
+    if org is None:
+        return None
+    raw = hosted_connect.app_profile(org).get("logo_png")
+    if not raw or not hmac.compare_digest(hosted_connect.logo_digest(raw), digest):
+        return None
+    return raw
+
+
+def app_client_metadata(org, scopes=()) -> dict:
+    """The metadata an organization's own app's client is registered with
+    (DCR) or published under (CIMD), without ``client_id``: a public client
+    named for the app alone, with the software statement naming Future AGI
+    as the publisher, the scopes the sign-in asks for and the hosted callback
+    as its one redirect URI, and from the app's profile
+    (``hosted_connect.app_profile``):
+
+    - ``logo_uri``: its logo (``app_logo_url``) when it has one, else its
+      mark (``app_mark_url``);
+    - ``client_uri``: its website, only. With no website there is none: never
+      a return origin, the callback's, the console's or any host of ours;
+    - ``tos_uri`` and ``policy_uri``: its terms and privacy pages, when set.
+
+    Any change to these changes the metadata digest (``_ClientSpec.digest``),
+    so the app's registered client is registered again."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    profile = hosted_connect.app_profile(org)
+    document = {
+        "client_name": app_client_name(org),
+        "redirect_uris": [hosted_callback_url()],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "logo_uri": app_logo_url(org, profile) or app_mark_url(org),
+        "software_id": app_software_id(org),
+        "software_statement": app_software_statement(org),
+    }
+    for key, name in (
+        ("client_uri", "website"),
+        ("tos_uri", "terms_url"),
+        ("policy_uri", "privacy_url"),
+    ):
+        if profile.get(name):
+            document[key] = profile[name]
+    if scopes:
+        document["scope"] = " ".join(scopes)
+    return document
+
+
+def app_client_metadata_url(org, scopes=()) -> str:
+    """An organization's own app's CIMD client id: its client metadata
+    document on the host that serves the callback. Signed: it names the
+    organization and the scopes the document lists (none when they would make
+    the URL too long to open again: each authorize request names its own)."""
+    signed = _signed({"o": str(org.pk), "s": " ".join(scopes)}, _APP_CLIENT_SALT)
+    if len(signed) > _MAX_SIGNED_CHARS:
+        signed = _signed({"o": str(org.pk), "s": ""}, _APP_CLIENT_SALT)
+    return _callback_origin() + APP_CLIENT_PATH.format(signed)
+
+
+def app_client_document(signed) -> dict | None:
+    """The client metadata document ``app_client_metadata_url`` names, with
+    that URL as its ``client_id``; None when the URL was not made by us or
+    the organization is gone."""
+    payload = _unsigned(signed, _APP_CLIENT_SALT)
+    if not isinstance(payload, dict):
+        return None
+    org_id, scope = payload.get("o"), payload.get("s")
+    if not isinstance(org_id, str) or not isinstance(scope, str):
+        return None
+    org = _organization(org_id)
+    if org is None:
+        return None
+    return {
+        "client_id": _callback_origin() + APP_CLIENT_PATH.format(signed),
+        **app_client_metadata(org, tuple(scope.split())),
+    }
+
+
+def mask_account(value) -> str:
+    """An account name shown without most of it: ``s***@example.test`` for
+    an email address, else its first character and ``***``. "" for nothing,
+    more than 64 characters, or anything with a space or control character
+    in it."""
+    if not isinstance(value, str) or not value or len(value) > MAX_ACCOUNT_CHARS:
+        return ""
+    if any(ch.isspace() or not ch.isprintable() for ch in value):
+        return ""
+    local, at, domain = value.rpartition("@")
+    if at and local and domain:
+        return f"{local[0]}***@{domain}"
+    if at:
+        return ""
+    return f"{value[0]}***"
+
+
+def console_connect_url(server_id: str, binding: str) -> str:
+    """Where a gateway connect link sends the browser: the console, which
+    signs the member in and makes the authenticated start."""
+    base = getattr(settings, "AGENTCC_MCP_CONNECT_CONSOLE_URL", "") or (
+        settings.FRONTEND_BASE_URL.rstrip("/") + "/dashboard/gateway/integrations"
+    )
+    query = {"connect": server_id}
+    if binding:
+        query["binding"] = binding
+    return f"{base}?{urlencode(query)}"
+
+
+def internal_secret() -> str | None:
+    """``AGENTCC_MCP_DJANGO_SECRET`` when usable: at least 32 characters and
+    not the gateway admin token. None refuses every use."""
+    from agentcc.services import gateway_client
+
+    value = os.environ.get(INTERNAL_SECRET_ENV, "")
+    if len(value) < MIN_INTERNAL_SECRET_CHARS:
+        return None
+    admin = gateway_client.AGENTCC_ADMIN_TOKEN or ""
+    if admin and hmac.compare_digest(value.encode(), admin.encode()):
+        return None
+    return value
+
+
+# --- The connect binding -------------------------------------------------------
+
+
+def _binding_key(secret: str, purpose: str = _BINDING_PURPOSE) -> bytes:
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=_STATE_SALT,
+        info=_STATE_INFO + purpose.encode(),
+    ).derive(secret.encode())
+
+
+def _aad(purpose: str = _BINDING_PURPOSE) -> bytes:
+    return bytes([_STATE_VERSION]) + purpose.encode()
+
+
+def seal_state(purpose: str, payload: dict, ttl) -> str:
+    """``payload`` sealed with the state codec under ``purpose``: the key and
+    the AAD both name the purpose, so a token sealed for one purpose never
+    opens for another. Raises ``ConnectRefused`` without the shared secret."""
+    secret = internal_secret()
+    if secret is None:
+        raise ConnectRefused("binding_unavailable", f"{INTERNAL_SECRET_ENV} is not set")
+    expiry = int((timezone.now() + ttl).timestamp() * 1000)
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    nonce = secrets.token_bytes(_NONCE_BYTES)
+    sealed = AESGCM(_binding_key(secret, purpose)).encrypt(
+        nonce, expiry.to_bytes(_EXPIRY_BYTES, "big") + body, _aad(purpose)
+    )
+    raw = bytes([_STATE_VERSION]) + nonce + sealed
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def open_state(purpose: str, token) -> dict | None:
+    """The payload ``seal_state`` sealed under ``purpose``, or None when the
+    token does not open, has expired or is malformed. One answer for every
+    failure."""
+    secret = internal_secret()
+    if secret is None or not isinstance(token, str) or len(token) > _MAX_BINDING_CHARS:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        if len(raw) < 1 + _NONCE_BYTES or raw[0] != _STATE_VERSION:
+            return None
+        nonce, sealed = raw[1 : 1 + _NONCE_BYTES], raw[1 + _NONCE_BYTES :]
+        plain = AESGCM(_binding_key(secret, purpose)).decrypt(
+            nonce, sealed, _aad(purpose)
+        )
+    except Exception:
+        return None
+    if len(plain) < _EXPIRY_BYTES:
+        return None
+    expiry = int.from_bytes(plain[:_EXPIRY_BYTES], "big")
+    if timezone.now().timestamp() * 1000 >= expiry:
+        return None
+    try:
+        payload = json.loads(plain[_EXPIRY_BYTES:])
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def seal_binding(org_id: str, server_id: str, user_id: str, ttl=CONNECT_TTL) -> str:
+    """A connect binding as the gateway seals it (M25), for tests and tools."""
+    return seal_state(
+        _BINDING_PURPOSE,
+        {"org_id": org_id, "server_id": server_id, "user_id": user_id},
+        ttl,
+    )
+
+
+def open_binding(token: str) -> dict | None:
+    """The binding's ``{org_id, server_id, user_id}``, or None when it does
+    not open, has expired or is malformed. One answer for every failure."""
+    payload = open_state(_BINDING_PURPOSE, token)
+    keys = ("org_id", "server_id", "user_id")
+    if payload is None or not all(
+        isinstance(payload.get(k), str) and payload.get(k) for k in keys
+    ):
+        return None
+    return {k: payload[k] for k in keys}
+
+
+# --- The org's server --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ServerIdentity:
+    """What an end user knows a server as. ``name`` is plain text (the caller
+    escapes it); ``icon`` is the catalog's own mark, ``{"light", "dark"}``
+    plain inline SVG (``connector_icon``), or None."""
+
+    name: str
+    icon: dict | None = None
+
+
+def server_label(org_id, server_id: str) -> str:
+    """What an end user knows the server as (``server_identity``). Plain
+    text; the caller escapes it."""
+    return server_identity(org_id, server_id).name
+
+
+def server_identity(org_id, server_id: str) -> ServerIdentity:
+    """The server as an end user knows it: the catalog app's name when it was
+    added from the catalog and its url is still on the host the catalog's
+    provider serves, else its configured title or name, else its host, else
+    its id; with the catalog app's mark only under the catalog's name. A
+    catalog server whose url was moved to another host is shown by its own
+    title and that real host: the sign-in follows the url, so the catalog's
+    vendor never vouches for it. Never raises for a catalog problem: a page
+    must still be drawn."""
+    entry = server_entry(org_id, server_id, include_hidden=True) or {}
+    host = _host_of(entry.get("url"))
+    card, plan = _catalog_record(entry)
+    if card is not None and not _on_catalog_host(entry.get("url"), plan):
+        title = _own_title(entry)
+        if title and host and title != host:
+            return ServerIdentity(f"{title} ({host})")
+        return ServerIdentity(host or title or server_id)
+    icon = _plain_mark(card.get("icon")) if card else None
+    name = card.get("name") if card else None
+    if isinstance(name, str) and name.strip():
+        return ServerIdentity(name.strip(), icon)
+    title = _own_title(entry)
+    if title:
+        return ServerIdentity(title, icon)
+    return ServerIdentity(host or server_id, icon)
+
+
+def _own_title(entry: dict) -> str | None:
+    """The server's configured title or name, or None."""
+    for key in ("title", "name", "display_name"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _host_of(url) -> str | None:
+    """The configured url's host, or None; a malformed url never breaks a
+    page."""
+    try:
+        return urlsplit(url).hostname if isinstance(url, str) else None
+    except ValueError:
+        return None
+
+
+def _catalog_record(entry: dict) -> tuple[dict | None, object]:
+    """The catalog app card the server's ``catalog_ref`` names, and the plan
+    of the provider it names (None when the bundle has none); (None, None)
+    when there is no card."""
+    ref = connector_catalog._catalog_ref(entry)  # noqa: SLF001 - its one parser
+    if ref is None:
+        return None, None
+    try:
+        app = connector_catalog.load_bundle().apps.get(ref[0])
+    except Exception:  # noqa: BLE001 - a catalog problem never blocks a page
+        logger.warning("mcp_connect_catalog_card_unavailable", app_id=ref[0])
+        return None, None
+    card = getattr(app, "card", None)
+    if not isinstance(card, dict):
+        return None, None
+    plans = getattr(app, "plans", None)
+    return card, plans.get(ref[1]) if isinstance(plans, dict) else None
+
+
+def _on_catalog_host(url, plan) -> bool:
+    """Whether the server's stored ``url`` is on the host the catalog's
+    provider serves: the plan's url template itself, or a url whose scheme
+    and authority are the template's, each of its host variables filled
+    with a value its own pattern takes. False for anything else, a provider
+    the bundle no longer serves (an ``Unavailable``, no template) included:
+    the catalog's name is shown only when it is proven to be that host."""
+    template = getattr(plan, "url_template", None)
+    if not isinstance(url, str) or not isinstance(template, str):
+        return False
+    if url == template:
+        return True
+    scheme, sep, rest = template.partition("://")
+    try:
+        stored = urlsplit(url)
+        stored.port  # noqa: B018 - a bad port raises ValueError here
+    except ValueError:
+        return False
+    if not sep or stored.scheme.lower() != scheme.lower():
+        return False
+    cut = min(
+        (i for i in (rest.find("/"), rest.find("?"), rest.find("#")) if i >= 0),
+        default=len(rest),
+    )
+    authority = rest[:cut]
+    pattern, names, at = [], [], 0
+    for match in connector_catalog._URL_VARIABLE.finditer(authority):  # noqa: SLF001
+        pattern.append(re.escape(authority[at : match.start()]))
+        pattern.append(r"([A-Za-z0-9.-]+)")
+        names.append(match.group(1))
+        at = match.end()
+    pattern.append(re.escape(authority[at:]))
+    found = re.fullmatch("".join(pattern), stored.netloc, re.IGNORECASE | re.ASCII)
+    if found is None:
+        return False
+    variables = getattr(plan, "url_variables", None)
+    variables = variables if isinstance(variables, dict) else {}
+    for name, value in zip(names, found.groups(), strict=True):
+        regex = getattr(variables.get(name), "regex", None)
+        if not isinstance(regex, re.Pattern) or not regex.fullmatch(value):
+            return False
+    return True
+
+
+def _plain_mark(icon) -> dict | None:
+    """The card's mark when both its variants are plain inline SVG; checked
+    again here because the page inlines it."""
+    if not isinstance(icon, dict):
+        return None
+    light = icon.get("light")
+    dark = icon.get("dark") or light
+    if connector_icon.valid_svg(light) and connector_icon.valid_svg(dark):
+        return {"light": light, "dark": dark}
+    return None
+
+
+def server_entry(org_id, server_id: str, *, include_hidden=False) -> dict | None:
+    """The org's active config entry for ``server_id``, or None."""
+    mcp = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization_id=org_id, is_active=True, deleted=False
+        )
+        .values_list("mcp", flat=True)
+        .first()
+    )
+    servers = mcp.get("servers") if isinstance(mcp, dict) else None
+    entry = servers.get(server_id) if isinstance(servers, dict) else None
+    return (
+        entry
+        if isinstance(entry, dict)
+        and (include_hidden or mcp_features.server_visible(entry))
+        else None
+    )
+
+
+def per_user_server_url(org_id, server_id: str) -> str:
+    """The URL of the org's ``per_user`` server ``server_id``; raises
+    ``ConnectRefused`` for any other server."""
+    if not isinstance(server_id, str) or not SERVER_ID.fullmatch(server_id):
+        raise ConnectRefused("server_not_found", "no such MCP server", 404)
+    entry = server_entry(org_id, server_id)
+    if entry is None:
+        raise ConnectRefused("server_not_found", "no such MCP server", 404)
+    if connector_k2.held_back(entry):
+        raise ConnectRefused(
+            "sign_in_not_served", "catalogue sign-in is not served", 409
+        )
+    credential = entry.get("credential")
+    mode = credential.get("mode") if isinstance(credential, dict) else None
+    if mode != PER_USER:
+        raise ConnectRefused(
+            "server_not_per_user",
+            "this MCP server does not connect each member's own account",
+        )
+    url = entry.get("url")
+    if not isinstance(url, str) or not origin_of(url):
+        raise ConnectRefused("server_not_found", "the MCP server has no URL", 404)
+    return url
+
+
+def shared_oauth_server_url(org_id, server_id: str) -> str:
+    """The URL of the org's shared OAuth server ``server_id``; raises
+    ``ConnectRefused`` for any other server."""
+    if not isinstance(server_id, str) or not SERVER_ID.fullmatch(server_id):
+        raise ConnectRefused("server_not_found", "no such MCP server", 404)
+    entry = server_entry(org_id, server_id)
+    if entry is None:
+        raise ConnectRefused("server_not_found", "no such MCP server", 404)
+    if not shared_account.is_shared_oauth(entry):
+        raise ConnectRefused(
+            "server_not_shared_oauth",
+            "this MCP server does not sign in one account for the organization "
+            "over OAuth",
+        )
+    url = entry.get("url")
+    if not isinstance(url, str) or not origin_of(url):
+        raise ConnectRefused("server_not_found", "the MCP server has no URL", 404)
+    return url
+
+
+def is_member(user, org) -> bool:
+    return is_individual_member(user, org)
+
+
+# --- Discovery ---------------------------------------------------------------
+
+
+def discover(server_url: str) -> Discovery:
+    """The server's resource and authorization server metadata, checked.
+    Raises ``ConnectRefused`` (``discovery_failed``, 502)."""
+    prm, from_root = _protected_resource(server_url)
+    resource = prm.get("resource")
+    if not isinstance(resource, str) or not _resource_covers(
+        resource, server_url, from_root
+    ):
+        raise _discovery("the server's resource metadata names another resource")
+    servers = prm.get("authorization_servers")
+    if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
+        raise _discovery("the server's resource metadata names no authorization server")
+    issuer = servers[0]
+    meta = _authorization_server(issuer)
+    if (meta.get("issuer") or "").rstrip("/") != issuer.rstrip("/"):
+        raise _discovery("the authorization server's metadata names another issuer")
+    methods = meta.get("code_challenge_methods_supported")
+    if not isinstance(methods, list) or "S256" not in methods:
+        raise _discovery("the authorization server does not support PKCE S256")
+    authorize = endpoint_of(meta, "authorization_endpoint", issuer, required=True)
+    token = endpoint_of(meta, "token_endpoint", issuer, required=True)
+    scopes = prm.get("scopes_supported")
+    auth_methods = meta.get("token_endpoint_auth_methods_supported")
+    return Discovery(
+        issuer=meta["issuer"],
+        authorization_endpoint=authorize,
+        token_endpoint=token,
+        registration_endpoint=endpoint_of(meta, "registration_endpoint", issuer),
+        revocation_endpoint=endpoint_of(meta, "revocation_endpoint", issuer),
+        cimd_supported=meta.get("client_id_metadata_document_supported") is True,
+        iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
+        resource=resource,
+        scopes=tuple(s for s in scopes if isinstance(s, str))
+        if isinstance(scopes, list)
+        else (),
+        auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
+        if isinstance(auth_methods, list)
+        else None,
+    )
+
+
+def cap_scopes(found: Discovery, listed) -> Discovery:
+    """``found`` asking only for the scopes in ``listed`` (a catalog
+    record's own, ``connector_catalog.requested_scopes``) that the server's
+    resource metadata also lists, in the record's order. An empty ``listed``
+    asks for every scope the metadata lists. Raises ``ConnectRefused``
+    (``scopes_not_offered``, 502) when the metadata lists none of them,
+    before a client is chosen or registered and before anything is
+    stored."""
+    if not listed:
+        return found
+    offered = set(found.scopes)
+    scopes = tuple(scope for scope in listed if scope in offered)
+    if not scopes:
+        raise ConnectRefused("scopes_not_offered", SCOPES_NOT_OFFERED, 502)
+    return replace(found, scopes=scopes)
+
+
+def authorization_server_metadata(issuer: str) -> dict:
+    """An issuer's metadata, checked to name that issuer (for refresh and
+    revocation, which start from the issuer the vault row recorded)."""
+    meta = _authorization_server(issuer)
+    if (meta.get("issuer") or "").rstrip("/") != issuer.rstrip("/"):
+        raise _discovery("the authorization server's metadata names another issuer")
+    return meta
+
+
+def _discovery(message: str) -> ConnectRefused:
+    return ConnectRefused("discovery_failed", message, 502)
+
+
+def _protected_resource(server_url: str) -> tuple[dict, bool]:
+    parts = urlsplit(server_url)
+    root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    path = parts.path.rstrip("/")
+    candidates = []
+    if path:
+        candidates.append(
+            (root + "/.well-known/oauth-protected-resource" + path, False)
+        )
+    candidates.append((root + "/.well-known/oauth-protected-resource", True))
+    for url, from_root in candidates:
+        body = _metadata(url)
+        if body is not None:
+            return body, from_root
+    raise _discovery("the server publishes no protected-resource metadata")
+
+
+def _authorization_server(issuer: str) -> dict:
+    parts = urlsplit(issuer)
+    if parts.scheme not in ("https", "http") or not parts.netloc or parts.query:
+        raise _discovery("the authorization server's issuer is not a URL")
+    root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    path = parts.path.rstrip("/")
+    for url in (
+        root + "/.well-known/oauth-authorization-server" + path,
+        root + "/.well-known/openid-configuration" + path,
+        root + path + "/.well-known/openid-configuration",
+    ):
+        body = _metadata(url)
+        if body is not None:
+            return body
+    raise _discovery("the authorization server publishes no metadata")
+
+
+def _metadata(url: str) -> dict | None:
+    try:
+        response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT)
+    except mcp_safe_fetch.EgressRefused as refused:
+        if refused.reason in ("forbidden", "not_allowed", "https_required"):
+            raise ConnectRefused("discovery_refused", str(refused), 502) from None
+        return None
+    if response.status != 200:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
+    """Whether the resource the metadata names is the server, or (for
+    metadata found at the root) the server's origin or a parent path of it."""
+    if origin_of(resource) != origin_of(server_url):
+        return False
+    resource_path = urlsplit(resource).path.rstrip("/")
+    server_path = urlsplit(server_url).path.rstrip("/")
+    if resource_path == server_path:
+        return True
+    return from_root and (
+        not resource_path or server_path.startswith(resource_path + "/")
+    )
+
+
+def endpoint_of(meta: dict, name: str, issuer: str, *, required=False) -> str:
+    value = meta.get(name)
+    if value is None and not required:
+        return ""
+    if not isinstance(value, str):
+        raise _discovery(f"the authorization server's {name} is missing")
+    scheme = urlsplit(value).scheme
+    # Plain http only for an issuer the operator's list opened to plain http.
+    if scheme != "https" and not (scheme == "http" and issuer.startswith("http://")):
+        raise _discovery(f"the authorization server's {name} is not https")
+    return value
+
+
+# --- The client ---------------------------------------------------------------
+
+
+def choose_client(
+    org: Organization, server_id: str, found: Discovery, *, hosted: bool = False
+) -> connect_clients.Client:
+    """The client the connect identifies itself with: the org's own or the
+    platform's (``mcp_connect_clients.choose``), else our client metadata
+    document where the authorization server takes one, else a client it
+    registers for us, else ``ConnectRefused``. ``hosted`` (an end user's
+    sign-in): the metadata document or the registered client is the
+    organization's own app's (``app_client_metadata``), never Future AGI's
+    shared one."""
+    refused = None
+    try:
+        chosen = connect_clients.choose(
+            org,
+            server_id,
+            server_entry(org.pk, server_id) or {},
+            cimd=found.cimd_supported,
+            dcr=bool(found.registration_endpoint),
+            auth_methods=found.auth_methods,
+        )
+    except connector_oauth_clients.ConnectorOAuthClientError as error:
+        refused, chosen = (error.code, str(error)), None
+    if refused is not None:
+        # Raised outside the handler: nothing is chained to the refusal.
+        raise ConnectRefused(refused[0], refused[1], 409)
+    if chosen is not None:
+        return chosen
+    if found.cimd_supported:
+        return connect_clients.Client(
+            app_client_metadata_url(org, found.scopes)
+            if hosted
+            else client_metadata_url(),
+            AgentccMCPConnectState.ClientKind.CIMD,
+        )
+    if found.registration_endpoint:
+        return connect_clients.Client(
+            _registered_client(
+                found,
+                bound=(org, server_id),
+                spec=_app_spec(org, found) if hosted else None,
+            ),
+            AgentccMCPConnectState.ClientKind.DCR,
+        )
+    raise ConnectRefused(
+        "oauth_client_unavailable",
+        "the server's authorization server accepts neither a client metadata "
+        "document nor client registration",
+        409,
+    )
+
+
+@dataclass(frozen=True)
+class _ClientSpec:
+    """Which registered client a sign-in uses: Future AGI's shared one
+    (``organization`` None), or an organization's own app's, with the
+    redirect URI and the metadata it is registered with."""
+
+    redirect_uri: str
+    metadata: dict
+    organization: Organization | None = None
+
+    @property
+    def digest(self) -> str:
+        """What a renamed app or a changed app profile changes: the
+        metadata (its logo URL names the logo's digest) without its scopes (two
+        of the app's servers on one issuer may ask for different ones, and
+        each authorize request names its own). "" for the shared client."""
+        if self.organization is None:
+            return ""
+        shown = {k: v for k, v in self.metadata.items() if k != "scope"}
+        return _hash(json.dumps(shown, sort_keys=True, separators=(",", ":")))
+
+
+def _shared_spec() -> _ClientSpec:
+    metadata = {k: v for k, v in client_metadata().items() if k != "client_id"}
+    return _ClientSpec(callback_url(), metadata)
+
+
+def _app_spec(org, found: Discovery) -> _ClientSpec:
+    return _ClientSpec(
+        hosted_callback_url(), app_client_metadata(org, found.scopes), org
+    )
+
+
+def _registered_row(found: Discovery, spec: _ClientSpec):
+    """The stored rows of ``spec``'s client with ``found``'s issuer."""
+    return AgentccMCPUpstreamClient.objects.filter(
+        issuer=found.issuer,
+        redirect_uri=spec.redirect_uri,
+        app_organization=spec.organization,
+    )
+
+
+def registration_host(url) -> str | None:
+    """The host a registration POST to ``url`` would reach, as the admin reads
+    it before confirming; None when there is no URL."""
+    return urlsplit(url).hostname if url else None
+
+
+def _registration_authority(url) -> str | None:
+    """What a confirmation binds: the host and, when the URL names one, its
+    port (another port is another service). None for no URL or a bad one."""
+    if not url:
+        return None
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return f"{parts.hostname}:{port}" if port else parts.hostname
+
+
+def confirm_registration_host(org, server_id: str, found: Discovery, actor=None):
+    """Record the registration host the admin confirmed when saving the
+    organization's dynamic-registration setup of ``server_id``."""
+    AgentccMCPRegistrationHost.objects.update_or_create(
+        organization=org,
+        server_id=server_id,
+        defaults={
+            "host": _registration_authority(found.registration_endpoint) or "",
+            "confirmed_by": actor,
+        },
+    )
+
+
+def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
+    """Refuse a registration at sign-in unless the registration endpoint
+    discovery returns now is on the host the admin confirmed. A setup with no
+    host recorded (saved before it was) is refused the same way: the admin
+    saves it again, and that confirms the host the vendor names then."""
+    confirmed = (
+        AgentccMCPRegistrationHost.objects.filter(organization=org, server_id=server_id)
+        .values_list("host", flat=True)
+        .first()
+    )
+    host = _registration_authority(found.registration_endpoint)
+    if not confirmed or host != confirmed:
+        logger.info("mcp_connect_registration_host_refused", server_id=server_id)
+        raise ConnectRefused(
+            "registration_host_changed",
+            f"Ask an admin to set up {_vendor_name(server_id)} sign-in again",
+            409,
+        )
+
+
+def _registered_client(found: Discovery, bound=None, spec=None) -> str:
+    """The client registered for us with ``found``'s authorization server,
+    registering one when there is none. ``bound`` is ``(org, server_id)`` for
+    a registration at sign-in: its POST is sent only to the host the org's
+    admin confirmed. The admin's own save passes none (it confirms the host).
+    ``spec`` names an organization's own app's client (``_app_spec``); none is
+    Future AGI's shared one. An app's client registered under other metadata
+    (the app was renamed, or its profile changed) is registered again
+    (``_registered_anew``)."""
+    spec = spec or _shared_spec()
+    known = _registered_row(found, spec).first()
+    if known is not None:
+        if spec.organization is None or known.metadata_digest == spec.digest:
+            return known.client_id
+        return _registered_anew(found, known, spec, bound)
+    if bound is not None:
+        _require_confirmed_host(*bound, found)
+    client_id = _register(found, spec.metadata)
+    try:
+        with transaction.atomic():
+            AgentccMCPUpstreamClient.objects.create(
+                issuer=found.issuer,
+                redirect_uri=spec.redirect_uri,
+                client_id=client_id,
+                app_organization=spec.organization,
+                metadata_digest=spec.digest,
+            )
+    except IntegrityError:
+        # A concurrent connect registered first: use the one stored.
+        return (
+            _registered_row(found, spec).values_list("client_id", flat=True).first()
+            or client_id
+        )
+    return client_id
+
+
+def _registered_anew(found: Discovery, known, spec: _ClientSpec, bound) -> str:
+    """An app's client registered again under the app's current metadata, in
+    place of ``known``: by the rule a re-registration follows, only to the
+    host the admin confirmed and at most once per ``CLIENT_RETRY_AFTER``
+    (``_claim_re_registration``). Until then, or when the vendor does not
+    register it, the sign-in uses the client the vendor already knows, under
+    the app's earlier name."""
+    if bound is not None:
+        try:
+            _require_confirmed_host(*bound, found)
+        except ConnectRefused:
+            return known.client_id
+    stale = connect_clients.Client(
+        known.client_id, AgentccMCPConnectState.ClientKind.DCR
+    )
+    claim = _claim_re_registration(found, stale, spec)
+    if claim is None:
+        return known.client_id
+    action, client_id = claim
+    if action != "register":
+        return client_id
+    try:
+        return _registered_again(found, client_id, spec)
+    except ConnectRefused:
+        logger.info("mcp_connect_app_client_kept", issuer=found.issuer)
+        return client_id
+
+
+def _register(found: Discovery, metadata=None) -> str:
+    """One registration POST of a public client with ``found``'s
+    authorization server: the client id it issued, or ``ConnectRefused``.
+    ``metadata`` is the client's (``_ClientSpec``), else Future AGI's shared
+    one. Stores nothing; the caller decides where it goes. A vendor that
+    refuses the software statement (RFC 7591's ``invalid_software_statement``
+    or ``unapproved_software_statement``) is asked once more without it."""
+    if metadata is None:
+        metadata = _shared_spec().metadata
+    body, error = _registration_answer(found, metadata)
+    if error in _STATEMENT_ERRORS and "software_statement" in metadata:
+        plain = {k: v for k, v in metadata.items() if k != "software_statement"}
+        body, _ = _registration_answer(found, plain)
+    client_id = body.get("client_id") if isinstance(body, dict) else None
+    method = body.get("token_endpoint_auth_method", "none") if body else None
+    if not isinstance(client_id, str) or not client_id or method != "none":
+        raise ConnectRefused(
+            "oauth_client_unavailable",
+            "the authorization server did not register a public client",
+            502,
+        )
+    return client_id
+
+
+def _registration_answer(found: Discovery, metadata: dict):
+    """One registration POST: ``(body, "")`` for a 200 or 201 whose body is
+    a JSON object, else ``(None, error)``, where ``error`` is the RFC 7591
+    error code of a 400's JSON body, or "" for anything else."""
+    try:
+        response = mcp_safe_fetch.fetch(
+            found.registration_endpoint,
+            method="POST",
+            json_body=metadata,
+            max_bytes=METADATA_LIMIT,
+        )
+        if response.status not in (200, 201, 400):
+            return None, ""
+        answer = response.json()
+    except (mcp_safe_fetch.EgressRefused, ValueError):
+        return None, ""
+    if not isinstance(answer, dict):
+        return None, ""
+    if response.status != 400:
+        return answer, ""
+    error = answer.get("error")
+    return None, error if isinstance(error, str) else ""
+
+
+def _vendor_name(server_id: str) -> str:
+    entry = connector_catalog.load_bundle().apps.get(server_id)
+    name = entry.card.get("name") if entry is not None else None
+    return str(name) if name else server_id
+
+
+def _client_refused(
+    found: Discovery, client: connect_clients.Client, redirect_uri: str = ""
+) -> bool:
+    """Whether the authorization server says it does not know ``client`` when
+    asked on its authorize page. Read-only: one GET of the authorize request,
+    with a throwaway state and challenge and no cookie, that follows no
+    redirect. ``redirect_uri`` is the one the client is registered with
+    (an app's own client's is the hosted callback), else ``callback_url()``.
+    Only an RFC 6749 error code counts: ``invalid_client`` or
+    ``unauthorized_client`` as the ``error`` of a JSON body on a 400 or 401,
+    or of the redirect back to that redirect URI with the look's own state
+    (``_look_error``). Anything else (a page whose words mention the client,
+    another error code, no page, a redirect elsewhere, a server error, a
+    request the egress guard refuses) says nothing about the client."""
+    redirect_uri = redirect_uri or callback_url()
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(secrets.token_bytes(32)).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    state = secrets.token_urlsafe(32)
+    query = {
+        "response_type": "code",
+        "client_id": client.client_id,
+        "redirect_uri": redirect_uri,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": state,
+        "resource": found.resource,
+    }
+    if not found.resource:
+        del query["resource"]
+    if found.scopes:
+        query["scope"] = " ".join(found.scopes)
+    query.update(found.authorize_params)
+    try:
+        response = mcp_safe_fetch.fetch(
+            _with_query(found.authorization_endpoint, query),
+            max_bytes=LOOK_LIMIT,
+        )
+    except Exception as error:  # noqa: BLE001 - a look never blocks a sign-in
+        logger.info("mcp_connect_client_look_failed", error_type=type(error).__name__)
+        return False
+    return _look_error(response, state, redirect_uri) in _CLIENT_ERRORS
+
+
+def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
+    """The RFC 6749 ``error`` code an authorize look was answered with, or
+    None: the ``error`` member of an ``application/json`` body on a 400 or
+    401, or the one ``error`` parameter of a redirect to the look's redirect
+    URI (``redirect_uri``, else ``callback_url()``) that carries no state but
+    ``state``. Never raises."""
+    try:
+        if response.status in (400, 401):
+            kind = response.headers.get("Content-Type") or ""
+            kind = kind.split(";", 1)[0].strip().lower()
+            if kind != "application/json" and not kind.endswith("+json"):
+                return None
+            return _client_error(response)
+        if response.status not in _REDIRECTS:
+            return None
+        to = urlsplit(response.headers.get("Location") or "")
+        ours = urlsplit(redirect_uri or callback_url())
+        if (to.scheme.lower(), to.netloc.lower(), to.path) != (
+            ours.scheme.lower(),
+            ours.netloc.lower(),
+            ours.path,
+        ):
+            return None
+        params = parse_qs(to.query)
+        if params.get("state", [state]) != [state]:
+            return None
+        errors = params.get("error") or []
+        return errors[0] if len(errors) == 1 else None
+    except Exception:  # noqa: BLE001 - an unreadable answer says nothing
+        return None
+
+
+def _claim_re_registration(found: Discovery, client: connect_clients.Client, spec=None):
+    """Whether this sign-in may register ``found``'s client again, decided
+    under a lock on the stored row of ``spec``'s client (Future AGI's shared
+    one, which every organization shares, when none): ``("register", id)``
+    when the stored ``client`` was registered (or last claimed) longer than
+    ``CLIENT_RETRY_AFTER`` ago, after setting its ``registered_at`` to now, so
+    no other sign-in, in any process or organization, claims it again within
+    the window; ``("replaced", id)`` when another sign-in has already stored
+    another client; None otherwise (claimed within the window, or no row)."""
+    spec = spec or _shared_spec()
+    with transaction.atomic():
+        row = _registered_row(found, spec).select_for_update().first()
+        if row is None:
+            return None
+        if row.client_id != client.client_id:
+            return "replaced", row.client_id
+        now = timezone.now()
+        if now - row.registered_at < CLIENT_RETRY_AFTER:
+            return None
+        row.registered_at = now
+        row.save(update_fields=["registered_at"])
+        return "register", row.client_id
+
+
+def _registered_again(found: Discovery, stale_id: str, spec=None) -> str:
+    """A client registered with ``found``'s authorization server in place of
+    ``stale_id``, with ``spec``'s current metadata (Future AGI's shared
+    client's when none), stored in the same row (the claim's)."""
+    spec = spec or _shared_spec()
+    client_id = _register(found, spec.metadata)
+    replaced = (
+        _registered_row(found, spec)
+        .filter(client_id=stale_id)
+        .update(
+            client_id=client_id,
+            registered_at=timezone.now(),
+            metadata_digest=spec.digest,
+        )
+    )
+    if not replaced:
+        # The row went meanwhile (forgotten by an operator): store this one
+        # unless another sign-in already stored its own.
+        try:
+            with transaction.atomic():
+                AgentccMCPUpstreamClient.objects.create(
+                    issuer=found.issuer,
+                    redirect_uri=spec.redirect_uri,
+                    client_id=client_id,
+                    app_organization=spec.organization,
+                    metadata_digest=spec.digest,
+                )
+        except IntegrityError:
+            pass
+    return client_id
+
+
+def _client_the_vendor_knows(
+    org: Organization,
+    server_id: str,
+    found: Discovery,
+    client: connect_clients.Client,
+    *,
+    hosted: bool = False,
+) -> connect_clients.Client:
+    """``client``, or a freshly registered one when the authorization server
+    says it does not know the one we registered with it (a vendor prunes
+    unused clients and resets tenants), by an RFC 6749 error code
+    (``_client_refused``). Only a stored dynamic client is registered again,
+    through the registration endpoint of the same authorization server and
+    with the same metadata, at most once per issuer in ``CLIENT_RETRY_AFTER``
+    whichever organization asks (``_claim_re_registration``); the stored row
+    takes the new client. ``hosted``: the dynamic client is the organization's
+    own app's (``choose_client``), looked at and registered again with its
+    own redirect URI, metadata and row. This is the registration the admin
+    confirmed when saving the app (``connector_mcp_oauth_app.configure``),
+    sent only to the host confirmed: no new capability, so no second
+    confirmation. The organization's own OAuth app is never replaced; the
+    person is told it is not recognised."""
+    if client.kind not in (
+        AgentccMCPConnectState.ClientKind.DCR,
+        connect_clients.ORG,
+    ):
+        return client
+    spec = (
+        _app_spec(org, found)
+        if hosted and client.kind == AgentccMCPConnectState.ClientKind.DCR
+        else _shared_spec()
+    )
+    if not _client_refused(found, client, spec.redirect_uri):
+        return client
+    name = _vendor_name(server_id)
+    if client.kind == connect_clients.ORG:
+        raise ConnectRefused(
+            "org_oauth_app_refused",
+            f"{name} no longer recognises your organization's OAuth app. "
+            "Check its client ID and secret in OAuth app setup.",
+            409,
+        )
+    refused = ConnectRefused(
+        "oauth_client_refused",
+        f"{name} is not accepting this sign-in right now. Try again in a few minutes.",
+        409,
+    )
+    # Before the claim: a refusal keeps the window for the day the confirmed
+    # host answers again.
+    _require_confirmed_host(org, server_id, found)
+    claim = _claim_re_registration(found, client, spec)
+    if claim is None:
+        raise refused
+    action, client_id = claim
+    if action == "register":
+        client_id = _registered_again(found, client_id, spec)
+        logger.info("mcp_connect_client_registered_again", server_id=server_id)
+    fresh = connect_clients.Client(client_id, AgentccMCPConnectState.ClientKind.DCR)
+    if _client_refused(found, fresh, spec.redirect_uri):
+        raise refused
+    return fresh
+
+
+def _redirect_for(client: connect_clients.Client, *, hosted: bool) -> str:
+    """The redirect URI a sign-in with ``client`` names: the hosted callback
+    for an organization's own app's client (an end user's sign-in with our
+    metadata document or a registered client), ``callback_url()`` for every
+    other client."""
+    if hosted and client.kind in (
+        AgentccMCPConnectState.ClientKind.CIMD,
+        AgentccMCPConnectState.ClientKind.DCR,
+    ):
+        return hosted_callback_url()
+    return callback_url()
+
+
+# --- Start ---------------------------------------------------------------------
+
+
+def cookie_name(state: str) -> str:
+    return COOKIE_PREFIX + _hash(state)[:16]
+
+
+def start(
+    org: Organization,
+    user: User,
+    server_id: str,
+    binding: str | None = None,
+    mode: str = shared_account.USER,
+    *,
+    individual_authenticated: bool = False,
+) -> StartResult:
+    """Begin a connect for ``user``'s own account on ``server_id``, or, with
+    ``mode`` ``shared``, for the organization's one account (an Owner or Admin
+    only). Raises ``ConnectRefused`` before anything is stored or fetched when
+    the binding, the membership or role, or the server is wrong."""
+    if not individual_authenticated or not is_member(user, org):
+        raise ConnectRefused(
+            "individual_required", "an authenticated individual is required", 403
+        )
+    if mcp_features.hidden_server(org.pk, server_id):
+        raise ConnectRefused("not_found", "Not found.", 404)
+    if mode not in shared_account.MODES:
+        raise ConnectRefused("invalid_mode", "mode is user or shared")
+    from agentcc.services import microsoft_connect_gate as microsoft
+
+    entry = server_entry(org.pk, server_id, include_hidden=True)
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    if not microsoft.platform_allowed(entry, server_id=server_id):
+        # No discovery, state or platform credential read before the org-only
+        # requirement, including shared, non-pilot and WorkIQ providers.
+        if mode == shared_account.SHARED and not shared_account.is_admin(user, org):
+            _shared_start(org, user, server_id, binding)  # retain its authority check
+        try:
+            connect_clients.choose(
+                org, server_id, entry or {}, cimd=False, dcr=False, auth_methods=None
+            )
+        except connector_oauth_clients.ConnectorOAuthClientError as refused:
+            raise ConnectRefused(refused.code, str(refused), 409) from None
+    shared_generation = None
+    if mode == shared_account.SHARED:
+        server_url = _shared_start(org, user, server_id, binding)
+        # Linearize the shared start before discovery/client I/O. A Disconnect
+        # during that work must not let this older start join the new generation.
+        with transaction.atomic():
+            lock_org(org.pk)
+            shared_generation = mcp_oauth_cancellation.current_shared(org.pk, server_id)
+    else:
+        server_url = _user_start(org, user, server_id, binding)
+    found, client, org_only, redirect_uri = _sign_in_client(
+        org, server_id, entry, server_url, shared=mode == shared_account.SHARED
+    )
+    return _begin(
+        org,
+        user,
+        server_id,
+        server_url,
+        found,
+        client,
+        mode,
+        org_only=org_only,
+        shared_generation=shared_generation,
+        redirect_uri=redirect_uri,
+        console_entry=entry,
+    )
+
+
+def _sign_in_client(org, server_id, entry, server_url, *, shared: bool, hosted=False):
+    """The discovery and client a connect to ``server_url`` uses, whoever it
+    is for, and the redirect URI it names: ``(found, client, org_only,
+    redirect_uri)``. Shared by a person's connect, the organization's and an
+    end user's (``hosted``), whose metadata document or registered client is
+    the organization's own app's, with the hosted callback."""
+    from agentcc.services import microsoft_connect_gate as microsoft
+
+    try:
+        connect_clients.preflight_identity(org, server_id, entry)
+    except connector_oauth_clients.ConnectorOAuthClientError as refused:
+        raise ConnectRefused(refused.code, str(refused), 409) from None
+    declared = None
+    if not shared:
+        current = server_entry(org.pk, server_id)
+        declared = connector_k2.sign_in(org, server_id, current)
+        if declared is None:
+            declared = connector_org_app_oauth.sign_in(org, server_id, current)
+    if declared is not None:
+        found, client = declared
+    else:
+        found = discover(server_url)
+        # Held as the grant it would store is: before any client or state.
+        microsoft.require_microsoft_connect_enabled(
+            entry, server_id=server_id, issuer=found.issuer
+        )
+        # The catalog record's own scopes cap the request, before any client.
+        found = cap_scopes(found, connector_catalog.requested_scopes(entry or {}))
+        client = choose_client(org, server_id, found, hosted=hosted)
+        client = _client_the_vendor_knows(org, server_id, found, client, hosted=hosted)
+    # A pilot connector's sign-in, or one with the organization's own OAuth app,
+    # is the org registration's only, and its grant records that.
+    org_only = declared is not None and client.kind == connect_clients.ORG
+    redirect_uri = _redirect_for(client, hosted=hosted and declared is None)
+    return found, client, org_only, redirect_uri
+
+
+def end_user_uses_app_client(org: Organization, server_id: str) -> bool:
+    """If sign-in succeeds, can it only use the app's CIMD/DCR identity?
+
+    A page load must not contact the vendor. Declared sign-ins always use a
+    pre-registered client. Otherwise reuse the POST's local client-selection
+    rule: discovery can disallow public registration, but cannot turn either
+    public method into a confidential client.
+    """
+    entry = server_entry(org.pk, server_id) or {}
+    if connector_k2.pilot(
+        entry
+    ) is not None or connector_org_app_oauth.is_org_app_server(entry):
+        return False
+    try:
+        return (
+            connect_clients.choose(
+                org, server_id, entry, cimd=True, dcr=True, auth_methods=None
+            )
+            is None
+        )
+    except connector_oauth_clients.ConnectorOAuthClientError:
+        return False
+
+
+def start_end_user(org: Organization, link) -> StartResult:
+    """Begin a connect for the end user of ``link`` (an opened, confirmed
+    hosted connect link), the same connect as a person's: discovery, client
+    choice and the callback are shared, the principal differs. The caller has
+    checked the link and its browser. Raises ``ConnectRefused`` before
+    anything is stored when the server is no longer connectable."""
+    from agentcc.services import microsoft_connect_gate as microsoft
+
+    server_id = link.server_id
+    if mcp_features.hidden_server(org.pk, server_id):
+        raise ConnectRefused("not_found", "Not found.", 404)
+    entry = server_entry(org.pk, server_id, include_hidden=True)
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    if not microsoft.platform_allowed(entry, server_id=server_id):
+        try:
+            connect_clients.choose(
+                org, server_id, entry or {}, cimd=False, dcr=False, auth_methods=None
+            )
+        except connector_oauth_clients.ConnectorOAuthClientError as refused:
+            raise ConnectRefused(refused.code, str(refused), 409) from None
+    server_url = per_user_server_url(org.pk, server_id)
+    found, client, org_only, redirect_uri = _sign_in_client(
+        org, server_id, entry, server_url, shared=False, hosted=True
+    )
+    return _begin(
+        org,
+        None,
+        server_id,
+        server_url,
+        found,
+        client,
+        AgentccMCPConnectState.Mode.END_USER,
+        org_only=org_only,
+        end_user=link.end_user,
+        link=link,
+        redirect_uri=redirect_uri,
+    )
+
+
+def _shared_start(org, user, server_id: str, binding) -> str:
+    if binding is not None:
+        raise ConnectRefused(
+            "binding_not_shared",
+            "a connect link names a person; the organization's account is "
+            "signed in without one",
+        )
+    if not shared_account.is_admin(user, org):
+        raise ConnectRefused(
+            "not_admin",
+            "only an Owner or Admin signs in the organization's account",
+            403,
+        )
+    return shared_oauth_server_url(org.pk, server_id)
+
+
+def _user_start(org, user, server_id: str, binding) -> str:
+    if binding is not None:
+        bound = open_binding(binding)
+        if bound is None:
+            raise ConnectRefused(
+                "binding_invalid", "the connect link is not valid or has expired", 403
+            )
+        if (bound["org_id"], bound["server_id"], bound["user_id"]) != (
+            str(org.pk),
+            server_id,
+            str(user.pk),
+        ):
+            raise ConnectRefused(
+                "binding_mismatch", "the connect link was made for someone else", 403
+            )
+    if not is_member(user, org):
+        raise ConnectRefused("not_member", "not a member of this organization", 403)
+    from agentcc.services import mcp_connection_cleanup as cleanup
+
+    own = AgentccMCPCredential.objects.filter(
+        organization=org,
+        user=user,
+        server_id=server_id,
+        scope=Scope.USER,
+        kind=Kind.OAUTH,
+    )
+    if own.filter(gateway_purge_pending=True).exists():
+        # Removing a server leaves each person's cleanup outstanding, and only
+        # shared cleanup is retried on a schedule: retry this person's own
+        # first, as their Disconnect does. Reached outside any transaction or
+        # lock, so finish() takes the identity lock alone and has released it
+        # before _begin takes the org lock.
+        cleanup.finish(
+            org,
+            list(own.filter(status=Status.REVOKED).filter(cleanup.UNFINISHED)),
+            user.pk,
+        )
+    if own.filter(gateway_purge_pending=True).exists():
+        raise ConnectRefused(
+            "cleanup_pending", "retry disconnect cleanup before connecting again", 409
+        )
+    return per_user_server_url(org.pk, server_id)
+
+
+@transaction.atomic
+def _begin(
+    org,
+    user,
+    server_id,
+    server_url,
+    found,
+    client,
+    mode,
+    *,
+    org_only=False,
+    shared_generation=None,
+    end_user=None,
+    link=None,
+    redirect_uri=None,
+    console_entry=None,
+) -> StartResult:
+    """Store the connect row and answer the authorize URL. The row keeps the
+    redirect URI the authorize request names (``redirect_uri``, else
+    ``callback_url()``), and the code is exchanged with that one."""
+    # State creation, Disconnect and publication use the same org authority.
+    lock_org(org.pk)
+    if mode == AgentccMCPConnectState.Mode.END_USER:
+        # An end user has no Disconnect yet (a later slice): nothing to fence.
+        generation = 0
+    elif mode == shared_account.USER:
+        generation = mcp_oauth_cancellation.current(org.pk, user.pk, server_id)
+    else:
+        generation = mcp_oauth_cancellation.current_shared(org.pk, server_id)
+        if shared_generation != generation:
+            raise ConnectRefused(
+                "connect_cancelled", "Disconnect cancelled this sign-in", 409
+            )
+    verifier = secrets.token_urlsafe(48)
+    state = secrets.token_urlsafe(32)
+    cookie = secrets.token_urlsafe(32)
+    if mode != AgentccMCPConnectState.Mode.END_USER:
+        current = server_entry(org.pk, server_id)
+        if current is None or console_entry is None:
+            raise ConnectRefused("server_changed", "sign-in setup changed", 409)
+        server_binding = _console_server_binding(current)
+        if (
+            console_entry.get("url") != server_url
+            or _console_server_binding(console_entry) != server_binding
+        ):
+            raise ConnectRefused("server_changed", "sign-in setup changed", 409)
+        app_id, _ = _catalog_callback_app(current)
+        # The stored hash authenticates the nonce and start binding together.
+        # The browser cannot substitute a server binding or app without it.
+        cookie = f"{cookie}.{server_binding}.{app_id}"
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    now = timezone.now()
+    if end_user is None:
+        AgentccMCPConnectState.objects.filter(
+            organization=org, user=user, expires_at__lt=now
+        ).delete()
+    else:
+        # One connect in flight per link: a Continue pressed again replaces it.
+        AgentccMCPConnectState.objects.filter(link=link).delete()
+        AgentccMCPConnectState.objects.filter(
+            organization=org, end_user=end_user, expires_at__lt=now
+        ).delete()
+    row = AgentccMCPConnectState.objects.create(
+        organization=org,
+        user=user,
+        end_user=end_user,
+        link=link,
+        server_id=server_id,
+        state_hash=_hash(state),
+        cookie_hash=_hash(cookie),
+        individual_authenticated=end_user is None,
+        cancellation_generation=generation,
+        encrypted_verifier=encrypt_token(verifier),
+        issuer=found.issuer,
+        token_endpoint=found.token_endpoint,
+        client_id=client.client_id,
+        client_kind=client.kind,
+        client_auth=client.auth,
+        org_only=org_only,
+        resource=found.resource,
+        redirect_uri=redirect_uri or callback_url(),
+        origin=origin_of(server_url),
+        scopes=list(found.scopes),
+        iss_required=found.iss_required,
+        mode=mode,
+        expires_at=now + CONNECT_TTL,
+    )
+    query = {
+        "response_type": "code",
+        "client_id": client.client_id,
+        "redirect_uri": row.redirect_uri,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": state,
+        "resource": found.resource,
+    }
+    if not found.resource:
+        del query["resource"]  # a declared OAuth 2 server (K2) names no resource
+    if found.scopes:
+        query["scope"] = " ".join(found.scopes)
+    query.update(found.authorize_params)
+    logger.info(
+        "mcp_connect_started",
+        org_id=str(org.pk),
+        user_id=str(user.pk) if user is not None else "",
+        end_user_id=str(end_user.pk) if end_user is not None else "",
+        server_id=server_id,
+        connect_id=str(row.pk),
+        client_kind=client.kind,
+        mode=mode,
+    )
+    return StartResult(
+        authorize_url=_with_query(found.authorization_endpoint, query),
+        cookie_name=cookie_name(state),
+        cookie_value=cookie,
+        max_age=int(CONNECT_TTL.total_seconds()),
+        connect_id=str(row.pk),
+    )
+
+
+# --- Callback ------------------------------------------------------------------
+
+
+def callback_hidden(state) -> bool:
+    """An in-flight callback cannot complete a sub-feature switched OFF."""
+    if mcp_features.enabled(mcp_features.K2_APPS):
+        return False
+    if not isinstance(state, str) or not state or len(state) > 4096:
+        return False
+    row = (
+        AgentccMCPConnectState.objects.filter(state_hash=_hash(state))
+        .only("organization_id", "server_id")
+        .first()
+    )
+    return row is not None and mcp_features.hidden_server(
+        row.organization_id, row.server_id
+    )
+
+
+def complete(params, cookies) -> CompleteResult:
+    """Finish a connect from the query and browser cookies, single-use.
+
+    Shared callbacks retain an unreachable state row through exchange as an
+    additional fence (including for older workers). Publication also checks the
+    durable shared generation; neither fence holds the org lock over exchange.
+    """
+    state = params.get("state")
+    if not isinstance(state, str) or not state:
+        return CompleteResult(False, "invalid_state")
+    name = cookie_name(state)
+    with transaction.atomic():
+        row = (
+            AgentccMCPConnectState.objects.select_for_update()
+            .filter(state_hash=_hash(state))
+            .first()
+        )
+        if row is not None:
+            from agentcc.services import microsoft_connect_gate as microsoft
+
+            microsoft.require_microsoft_connect_enabled(
+                server_entry(row.organization_id, row.server_id, include_hidden=True),
+                server_id=row.server_id,
+                issuer=row.issuer,
+            )
+            if row.mode == shared_account.SHARED:
+                # Consume the public lookup immediately, but retain the row as
+                # a cancellation fence while provider I/O runs. Disconnect
+                # deletes it, including callbacks already exchanging a code.
+                row.state_hash = _hash(secrets.token_urlsafe(32))
+                row.save(update_fields=["state_hash"])
+            else:
+                row.delete()
+    if row is None:
+        return CompleteResult(False, "invalid_state", cookie_name=name)
+    try:
+        return _complete_consumed(row, params, cookies, name)
+    finally:
+        if row.mode == shared_account.SHARED:
+            AgentccMCPConnectState.objects.filter(pk=row.pk).delete()
+
+
+def _complete_consumed(row, params, cookies, name):
+    if row.mode == AgentccMCPConnectState.Mode.END_USER:
+        organization = row.organization
+        identity = server_identity(row.organization_id, row.server_id)
+        done = _result_for(
+            row.server_id,
+            name,
+            end_user_org=organization.display_name or organization.name,
+            return_to=_end_user_return(row),
+            end_user_server=identity.name,
+            end_user_icon=identity.icon,
+        )
+    else:
+        done = _result_for(row.server_id, name)
+    if timezone.now() >= row.expires_at:
+        return done(False, "expired")
+    cookie = cookies.get(name)
+    if not isinstance(cookie, str) or not hmac.compare_digest(
+        _hash(cookie), row.cookie_hash
+    ):
+        return done(False, "browser_mismatch")
+    hosted = row.mode == AgentccMCPConnectState.Mode.END_USER
+    if not hosted:
+        # A vendor error is not authority to disclose the bound app. Apply the
+        # same viewer checks before interpreting refusals as before exchanging.
+        if (refusal := _console_callback_refusal(row)) is not None:
+            return done(False, refusal)
+        # Older Console attempts have no binding to prove which app started
+        # the sign-in. They may show a generic refusal but cannot publish.
+        _, _, snapshot = cookie.partition(".")
+        server_binding, _, bound_app_id = snapshot.partition(".")
+        result_for = done
+
+        def done(ok, reason, *, stored=False):
+            entry = _console_attempt_entry(row, server_binding, mode=row.mode)
+            if stored and entry is None:
+                return result_for(False, "server_changed")
+            app_id, app_name = _catalog_callback_app(entry)
+            if app_id != bound_app_id:
+                app_id, app_name = "", ""
+            return replace(
+                result_for(ok, reason),
+                stored=stored,
+                app_id=app_id,
+                app_name=app_name,
+                account_mode=row.mode,
+            )
+
+    if params.get("error") in _CLIENT_ERRORS:
+        return done(False, "client_refused")
+    if not hosted and params.get("error") == "access_denied":
+        return done(False, "access_denied")
+    if params.get("error"):
+        return done(False, "denied", end_user_retry=_end_user_retry(row, cookies))
+    iss = params.get("iss")
+    if (row.iss_required and not iss) or (
+        iss and iss.rstrip("/") != row.issuer.rstrip("/")
+    ):
+        return done(False, "issuer_mismatch")
+    code = params.get("code")
+    if not isinstance(code, str) or not code:
+        return done(False, "invalid_response")
+    org, user = row.organization, row.user
+    if hosted:
+        return _complete_end_user(row, code, done)
+    is_shared = row.mode == shared_account.SHARED
+    if _console_attempt_entry(row, server_binding, mode=row.mode) is None:
+        return result_for(False, "server_changed")
+    tokens, reason = _exchange_code(row, code, org)
+    # The vendor round trip does not hold the org lock; authorization may have
+    # changed since it began. Do not attribute a save or disclose an app then.
+    if (refusal := _console_callback_refusal(row)) is not None:
+        return result_for(False, refusal)
+    if tokens is None:
+        return done(False, reason)
+    if is_shared:
+        try:
+            credential, reason = _store_shared(row, tokens)
+        except DatabaseError:
+            return result_for(False, "storage_unknown")
+        if credential is None:
+            return done(False, reason)
+        gateway_credentials.purge(str(org.pk), row.server_id, None)
+        if reason:
+            return done(False, reason, stored=True)
+    else:
+        try:
+            credential = _store_tokens(row, tokens, server_binding=server_binding)
+        except DatabaseError:
+            return result_for(False, "storage_unknown")
+        except ConnectRefused as refused:
+            if refused.code == "server_changed":
+                return result_for(False, refused.code)
+            return done(False, refused.code)
+        if credential.gateway_purge_pending:
+            return done(False, "cleanup_pending", stored=True)
+    if internal_secret() is None:
+        # Both scopes need the internal token channel. The stored grant
+        # cannot be used by the gateway on this deployment without it.
+        logger.warning(
+            "mcp_connect_channel_off",
+            org_id=str(org.pk),
+            server_id=row.server_id,
+            mode=row.mode,
+        )
+        return done(False, "gateway_unreachable", stored=True)
+    logger.info(
+        "mcp_connect_completed",
+        org_id=str(org.pk),
+        user_id=str(user.pk),
+        server_id=row.server_id,
+        credential_id=str(credential.pk),
+        version=credential.version,
+        mode=row.mode,
+    )
+    return done(True, "connected", stored=True)
+
+
+def _console_callback_refusal(row) -> str | None:
+    if not row.individual_authenticated:
+        return "individual_required"
+    if not is_member(row.user, row.organization):
+        return "not_member"
+    if row.mode == shared_account.SHARED and not shared_account.is_admin(
+        row.user, row.organization
+    ):
+        return "not_admin"
+    return None
+
+
+def _console_server_binding(entry) -> str:
+    """Bind the attempt to its configured route and catalog provider."""
+    credential = entry.get("credential")
+    credential = credential if isinstance(credential, dict) else {}
+    return _hash(
+        json.dumps(
+            [
+                entry.get("url"),
+                entry.get("transport"),
+                connector_catalog._catalog_ref(entry),
+                credential.get("mode"),
+                credential.get("kind"),
+            ],
+            sort_keys=True,
+        )
+    )
+
+
+def _console_attempt_entry(
+    row, server_binding: str | None, *, mode: str
+) -> dict | None:
+    entry = server_entry(row.organization_id, row.server_id)
+    if entry is None or origin_of(entry.get("url")) != row.origin:
+        return None
+    if server_binding is not None and _console_server_binding(entry) != server_binding:
+        return None
+    if mode == shared_account.SHARED:
+        return entry if shared_account.is_shared_oauth(entry) else None
+    credential = entry.get("credential")
+    if (
+        not isinstance(credential, dict)
+        or credential.get("mode") != PER_USER
+        or connector_k2.held_back(entry)
+    ):
+        return None
+    return entry
+
+
+def _catalog_callback_app(entry) -> tuple[str, str]:
+    """Resolve a canonical app without using the server ID as a fallback."""
+    if entry is None:
+        return "", ""
+    app_id = connector_catalog._catalog_app(entry)
+    if not app_id or connector_catalog.provider_record(entry) is None:
+        return "", ""
+    try:
+        app = connector_catalog.load_bundle().apps.get(app_id)
+    except connector_catalog.ConnectorCatalogError:
+        return "", ""
+    name = app.card.get("name") if app else None
+    return (app_id, name) if isinstance(name, str) and name.strip() else ("", "")
+
+
+def _complete_end_user(row, code, done):
+    """An end user's callback: the developer's backend must have confirmed
+    the connection, and the link connects once. The link is spent before the
+    code is exchanged, so a failed exchange needs a new link, never a replay."""
+    org, link = row.organization, row.link
+    now = timezone.now()
+    if (
+        link is None
+        or link.end_user_id != row.end_user_id
+        or link.organization_id != row.organization_id
+        or link.server_id != row.server_id
+        or link.expires_at <= now
+    ):
+        return done(False, "expired")
+    if link.confirmed_at is None:
+        return done(False, "confirm_required")
+    try:
+        url = per_user_server_url(org.pk, row.server_id)
+    except ConnectRefused:
+        return done(False, "server_changed")
+    if origin_of(url) != row.origin:
+        return done(False, "server_changed")
+    spent = (
+        type(link)
+        .objects.filter(
+            pk=link.pk, completed_at__isnull=True, confirmed_at__isnull=False
+        )
+        .update(completed_at=now)
+    )
+    if spent != 1:
+        return done(False, "invalid_state")
+    tokens, reason = _exchange_code(row, code, org)
+    if tokens is None:
+        return done(False, reason)
+    credential = _store_end_user_tokens(row, tokens)
+    account = _end_user_account(tokens, row)
+    # Drop what the gateway cached for this end user's slot (and only that
+    # slot), so a replaced grant is never answered from the old token.
+    gateway_credentials.purge(
+        str(org.pk),
+        row.server_id,
+        None,
+        end_user_id=row.end_user.external_user_id,
+    )
+    logger.info(
+        "mcp_connect_completed",
+        org_id=str(org.pk),
+        end_user_id=str(row.end_user_id),
+        server_id=row.server_id,
+        credential_id=str(credential.pk),
+        version=credential.version,
+        mode=row.mode,
+    )
+    return done(True, "connected", end_user_account=account)
+
+
+def _end_user_account(tokens: _Tokens, row) -> str:
+    """The end user's account at the vendor, masked (``mask_account``), from
+    the ID token the token response carried, or "". The ID token came
+    straight from the token endpoint over TLS, so its signature need not be
+    checked (OpenID Connect Core 3.1.3.7); it is read only to show the person
+    which account they connected, never stored or logged, and only when it
+    was issued by the sign-in's issuer to its client. Never raises."""
+    if tokens.id_token is None:
+        return ""
+    try:
+        claims = _id_token_claims(tokens.id_token.reveal())
+        if claims is None:
+            return ""
+        iss, aud = claims.get("iss"), claims.get("aud")
+        audience = aud if isinstance(aud, list) else [aud]
+        if (
+            not isinstance(iss, str)
+            or iss.rstrip("/") != row.issuer.rstrip("/")
+            or row.client_id not in audience
+        ):
+            return ""
+        for name in ("email", "preferred_username"):
+            value = claims.get(name)
+            if isinstance(value, str) and value:
+                return mask_account(value)
+    except Exception:  # noqa: BLE001 - a page never fails for a display hint
+        return ""
+    return ""
+
+
+def _id_token_claims(token) -> dict | None:
+    """The payload of a compact JWT, unverified, or None when it is not
+    one."""
+    if not isinstance(token, str) or len(token) > MAX_ID_TOKEN_CHARS:
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[1]:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
+        claims = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+def _end_user_retry(row, cookies) -> str:
+    """Where an end user who declined at the vendor may try again: the hosted
+    continue page's path while their link can still go on there (this
+    browser opened it, and it has neither expired, connected nor been
+    revoked: ``hosted_connect.continue_link``), else ""."""
+    if row.mode != AgentccMCPConnectState.Mode.END_USER or row.link_id is None:
+        return ""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    try:
+        link = hosted_connect.continue_link(row.organization_id, row.link_id, cookies)
+        return reverse(
+            "agentcc-hosted-connect-continue",
+            kwargs={"org_id": str(link.organization_id), "link_id": str(link.pk)},
+        )
+    except (hosted_connect.LinkInvalid, NoReverseMatch):
+        return ""
+
+
+def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
+    """Store the end user's grant as a vault row with scope ``end_user`` (user
+    NULL), replacing its current one for this server. The caller purges the
+    gateway's cache for the end user's slot."""
+    fields = {
+        "kind": Kind.OAUTH,
+        "header_name": "",
+        "encrypted_secret": encrypt_token(tokens.access.reveal()),
+        "encrypted_refresh": encrypt_token(tokens.refresh.reveal())
+        if tokens.refresh
+        else None,
+        "token_expires_at": tokens.expires_at,
+        "oauth_issuer": row.issuer,
+        "oauth_client_id": row.client_id,
+        "oauth_resource": row.resource,
+        "oauth_org_only": row.org_only,
+        "scopes": list(tokens.scopes or row.scopes),
+        "origin": row.origin,
+    }
+    with transaction.atomic():
+        lock_org(row.organization_id)
+        current = (
+            AgentccMCPCredential.objects.select_for_update()
+            .filter(
+                organization_id=row.organization_id,
+                server_id=row.server_id,
+                scope=Scope.END_USER,
+                end_user_id=row.end_user_id,
+                account_label="",
+                status=Status.ACTIVE,
+            )
+            .first()
+        )
+        if current is not None:
+            for name, value in fields.items():
+                setattr(current, name, value)
+            current.version += 1
+            current.rotated_at = timezone.now()
+            current.save(update_fields=[*fields, "version", "rotated_at"])
+            return current
+        return AgentccMCPCredential.objects.create(
+            organization_id=row.organization_id,
+            server_id=row.server_id,
+            scope=Scope.END_USER,
+            end_user_id=row.end_user_id,
+            status=Status.ACTIVE,
+            **fields,
+        )
+
+
+def _store_shared(row: AgentccMCPConnectState, tokens: _Tokens):
+    """Return the saved credential and any known sync blocker, or
+    ``(None, reason)`` if the grant was not published."""
+    from agentcc.services.config_push import OrgConfigRejected
+    from agentcc.services.mcp_credentials import MCPCredentialError
+
+    failed = None
+    try:
+        credential, gateway_synced = shared_account.store(row, tokens)
+    except shared_account.ConnectCancelled:
+        return None, "connect_cancelled"
+    except (shared_account.ServerChanged, OrgConfigRejected, MCPCredentialError) as e:
+        failed = type(e).__name__
+    if failed is not None:
+        logger.warning(
+            "mcp_connect_shared_not_stored", server_id=row.server_id, error_type=failed
+        )
+        return None, "server_changed"
+    return credential, "" if gateway_synced else "gateway_unreachable"
+
+
+def _end_user_return(row) -> str:
+    """Where the end user's app wants them back (``hosted_connect.
+    app_return_url``): "" when none is registered."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    return hosted_connect.app_return_url(row.link)
+
+
+def _result_for(
+    server_id: str,
+    name: str,
+    end_user_org: str = "",
+    return_to: str = "",
+    end_user_server: str = "",
+    end_user_icon: dict | None = None,
+):
+    def done(
+        ok: bool, reason: str, *, end_user_account="", end_user_retry=""
+    ) -> CompleteResult:
+        if not ok:
+            logger.warning("mcp_connect_refused", server_id=server_id, reason=reason)
+        return CompleteResult(
+            ok,
+            reason,
+            server_id=server_id,
+            cookie_name=name,
+            end_user_org=end_user_org,
+            return_to=return_to,
+            end_user_server=end_user_server,
+            end_user_icon=end_user_icon,
+            end_user_account=end_user_account,
+            end_user_retry=end_user_retry,
+        )
+
+    return done
+
+
+def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
+    """``(_Tokens, "")`` or ``(None, reason)``; never raises. A confidential
+    client is resolved again here, and the code is exchanged only while it is
+    the client the start chose (``client_changed`` otherwise)."""
+    from agentcc.services.microsoft_client_identity import deny_if_excluded
+
+    try:
+        deny_if_excluded(row.client_id, origins=(row.token_endpoint, row.resource))
+    except connector_oauth_clients.ConnectorOAuthClientError:
+        return None, "client_changed"
+    client = connect_clients.Client(row.client_id, row.client_kind, row.client_auth)
+    ref = None
+    own_token_type = False
+    if client.confidential:
+        entry = server_entry(org.pk, row.server_id) or {}
+        # The start's record and the current one both decide: a pilot whose record
+        # no longer admits the platform client takes only the org registration's.
+        org_only = bool(row.org_only) or (
+            connector_k2.pilot_provider(entry)
+            and not connector_k2.admits_platform(entry)
+        )
+        try:
+            issued, ref = connect_clients.issuing(
+                org, row.server_id, entry, row.client_id, org_only=org_only
+            )
+        except connector_oauth_clients.ConnectorOAuthClientError:
+            # A removed/replaced org registration or excluded legacy platform
+            # state is a value-free callback refusal, before verifier custody.
+            return None, "client_changed"
+        if issued.kind != client.kind or (
+            org_only and issued.kind != connect_clients.ORG
+        ):
+            return None, "client_changed"
+        # Only a server that signs in with the organization's own OAuth app
+        # may name its own token type (``parse_token_response``).
+        org_app_server = connector_org_app_oauth.is_org_app_server(entry)
+        own_token_type = bool(row.org_only) and org_app_server
+    try:
+        form = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": row.redirect_uri,
+            "code_verifier": decrypt_token(row.encrypted_verifier),
+            "resource": row.resource,
+        }
+        if not row.resource:
+            del form["resource"]
+    except Exception as error:
+        logger.warning("mcp_connect_exchange_failed", error_type=type(error).__name__)
+        return None, "exchange_failed"
+    response = connect_clients.post(
+        row.token_endpoint, form, client, ref, max_bytes=METADATA_LIMIT
+    )
+    if response is None:
+        return None, "exchange_failed"
+    tokens = parse_token_response(response, any_token_type=own_token_type)
+    if tokens is None:
+        if _client_error(response) in _CLIENT_ERRORS:
+            return None, "client_refused"
+        return None, "exchange_failed"
+    return tokens, ""
+
+
+def _client_error(response) -> str | None:
+    """The ``error`` of a failed token response, or None."""
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return None
+    return error if isinstance(error, str) else None
+
+
+def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
+    """The tokens of a 200 token response (RFC 6749 5.1), sealed; None for
+    anything else. Never raises. The token type is Bearer, or with
+    ``any_token_type`` any non-empty one: a server that signs in only with the
+    organization's own OAuth app (``connector_org_app_oauth``) may name its
+    own (Slack's user token method answers ``user``), and the gateway presents
+    the token as a bearer token either way."""
+    try:
+        if response.status != 200:
+            return None
+        body = response.json()
+        access = body.get("access_token")
+        if not isinstance(access, str) or not access:
+            return None
+        token_type = body.get("token_type")
+        if not isinstance(token_type, str) or not (
+            token_type.lower() == "bearer" or (any_token_type and token_type.strip())
+        ):
+            return None
+        refresh = body.get("refresh_token")
+        expires_in = body.get("expires_in")
+        expires_at = None
+        if isinstance(expires_in, int | float) and not isinstance(expires_in, bool):
+            expires_at = timezone.now() + timedelta(seconds=max(0, int(expires_in)))
+        scope = body.get("scope")
+        id_token = body.get("id_token")
+        return _Tokens(
+            access=Sealed(access),
+            refresh=Sealed(refresh) if isinstance(refresh, str) and refresh else None,
+            expires_at=expires_at,
+            scopes=tuple(scope.split()) if isinstance(scope, str) else (),
+            id_token=Sealed(id_token)
+            if isinstance(id_token, str) and id_token
+            else None,
+        )
+    except Exception:
+        return None
+
+
+def _store_tokens(
+    row: AgentccMCPConnectState, tokens: _Tokens, *, server_binding: str | None = None
+) -> AgentccMCPCredential:
+    """Recheck cancellation and the server before publishing under the org lock."""
+    fields = {
+        "kind": Kind.OAUTH,
+        "header_name": "",
+        "encrypted_secret": encrypt_token(tokens.access.reveal()),
+        "encrypted_refresh": encrypt_token(tokens.refresh.reveal())
+        if tokens.refresh
+        else None,
+        "token_expires_at": tokens.expires_at,
+        "oauth_issuer": row.issuer,
+        "oauth_client_id": row.client_id,
+        "oauth_resource": row.resource,
+        "oauth_org_only": row.org_only,
+        "scopes": list(tokens.scopes or row.scopes),
+        "origin": row.origin,
+    }
+    with transaction.atomic():
+        lock_org(row.organization_id)
+        lock_identity(row.organization_id, row.user_id, row.server_id)
+        generation = mcp_oauth_cancellation.current(
+            row.organization_id, row.user_id, row.server_id
+        )
+        if row.cancellation_generation == generation:
+            if (
+                _console_attempt_entry(row, server_binding, mode=shared_account.USER)
+                is None
+            ):
+                raise ConnectRefused("server_changed", "sign-in setup changed", 409)
+            return _store_current_tokens(row, fields)
+        discarded = mcp_oauth_cancellation.retain_cancelled(row, fields)
+    # Persist the retry obligation before vendor I/O or raising the refusal.
+    # A discarded grant must never evict or overwrite a later valid sign-in.
+    mcp_oauth_cancellation.finish_cancelled(discarded)
+    raise ConnectRefused("connect_cancelled", "Disconnect cancelled this sign-in", 409)
+
+
+def _store_current_tokens(row, fields):
+    """Caller holds org and identity locks and validated cancellation generation."""
+    from agentcc.services.mcp_connection_cleanup import supersede
+    from agentcc.services.mcp_user_credential_lifecycle import evict
+
+    supersede(row.organization_id, row.user_id, row.server_id)
+    current = (
+        AgentccMCPCredential.objects.select_for_update()
+        .filter(
+            organization_id=row.organization_id,
+            server_id=row.server_id,
+            scope=Scope.USER,
+            user_id=row.user_id,
+            account_label="",
+            status=Status.ACTIVE,
+        )
+        .first()
+    )
+    if current is not None and current.kind == Kind.OAUTH:
+        for name, value in fields.items():
+            setattr(current, name, value)
+        current.version += 1
+        current.rotated_at = timezone.now()
+        current.save(update_fields=[*fields, "version", "rotated_at"])
+        evict(current)
+        return current
+    if current is not None:
+        # A static secret this member entered by hand: replaced.
+        current.status = Status.REVOKED
+        current.save(update_fields=["status"])
+    current = AgentccMCPCredential.objects.create(
+        organization_id=row.organization_id,
+        server_id=row.server_id,
+        scope=Scope.USER,
+        user_id=row.user_id,
+        created_by_id=row.user_id,
+        status=Status.ACTIVE,
+        **fields,
+    )
+    evict(current)
+    return current
+
+
+# --- Disconnect ----------------------------------------------------------------
+
+
+def disconnect(
+    org: Organization, user: User, server_id: str, mode: str = shared_account.USER
+) -> tuple[bool, bool, bool]:
+    """Return (found, gateway_synced, cleanup_pending). Local revocation is
+    not confirmation of gateway eviction or upstream invalidation."""
+    if mode == shared_account.SHARED:
+        return _disconnect_shared(org, user, server_id)
+    from agentcc.services.mcp_connection_cleanup import disconnect_user
+
+    return disconnect_user(org, user, server_id)
+
+
+def _disconnect_shared(org, user, server_id: str) -> tuple[bool, bool, bool]:
+    from agentcc.services.mcp_connection_cleanup import finish
+
+    rows, config_synced = shared_account.disconnect(org, user, server_id)
+    return finish(org, rows, None, config_synced=config_synced)
+
+
+def _revoke_upstream(
+    org,
+    server_id,
+    issuer,
+    client_id,
+    encrypted_refresh,
+    encrypted_access,
+    *,
+    org_only=False,
+):
+    from agentcc.services.mcp_revocation import revoke
+
+    return revoke(
+        org,
+        server_id,
+        issuer,
+        client_id,
+        encrypted_refresh,
+        encrypted_access,
+        org_only=org_only,
+    )
+
+
+# --- Helpers -------------------------------------------------------------------
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _with_query(url: str, query: dict) -> str:
+    parts = urlsplit(url)
+    joined = f"{parts.query}&{urlencode(query)}" if parts.query else urlencode(query)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, joined, ""))
