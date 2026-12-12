@@ -11,6 +11,11 @@ import { useSaveDraftContext } from "../saveDraftContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import logger from "src/utils/logger";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+
+// Output port names cannot contain these characters (server: RESERVED_NAME_CHARS).
+const RESERVED_NAME_CHARS_PATTERN = /[[\].{}]/g;
+const RESERVED_NAME_CHARS_MESSAGE = "Characters [ ] { } . are not allowed";
 
 const labelBaseSx = {
   position: "absolute",
@@ -89,7 +94,10 @@ export default function EditableLabel({
       .catch((error) => {
         logger.error("[EditableLabel] updatePort failed", error);
         renameOutputPort(nodeId, label);
-        enqueueSnackbar("Failed to rename port", { variant: "error" });
+        enqueueSnackbar(
+          getSafeActionErrorMessage(error, "Failed to rename port"),
+          { variant: "error" },
+        );
       });
   }, [
     editValue,
@@ -145,9 +153,9 @@ export default function EditableLabel({
           value={editValue}
           onChange={(e) => {
             const raw = e.target.value;
-            const hasForbidden = /[[\].]/.test(raw);
-            setHasError(hasForbidden);
-            setEditValue(raw.replace(/[[\].]/g, ""));
+            const cleaned = raw.replace(RESERVED_NAME_CHARS_PATTERN, "");
+            setHasError(cleaned !== raw);
+            setEditValue(cleaned);
           }}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
@@ -174,7 +182,7 @@ export default function EditableLabel({
             color="error"
             sx={{ mt: 0.25, whiteSpace: "nowrap", display: "block" }}
           >
-            Characters [ ] . are not allowed
+            {RESERVED_NAME_CHARS_MESSAGE}
           </Typography>
         )}
       </Box>
