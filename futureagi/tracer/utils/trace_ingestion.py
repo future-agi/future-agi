@@ -66,6 +66,23 @@ OTLP_STATUS_MAP = {
     "STATUS_CODE_ERROR": "ERROR",
 }
 
+OTLP_INT_STATUS_MAP = {
+    0: "UNSET",
+    1: "OK",
+    2: "ERROR",
+}
+
+
+def _parse_otlp_status_code(code: Any) -> str:
+    """Map an OTLP span status code (string or integer, never bool) to a label."""
+    if isinstance(code, bool):
+        return "UNSET"
+    if isinstance(code, int):
+        return OTLP_INT_STATUS_MAP.get(code, "UNSET")
+    if isinstance(code, str):
+        return OTLP_STATUS_MAP.get(code, "UNSET")
+    return "UNSET"
+
 
 # --- Helper Functions for Data Transformation ---
 
@@ -747,8 +764,8 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     ],
                     "dropped_events_count": span.get("dropped_events_count", 0),
                     "dropped_links_count": span.get("dropped_links_count", 0),
-                    "status": OTLP_STATUS_MAP.get(
-                        span.get("status", {}).get("code"), "UNSET"
+                    "status": _parse_otlp_status_code(
+                        span.get("status", {}).get("code")
                     ),
                     "status_message": span.get("status", {}).get("message"),
                     "parent_id": _format_span_id(span.get("parent_span_id")),
