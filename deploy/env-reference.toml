@@ -269,6 +269,18 @@ with the provider's authentication error.
     text = "OpenAI key for the app and the gateway's default route."
 
     [[part.section.row]]
+    keys = ["FI_PROJECT_NAME"]
+    default = "`agentcc-gateway`"
+    setups = ["S", "D"]
+    text = "Target Observe project name sent as `X-Project-Name` when `agentcc-gateway` exports OTLP traces to `fi-collector`."
+
+    [[part.section.row]]
+    keys = ["MINIO_IMAGE"]
+    default = "digest-pinned MinIO image"
+    setups = ["D"]
+    text = "Override image reference for the bundled S3-compatible object store in Distributed Compose."
+
+    [[part.section.row]]
     keys = ["ANTHROPIC_API_KEY"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -2009,6 +2021,12 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     text = "ClickHouse inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
 
     [[part.section.row]]
+    keys = ["FI_INGEST_BATCH_SIZE"]
+    default = "`5000`"
+    setups = ["S", "D", "H"]
+    text = "Maximum pending span rows buffered by the trace collector before flushing a batch to ClickHouse (batches also flush on `FI_BATCH_MAX_AGE`, default `5s`). Raise alongside `FI_COLLECTOR_GOMEMLIMIT`, `FI_INGEST_BUDGET_MIB`, and `FI_INSERT_CONCURRENCY` when tuning for larger bursts."
+
+    [[part.section.row]]
     keys = ["FI_MAX_PROJECT_VERSION_KEYS"]
     default = "`256`"
     setups = ["S", "D", "H"]
@@ -2921,9 +2939,9 @@ Read only by `docker-compose.dev.yml` and `docker-compose.distributed.dev.yml`.
 
     [[part.section.row]]
     keys = ["FI_API_KEY", "FI_SECRET_KEY"]
-    default = "required by the local sandbox server"
-    setups = ["dev"]
-    text = "Organization API key pair the local sandbox server files results with. Never set on the simulation runner."
+    default = "empty (required by the local sandbox server)"
+    setups = ["S", "D", "dev"]
+    text = "Organization API key pair forwarded to `agentcc-gateway` for optional OTLP trace export and used by the local sandbox server. Never set on the simulation runner."
 
 [[part]]
 heading = "5. Internal: set by the compose files"

@@ -691,8 +691,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             else:
                 return self._gm.bad_request(serializer.errors)
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except Exception:
+            logger.exception("user_alert_monitor_create_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create alert. Please try again."
+            )
 
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,

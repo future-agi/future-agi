@@ -594,6 +594,8 @@ def detect_and_build_media_blocks(
 
         try:
             detected = detect_input_type(remaining) or {}
+        except MediaNotAccessibleError:
+            raise
         except Exception:
             detected = {}
 

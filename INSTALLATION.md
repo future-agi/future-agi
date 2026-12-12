@@ -351,6 +351,26 @@ docker compose --profile sandbox rm -sf code-executor   # after turning sandbox 
 docker compose --profile ml rm -sf serving              # after turning ml off
 ```
 
+#### Sizing and trace throughput
+
+Standalone runs `fi-collector` inside `app` with default soft memory limit
+`GOMEMLIMIT=512MiB` (`FI_COLLECTOR_GOMEMLIMIT=512MiB`), an ingest budget of
+216 MiB (144 MiB work pool), and `FI_INSERT_CONCURRENCY=3`.
+
+- **Measured Standalone ceiling:** roughly **3,200–4,100 spans/s** over OTLP
+  HTTP/JSON on an `n2d-standard-32` host at the default `512MiB` / `3`
+  concurrency settings. Sustained bursts above that rate receive HTTP `503`
+  (`"server busy"`, `Retry-After: 1`) so exporters retry instead of OOMing the
+  container.
+- **Tuning on a larger Standalone host:** raise `FI_COLLECTOR_GOMEMLIMIT` (for
+  example `1GiB` or `2GiB`), and if needed tune `FI_INGEST_BUDGET_MIB`,
+  `FI_INSERT_CONCURRENCY`, `FI_INGEST_BATCH_SIZE` (default `5000` rows per
+  ClickHouse flush), and `FI_INGEST_MAX_WAIT` (default `2s`). Keep exporter
+  batches at `4096` spans or fewer when spans carry large attribute payloads.
+- **High-volume workloads:** switch to [Distributed (at scale)](#distributed-at-scale)
+  or [Helm (Distributed on Kubernetes)](#helm-distributed-on-kubernetes) for
+  dedicated collector replicas and higher sustained throughput.
+
 #### Code evals and the sandbox
 
 Custom code evals run user-written Python or JavaScript. In Standalone without
@@ -2187,6 +2207,46 @@ gateway and deployment control plane:
    `NO_STARTUP_DB_MUTATIONS=true`, pass explicit operator environment flags
    (`-e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false`)
    when running administrative management commands via `docker compose exec`.
+
+### Deployments engine (Omega EE `selfhost` / `deploy-host` profile)
+
+When Future AGI is paired with Omega EE with host assertions enabled, project
+deployments refuse to run on the control-plane host's own Docker engine
+(`503 deployments_unavailable`) unless a dedicated deployment engine is
+configured. Do **not** bind the control-plane host's Docker socket as a
+workaround.
+
+The `selfhost`-profile Omega EE instance is the **same** Omega EE control plane
+that Future AGI's Omega gateway (`OMEGA_REMOTE_BASE_URL`) points at. Both the
+Future AGI gateway and that Omega EE instance must share the same **issuer
+trust** (`OMEGA_ASSERTION_JWKS_FILE` / issuer URL) and the same **host-events
+secret** (`OMEGA_HOST_EVENTS_SECRET`).
+
+1. Provision Omega EE on a dedicated deploy-engine host using its `selfhost`
+   (or `deploy-host`) profile with explicit preview opt-in:
+
+   ```bash
+   sudo env OMEGA_DEPLOYMENTS_PREVIEW=accept sh deploy/selfhost/install.sh <channel> <release>
+   ```
+
+   (Or invoke `OMEGA_DEPLOYMENTS_PREVIEW=accept OMEGA_RELEASE_PROFILE=selfhost sh deploy/release-compose.sh ...`.)
+2. Verify end-to-end project deployments with Omega EE's acceptance script
+   (`deploy/selfhost/verify/deployment.sh`).
+3. Confirm Omega EE has the exact deployment-engine and mTLS Docker variables
+   configured (with your dedicated deploy-host IP, port range, and certificate
+   directory), then reload the Future AGI **Deployments** page:
+
+   ```bash
+   OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS=10.77.0.2
+   OMEGA_WORKSPACE_DEPLOY_PORT_RANGE=20000-20099
+   DOCKER_HOST=tcp://10.77.0.2:2376
+   DOCKER_TLS_VERIFY=1
+   DOCKER_CERT_PATH=/etc/omega/deploy-engine-certs
+   ```
+
+   (Single-host local evaluation only: `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`
+   relaxes the host-engine refusal; never enable it on a shared or production
+   server.)
 
 ---
 

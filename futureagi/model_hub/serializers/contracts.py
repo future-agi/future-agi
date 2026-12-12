@@ -1362,6 +1362,18 @@ class ConditionalColumnRequestSerializer(serializers.Serializer):
     concurrency = serializers.IntegerField(required=False, default=5)
 
 
+# Hugging Face models a vector-DB column may embed with (mirrors model serving's
+# approved list so frontend and backend enforce the same allowlist).
+APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
+    {
+        "all-mpnet-base-v2",
+        "all-MiniLM-L6-v2",
+        "sentence-transformers/all-mpnet-base-v2",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    }
+)
+
+
 class RerunOperationRequestSerializer(serializers.Serializer):
     operation_type = serializers.CharField()
     config = serializers.JSONField(required=False)

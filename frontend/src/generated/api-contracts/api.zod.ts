@@ -332,6 +332,25 @@ export const AccountsAwsMarketplaceSignupCreateResponse = zod.object({
 });
 
 /**
+ * Change the signed-in user's password after verifying their current password.
+ */
+
+export const AccountsChangePasswordCreateBody = zod.object({
+  current_password: zod.string().min(1),
+  new_password: zod.string().min(1),
+  repeat_password: zod.string().min(1),
+});
+
+export const AccountsChangePasswordCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+    access: zod.string().min(1).optional(),
+    refresh: zod.string().min(1).optional(),
+  }),
+});
+
+/**
  * List API client libraries seen in the caller's workspace over the last 30 days.
  */
 
@@ -489,6 +508,33 @@ export const AccountsGetUserProfileDetailsListResponse = zod.object({
   name: zod.string(),
   email: zod.string().email().min(1),
   org_name: zod.string(),
+});
+
+/**
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ */
+
+export const AccountsHandoffRedeemCreateBody = zod.object({
+  code: zod.string().min(1),
+  kind: zod.enum(["aws_marketplace", "saml", "sos", "sso"]),
+});
+
+export const AccountsHandoffRedeemCreateResponse = zod.object({
+  access: zod.string().min(1),
+  refresh: zod.string().min(1),
+});
+
+/**
+ * Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.
+ */
+
+export const AccountsHandoffWsTicketCreateBody = zod.object({
+  path: zod.string().min(1),
+  query: zod.record(zod.string(), zod.string().min(1)).optional(),
+});
+
+export const AccountsHandoffWsTicketCreateResponse = zod.object({
+  ticket: zod.string().min(1),
 });
 
 export const AccountsKeyDeleteSecretKeyBody = zod.object({
@@ -4327,6 +4373,7 @@ export const AgentccApiKeysListResponse = zod.object({
       allowed_models: zod.object({}).passthrough().optional(),
       allowed_providers: zod.object({}).passthrough().optional(),
       metadata: zod.object({}).passthrough().optional(),
+      metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
       last_used_at: zod.string().datetime({ offset: true }).optional(),
       expires_at: zod.string().datetime({ offset: true }).optional(),
       organization: zod.string().uuid().optional(),
@@ -4349,6 +4396,7 @@ export const AgentccApiKeysCreateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4360,6 +4408,8 @@ its in-memory KeyStore on restart.
 
 Authenticated by admin token (not user JWT).
  */
+
+export const agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault = `off`;
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -4373,6 +4423,11 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       models: zod.array(zod.string().min(1)),
       providers: zod.array(zod.string().min(1)),
       metadata: zod.record(zod.string(), zod.string()),
+      metadata_enforcement: zod
+        .enum(["off", "log_only", "reject"])
+        .default(
+          agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault,
+        ),
       expires_at: zod.string().datetime({ offset: true }).nullable(),
     }),
   ),
@@ -4390,6 +4445,7 @@ export const AgentccApiKeysSyncBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4417,6 +4473,7 @@ export const AgentccApiKeysReadResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4444,6 +4501,7 @@ export const AgentccApiKeysUpdateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4464,6 +4522,7 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4491,6 +4550,7 @@ export const AgentccApiKeysPartialUpdateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4514,6 +4574,7 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4548,6 +4609,7 @@ export const AgentccApiKeysRevokeBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -7640,6 +7702,12 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe("Comma-separated HTTP status codes from 100 to 599."),
+  metadata_error: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional(),
   user_id: zod.string().optional(),
@@ -68166,6 +68234,11 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     }),
   ),
   fit: zod.object({
+    requires_mapping_review: zod
+      .boolean()
+      .describe(
+        "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+      ),
     split_coverage: zod.object({
       train: zod.object({
         runnable: zod.number(),
@@ -68191,6 +68264,11 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
         world: zod.string().min(1),
         agent: zod.string().min(1),
         kind: zod.enum(["matched", "mapped", "missing"]),
+        missing_fields: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+          ),
       }),
     ),
     platform_actions: zod.array(
@@ -96512,6 +96590,8 @@ export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemRequi
   true;
 export const simulateApiHarnessJobsListResponseStatusCheckpointRoundsMin = 0;
 
+export const simulateApiHarnessJobsListResponseConversationBlockingInputEvidenceItemPathMax = 200;
+
 export const simulateApiHarnessJobsListResponseConversationEventWatermarkMin = 0;
 
 export const simulateApiHarnessJobsListResponseConsumptionTextSimTokensMin = 0;
@@ -96830,12 +96910,31 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       stage: zod.string().min(1),
       active_invocation_id: zod.string().min(1),
       blocking_input: zod.object({
+        schema_version: zod.number().optional(),
+        source: zod.enum(["chat", "build"]).optional(),
         message_id: zod.string().min(1),
         kind: zod
           .string()
           .min(1)
-          .describe("question_requested or confirmation_requested."),
+          .describe(
+            "question_requested, confirmation_requested, or build_question.",
+          ),
+        question_id: zod.string().min(1).optional(),
+        type: zod
+          .enum([
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ])
+          .optional(),
+        subject: zod.string().min(1).optional(),
+        secret: zod.boolean().optional(),
+        multi: zod.boolean().optional(),
         prompt: zod.string().optional(),
+        title: zod.string().optional(),
+        body: zod.string().optional(),
+        primary_label: zod.string().optional(),
+        helper_text: zod.string().optional(),
         options: zod.array(zod.object({}).passthrough()).optional(),
         options_only: zod
           .boolean()
@@ -96843,6 +96942,22 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
           .describe(
             "True when only one of its options answers it: free text is not an answer.",
           ),
+        evidence: zod
+          .array(
+            zod.object({
+              path: zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsListResponseConversationBlockingInputEvidenceItemPathMax,
+                ),
+              line: zod.number().min(1),
+            }),
+          )
+          .optional(),
+        warm_until: zod.string().datetime({ offset: true }).optional(),
+        parked: zod.boolean().optional(),
+        expires_at: zod.string().datetime({ offset: true }).optional(),
       }),
       messages: zod.array(
         zod.object({
@@ -98271,6 +98386,9 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
 
 export const simulateApiHarnessJobsPreflightResponseElapsedMsMin = 0;
 
+export const simulateApiHarnessJobsPreflightResponseSourceCandidatesDefault =
+  [];
+
 export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   ready_to_submit: zod.boolean(),
   state: zod.enum(["connected", "failed"]),
@@ -98324,7 +98442,11 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   source: zod
     .object({
       languages: zod.array(zod.string().min(1)).optional(),
-      candidates: zod.array(zod.string().min(1)).optional(),
+      candidates: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseSourceCandidatesDefault,
+        ),
       entrypoint_candidates: zod.array(zod.string().min(1)).optional(),
       python_extras: zod.array(zod.string().min(1)).optional(),
     })
@@ -98461,6 +98583,8 @@ export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValid
 export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemRequiredDefault =
   true;
 export const simulateApiHarnessJobsReadResponseStatusCheckpointRoundsMin = 0;
+
+export const simulateApiHarnessJobsReadResponseConversationBlockingInputEvidenceItemPathMax = 200;
 
 export const simulateApiHarnessJobsReadResponseConversationEventWatermarkMin = 0;
 
@@ -98780,12 +98904,31 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       stage: zod.string().min(1),
       active_invocation_id: zod.string().min(1),
       blocking_input: zod.object({
+        schema_version: zod.number().optional(),
+        source: zod.enum(["chat", "build"]).optional(),
         message_id: zod.string().min(1),
         kind: zod
           .string()
           .min(1)
-          .describe("question_requested or confirmation_requested."),
+          .describe(
+            "question_requested, confirmation_requested, or build_question.",
+          ),
+        question_id: zod.string().min(1).optional(),
+        type: zod
+          .enum([
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ])
+          .optional(),
+        subject: zod.string().min(1).optional(),
+        secret: zod.boolean().optional(),
+        multi: zod.boolean().optional(),
         prompt: zod.string().optional(),
+        title: zod.string().optional(),
+        body: zod.string().optional(),
+        primary_label: zod.string().optional(),
+        helper_text: zod.string().optional(),
         options: zod.array(zod.object({}).passthrough()).optional(),
         options_only: zod
           .boolean()
@@ -98793,6 +98936,22 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           .describe(
             "True when only one of its options answers it: free text is not an answer.",
           ),
+        evidence: zod
+          .array(
+            zod.object({
+              path: zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsReadResponseConversationBlockingInputEvidenceItemPathMax,
+                ),
+              line: zod.number().min(1),
+            }),
+          )
+          .optional(),
+        warm_until: zod.string().datetime({ offset: true }).optional(),
+        parked: zod.boolean().optional(),
+        expires_at: zod.string().datetime({ offset: true }).optional(),
       }),
       messages: zod.array(
         zod.object({
@@ -99021,6 +99180,32 @@ export const SimulateApiHarnessJobsAdjustBody = zod.object({
 });
 
 /**
+ * The value is write-only, never stored in message rows or job payloads, and
+triggers a park-and-relaunch with a freshly minted secret_ref.
+ * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
+ */
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
+  zod.object({
+    id: zod.string(),
+    question_id: zod.string(),
+  });
+
+export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
+  zod.object({
+    value: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
+  });
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
+  zod.object({
+    status: zod.enum(["accepted"]),
+  });
+
+/**
  * Validates the v1.6 request contract and delegates execution to the public backend selected by
 ``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
 selects its managed sandbox runtime.
@@ -99058,6 +99243,8 @@ export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemVal
 export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemRequiredDefault =
   true;
 export const simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseConversationBlockingInputEvidenceItemPathMax = 200;
 
 export const simulateApiHarnessJobsCancelResponseConversationEventWatermarkMin = 0;
 
@@ -99377,12 +99564,31 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       stage: zod.string().min(1),
       active_invocation_id: zod.string().min(1),
       blocking_input: zod.object({
+        schema_version: zod.number().optional(),
+        source: zod.enum(["chat", "build"]).optional(),
         message_id: zod.string().min(1),
         kind: zod
           .string()
           .min(1)
-          .describe("question_requested or confirmation_requested."),
+          .describe(
+            "question_requested, confirmation_requested, or build_question.",
+          ),
+        question_id: zod.string().min(1).optional(),
+        type: zod
+          .enum([
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ])
+          .optional(),
+        subject: zod.string().min(1).optional(),
+        secret: zod.boolean().optional(),
+        multi: zod.boolean().optional(),
         prompt: zod.string().optional(),
+        title: zod.string().optional(),
+        body: zod.string().optional(),
+        primary_label: zod.string().optional(),
+        helper_text: zod.string().optional(),
         options: zod.array(zod.object({}).passthrough()).optional(),
         options_only: zod
           .boolean()
@@ -99390,6 +99596,22 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           .describe(
             "True when only one of its options answers it: free text is not an answer.",
           ),
+        evidence: zod
+          .array(
+            zod.object({
+              path: zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsCancelResponseConversationBlockingInputEvidenceItemPathMax,
+                ),
+              line: zod.number().min(1),
+            }),
+          )
+          .optional(),
+        warm_until: zod.string().datetime({ offset: true }).optional(),
+        parked: zod.boolean().optional(),
+        expires_at: zod.string().datetime({ offset: true }).optional(),
       }),
       messages: zod.array(
         zod.object({
@@ -101890,14 +102112,23 @@ export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
  * How a connected agent fits a release suite: its tools paired with the world's and
 the cases that pairing can measure. Nothing is built.
  */
+export const simulateApiHarnessReleasesFitBodyRetryReadingDefault = false;
 
 export const SimulateApiHarnessReleasesFitBody = zod.object({
   suite_id: zod.string().uuid(),
   agent_version_id: zod.string().uuid(),
+  retry_reading: zod
+    .boolean()
+    .default(simulateApiHarnessReleasesFitBodyRetryReadingDefault),
   pairing: zod.record(zod.string(), zod.string().min(1)).optional(),
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
+  requires_mapping_review: zod
+    .boolean()
+    .describe(
+      "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+    ),
   split_coverage: zod.object({
     train: zod.object({
       runnable: zod.number(),
@@ -101923,6 +102154,11 @@ export const SimulateApiHarnessReleasesFitResponse = zod.object({
       world: zod.string().min(1),
       agent: zod.string().min(1),
       kind: zod.enum(["matched", "mapped", "missing"]),
+      missing_fields: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+        ),
     }),
   ),
   platform_actions: zod.array(
@@ -160852,6 +161088,1474 @@ export const UsageGetLatestPricesListResponse = zod.object({
   result: zod.record(zod.string(), zod.number()),
 });
 
+/**
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ */
+export const UsageLedgerV1BalanceListQueryParams = zod.object({
+  format: zod.enum(["json"]).optional().describe("Omit or use json for JSON."),
+});
+
+export const usageLedgerV1BalanceListResponseOrgIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1BalanceListResponseAsOfRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+);
+export const usageLedgerV1BalanceListResponseCutoverAtRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+);
+export const usageLedgerV1BalanceListResponseDebtMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseRemainingPromotionalMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseRemainingCommitMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseRemainingPurchasedMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponsePromotionalExpiringItemAmountMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponsePromotionalExpiringItemExpiresAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1BalanceListResponsePromotionalExpiringMax = 10;
+
+export const usageLedgerV1BalanceListResponseGatewayGrantedTotalMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseGatewayGrantedVersionMin = 0;
+
+export const usageLedgerV1BalanceListResponseGatewaySpentMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseGatewayHeldMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseLowBalanceThresholdMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseAutoTopupThresholdMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseAutoTopupAmountMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseAutoTopupDailyAmountCapMicrosMin = 0;
+
+export const usageLedgerV1BalanceListResponseAutoTopupDisabledReasonMax = 255;
+
+export const UsageLedgerV1BalanceListResponse = zod.object({
+  org_id: zod
+    .string()
+    .uuid()
+    .regex(usageLedgerV1BalanceListResponseOrgIdRegExp),
+  as_of: zod
+    .string()
+    .datetime({ offset: true })
+    .regex(usageLedgerV1BalanceListResponseAsOfRegExp),
+  currency: zod.enum(["usd"]),
+  billing_channel: zod.enum([
+    "stripe_selfserve",
+    "stripe_invoiced",
+    "gcp_marketplace",
+    "aws_marketplace",
+    "none",
+  ]),
+  funding: zod.enum(["prepaid_only", "prepaid_then_postpaid"]),
+  billing_path: zod.enum(["legacy", "ledger"]),
+  cutover_at: zod
+    .string()
+    .datetime({ offset: true })
+    .regex(usageLedgerV1BalanceListResponseCutoverAtRegExp),
+  balance_micros: zod
+    .number()
+    .describe(
+      "credit_total - settled_spend_micros - platform_spend_micros, from Postgres. Negative is debt.",
+    ),
+  debt_micros: zod
+    .number()
+    .min(usageLedgerV1BalanceListResponseDebtMicrosMin)
+    .describe("max(-balance_micros, 0)."),
+  remaining: zod.object({
+    promotional_micros: zod
+      .number()
+      .min(usageLedgerV1BalanceListResponseRemainingPromotionalMicrosMin),
+    commit_micros: zod
+      .number()
+      .min(usageLedgerV1BalanceListResponseRemainingCommitMicrosMin),
+    purchased_micros: zod
+      .number()
+      .min(usageLedgerV1BalanceListResponseRemainingPurchasedMicrosMin),
+  }),
+  promotional_expiring: zod
+    .array(
+      zod.object({
+        amount_micros: zod
+          .number()
+          .min(
+            usageLedgerV1BalanceListResponsePromotionalExpiringItemAmountMicrosMin,
+          ),
+        expires_at: zod
+          .string()
+          .datetime({ offset: true })
+          .regex(
+            usageLedgerV1BalanceListResponsePromotionalExpiringItemExpiresAtRegExp,
+          ),
+      }),
+    )
+    .max(usageLedgerV1BalanceListResponsePromotionalExpiringMax)
+    .describe("Unspent promotional grants with an expiry, soonest first."),
+  refusing: zod
+    .boolean()
+    .describe(
+      "True when funding is prepaid_only and balance_micros <= 0; prepaid usage cannot start until credits are available.",
+    ),
+  gateway: zod
+    .object({
+      state: zod.enum(["ok", "na_managed_off", "unreachable"]),
+      granted_total_micros: zod
+        .number()
+        .min(usageLedgerV1BalanceListResponseGatewayGrantedTotalMicrosMin),
+      granted_version: zod
+        .number()
+        .min(usageLedgerV1BalanceListResponseGatewayGrantedVersionMin),
+      spent_micros: zod
+        .number()
+        .min(usageLedgerV1BalanceListResponseGatewaySpentMicrosMin),
+      held_micros: zod
+        .number()
+        .min(usageLedgerV1BalanceListResponseGatewayHeldMicrosMin),
+      available_micros: zod.number(),
+    })
+    .describe(
+      "The gateway's current credit totals and request holds. Numeric values are null unless state is ok.",
+    ),
+  low_balance_threshold_micros: zod
+    .number()
+    .min(usageLedgerV1BalanceListResponseLowBalanceThresholdMicrosMin),
+  auto_topup: zod.object({
+    enabled: zod.boolean(),
+    threshold_micros: zod
+      .number()
+      .min(usageLedgerV1BalanceListResponseAutoTopupThresholdMicrosMin),
+    amount_micros: zod
+      .number()
+      .min(usageLedgerV1BalanceListResponseAutoTopupAmountMicrosMin),
+    daily_count_cap: zod.number().min(1),
+    daily_amount_cap_micros: zod
+      .number()
+      .min(usageLedgerV1BalanceListResponseAutoTopupDailyAmountCapMicrosMin),
+    disabled_reason: zod
+      .string()
+      .max(usageLedgerV1BalanceListResponseAutoTopupDisabledReasonMax),
+  }),
+});
+
+/**
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ */
+export const usageLedgerV1EntriesListQueryPeriodRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+export const usageLedgerV1EntriesListQueryLimitDefault = 50;
+export const usageLedgerV1EntriesListQueryLimitMax = 200;
+
+export const UsageLedgerV1EntriesListQueryParams = zod.object({
+  from: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Inclusive timestamp, with a timezone offset."),
+  to: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Exclusive timestamp, with a timezone offset."),
+  period: zod
+    .string()
+    .regex(usageLedgerV1EntriesListQueryPeriodRegExp)
+    .optional()
+    .describe("UTC billing month; defaults to the current month."),
+  kind: zod
+    .array(
+      zod.enum([
+        "topup",
+        "grant",
+        "spend",
+        "refund",
+        "adjustment",
+        "expiry",
+        "usage_debit",
+        "topup_reversal",
+        "dispute_hold",
+        "dispute_release",
+      ]),
+    )
+    .optional()
+    .describe("Entry kinds, comma-separated."),
+  product: zod.string().optional().describe("Filter by product."),
+  dimension: zod.string().optional().describe("Exact-match filter."),
+  funding: zod.string().optional().describe("Exact-match filter."),
+  agent_id: zod.string().optional().describe("Exact-match filter."),
+  api_key_id: zod.string().optional().describe("Exact-match filter."),
+  purpose: zod.string().optional().describe("Exact-match filter."),
+  cursor: zod
+    .string()
+    .optional()
+    .describe(
+      "Opaque cursor from the prior response; bound to the same filters.",
+    ),
+  limit: zod
+    .number()
+    .min(1)
+    .max(usageLedgerV1EntriesListQueryLimitMax)
+    .default(usageLedgerV1EntriesListQueryLimitDefault)
+    .describe("JSON page size."),
+  format: zod
+    .enum(["json", "csv"])
+    .optional()
+    .describe(
+      "Omit or use json for JSON; csv returns all matching rows as a CSV document.",
+    ),
+});
+
+export const usageLedgerV1EntriesListResponseEntriesItemIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1EntriesListResponseEntriesItemOccurredAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1EntriesListResponseEntriesItemCreatedAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1EntriesListResponseEntriesItemDimensionRegExp =
+  new RegExp("^[a-z][a-z0-9_]{1,29}$");
+export const usageLedgerV1EntriesListResponseEntriesItemQuantityRegExp =
+  new RegExp("^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$");
+export const usageLedgerV1EntriesListResponseEntriesItemUnitRegExp = new RegExp(
+  "^[a-z][a-z0-9_]{0,31}$",
+);
+export const usageLedgerV1EntriesListResponseEntriesItemPeriodRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])$");
+export const usageLedgerV1EntriesListResponseEntriesItemLateOfPeriodRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])$");
+export const usageLedgerV1EntriesListResponseEntriesItemWorkspaceIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1EntriesListResponseEntriesItemAgentIdMax = 128;
+
+export const usageLedgerV1EntriesListResponseEntriesItemAgentRunIdMax = 128;
+
+export const usageLedgerV1EntriesListResponseEntriesItemApiKeyIdMax = 255;
+
+export const usageLedgerV1EntriesListResponseEntriesItemSourceKindMax = 32;
+
+export const usageLedgerV1EntriesListResponseEntriesItemSourceRefMax = 255;
+
+export const usageLedgerV1EntriesListResponseEntriesItemRequestIdMax = 255;
+
+export const usageLedgerV1EntriesListResponseEntriesItemModelMax = 255;
+
+export const usageLedgerV1EntriesListResponseEntriesItemPriceCatalogVersionMax = 32;
+
+export const usageLedgerV1EntriesListResponseEntriesItemPriceCatalogVersionRegExp =
+  new RegExp("^price-catalog\\.v(0|[1-9][0-9]{0,5})$");
+export const usageLedgerV1EntriesListResponseEntriesItemGatewayCatalogSnapshotIdMax = 32;
+
+export const usageLedgerV1EntriesListResponseEntriesItemStripeRefMax = 255;
+
+export const usageLedgerV1EntriesListResponseEntriesItemExpiresAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1EntriesListResponseEntriesItemCategoryMax = 32;
+
+export const usageLedgerV1EntriesListResponseEntriesMax = 200;
+
+export const usageLedgerV1EntriesListResponseNextCursorRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,1024}$",
+);
+
+export const UsageLedgerV1EntriesListResponse = zod.object({
+  order: zod.enum(["occurred_at_desc"]),
+  entries: zod
+    .array(
+      zod
+        .object({
+          id: zod
+            .string()
+            .uuid()
+            .regex(usageLedgerV1EntriesListResponseEntriesItemIdRegExp),
+          kind: zod.enum([
+            "topup",
+            "grant",
+            "spend",
+            "refund",
+            "adjustment",
+            "expiry",
+            "usage_debit",
+            "topup_reversal",
+            "dispute_hold",
+            "dispute_release",
+          ]),
+          amount_micros: zod.number(),
+          occurred_at: zod
+            .string()
+            .datetime({ offset: true })
+            .regex(usageLedgerV1EntriesListResponseEntriesItemOccurredAtRegExp),
+          created_at: zod
+            .string()
+            .datetime({ offset: true })
+            .regex(usageLedgerV1EntriesListResponseEntriesItemCreatedAtRegExp),
+          product: zod.enum([
+            "gateway",
+            "agents",
+            "sandboxes",
+            "deployments",
+            "evals",
+            "platform",
+          ]),
+          dimension: zod
+            .string()
+            .regex(usageLedgerV1EntriesListResponseEntriesItemDimensionRegExp),
+          quantity: zod
+            .string()
+            .regex(usageLedgerV1EntriesListResponseEntriesItemQuantityRegExp),
+          unit: zod
+            .string()
+            .regex(usageLedgerV1EntriesListResponseEntriesItemUnitRegExp),
+          funding: zod.enum([
+            "promo",
+            "commit",
+            "purchased",
+            "invoice",
+            "debt",
+            "marketplace",
+            "free",
+          ]),
+          period: zod
+            .string()
+            .regex(usageLedgerV1EntriesListResponseEntriesItemPeriodRegExp),
+          late_of_period: zod
+            .string()
+            .regex(
+              usageLedgerV1EntriesListResponseEntriesItemLateOfPeriodRegExp,
+            ),
+          workspace_id: zod
+            .string()
+            .uuid()
+            .regex(
+              usageLedgerV1EntriesListResponseEntriesItemWorkspaceIdRegExp,
+            ),
+          agent_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemAgentIdMax),
+          agent_run_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemAgentRunIdMax),
+          api_key_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemApiKeyIdMax),
+          purpose: zod.enum(["learning"]),
+          source_kind: zod
+            .string()
+            .max(usageLedgerV1EntriesListResponseEntriesItemSourceKindMax),
+          source_ref: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemSourceRefMax),
+          request_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemRequestIdMax),
+          model: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemModelMax),
+          price_catalog_version: zod
+            .string()
+            .max(
+              usageLedgerV1EntriesListResponseEntriesItemPriceCatalogVersionMax,
+            )
+            .regex(
+              usageLedgerV1EntriesListResponseEntriesItemPriceCatalogVersionRegExp,
+            ),
+          gateway_catalog_snapshot_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1EntriesListResponseEntriesItemGatewayCatalogSnapshotIdMax,
+            ),
+          stripe_ref: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EntriesListResponseEntriesItemStripeRefMax),
+          expires_at: zod
+            .string()
+            .datetime({ offset: true })
+            .regex(usageLedgerV1EntriesListResponseEntriesItemExpiresAtRegExp),
+          category: zod
+            .string()
+            .max(usageLedgerV1EntriesListResponseEntriesItemCategoryMax),
+        })
+        .describe(
+          "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
+        ),
+    )
+    .max(usageLedgerV1EntriesListResponseEntriesMax),
+  next_cursor: zod
+    .string()
+    .regex(usageLedgerV1EntriesListResponseNextCursorRegExp)
+    .describe(
+      "Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.",
+    ),
+});
+
+/**
+ * Ingest usage events with a ledger service credential in Authorization: Bearer fa_ledger_<credential>. Session cookies and personal API keys are not accepted. Each item is validated independently; a malformed item is refused without discarding valid peers. A successful batch returns HTTP 200, with one result per item in request order. Retry identical event bytes after 503.
+ */
+export const usageLedgerV1EventsCreateBodyEventsItemEventIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1EventsCreateBodyEventsItemOrgIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1EventsCreateBodyEventsItemWorkspaceIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1EventsCreateBodyEventsItemDimensionRegExp =
+  new RegExp("^[a-z][a-z0-9_]{1,29}$");
+export const usageLedgerV1EventsCreateBodyEventsItemEventTypeRegExp =
+  new RegExp("^[a-z][a-z0-9_]{1,49}$");
+export const usageLedgerV1EventsCreateBodyEventsItemQuantityRegExp = new RegExp(
+  "^(?!0+([.]0+)?$)(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$",
+);
+export const usageLedgerV1EventsCreateBodyEventsItemUnitRegExp = new RegExp(
+  "^[a-z][a-z0-9_]{0,31}$",
+);
+export const usageLedgerV1EventsCreateBodyEventsItemOccurredAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1EventsCreateBodyEventsItemSourceRefMax = 255;
+
+export const usageLedgerV1EventsCreateBodyEventsItemAttributionAgentIdMax = 128;
+
+export const usageLedgerV1EventsCreateBodyEventsItemAttributionAgentRunIdMax = 128;
+
+export const usageLedgerV1EventsCreateBodyEventsItemAttributionApiKeyIdMax = 255;
+
+export const usageLedgerV1EventsCreateBodyEventsItemAttributesRequestIdMax = 255;
+
+export const usageLedgerV1EventsCreateBodyEventsItemAttributesModelMax = 255;
+
+export const usageLedgerV1EventsCreateBodyEventsItemAttributesTaskDispositionMax = 64;
+
+export const usageLedgerV1EventsCreateBodyEventsMax = 500;
+
+export const UsageLedgerV1EventsCreateBody = zod.object({
+  events: zod
+    .array(
+      zod.object({
+        v: zod.enum(["1"]),
+        event_id: zod
+          .string()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemEventIdRegExp)
+          .describe(
+            "A lowercase version-5 UUID derived from the source object (usage-event-v1.md section 3). A random (version-4) id is refused with event_id_not_derived.",
+          ),
+        org_id: zod
+          .string()
+          .uuid()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemOrgIdRegExp)
+          .describe(
+            "The Future AGI Organization id. Never an EE native org id: EE takes host_org from its host binding.",
+          ),
+        workspace_id: zod
+          .string()
+          .uuid()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemWorkspaceIdRegExp)
+          .describe(
+            "The Future AGI workspace id (EE: the binding's host_workspace). null only when the source has no workspace.",
+          ),
+        product: zod.enum([
+          "gateway",
+          "agents",
+          "sandboxes",
+          "deployments",
+          "evals",
+          "platform",
+        ]),
+        dimension: zod
+          .string()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemDimensionRegExp)
+          .describe(
+            "The id of a price-catalog-v1 dimensions[] row, validated against the catalog chosen by price-catalog-v1.md section 1. The catalog fixes the dimension's product and native unit.",
+          ),
+        event_type: zod
+          .string()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemEventTypeRegExp)
+          .describe(
+            "The catalog call type (today a BillingEventType value, a billing.yaml api_call_types key). It must map to dimension.",
+          ),
+        quantity: zod
+          .string()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemQuantityRegExp)
+          .describe(
+            "A positive decimal in the dimension's native unit: at most 14 integer and 6 fraction digits (UsageEventLog.amount_raw is Decimal(20,6)). No exponent, sign or leading zero. Zero and negative quantities are refused; corrections are ledger adjustments, never negative usage.",
+          ),
+        unit: zod
+          .string()
+          .regex(usageLedgerV1EventsCreateBodyEventsItemUnitRegExp)
+          .describe(
+            "Must equal the catalog native unit of dimension. The ingest never multiplies by per_call.",
+          ),
+        occurred_at: zod
+          .string()
+          .datetime({ offset: true })
+          .regex(usageLedgerV1EventsCreateBodyEventsItemOccurredAtRegExp)
+          .describe(
+            "When the usage happened, a stable property of the source object. Never the emit or retry time.",
+          ),
+        source: zod.object({
+          system: zod
+            .enum([
+              "fa_platform",
+              "fa_gateway_ingest",
+              "fa_gateway_settlement",
+              "ee_daemon",
+            ])
+            .describe(
+              "The producer. The ingest credential names the systems and products it may emit; anything else is refused with source_not_permitted. An out-of-process credential is also bound to orgs and workspaces; any other org_id is refused with org_not_permitted before the org is looked up.",
+            ),
+          ref: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EventsCreateBodyEventsItemSourceRefMax)
+            .describe(
+              "The source object the event_id is derived from: a task id, a request id, a delivery-group hash. Stored as the ledger's source_ref.",
+            ),
+        }),
+        attribution: zod.object({
+          agent_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EventsCreateBodyEventsItemAttributionAgentIdMax),
+          agent_run_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1EventsCreateBodyEventsItemAttributionAgentRunIdMax,
+            ),
+          api_key_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1EventsCreateBodyEventsItemAttributionApiKeyIdMax),
+          purpose: zod
+            .enum(["learning"])
+            .describe(
+              "learning marks work the managed learning service did for this agent. It has no meter of its own. null is ordinary use.",
+            ),
+        }),
+        attributes: zod
+          .object({
+            credential_type: zod.enum(["managed", "byok"]).optional(),
+            request_id: zod
+              .string()
+              .min(1)
+              .max(
+                usageLedgerV1EventsCreateBodyEventsItemAttributesRequestIdMax,
+              )
+              .optional(),
+            model: zod
+              .string()
+              .max(usageLedgerV1EventsCreateBodyEventsItemAttributesModelMax)
+              .optional(),
+            task_disposition: zod
+              .string()
+              .max(
+                usageLedgerV1EventsCreateBodyEventsItemAttributesTaskDispositionMax,
+              )
+              .optional(),
+            occurred_at_source: zod
+              .enum(["source_time", "entry_timestamp"])
+              .optional(),
+          })
+          .describe(
+            "Context the rater may read. Unknown keys are stored and ignored. The reserved keys are typed here.",
+          ),
+      }),
+    )
+    .min(1)
+    .max(usageLedgerV1EventsCreateBodyEventsMax)
+    .describe(
+      "Usage events in request order. Each item is validated independently; a malformed item is refused without discarding valid peers.",
+    ),
+});
+
+export const usageLedgerV1EventsCreateResponseResultsItemIndexMin = 0;
+export const usageLedgerV1EventsCreateResponseResultsItemIndexMax = 499;
+
+export const usageLedgerV1EventsCreateResponseResultsItemEventIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1EventsCreateResponseResultsItemDetailMax = 500;
+
+export const usageLedgerV1EventsCreateResponseResultsMax = 500;
+
+export const UsageLedgerV1EventsCreateResponse = zod.object({
+  results: zod
+    .array(
+      zod.object({
+        index: zod
+          .number()
+          .min(usageLedgerV1EventsCreateResponseResultsItemIndexMin)
+          .max(usageLedgerV1EventsCreateResponseResultsItemIndexMax),
+        event_id: zod
+          .string()
+          .uuid()
+          .regex(usageLedgerV1EventsCreateResponseResultsItemEventIdRegExp)
+          .describe("null only when the item had no readable event_id."),
+        status: zod.enum(["accepted", "duplicate", "refused"]),
+        reason: zod
+          .enum([
+            "malformed_event",
+            "event_id_not_derived",
+            "unknown_org",
+            "workspace_not_in_org",
+            "source_not_permitted",
+            "org_not_permitted",
+            "unknown_dimension",
+            "unknown_event_type",
+            "event_type_dimension_mismatch",
+            "product_mismatch",
+            "unit_mismatch",
+            "occurred_at_in_future",
+            "beyond_lateness_window",
+            "idempotency_conflict",
+          ])
+          .optional(),
+        detail: zod
+          .string()
+          .max(usageLedgerV1EventsCreateResponseResultsItemDetailMax)
+          .optional(),
+      }),
+    )
+    .min(1)
+    .max(usageLedgerV1EventsCreateResponseResultsMax)
+    .describe(
+      "One result per request item, in request order. accepted and duplicate both mean the event is durably stored.",
+    ),
+});
+
+/**
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ */
+export const usageLedgerV1InvoicesListQueryLimitDefault = 25;
+export const usageLedgerV1InvoicesListQueryLimitMax = 100;
+
+export const UsageLedgerV1InvoicesListQueryParams = zod.object({
+  cursor: zod
+    .string()
+    .optional()
+    .describe(
+      "Opaque cursor from the prior response; bound to the same filters.",
+    ),
+  limit: zod
+    .number()
+    .min(1)
+    .max(usageLedgerV1InvoicesListQueryLimitMax)
+    .default(usageLedgerV1InvoicesListQueryLimitDefault)
+    .describe("JSON page size."),
+  kind: zod
+    .array(zod.enum(["usage", "plan", "topup", "one_off", "legacy"]))
+    .optional()
+    .describe("Invoice kinds, comma-separated."),
+  format: zod.enum(["json"]).optional().describe("Omit or use json for JSON."),
+});
+
+export const usageLedgerV1InvoicesListResponseInvoicesItemStripeInvoiceIdRegExp =
+  new RegExp("^in_[A-Za-z0-9]{1,250}$");
+export const usageLedgerV1InvoicesListResponseInvoicesItemPeriodStartRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
+export const usageLedgerV1InvoicesListResponseInvoicesItemPeriodEndRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
+export const usageLedgerV1InvoicesListResponseInvoicesItemTaxCentsMin = 0;
+
+export const usageLedgerV1InvoicesListResponseInvoicesItemAmountDueCentsMin = 0;
+
+export const usageLedgerV1InvoicesListResponseInvoicesItemHostedInvoiceUrlRegExp =
+  new RegExp("^https:/");
+export const usageLedgerV1InvoicesListResponseInvoicesItemInvoicePdfUrlRegExp =
+  new RegExp("^https:/");
+export const usageLedgerV1InvoicesListResponseInvoicesItemStatementUrlRegExp =
+  new RegExp("^/usage/ledger/v1/statements/[0-9]{4}-(0[1-9]|1[0-2])/$");
+export const usageLedgerV1InvoicesListResponseInvoicesItemCreatedAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1InvoicesListResponseInvoicesMax = 100;
+
+export const usageLedgerV1InvoicesListResponseNextCursorRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,1024}$",
+);
+
+export const UsageLedgerV1InvoicesListResponse = zod.object({
+  invoices: zod
+    .array(
+      zod.object({
+        stripe_invoice_id: zod
+          .string()
+          .regex(
+            usageLedgerV1InvoicesListResponseInvoicesItemStripeInvoiceIdRegExp,
+          ),
+        mode: zod.enum(["test", "live"]),
+        kind: zod.enum(["usage", "plan", "topup", "one_off", "legacy"]),
+        status: zod.enum(["draft", "open", "paid", "uncollectible", "void"]),
+        period_start: zod
+          .string()
+          .date()
+          .regex(
+            usageLedgerV1InvoicesListResponseInvoicesItemPeriodStartRegExp,
+          ),
+        period_end: zod
+          .string()
+          .date()
+          .regex(usageLedgerV1InvoicesListResponseInvoicesItemPeriodEndRegExp),
+        currency: zod.enum(["usd"]),
+        subtotal_cents: zod.number(),
+        tax_cents: zod
+          .number()
+          .min(usageLedgerV1InvoicesListResponseInvoicesItemTaxCentsMin),
+        total_cents: zod.number(),
+        amount_due_cents: zod
+          .number()
+          .min(usageLedgerV1InvoicesListResponseInvoicesItemAmountDueCentsMin),
+        hosted_invoice_url: zod
+          .string()
+          .url()
+          .regex(
+            usageLedgerV1InvoicesListResponseInvoicesItemHostedInvoiceUrlRegExp,
+          ),
+        invoice_pdf_url: zod
+          .string()
+          .url()
+          .regex(
+            usageLedgerV1InvoicesListResponseInvoicesItemInvoicePdfUrlRegExp,
+          ),
+        statement_url: zod
+          .string()
+          .regex(
+            usageLedgerV1InvoicesListResponseInvoicesItemStatementUrlRegExp,
+          ),
+        created_at: zod
+          .string()
+          .datetime({ offset: true })
+          .regex(usageLedgerV1InvoicesListResponseInvoicesItemCreatedAtRegExp),
+      }),
+    )
+    .max(usageLedgerV1InvoicesListResponseInvoicesMax),
+  next_cursor: zod
+    .string()
+    .regex(usageLedgerV1InvoicesListResponseNextCursorRegExp)
+    .describe(
+      "Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.",
+    ),
+});
+
+/**
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ */
+export const usageLedgerV1UsageListQueryPeriodRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const UsageLedgerV1UsageListQueryParams = zod.object({
+  period: zod
+    .string()
+    .regex(usageLedgerV1UsageListQueryPeriodRegExp)
+    .optional()
+    .describe("UTC billing month; defaults to the current month."),
+  group_by: zod
+    .array(
+      zod.enum([
+        "product",
+        "dimension",
+        "workspace",
+        "agent",
+        "api_key",
+        "purpose",
+        "late",
+      ]),
+    )
+    .optional()
+    .describe("Grouping keys, comma-separated; product is always included."),
+  product: zod.string().optional().describe("Filter by product."),
+  format: zod
+    .enum(["json", "csv"])
+    .optional()
+    .describe(
+      "Omit or use json for JSON; csv returns all matching rows as a CSV document.",
+    ),
+});
+
+export const usageLedgerV1UsageListResponseOrgIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1UsageListResponseWorkspaceIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1UsageListResponsePeriodRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const usageLedgerV1UsageListResponseAsOfRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+);
+export const usageLedgerV1UsageListResponseRatedThroughRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+);
+export const usageLedgerV1UsageListResponseRowsItemDimensionRegExp = new RegExp(
+  "^[a-z][a-z0-9_]{1,29}$",
+);
+export const usageLedgerV1UsageListResponseRowsItemUnitRegExp = new RegExp(
+  "^[a-z][a-z0-9_]{0,31}$",
+);
+export const usageLedgerV1UsageListResponseRowsItemWorkspaceIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1UsageListResponseRowsItemAgentIdMax = 128;
+
+export const usageLedgerV1UsageListResponseRowsItemApiKeyIdMax = 255;
+
+export const usageLedgerV1UsageListResponseRowsItemLateOfPeriodRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])$");
+export const usageLedgerV1UsageListResponseRowsItemQuantityRegExp = new RegExp(
+  "^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$",
+);
+export const usageLedgerV1UsageListResponseRowsMax = 5000;
+
+export const UsageLedgerV1UsageListResponse = zod.object({
+  org_id: zod.string().uuid().regex(usageLedgerV1UsageListResponseOrgIdRegExp),
+  workspace_id: zod
+    .string()
+    .uuid()
+    .regex(usageLedgerV1UsageListResponseWorkspaceIdRegExp)
+    .describe(
+      "The workspace the read was scoped to; null for an org-wide read.",
+    ),
+  period: zod.string().regex(usageLedgerV1UsageListResponsePeriodRegExp),
+  group_by: zod
+    .array(
+      zod.enum([
+        "product",
+        "dimension",
+        "workspace",
+        "agent",
+        "api_key",
+        "purpose",
+        "late",
+      ]),
+    )
+    .min(1),
+  as_of: zod
+    .string()
+    .datetime({ offset: true })
+    .regex(usageLedgerV1UsageListResponseAsOfRegExp),
+  rated_through: zod
+    .string()
+    .datetime({ offset: true })
+    .regex(usageLedgerV1UsageListResponseRatedThroughRegExp)
+    .describe(
+      "Every event received at or before this instant is rated or has a not_billable reason.",
+    ),
+  estimate: zod
+    .boolean()
+    .describe(
+      "True while the total is an estimate, until the period's usage invoice is finalized.",
+    ),
+  rows: zod
+    .array(
+      zod
+        .object({
+          product: zod.enum([
+            "gateway",
+            "agents",
+            "sandboxes",
+            "deployments",
+            "evals",
+            "platform",
+          ]),
+          dimension: zod
+            .string()
+            .regex(usageLedgerV1UsageListResponseRowsItemDimensionRegExp),
+          unit: zod
+            .string()
+            .regex(usageLedgerV1UsageListResponseRowsItemUnitRegExp),
+          workspace_id: zod
+            .string()
+            .uuid()
+            .regex(usageLedgerV1UsageListResponseRowsItemWorkspaceIdRegExp),
+          agent_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1UsageListResponseRowsItemAgentIdMax),
+          api_key_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1UsageListResponseRowsItemApiKeyIdMax),
+          purpose: zod.enum(["learning"]),
+          late_of_period: zod
+            .string()
+            .regex(usageLedgerV1UsageListResponseRowsItemLateOfPeriodRegExp),
+          quantity: zod
+            .string()
+            .regex(usageLedgerV1UsageListResponseRowsItemQuantityRegExp),
+          amount_micros: zod
+            .number()
+            .describe(
+              "Minus the sum of amount_micros over the group's spend, usage_debit and refund entries booked in the period.",
+            ),
+          funded: zod
+            .object({
+              promo: zod.number(),
+              commit: zod.number(),
+              purchased: zod.number(),
+              debt: zod.number(),
+              invoice: zod.number(),
+              marketplace: zod.number(),
+              free: zod.literal(0),
+            })
+            .describe(
+              "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
+            ),
+          amount_source: zod.enum(["ledger", "legacy_estimate", "shadow"]),
+        })
+        .describe(
+          "One group. A key that is not in group_by is null. quantity and unit are null unless dimension is in group_by.",
+        ),
+    )
+    .max(usageLedgerV1UsageListResponseRowsMax),
+  totals: zod.object({
+    amount_micros: zod.number(),
+    funded: zod
+      .object({
+        promo: zod.number(),
+        commit: zod.number(),
+        purchased: zod.number(),
+        debt: zod.number(),
+        invoice: zod.number(),
+        marketplace: zod.number(),
+        free: zod.literal(0),
+      })
+      .describe(
+        "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
+      ),
+  }),
+});
+
+/**
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ */
+export const UsageLedgerV1WorkspacesEntriesListParams = zod.object({
+  workspace_id: zod
+    .string()
+    .uuid()
+    .describe("Workspace within the authenticated organization."),
+});
+
+export const usageLedgerV1WorkspacesEntriesListQueryPeriodRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+export const usageLedgerV1WorkspacesEntriesListQueryLimitDefault = 50;
+export const usageLedgerV1WorkspacesEntriesListQueryLimitMax = 200;
+
+export const UsageLedgerV1WorkspacesEntriesListQueryParams = zod.object({
+  from: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Inclusive timestamp, with a timezone offset."),
+  to: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Exclusive timestamp, with a timezone offset."),
+  period: zod
+    .string()
+    .regex(usageLedgerV1WorkspacesEntriesListQueryPeriodRegExp)
+    .optional()
+    .describe("UTC billing month; defaults to the current month."),
+  kind: zod
+    .array(
+      zod.enum([
+        "topup",
+        "grant",
+        "spend",
+        "refund",
+        "adjustment",
+        "expiry",
+        "usage_debit",
+        "topup_reversal",
+        "dispute_hold",
+        "dispute_release",
+      ]),
+    )
+    .optional()
+    .describe("Entry kinds, comma-separated."),
+  product: zod.string().optional().describe("Filter by product."),
+  dimension: zod.string().optional().describe("Exact-match filter."),
+  funding: zod.string().optional().describe("Exact-match filter."),
+  agent_id: zod.string().optional().describe("Exact-match filter."),
+  api_key_id: zod.string().optional().describe("Exact-match filter."),
+  purpose: zod.string().optional().describe("Exact-match filter."),
+  cursor: zod
+    .string()
+    .optional()
+    .describe(
+      "Opaque cursor from the prior response; bound to the same filters.",
+    ),
+  limit: zod
+    .number()
+    .min(1)
+    .max(usageLedgerV1WorkspacesEntriesListQueryLimitMax)
+    .default(usageLedgerV1WorkspacesEntriesListQueryLimitDefault)
+    .describe("JSON page size."),
+  format: zod
+    .enum(["json", "csv"])
+    .optional()
+    .describe(
+      "Omit or use json for JSON; csv returns all matching rows as a CSV document.",
+    ),
+});
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemOccurredAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemCreatedAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemDimensionRegExp =
+  new RegExp("^[a-z][a-z0-9_]{1,29}$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemQuantityRegExp =
+  new RegExp("^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemUnitRegExp =
+  new RegExp("^[a-z][a-z0-9_]{0,31}$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemPeriodRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemLateOfPeriodRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemWorkspaceIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemAgentIdMax = 128;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemAgentRunIdMax = 128;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemApiKeyIdMax = 255;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemSourceKindMax = 32;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemSourceRefMax = 255;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemRequestIdMax = 255;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemModelMax = 255;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemPriceCatalogVersionMax = 32;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemPriceCatalogVersionRegExp =
+  new RegExp("^price-catalog\\.v(0|[1-9][0-9]{0,5})$");
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemGatewayCatalogSnapshotIdMax = 32;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemStripeRefMax = 255;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemExpiresAtRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesItemCategoryMax = 32;
+
+export const usageLedgerV1WorkspacesEntriesListResponseEntriesMax = 200;
+
+export const usageLedgerV1WorkspacesEntriesListResponseNextCursorRegExp =
+  new RegExp("^[A-Za-z0-9_-]{1,1024}$");
+
+export const UsageLedgerV1WorkspacesEntriesListResponse = zod.object({
+  order: zod.enum(["occurred_at_desc"]),
+  entries: zod
+    .array(
+      zod
+        .object({
+          id: zod
+            .string()
+            .uuid()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemIdRegExp,
+            ),
+          kind: zod.enum([
+            "topup",
+            "grant",
+            "spend",
+            "refund",
+            "adjustment",
+            "expiry",
+            "usage_debit",
+            "topup_reversal",
+            "dispute_hold",
+            "dispute_release",
+          ]),
+          amount_micros: zod.number(),
+          occurred_at: zod
+            .string()
+            .datetime({ offset: true })
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemOccurredAtRegExp,
+            ),
+          created_at: zod
+            .string()
+            .datetime({ offset: true })
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemCreatedAtRegExp,
+            ),
+          product: zod.enum([
+            "gateway",
+            "agents",
+            "sandboxes",
+            "deployments",
+            "evals",
+            "platform",
+          ]),
+          dimension: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemDimensionRegExp,
+            ),
+          quantity: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemQuantityRegExp,
+            ),
+          unit: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemUnitRegExp,
+            ),
+          funding: zod.enum([
+            "promo",
+            "commit",
+            "purchased",
+            "invoice",
+            "debt",
+            "marketplace",
+            "free",
+          ]),
+          period: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemPeriodRegExp,
+            ),
+          late_of_period: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemLateOfPeriodRegExp,
+            ),
+          workspace_id: zod
+            .string()
+            .uuid()
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemWorkspaceIdRegExp,
+            ),
+          agent_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemAgentIdMax,
+            ),
+          agent_run_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemAgentRunIdMax,
+            ),
+          api_key_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemApiKeyIdMax,
+            ),
+          purpose: zod.enum(["learning"]),
+          source_kind: zod
+            .string()
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemSourceKindMax,
+            ),
+          source_ref: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemSourceRefMax,
+            ),
+          request_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemRequestIdMax,
+            ),
+          model: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1WorkspacesEntriesListResponseEntriesItemModelMax),
+          price_catalog_version: zod
+            .string()
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemPriceCatalogVersionMax,
+            )
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemPriceCatalogVersionRegExp,
+            ),
+          gateway_catalog_snapshot_id: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemGatewayCatalogSnapshotIdMax,
+            ),
+          stripe_ref: zod
+            .string()
+            .min(1)
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemStripeRefMax,
+            ),
+          expires_at: zod
+            .string()
+            .datetime({ offset: true })
+            .regex(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemExpiresAtRegExp,
+            ),
+          category: zod
+            .string()
+            .max(
+              usageLedgerV1WorkspacesEntriesListResponseEntriesItemCategoryMax,
+            ),
+        })
+        .describe(
+          "One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.",
+        ),
+    )
+    .max(usageLedgerV1WorkspacesEntriesListResponseEntriesMax),
+  next_cursor: zod
+    .string()
+    .regex(usageLedgerV1WorkspacesEntriesListResponseNextCursorRegExp)
+    .describe(
+      "Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.",
+    ),
+});
+
+/**
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ */
+export const UsageLedgerV1WorkspacesUsageListParams = zod.object({
+  workspace_id: zod
+    .string()
+    .uuid()
+    .describe("Workspace within the authenticated organization."),
+});
+
+export const usageLedgerV1WorkspacesUsageListQueryPeriodRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const UsageLedgerV1WorkspacesUsageListQueryParams = zod.object({
+  period: zod
+    .string()
+    .regex(usageLedgerV1WorkspacesUsageListQueryPeriodRegExp)
+    .optional()
+    .describe("UTC billing month; defaults to the current month."),
+  group_by: zod
+    .array(
+      zod.enum([
+        "product",
+        "dimension",
+        "workspace",
+        "agent",
+        "api_key",
+        "purpose",
+        "late",
+      ]),
+    )
+    .optional()
+    .describe("Grouping keys, comma-separated; product is always included."),
+  product: zod.string().optional().describe("Filter by product."),
+  format: zod
+    .enum(["json", "csv"])
+    .optional()
+    .describe(
+      "Omit or use json for JSON; csv returns all matching rows as a CSV document.",
+    ),
+});
+
+export const usageLedgerV1WorkspacesUsageListResponseOrgIdRegExp = new RegExp(
+  "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+);
+export const usageLedgerV1WorkspacesUsageListResponseWorkspaceIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1WorkspacesUsageListResponsePeriodRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const usageLedgerV1WorkspacesUsageListResponseAsOfRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+);
+export const usageLedgerV1WorkspacesUsageListResponseRatedThroughRegExp =
+  new RegExp(
+    "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$",
+  );
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemDimensionRegExp =
+  new RegExp("^[a-z][a-z0-9_]{1,29}$");
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemUnitRegExp =
+  new RegExp("^[a-z][a-z0-9_]{0,31}$");
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemWorkspaceIdRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemAgentIdMax = 128;
+
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemApiKeyIdMax = 255;
+
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemLateOfPeriodRegExp =
+  new RegExp("^[0-9]{4}-(0[1-9]|1[0-2])$");
+export const usageLedgerV1WorkspacesUsageListResponseRowsItemQuantityRegExp =
+  new RegExp("^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$");
+export const usageLedgerV1WorkspacesUsageListResponseRowsMax = 5000;
+
+export const UsageLedgerV1WorkspacesUsageListResponse = zod.object({
+  org_id: zod
+    .string()
+    .uuid()
+    .regex(usageLedgerV1WorkspacesUsageListResponseOrgIdRegExp),
+  workspace_id: zod
+    .string()
+    .uuid()
+    .regex(usageLedgerV1WorkspacesUsageListResponseWorkspaceIdRegExp)
+    .describe(
+      "The workspace the read was scoped to; null for an org-wide read.",
+    ),
+  period: zod
+    .string()
+    .regex(usageLedgerV1WorkspacesUsageListResponsePeriodRegExp),
+  group_by: zod
+    .array(
+      zod.enum([
+        "product",
+        "dimension",
+        "workspace",
+        "agent",
+        "api_key",
+        "purpose",
+        "late",
+      ]),
+    )
+    .min(1),
+  as_of: zod
+    .string()
+    .datetime({ offset: true })
+    .regex(usageLedgerV1WorkspacesUsageListResponseAsOfRegExp),
+  rated_through: zod
+    .string()
+    .datetime({ offset: true })
+    .regex(usageLedgerV1WorkspacesUsageListResponseRatedThroughRegExp)
+    .describe(
+      "Every event received at or before this instant is rated or has a not_billable reason.",
+    ),
+  estimate: zod
+    .boolean()
+    .describe(
+      "True while the total is an estimate, until the period's usage invoice is finalized.",
+    ),
+  rows: zod
+    .array(
+      zod
+        .object({
+          product: zod.enum([
+            "gateway",
+            "agents",
+            "sandboxes",
+            "deployments",
+            "evals",
+            "platform",
+          ]),
+          dimension: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesUsageListResponseRowsItemDimensionRegExp,
+            ),
+          unit: zod
+            .string()
+            .regex(usageLedgerV1WorkspacesUsageListResponseRowsItemUnitRegExp),
+          workspace_id: zod
+            .string()
+            .uuid()
+            .regex(
+              usageLedgerV1WorkspacesUsageListResponseRowsItemWorkspaceIdRegExp,
+            ),
+          agent_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1WorkspacesUsageListResponseRowsItemAgentIdMax),
+          api_key_id: zod
+            .string()
+            .min(1)
+            .max(usageLedgerV1WorkspacesUsageListResponseRowsItemApiKeyIdMax),
+          purpose: zod.enum(["learning"]),
+          late_of_period: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesUsageListResponseRowsItemLateOfPeriodRegExp,
+            ),
+          quantity: zod
+            .string()
+            .regex(
+              usageLedgerV1WorkspacesUsageListResponseRowsItemQuantityRegExp,
+            ),
+          amount_micros: zod
+            .number()
+            .describe(
+              "Minus the sum of amount_micros over the group's spend, usage_debit and refund entries booked in the period.",
+            ),
+          funded: zod
+            .object({
+              promo: zod.number(),
+              commit: zod.number(),
+              purchased: zod.number(),
+              debt: zod.number(),
+              invoice: zod.number(),
+              marketplace: zod.number(),
+              free: zod.literal(0),
+            })
+            .describe(
+              "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
+            ),
+          amount_source: zod.enum(["ledger", "legacy_estimate", "shadow"]),
+        })
+        .describe(
+          "One group. A key that is not in group_by is null. quantity and unit are null unless dimension is in group_by.",
+        ),
+    )
+    .max(usageLedgerV1WorkspacesUsageListResponseRowsMax),
+  totals: zod.object({
+    amount_micros: zod.number(),
+    funded: zod
+      .object({
+        promo: zod.number(),
+        commit: zod.number(),
+        purchased: zod.number(),
+        debt: zod.number(),
+        invoice: zod.number(),
+        marketplace: zod.number(),
+        free: zod.literal(0),
+      })
+      .describe(
+        "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
+      ),
+  }),
+});
+
 export const UsagePricingCardDetailsCreateBody = zod.object({}).passthrough();
 
 export const UsagePricingCardDetailsCreateResponse = zod.object({
@@ -160861,7 +162565,49 @@ export const UsagePricingCardDetailsCreateResponse = zod.object({
     business_yearly_price: zod.number(),
     discount_percentage: zod.number(),
     custom_price: zod.number().optional(),
+    custom_contract: zod.object({}).passthrough().optional(),
+    scoped_credits: zod.object({}).passthrough().optional(),
   }),
+});
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+
+export const UsageRetentionPolicyPartialUpdateBody = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.object({}).passthrough().optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
+});
+
+export const UsageRetentionPolicyPartialUpdateResponse = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.object({}).passthrough().optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
 });
 
 export const UsageSubscriptionPlansListResponse = zod.object({
@@ -161033,8 +162779,48 @@ export const UsageV2BillingOverviewListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     org_id: zod.string().uuid().optional(),
-    period: zod.string().min(1).optional(),
-    plan: zod.string().min(1).optional(),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "This month, as YYYY-MM. It is not the previewed invoice's month; see invoice_period.",
+      ),
+    plan: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The plan the preview is priced at; the free plan is not invoiced. When an add-on removal takes effect by the issue date, this is the plan the organization moves to, Pay-as-you-go (payg), not the add-on that is ending.",
+      ),
+    invoice_period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The previewed invoice's month, as YYYY-MM: next month. Sent for paid plans only.",
+      ),
+    issue_date: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The day the previewed invoice is issued, as YYYY-MM-DD: the 1st of next month. Sent for paid plans only. If the preview has no line items and a total of 0, no invoice is issued that day.",
+      ),
+    fee_period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The month the invoice's platform fee covers, as YYYY-MM. Sent only when the preview has a platform fee line. A custom plan's fee is billed separately and is never on this invoice.",
+      ),
+    usage_period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The month whose usage the invoice bills, as YYYY-MM: this month, as recorded so far. Sent for paid plans only.",
+      ),
     platform_fee: zod.string().optional(),
     usage_total: zod.string().optional(),
     credits_applied: zod.string().optional(),
@@ -161059,6 +162845,8 @@ export const UsageV2BillingOverviewListResponse = zod.object({
     error: zod.string().min(1).optional(),
     pending_cancel: zod.boolean().optional(),
     cancel_at: zod.string().min(1).optional(),
+    custom_contract: zod.object({}).passthrough().optional(),
+    scoped_credits: zod.object({}).passthrough().optional(),
   }),
 });
 
@@ -161631,7 +163419,6 @@ export const UsageV2UsageOverviewListQueryParams = zod.object({
     .min(1)
     .regex(usageV2UsageOverviewListQueryPeriodEndRegExp)
     .optional(),
-  workspace_id: zod.string().uuid().optional(),
 });
 
 export const UsageV2UsageOverviewListResponse = zod.object({
@@ -162708,29 +164495,3 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
-
-/**
- * The value is write-only, never stored in message rows or job payloads, and
-triggers a park-and-relaunch with a freshly minted secret_ref.
- * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
- */
-export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
-  zod.object({
-    id: zod.string(),
-    question_id: zod.string(),
-  });
-
-export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
-
-export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
-  zod.object({
-    value: zod
-      .string()
-      .min(1)
-      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
-  });
-
-export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
-  zod.object({
-    status: zod.enum(["accepted"]),
-  });
