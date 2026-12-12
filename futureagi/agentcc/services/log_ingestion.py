@@ -256,11 +256,11 @@ def _compute_cost(entry):
     if not isinstance(metadata, dict):
         metadata = {}
 
-    # The gateway recorded what the provider itself said the request cost.
-    # That is the cost even when it is 0 (free tiers exist), so it is never
-    # re-priced from the catalogue below.
+    # The gateway recorded an authoritative cost from org custom pricing or the
+    # provider's own response. That is the cost even when it is 0 (custom zero
+    # rates and free tiers exist), so it is never re-priced from the catalogue.
     if (
-        metadata.get("cost_source") == "provider_reported"
+        metadata.get("cost_source") in {"org_custom", "provider_reported"}
         and isinstance(gateway_cost, (int, float))
         and not isinstance(gateway_cost, bool)
         and math.isfinite(gateway_cost)
@@ -269,7 +269,8 @@ def _compute_cost(entry):
         return gateway_cost
 
     try:
-        if gateway_cost and Decimal(str(gateway_cost)) > 0:
+        parsed_cost = Decimal(str(gateway_cost))
+        if parsed_cost.is_finite() and parsed_cost > 0:
             return gateway_cost
     except (InvalidOperation, TypeError):
         pass

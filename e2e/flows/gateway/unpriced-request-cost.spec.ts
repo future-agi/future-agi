@@ -62,7 +62,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
     ],
     backendChecks: [
       'the gateway answers all three completions with HTTP 200, a request id and the requested model',
-      'PG agentcc_request_log holds exactly the three request ids: unpriced cost 0 with cost_source unpriced, free cost 0 with no cost_source, gpt-4o-mini cost above 0 with cost_source catalogue, all status 200',
+      'PG agentcc_request_log holds exactly the three request ids: unpriced cost 0 with cost_source unpriced, free cost 0 with cost_source org_custom, gpt-4o-mini cost above 0 with cost_source catalogue, all status 200',
       'the request-logs list and detail endpoints return the same three request IDs, costs and cost sources as the stored rows',
       'the table shows Unpriced with the explanatory tooltip only for the unpriced row, $0.00 for the free row and the formatted API cost for gpt-4o-mini',
       'each request drawer shows the same Cost as its table row',
@@ -151,7 +151,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
         }]));
       }, { ...LOG_VISIBLE, message: 'stored request logs' }).toEqual({
         [requestIds[unpricedModel]]: { status: 200, cost: 0, source: 'unpriced' },
-        [requestIds[freeModel]]: { status: 200, cost: 0, source: null },
+        [requestIds[freeModel]]: { status: 200, cost: 0, source: 'org_custom' },
         [requestIds[PRICED_MODEL]]: { status: 200, cost: 'positive', source: 'catalogue' },
       });
     });
@@ -175,7 +175,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       expect(Number(apiRows[unpricedModel].cost)).toBe(0);
       expect(apiRows[unpricedModel].metadata?.cost_source).toBe('unpriced');
       expect(Number(apiRows[freeModel].cost)).toBe(0);
-      expect(apiRows[freeModel].metadata?.cost_source).toBeUndefined();
+      expect(apiRows[freeModel].metadata?.cost_source).toBe('org_custom');
       expect(Number(apiRows[PRICED_MODEL].cost)).toBeGreaterThan(0);
     });
     const pricedText = () => formatCost(Number(apiRows[PRICED_MODEL].cost));
