@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 VALID_EVENTS = [e[0] for e in AgentccEmailAlert.EVENT_CHOICES]
 VALID_PROVIDERS = [p[0] for p in AgentccEmailAlert.PROVIDER_CHOICES]
+CREDENTIAL_KEYS = ("api_key", "password")
 
 
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
@@ -105,6 +106,9 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     def validate_provider_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("provider_config must be a JSON object")
+        for key in CREDENTIAL_KEYS:
+            if key in value and not isinstance(value[key], str):
+                raise serializers.ValidationError(f"{key} must be a string")
         return value
 
     def create(self, validated_data):
