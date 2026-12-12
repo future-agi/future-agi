@@ -105,8 +105,8 @@ class TestWebhookMonitorAPI:
 
     @pytest.mark.requires_ee
     def test_get_monitor_returns_webhook_url(self, auth_client, user_alert_monitor):
-        """GET details should include webhook_url in response."""
-        user_alert_monitor.webhook_url = "https://example.com/webhook"
+        """GET details should return a masked webhook_url (not the plaintext secret)."""
+        user_alert_monitor.webhook_url = "https://example.com/secret-token-1234"
         user_alert_monitor.save(update_fields=["webhook_url"])
 
         response = auth_client.get(
@@ -114,7 +114,9 @@ class TestWebhookMonitorAPI:
         )
         assert response.status_code == status.HTTP_200_OK
         result = get_result(response)
-        assert result["webhook_url"] == "https://example.com/webhook"
+        assert result["webhook_url"].startswith("https://example.com/")
+        assert "****" in result["webhook_url"]
+        assert "secret-token-1234" not in result["webhook_url"]
 
 
 # ── Unit Tests: _send_webhook_notification ─────────────────────────────

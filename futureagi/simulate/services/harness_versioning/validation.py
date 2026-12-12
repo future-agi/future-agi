@@ -168,6 +168,27 @@ def platform_failure(failure: Any, failed_actions: Any = None) -> str | None:
     return code if diagnostics <= _OWNED_SEED_DIAGNOSTICS else None
 
 
+def platform_failure_message(code: str | None) -> str:
+    """Customer-safe message for a platform check failure, routed through C4 ``COPY``."""
+    from simulate.services.harness_failure_attribution import (
+        ATTRIBUTION_TITLES,
+        COPY,
+        PUBLIC_CODE_FOR_REASON,
+        Attribution,
+        render_code_sentence,
+    )
+
+    if isinstance(code, str) and code:
+        if code in COPY and code != "internal_error":
+            return render_code_sentence(code)
+        mapped = PUBLIC_CODE_FOR_REASON.get(code)
+        if mapped and mapped != "internal_error":
+            return render_code_sentence(mapped)
+    return (
+        f"{ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL]}. Retrying usually works."
+    )
+
+
 def _template() -> str | None:
     """The sandbox template checks run on now, or ``None`` when none is pinned."""
     from simulate.services.hosted_sandbox.factory import sandbox_runtime_reference
@@ -1132,6 +1153,11 @@ def _settle_bundle(job: HostedHarnessJob) -> str:
         return "unavailable"
     if code in CHECK_FAILURES:
         if bundle.state == HarnessAssembledBundle.State.PENDING:
+            from simulate.services.harness_failure_attribution import (
+                public_failure_for_dict,
+            )
+
+            pub = public_failure_for_dict(failure, can_retry=False)
             bundle.state = HarnessAssembledBundle.State.FAILED
             bundle.error = {
                 "code": code,
@@ -1139,7 +1165,10 @@ def _settle_bundle(job: HostedHarnessJob) -> str:
                 "run_id": str(job.id),
                 "source": FAILURE_SOURCE,
             }
-            excerpt = assembly.reported_excerpt(failure)
+            if pub:
+                bundle.error["public_code"] = pub["code"]
+                bundle.error["public_message"] = pub["message"]
+            excerpt = assembly.reported_excerpt(failure, audience="staff")
             if excerpt:
                 bundle.error["excerpt"] = excerpt
             bundle.save(update_fields=["state", "error", "updated_at"])
