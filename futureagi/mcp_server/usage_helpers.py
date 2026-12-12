@@ -105,11 +105,14 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     from django.utils import timezone
 
     parsed_id = _parse_session_uuid(session_id)
-    if parsed_id is not None and MCPSession.objects.filter(
-        pk=parsed_id,
-        connection=connection,
-        status="revoked",
-    ).exists():
+    if (
+        parsed_id is not None
+        and MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            status="revoked",
+        ).exists()
+    ):
         raise SessionRevokedError("Session has been revoked")
 
     sessions = MCPSession.objects.filter(connection=connection, transport=transport)
