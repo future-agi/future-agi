@@ -29,6 +29,15 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 )
 
+// newMiniRedisSeenStore supplies the INFO memory sample that miniredis lacks
+// while keeping the Redis seen-key reads and writes real within the fixture.
+func newMiniRedisSeenStore(rdb *redis.Client, capacity int) *trajectory.SeenStore {
+	return trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{
+		LRUSize: capacity, MaxReuseAge: time.Hour, ProjectMaxReuseAge: time.Hour,
+		MemoryProbe: func(context.Context) (int64, int64, error) { return 1 << 20, 128 << 20, nil },
+	})
+}
+
 type recordedCHInsert struct {
 	Table string
 	Rows  []map[string]any
@@ -300,7 +309,7 @@ func TestServerTrajectoryItemFirstAndFallback(t *testing.T) {
 	defer rdb.Close()
 
 	cfg := trajectory.Config{Mode: trajectory.ModeOn, PreviewMaxBytes: 128}.Normalize()
-	seen := trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)
+	seen := newMiniRedisSeenStore(rdb, 10_000)
 	clock := newTestClock()
 	gate := newTestGate(t, writer, rdb, clock, nil, true)
 	srv := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, NoopUsageEmitter{}, NoopMetering{},
@@ -453,10 +462,10 @@ func TestServerCrossPodDedupBillingShadowAndLive(t *testing.T) {
 			clock := newTestClock()
 			// Two completely separate collector pods sharing ONLY Redis!
 			podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 			podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 			// Turn 10 lands on Pod A and commits durably to ClickHouse.
@@ -556,10 +565,10 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 
 	clock := newTestClock()
 	podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 	podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 	msgs := []map[string]any{
@@ -790,7 +799,7 @@ func newTrajFixture(t *testing.T, cfg trajectory.Config, ch *fakeTrajectoryCH, w
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.gate = newTestGate(t, f.writer, f.rdb, f.clock, log, wantOpen)
 	f.srv = New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, f.writer, nil, NoopUsageEmitter{}, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(f.rdb, 10_000, time.Hour, time.Hour)), WithTrajectoryGate(f.gate))
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(f.rdb, 10_000)), WithTrajectoryGate(f.gate))
 	return f
 }
 
@@ -1217,7 +1226,7 @@ func TestBillFlagAloneEmitsLegacyEvent(t *testing.T) {
 	for name, opts := range map[string][]Option{
 		"bill flag, dedup off": {WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil)},
 		"bill flag, dedup on, gate closed": {
-			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, trajectory.NewSeenStore(rdb, 100, time.Hour, time.Hour)),
+			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, newMiniRedisSeenStore(rdb, 100)),
 			WithTrajectoryGate(closedGate),
 		},
 		"dedup on, no gate": {WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn}, nil)},

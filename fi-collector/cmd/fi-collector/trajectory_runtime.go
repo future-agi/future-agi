@@ -67,6 +67,11 @@ func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Con
 		return nil
 	}
 	seen := trajectory.NewSeenStoreFor(cfg, rdb)
+	if err := seen.CheckRedisBudgetAtStartup(ctx, log); err != nil {
+		log.Warn("trajectory Redis memory budget prevents dedup from starting",
+			"event", "trajectory_dedup_gate_closed", "reason", err.Error())
+		return nil
+	}
 	if authenticator != nil {
 		authenticator.OnProjectInvalidate(func(projectID string) {
 			seen.InvalidateProject(projectID)

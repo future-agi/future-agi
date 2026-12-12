@@ -6,14 +6,17 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	redisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
+	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
@@ -232,5 +235,114 @@ func TestShippedCollectorYAMLTrajectoryDefaults(t *testing.T) {
 	if n.ItemsMaxRetries != trajectory.DefaultItemsMaxRetries || n.ItemsInsertTimeout != trajectory.DefaultItemsInsertTimeout ||
 		n.MaxReuseAge != trajectory.DefaultMaxReuseAge || !n.SeenRedisEnabled() {
 		t.Fatalf("shipped knobs differ from the defaults: %+v", n)
+	}
+}
+
+func TestTrajectoryOptionsRedisBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, cap, policy, refused string
+		maxmemory                  int
+	}{
+		{name: "unbounded", cap: "0", policy: "noeviction", refused: "redis_maxmemory_unset"},
+		{name: "fraction only", cap: "0", policy: "noeviction", maxmemory: 128 << 20},
+		{name: "absolute only", cap: "64", policy: "noeviction"},
+		{name: "allkeys", cap: "0", policy: "allkeys-lru", maxmemory: 128 << 20, refused: "redis_allkeys_eviction"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			if err := mr.Server().Register("CONFIG", func(peer *redisserver.Peer, _ string, args []string) {
+				if len(args) != 2 || args[0] != "get" || args[1] != "maxmemory*" {
+					peer.WriteError("ERR unexpected CONFIG command")
+					return
+				}
+				peer.WriteStrings([]string{"maxmemory", strconv.Itoa(tc.maxmemory), "maxmemory-policy", tc.policy})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			defer rdb.Close()
+			cfg, err := trajectory.ConfigFromEnv(trajectory.Config{Mode: trajectory.ModeOn, SeenRedisMaxMB: 99}, func(key string) string {
+				if key == "FI_TRAJECTORY_SEEN_REDIS_MAX_MB" {
+					return tc.cap
+				}
+				return ""
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			logs := &guardedBuffer{}
+			log := slog.New(slog.NewJSONHandler(logs, nil))
+			opts := trajectoryOptions(ctx, log, cfg, nil, rdb, nil)
+			if tc.refused == "" {
+				if len(opts) != 2 {
+					t.Fatalf("expected to wire dedup, got %d options: %s", len(opts), logs.String())
+				}
+			} else if len(opts) != 0 || !strings.Contains(logs.String(), tc.refused) {
+				t.Fatalf("expected dedup to stay off with reason %q, got %d options: %s", tc.refused, len(opts), logs.String())
+			}
+		})
+	}
+}
+
+// Even retry-friendly URL settings on the shipping auth client cannot turn a
+// failed INFO into admission. Only a new refresh may observe recovery.
+func TestSeenPolicyShippingClient(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb, err := newRedisClient("redis://"+mr.Addr()+"/0?max_retries=5&read_timeout=5s", "", noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdb.Close()
+	var probes atomic.Int64
+	release := make(chan struct{})
+	mr.Server().SetPreHook(func(p *redisserver.Peer, cmd string, _ ...string) bool {
+		if !strings.EqualFold(cmd, "INFO") {
+			return false
+		}
+		switch probes.Add(1) {
+		case 1:
+			p.WriteError("LOADING synthetic temporary failure")
+			return true
+		case 2:
+			select {
+			case <-release:
+			case <-time.After(time.Second):
+			}
+		}
+		p.WriteBulk("used_memory:1\r\nmaxmemory:67108864\r\nmaxmemory_policy:noeviction\r\n")
+		return true
+	})
+	now := time.Now()
+	s := trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{Now: func() time.Time { return now }})
+	items := []trajectory.Item{{ProjectID: "probe-project", ScopeID: "session", ItemHash: strings.Repeat("a", 64)}}
+	stamp := trajectory.SeenStamp{Committer: trajectory.SeenCommitterToken("trace")}
+	ctx := context.Background()
+	s.Commit(ctx, items, stamp)
+	if probes.Load() != 1 || s.Stats().BudgetSkips != 1 {
+		t.Fatalf("failed probe retried/admitted: calls=%d stats=%+v", probes.Load(), s.Stats())
+	}
+	now = now.Add(time.Minute)
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	start := time.Now()
+	s.Commit(short, items, stamp)
+	elapsed := time.Since(start)
+	cancel()
+	close(release)
+	if elapsed > 400*time.Millisecond || probes.Load() != 2 || s.Stats().BudgetSkips != 2 {
+		t.Fatalf("short socket deadline elapsed=%v calls=%d stats=%+v", elapsed, probes.Load(), s.Stats())
+	}
+	other := trajectory.NewSeenStoreFor(trajectory.Config{}, rdb)
+	if d := other.Check(ctx, items, trajectory.SeenCommitterToken("remote")).Decisions; len(d) != 1 || d[0].Class != trajectory.SeenNew {
+		t.Fatalf("unusable sample admitted: %v", d)
+	}
+	now = now.Add(time.Minute)
+	s.Commit(ctx, items, stamp)
+	if probes.Load() != 3 || s.Stats().BudgetSkips != 2 {
+		t.Fatalf("fresh refresh failed: calls=%d stats=%+v", probes.Load(), s.Stats())
+	}
+	if d := trajectory.NewSeenStoreFor(trajectory.Config{}, rdb).Check(ctx, items, trajectory.SeenCommitterToken("remote")).Decisions; len(d) != 1 || d[0].Class != trajectory.SeenReuseOther {
+		t.Fatalf("fresh response did not restore remote reuse: %v", d)
 	}
 }
