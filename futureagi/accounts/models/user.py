@@ -16,6 +16,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import BaseModel
+from tfc.utils.email_fields import AccountEmailField
 from tracer.services.derived_metrics.pg_response_hooks import (
     PgResponseManagerMixin,
     pg_response_save,
@@ -60,7 +61,7 @@ ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC)
 class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
-    email = models.EmailField(unique=True)
+    email = AccountEmailField(unique=True)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
     # When the account was first active. Set by save() and never cleared, so an

@@ -28,18 +28,20 @@ Three deliberate choices:
 """
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import structlog
+
 from agentic_eval.core.utils.model_config import (
     LiteLlmProvider,
     ModelConfig,
-    ModelConfigs,
 )
 
 try:
     from ee.usage.services.gateway_llm_client import (
         call_llm as gateway_call_llm,
+    )
+    from ee.usage.services.gateway_llm_client import (
         call_llm_raw,
         get_gateway_client,
     )
@@ -136,13 +138,13 @@ def _walk_spans(trace_data: dict[str, Any]):
         yield from walk(root, 0)
 
 
-def _raw_trace_text(trace_data: Dict[str, Any]) -> str:
+def _raw_trace_text(trace_data: dict[str, Any]) -> str:
     """Flatten the trace's own spans — never the scanner's compressed view.
 
     Each recorded field is enclosed in ⟦ ⟧ and neutralised, so the text can sit
     inside the prompt's data block without being able to end it.
     """
-    parts: List[str] = []
+    parts: list[str] = []
     for span, depth in _walk_spans(trace_data):
         attrs = span.get("span_attributes") or {}
         # The trace dict names spans `span_name`; a `name` lookup silently
@@ -188,7 +190,7 @@ def _recorded_fields(trace_data: dict[str, Any]) -> list[str]:
     return fields
 
 
-def _call(messages: List[Dict[str, str]]) -> Optional[str]:
+def _call(messages: list[dict[str, str]]) -> str | None:
     client = get_gateway_client() if get_gateway_client else None
     if client is None:
         if gateway_call_llm is None:
@@ -220,7 +222,7 @@ def _call(messages: List[Dict[str, str]]) -> Optional[str]:
         return None
 
 
-def _parse(raw: str) -> List[Dict[str, Any]]:
+def _parse(raw: str) -> list[dict[str, Any]]:
     if not raw:
         return []
     s = raw.strip()
@@ -236,7 +238,7 @@ def _parse(raw: str) -> List[Dict[str, Any]]:
         return []
 
 
-def _moments_text(key_moments: Optional[List[Any]]) -> str:
+def _moments_text(key_moments: list[Any] | None) -> str:
     """The scanner's own account of where the failure is.
 
     Without it the verifier is told "the agent fabricated the totals" and handed
@@ -265,10 +267,10 @@ def _moments_text(key_moments: Optional[List[Any]]) -> str:
 
 
 def verify_issues(
-    trace_data: Dict[str, Any],
-    issues: List[Any],
-    key_moments: Optional[List[Any]] = None,
-) -> Tuple[List[Any], List[Dict[str, str]]]:
+    trace_data: dict[str, Any],
+    issues: list[Any],
+    key_moments: list[Any] | None = None,
+) -> tuple[list[Any], list[dict[str, str]]]:
     """Return (confirmed, rejected). Rejections carry a reason for telemetry.
 
     Any failure of this stage rejects everything it was asked about. That is the

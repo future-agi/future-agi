@@ -526,9 +526,16 @@ class OrgTwoFactorPolicyView(APIView):
     def get_permissions(self):
         permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method == "PUT":
-            # Changing the policy needs the admin's own sign-in.
-            permission_classes.append(RequiresUserSignIn)
-            permission_classes.append(RefusesSupportSession)
+            # Changing the policy needs the admin's own interactive sign-in;
+            # API keys and support sessions may not alter org-wide 2FA policy.
+            permission_classes.extend(
+                [
+                    RequiresIndependentAuth,
+                    RequiresPersonalSignIn,
+                    RequiresUserSignIn,
+                    RefusesSupportSession,
+                ]
+            )
         return [permission() for permission in permission_classes]
 
     @validated_request(

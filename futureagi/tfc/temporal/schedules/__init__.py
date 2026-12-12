@@ -13,7 +13,7 @@ Pattern:
 # Config (no temporalio)
 import importlib.util
 
-from tfc.temporal.schedules.billing import BILLING_SCHEDULES
+from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
 from tfc.temporal.schedules.deployment_telemetry import (
@@ -52,6 +52,27 @@ ALL_SCHEDULES = [
     *(HUB_SCHEDULES if importlib.util.find_spec("omega_rollout") is not None else []),
 ]
 
+
+def get_all_schedules(
+    base_schedules: list[ScheduleConfig] | None = None,
+) -> list[ScheduleConfig]:
+    """Return all static schedules merged with optional EE Cloud schedules.
+
+    Deduplicates by ``schedule_id`` while preserving registration order.
+    """
+    merged: list[ScheduleConfig] = []
+    seen_ids: set[str] = set()
+    for cfg in [
+        *(base_schedules if base_schedules is not None else ALL_SCHEDULES),
+        *get_ee_cloud_schedules(),
+    ]:
+        if cfg.schedule_id in seen_ids:
+            continue
+        seen_ids.add(cfg.schedule_id)
+        merged.append(cfg)
+    return merged
+
+
 # Manager functions
 from tfc.temporal.schedules.manager import (  # noqa: E402  # Async + sync wrappers
     a_create_or_update_schedule,
@@ -88,6 +109,8 @@ __all__ = [
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
+    "get_ee_cloud_schedules",
+    "get_all_schedules",
     "MARKETPLACE_SCHEDULES",
     "RETENTION_SCHEDULES",
     "DEPLOYMENT_TELEMETRY_SCHEDULES",
