@@ -87,6 +87,13 @@ func TestOrgCustomZeroRateEmitsLogEntryWithoutChargingCreditsOrBudget(t *testing
 	ks := auth.NewKeyStore(cfg.Auth)
 	tenantStore := tenant.NewStore()
 	tenantStore.Set("org-zero", &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"openai": {
+				Enabled: true,
+				APIKey:  "org-fake-key",
+				Models:  []string{"gpt-4o-mini"},
+			},
+		},
 		Budgets: &tenant.BudgetsConfig{
 			Enabled:       true,
 			DefaultPeriod: "monthly",
