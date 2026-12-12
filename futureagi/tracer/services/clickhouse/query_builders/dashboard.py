@@ -435,6 +435,42 @@ class InvalidMetricCombinationError(ValueError):
     """
 
 
+DISTRIBUTION_QUERY_MODE = "distribution"
+DISTRIBUTION_BUCKET_COUNT = 10
+
+
+def _distribution_edge(low: float, high: float, index: int) -> float:
+    """Interior bucket edge; the SQL below compares scores to this same formula."""
+    n = DISTRIBUTION_BUCKET_COUNT
+    return (low * (n - index) + high * index) / n
+
+
+def _eval_score_distribution_sql(score_expr: str, body: str) -> str:
+    """Bucket one scan of ``body`` into equal-width score buckets over min..max.
+
+    Bucket -1 holds rows with no numeric score, so all buckets together equal
+    the time-series ``count()`` over the same FROM/JOIN/WHERE text. A score's
+    bucket is the number of interior edges it reaches, so it always sits in
+    [edge_i, edge_i+1) of the edges the formatter reports (last bucket closed).
+    """
+    n = DISTRIBUTION_BUCKET_COUNT
+    edges_reached = " + ".join(
+        f"(dist_score >= (dist_lo * {n - i} + dist_hi * {i}) / {n})"
+        for i in range(1, n)
+    )
+    return (
+        "SELECT bucket_index, any(dist_lo) AS score_min, any(dist_hi) AS score_max, "
+        "sum(dist_rows) AS value\nFROM (\n"
+        "SELECT dist_rows, dist_lo, dist_hi, multiIf(dist_score IS NULL, -1, "
+        f"dist_hi = dist_lo, 0, toInt64({edges_reached})) AS bucket_index\nFROM (\n"
+        "SELECT dist_score, dist_rows, min(dist_score) OVER () AS dist_lo, "
+        "max(dist_score) OVER () AS dist_hi\nFROM (\n"
+        f"SELECT {score_expr} AS dist_score, count() AS dist_rows\n{body}"
+        "GROUP BY dist_score\n) AS eval_scores\n) AS eval_score_bounds\n"
+        ") AS eval_score_buckets\nGROUP BY bucket_index\nORDER BY bucket_index"
+    )
+
+
 FILTER_OPERATORS: dict[str, str] = {
     "less_than": "< %({prefix}{idx}_val)s",
     "greater_than": "> %({prefix}{idx}_val)s",
@@ -2607,11 +2643,25 @@ class DashboardQueryBuilder:
                   AND eval_project_id != toUUID('{NIL_UUID}')
             ) AS companion_target_rows
 """
+        # Shared verbatim by both modes so their populations cannot drift.
+        body = (
+            f"FROM {eval_source} AS e\n{join_str}\nWHERE {' AND '.join(where_parts)}\n"
+        )
+        if self.config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
+            if (
+                output_type not in ("SCORE", "NUMERIC")
+                or aggregation != "count"
+                or bd_exprs
+            ):
+                raise InvalidMetricCombinationError(
+                    "Score distributions need one numeric eval, count, no breakdowns."
+                )
+            # Companion joins in the body read companion_target_rows.
+            return with_clause + _eval_score_distribution_sql(col_expr, body), params
+
         query = (
             f"{with_clause}SELECT {', '.join(select_parts)}\n"
-            f"FROM {eval_source} AS e\n"
-            f"{join_str}\n"
-            f"WHERE {' AND '.join(where_parts)}\n"
+            f"{body}"
             f"GROUP BY {', '.join(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
@@ -3360,6 +3410,57 @@ class DashboardQueryBuilder:
                 formatted_metric["error"] = metric_info["error"]
             formatted_metrics.append(formatted_metric)
 
+        return {
+            "metrics": formatted_metrics,
+            "time_range": {
+                "start": start_date.isoformat(),
+                "end": end_date.isoformat(),
+            },
+            "granularity": self.granularity,
+        }
+
+    def format_distribution_results(
+        self, metric_results: list[tuple[dict, list[dict]]]
+    ) -> dict:
+        """Format score buckets; rows without a numeric score are counted apart."""
+        start_date, end_date = self.parse_time_range()
+        formatted_metrics = []
+        for metric_info, rows in metric_results:
+            counts = {int(row["bucket_index"]): int(row["value"]) for row in rows}
+            bounds = next((row for row in rows if int(row["bucket_index"]) >= 0), None)
+            data = []
+            if bounds is not None:
+                low, high = float(bounds["score_min"]), float(bounds["score_max"])
+                # Unrounded: these are the exact values the SQL bucketed against.
+                inner = [
+                    _distribution_edge(low, high, i) if high != low else low
+                    for i in range(1, DISTRIBUTION_BUCKET_COUNT)
+                ]
+                edges = [low, *inner, high]
+                for index in range(DISTRIBUTION_BUCKET_COUNT):
+                    data.append(
+                        {
+                            "bucket_start": edges[index],
+                            "bucket_end": edges[index + 1],
+                            "value": counts.get(index, 0),
+                        }
+                    )
+            formatted_metric = {
+                "id": metric_info.get("id", ""),
+                "name": metric_info.get("name", ""),
+                "aggregation": "count",
+                "unit": "",
+                "series": [{"name": "total", "data": data}],
+                "series_total": 1,
+                "series_truncated": False,
+                "unscored_count": counts.get(-1, 0),
+            }
+            for metadata_field in DASHBOARD_QUERY_METADATA_FIELDS:
+                if metadata_field in metric_info:
+                    formatted_metric[metadata_field] = metric_info[metadata_field]
+            if metric_info.get("error"):
+                formatted_metric["error"] = metric_info["error"]
+            formatted_metrics.append(formatted_metric)
         return {
             "metrics": formatted_metrics,
             "time_range": {
