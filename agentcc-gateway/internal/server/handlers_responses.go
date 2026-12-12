@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -51,6 +52,13 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	var req models.ResponsesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+		return
+	}
+
+	// Reject exact duplicate or case-variant duplicate JSON keys before
+	// inspection or routing so no field is parsed one way and forwarded another.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		models.WriteError(w, jsonBodyRefusal(err))
 		return
 	}
 
@@ -177,8 +185,14 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, reqBody []byte, orgID string) {
 	// Wrap the provider call so it runs through the pipeline engine
 	// (auth, rate limiting, budget, cost, logging, guardrails).
+	beforeMsgs := snapshotGuardrailMessages(rc.GuardrailRequest)
 	var respBody []byte
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		committedBody, commitErr := commitResponsesGuardrailInput(reqBody, callRC, beforeMsgs)
+		if commitErr != nil {
+			return commitErr
+		}
+		reqBody = committedBody
 		body, status, err := rp.CreateResponse(callCtx, reqBody)
 		if err != nil {
 			return responsesCallError(callCtx, status, err)
@@ -247,8 +261,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, reqBody []byte, orgID string) {
 	// Run pre-plugins (auth, rate limit, budget, guardrails) via engine.Process.
 	// The provider call starts the stream; post-plugins run after the stream ends.
+	beforeMsgs := snapshotGuardrailMessages(rc.GuardrailRequest)
 	var stream io.ReadCloser
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		committedBody, commitErr := commitResponsesGuardrailInput(reqBody, callRC, beforeMsgs)
+		if commitErr != nil {
+			return commitErr
+		}
+		reqBody = committedBody
 		s, status, err := rp.StreamResponse(callCtx, reqBody)
 		if err != nil {
 			return responsesCallError(callCtx, status, err)

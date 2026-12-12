@@ -126,6 +126,9 @@ type CheckResult struct {
 	// FailureAdmitted records an unavailable check admitted by explicit policy.
 	FailureAdmitted bool `json:"-"`
 	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
+	// RedactedValues holds exact original substrings replaced by a remediator
+	// so wire-body commits can verify none remain in the serialized request.
+	RedactedValues []string `json:"-"`
 	// RealtimeErr marks a verdict envelope that realtime checks refuse as
 	// unavailable. Chat checks keep the decoded verdict and ignore it.
 	RealtimeErr error                  `json:"-"`
@@ -156,18 +159,23 @@ type TriggeredGuardrail struct {
 	PolicyID    string  `json:"policy_id,omitempty"`
 	PolicyName  string  `json:"policy_name,omitempty"`
 	PolicyScope string  `json:"policy_scope,omitempty"`
-	Mode        string  `json:"mode,omitempty"`
-	Outcome     string  `json:"outcome,omitempty"`
-	WouldAction string  `json:"would_action,omitempty"`
+	Mode                  string  `json:"mode,omitempty"`
+	Outcome               string  `json:"outcome,omitempty"`
+	WouldAction           string  `json:"would_action,omitempty"`
+	WorkingInputRewritten bool    `json:"-"`
 }
 
 // PipelineResult is the aggregate result of running all guardrails in a stage.
 type PipelineResult struct {
 	// Unavailable marks a blocking execution failure, never a content verdict.
-	Unavailable bool
-	Blocked     bool
-	Warnings    []string
-	Triggered   []TriggeredGuardrail
+	Unavailable    bool
+	Blocked        bool
+	Warnings       []string
+	Triggered      []TriggeredGuardrail
+	RedactedValues []string `json:"-"`
+
+	// RemediatorRan also covers a check that saw no usable input.
+	RemediatorRan bool
 
 	// Misconfigured marks an Unavailable block caused by the check's own
 	// configuration (ErrMisconfigured).

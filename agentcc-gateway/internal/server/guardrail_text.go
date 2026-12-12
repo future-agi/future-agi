@@ -20,7 +20,7 @@ const anthropicUninspectableMessage = "Messages request could not be read for in
 
 // guardrailRequest is the inspection view for native Anthropic requests. A
 // body the translator cannot read gives nil, leaving validation to upstream
-// unless a blocking policy needs the view (see AnthropicMessages).
+// unless a blocking policy or native input remediator needs the view.
 func guardrailRequest(dialect string, body []byte) *models.ChatCompletionRequest {
 	t, ok := translation.InboundFor(dialect)
 	if !ok {

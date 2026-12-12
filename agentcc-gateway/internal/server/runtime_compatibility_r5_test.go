@@ -96,6 +96,9 @@ func newRuntimeR5Fixture(t *testing.T, gr *tenant.GuardrailConfig, reply string,
 		f.bodies = append(f.bodies, body)
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(reply, "data:") || strings.HasPrefix(reply, "event:") {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
 		fmt.Fprint(w, reply)
 	}))
 	t.Cleanup(upstream.Close)
@@ -264,6 +267,11 @@ func TestRuntimeR5CompletionOutputHTTP(t *testing.T) {
 	}
 }
 
+func (f *runtimeR5Fixture) sendNative(t *testing.T, path, body string) (int, []byte, [][]byte) {
+	t.Helper()
+	return f.send(t, "POST", path, body, map[string]string{"Authorization": "Bearer sk-agentcc-r5-a"})
+}
+
 func TestRuntimeR5NativeRemediationHTTP(t *testing.T) {
 	for _, route := range []struct{ name, path, body, reply string }{
 		{"completion", "/v1/completions", `{"model":"gpt-3.5-turbo-instruct","prompt":"Contact sample@example.com"}`, `{"model":"gpt-3.5-turbo-instruct","choices":[{"index":0,"text":"safe reply"}]}`},
@@ -291,7 +299,7 @@ func TestRuntimeR5NativeRemediationHTTP(t *testing.T) {
 				}
 				capture := &runtimeR5Capture{stage: guardrails.StagePre}
 				f := newRuntimeR5Fixture(t, gr, route.reply, capture, rules...)
-				status, body, calls := f.send(t, "POST", route.path, route.body, map[string]string{"Authorization": "Bearer sk-agentcc-r5-a"})
+				status, body, calls := f.sendNative(t, route.path, route.body)
 				want, count := 200, 1
 				if strings.HasPrefix(scope, "selected") {
 					want, count = 403, 0
@@ -306,11 +314,158 @@ func TestRuntimeR5NativeRemediationHTTP(t *testing.T) {
 				wantMessages, _ := json.Marshal([]models.Message{{Role: "user", Content: json.RawMessage(`"Contact [REDACTED:email]"`)}})
 				gotMessages, _ := json.Marshal(view.Messages)
 				runtimeR5EqualJSON(t, gotMessages, wantMessages)
-				if count == 1 && !bytes.Contains(calls[0], []byte("sample@example.com")) {
-					t.Fatal("legacy projection remediation changed the native wire body")
+				if count == 1 {
+					if route.name == "completion" {
+						if !bytes.Contains(calls[0], []byte("sample@example.com")) {
+							t.Fatal("legacy completion projection remediation changed the native wire body")
+						}
+					} else {
+						if bytes.Contains(calls[0], []byte("sample@example.com")) || !bytes.Contains(calls[0], []byte("[REDACTED:email]")) {
+							t.Fatalf("native %s wire body was not redacted: %s", route.name, calls[0])
+						}
+					}
 				}
 			})
 		}
+	}
+}
+
+func runtimeR5EmailRedaction() *tenant.GuardrailConfig {
+	return &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
+		"pii-detection": {
+			Enabled: true, Action: "log", ConfidenceThreshold: .5,
+			Config: map[string]interface{}{"remediation": "redact", "entities": []interface{}{"email"}},
+		},
+	}}
+}
+
+func TestRuntimeR5NativeStreamRemediationHTTP(t *testing.T) {
+	for _, route := range []struct{ name, path, body, reply, preserved string }{
+		{
+			"responses items", "/v1/responses",
+			`{"model":"gpt-5.5","stream":true,"input":[{"role":"user","content":[{"type":"input_text","text":"Contact sample@example.com"}]}]}`,
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r5\",\"status\":\"completed\"}}\n\n",
+			`"type":"input_text"`,
+		},
+		{
+			"anthropic cache control", "/v1/messages",
+			`{"model":"claude-sonnet-5-5","max_tokens":16,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"Contact sample@example.com","cache_control":{"type":"ephemeral"}}]}]}`,
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+			`"cache_control":{"type":"ephemeral"}`,
+		},
+		{
+			"genai text", "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+			`{"contents":[{"role":"user","parts":[{"text":"Contact sample@example.com"}]}],"generationConfig":{"temperature":0.2}}`,
+			"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n",
+			`"temperature":0.2`,
+		},
+		{
+			"genai media before text", "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+			`{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"https://example.test/document.pdf"}}]},{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"YQ=="}}]},{"role":"user","parts":[{"text":"Contact sample@example.com"}]}]}`,
+			"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n",
+			`"mimeType":"application/pdf"`,
+		},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			f := newRuntimeR5Fixture(t, runtimeR5EmailRedaction(), route.reply, nil)
+			status, _, calls := f.sendNative(t, route.path, route.body)
+			if status != http.StatusOK || len(calls) != 1 {
+				t.Fatalf("stream status=%d calls=%d", status, len(calls))
+			}
+			if bytes.Contains(calls[0], []byte("sample@example.com")) || !bytes.Contains(calls[0], []byte("[REDACTED:email]")) ||
+				!bytes.Contains(calls[0], []byte(route.preserved)) {
+				t.Fatal("stream did not commit the text edit and preserve provider fields")
+			}
+		})
+	}
+}
+
+func TestRuntimeR5NativeRedactionRequiresUsableInput(t *testing.T) {
+	for _, route := range []struct{ name, path, body string }{
+		{
+			"anthropic file image", "/v1/messages",
+			`{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"file","file_id":"document"}},{"type":"text","text":"Contact sample@example.com"}]}]}`,
+		},
+		{
+			"responses incomplete item view", "/v1/responses",
+			`{"model":"gpt-5.5","instructions":"Summarize","input":[{"role":"user","content":"Contact sample@example.com"},42]}`,
+		},
+		{
+			"anthropic mixed image and text", "/v1/messages",
+			`{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"YQ=="}},{"type":"text","text":"Contact sample@example.com"}]}]}`,
+		},
+		{
+			"anthropic tool result", "/v1/messages",
+			`{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"result","content":"Contact sample@example.com"}]}]}`,
+		},
+		{
+			"stream cannot collapse annotated blocks", "/v1/messages",
+			`{"model":"claude-sonnet-5-5","max_tokens":16,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"Contact sample@example.com","cache_control":{"type":"ephemeral"}},{"type":"text","text":" today"}]}]}`,
+		},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			f := newRuntimeR5Fixture(t, runtimeR5EmailRedaction(), "{}", nil)
+			status, body, calls := f.sendNative(t, route.path, route.body)
+			if status != http.StatusForbidden || len(calls) != 0 || bytes.Contains(body, []byte("sample@example.com")) {
+				t.Fatalf("expected a private refusal before dispatch, got status=%d calls=%d", status, len(calls))
+			}
+		})
+	}
+}
+
+func TestRuntimeR5NativeRedactionRequiresSynchronousEnforcement(t *testing.T) {
+	const body = `{"model":"gpt-5.5","instructions":"Summarize","input":[{"role":"user","content":"hello"},42]}`
+	for _, scope := range []string{"none", "monitor", "static"} {
+		t.Run(scope, func(t *testing.T) {
+			cfg := &tenant.GuardrailConfig{}
+			var rules []config.GuardrailRuleConfig
+			switch scope {
+			case "monitor":
+				runtimeR5Selected(t, cfg, runtimeR5EmailRedaction().Checks)
+				cfg.KeyPolicies[0].Mode = "monitor"
+			case "static":
+				rules = []config.GuardrailRuleConfig{{
+					Name: "pii-detection", Stage: "pre", Action: "log", Config: runtimeR5EmailRedaction().Checks["pii-detection"].Config,
+				}}
+			}
+			f := newRuntimeR5Fixture(t, cfg, `{"model":"gpt-5.5","output":[]}`, nil, rules...)
+			status, reply, calls := f.sendNative(t, "/v1/responses", body)
+			if scope == "static" {
+				if status != http.StatusForbidden || len(calls) != 0 || !bytes.Contains(reply, []byte("input_redaction_failed")) {
+					t.Fatalf("static redaction status=%d calls=%d", status, len(calls))
+				}
+				return
+			}
+			if status != http.StatusOK || len(calls) != 1 {
+				t.Fatalf("expected provider validation, got status=%d calls=%d", status, len(calls))
+			}
+			runtimeR5EqualJSON(t, calls[0], []byte(body))
+		})
+	}
+}
+
+func TestNativeInputKeepsUntypedPartMetadata(t *testing.T) {
+	parts := json.RawMessage(`[{"text":"one","cache_control":{"type":"ephemeral"}},{"text":"two"}]`)
+	if _, err := rewriteTextOrPartsField(parts, "combined", "text"); err == nil {
+		t.Fatal("collapsing the two parts would lose cache_control")
+	}
+}
+
+func TestRuntimeR5SelectedNativeRedactionCannotBeCommitted(t *testing.T) {
+	for _, route := range []struct{ path, body string }{
+		{"/v1/responses", `{"model":"gpt-5.5","input":"Contact sample@example.com"}`},
+		{"/v1/messages", `{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":"Contact sample@example.com"}]}`},
+		{"/v1beta/models/gemini-3.8-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Contact sample@example.com"}]}]}`},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			cfg := &tenant.GuardrailConfig{}
+			runtimeR5Selected(t, cfg, runtimeR5EmailRedaction().Checks)
+			f := newRuntimeR5Fixture(t, cfg, "{}", nil)
+			status, body, calls := f.sendNative(t, route.path, route.body)
+			if status != http.StatusForbidden || len(calls) != 0 || bytes.Contains(body, []byte("sample@example.com")) {
+				t.Fatalf("expected selected-only refusal, got status=%d calls=%d", status, len(calls))
+			}
+		})
 	}
 }
 

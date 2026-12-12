@@ -339,10 +339,16 @@ func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerMo
 // ─── Native pass-through helpers ─────────────────────────────────────────────
 
 func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, reqBody []byte, headers map[string]string) {
+	beforeMsgs := snapshotGuardrailMessages(rc.GuardrailRequest)
 	var respBody []byte
 	var rejection *models.APIError
 
 	err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		committedBody, commitErr := commitGenAIGuardrailInput(reqBody, rc, beforeMsgs)
+		if commitErr != nil {
+			return commitErr
+		}
+		reqBody = committedBody
 		var statusCode int
 		var callErr error
 		respBody, statusCode, callErr = gp.GenerateContent(ctx, model, reqBody, headers)
@@ -379,11 +385,17 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 }
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, reqBody []byte, headers map[string]string) {
+	beforeMsgs := snapshotGuardrailMessages(rc.GuardrailRequest)
 	var stream io.ReadCloser
 	var rejection *models.APIError
 
 	// Post-plugins wait for the closing chunk, where the counts arrive.
 	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		committedBody, commitErr := commitGenAIGuardrailInput(reqBody, rc, beforeMsgs)
+		if commitErr != nil {
+			return commitErr
+		}
+		reqBody = committedBody
 		var statusCode int
 		var callErr error
 		stream, statusCode, callErr = gp.StreamGenerateContent(ctx, model, reqBody, headers)

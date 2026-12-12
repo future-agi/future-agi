@@ -321,13 +321,22 @@ subject to owner feature, image-budget and rollout approval:
   support does not imply streaming support. Speech has the separate
   supported-direction rules documented below.
 
-Pass-through routes inspect projections but forward the original body. A
-projection-only redaction is reported as unsupported wire remediation and cannot
-hide the original content from a later Block check. Supported chat remediation
-still changes the actual forwarded request. Enabled checks with no resolvable
-implementation produce an unavailable result: Enforce Block returns
-`503 guardrail_unavailable` when fail-closed; fail-open logs the failure, and
-Monitor stays nonblocking. Arbitrary names can legitimately resolve to deployed
+Native Responses, Anthropic Messages and GenAI generateContent requests apply
+supported input redactions to the body sent to the provider, including when
+streaming. Selected checks inspect a separate copy of the original content.
+With input remediation enabled, the gateway returns `403 input_redaction_failed`
+before dispatch if the text view is unavailable or incomplete, a selected
+Enforce policy edits only its copy, the edit cannot preserve the request
+structure, or a replaced value remains in the final body. For example, a
+mixed image and text message or a tool result can require this refusal.
+
+PII remediation covers message content. It does not independently redact
+tool arguments, thinking blocks, or file contents. Legacy completions,
+token counting and embeddings retain their original forwarding behavior.
+
+If an enabled check has no resolvable implementation, Enforce Block returns
+`503 guardrail_unavailable` when configured to fail closed. Fail-open logs
+the failure and Monitor stays nonblocking. Arbitrary names can resolve to deployed
 static/custom implementations, so a successful policy save is not proof that an
 implementation exists on every gateway. A Future AGI evaluation check with no
 evaluation ID fails the same way, with the same status, but its code is
