@@ -548,12 +548,13 @@ def _gateway_log_storage_mode(org) -> str:
 
 
 def _entry_marked_zdr_off(entry) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    meta = entry.get("metadata")
-    return isinstance(meta, dict) and (
-        str(meta.get("gateway_log_storage_mode") or "").strip().lower() == "off"
-    )
+    """Deprecated untrusted metadata flag check — always returns False.
+
+    Log storage suppression is controlled strictly by the organization's
+    authoritative policy (``_gateway_log_storage_mode(org) == "off"``), never
+    by caller-supplied request metadata.
+    """
+    return False
 
 
 def _classify_cache_hit(entry) -> str:
@@ -629,7 +630,7 @@ def _ingest_org_logs(org, logs):
     entries = []
     skipped_entries = []
     for entry in logs:
-        if zdr_off or _entry_marked_zdr_off(entry):
+        if zdr_off:
             if isinstance(entry, dict):
                 skipped_entries.append(entry)
             continue

@@ -280,6 +280,7 @@ INSTALLED_APPS = [
     "tracer",
     "simulate",
     "agent_playground.apps.AgentPlaygroundConfig",
+    "omega_hub.apps.OmegaHubConfig",
     "integrations",
     "workspace_config.apps.WorkspaceConfigConfig",
     # AI tools shared layer (MCP + AI Assistant)
@@ -287,6 +288,7 @@ INSTALLED_APPS = [
     # MCP Server (protocol layer for external AI clients)
     "mcp_server",
     "agentcc",
+    "webhooks.apps.WebhooksConfig",
     "tfc.deployment_telemetry",
     "tfc.licensing",
     "tfc.capabilities",

@@ -1445,8 +1445,8 @@ export default function PricingPage() {
           </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
             All plans include free usage allowances. Direct AI Gateway model
-            calls pass through at 0.0% markup; RL Environments bill active
-            sandbox compute plus 1.2× model usage.
+            calls pass through at 0.0% markup; RL Environments &amp; Simulate
+            bill active sandbox compute + model credits + Evals.
           </Typography>
 
           <TableContainer
@@ -1755,7 +1755,8 @@ export default function PricingPage() {
             </Typography>
             <Typography variant="caption" color="text.secondary">
               1 credit = $1 USD · AI Gateway direct calls are 0.0% markup · RL
-              Environments bill 1.2× model usage + active sandbox compute.
+              Environments &amp; Simulate bill active sandbox compute + model
+              credits + Evals.
             </Typography>
           </Box>
           <IconButton
