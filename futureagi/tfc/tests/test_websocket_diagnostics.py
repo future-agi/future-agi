@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import logging.handlers
+import time
 from collections import OrderedDict, defaultdict, namedtuple
 from collections.abc import ItemsView, Mapping
 from copy import deepcopy
@@ -944,3 +945,723 @@ def test_socket_transaction_name_keeps_only_its_path():
 
     assert named == {"transaction": "wss://example.test/connect?[Filtered]"}
     assert unnamed == {"transaction": None}
+
+
+def test_prefixed_rendered_text_filters_quoted_credentials_and_headers(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    nested_cookies = {"cookies": {"sessionid": MARKER}, "x-trace": "ok"}
+    benign_value = {"a": "cookie", "b": "kept"}
+
+    logger.info(f"handshake headers {SCOPE['headers']}")
+    logger.info(f"handshake state {nested_cookies}")
+    logger.info(f"upstream rejected Authorization: Bearer {MARKER}")
+    logger.info(f"upstream rejected Cookie: session={MARKER}; HttpOnly")
+    logger.info("upstream rejected Authorization: Bearer %s", MARKER)
+    logger.info(f"benign {benign_value}")
+
+    headers_line, cookies_line, auth_line, cookie_line, fmt_auth, benign_line = (
+        handler.lines
+    )
+    assert headers_line == (
+        "handshake headers ["
+        "(b'cookie', '[Filtered]'), "
+        "(b'authorization', '[Filtered]'), "
+        "(b'sec-websocket-protocol', '[Filtered]')]"
+    )
+    assert cookies_line == "handshake state {'cookies': '[Filtered]', 'x-trace': 'ok'}"
+    assert auth_line == "upstream rejected Authorization: [Filtered]"
+    assert cookie_line == "upstream rejected Cookie: [Filtered]"
+    assert fmt_auth == "upstream rejected Authorization: [Filtered]"
+    assert benign_line == "benign {'a': 'cookie', 'b': 'kept'}"
+    assert not [line for line in handler.lines if MARKER in line]
+
+    # Filtering each rendered line a second time changes nothing.
+    for line in (headers_line, cookies_line, auth_line, cookie_line):
+        logger.info(line)
+        assert handler.lines[-1] == line
+
+
+def test_exception_and_stack_text_filter_credentials_in_stdlib_and_structlog(
+    tmp_path, monkeypatch
+):
+    from tfc.logging.ws_privacy import WebSocketURLRedactFilter
+
+    logger, handler = server_logger(tmp_path)
+    try:
+        raise ValueError(SCOPE["headers"])
+    except ValueError as error:
+        logger.exception("handshake failed")
+        assert error.args == (SCOPE["headers"],)
+
+    try:
+        raise ValueError(f"handshake headers {SCOPE['headers']}")
+    except ValueError:
+        logger.exception("prefixed failure")
+
+    try:
+        raise ValueError(f"Authorization: Bearer {MARKER}")
+    except ValueError:
+        logger.exception("bearer failure")
+
+    try:
+        raise ValueError({"cookies": {"sessionid": MARKER}, "x-trace": "ok"})
+    except ValueError:
+        logger.exception("cookie dict failure")
+
+    headers_rec, prefixed_rec, bearer_rec, dict_rec = handler.records
+    assert headers_rec.exc_info is not None
+    assert headers_rec.exc_info[0] is ValueError
+    assert "(b'cookie', '[Filtered]')" in headers_rec.exc_text
+    assert "(b'authorization', '[Filtered]')" in headers_rec.exc_text
+    assert "{'cookies': '[Filtered]', 'x-trace': 'ok'}" in dict_rec.exc_text
+    assert "Authorization: [Filtered]" in bearer_rec.exc_text
+    assert "(b'cookie', '[Filtered]')" in prefixed_rec.exc_text
+    for rec, line in zip(handler.records, handler.lines, strict=True):
+        assert MARKER not in (rec.exc_text or "")
+        assert MARKER not in line
+
+    # Structlog format_exc_info path.
+    struct_logger, stream = production_stream(tmp_path, monkeypatch)
+    bound = structlog.wrap_logger(struct_logger)
+    try:
+        raise ValueError(SCOPE["headers"])
+    except ValueError:
+        bound.exception("ws_handshake_error")
+
+    rendered = stream.getvalue()
+    [event] = map(json.loads, rendered.splitlines())
+    assert MARKER not in rendered
+    assert "(b'cookie', '[Filtered]')" in event["exception"]
+    assert "(b'authorization', '[Filtered]')" in event["exception"]
+
+    # stack_info path.
+    stack_rec = logging.LogRecord(
+        "server", logging.INFO, __file__, 1, "stack", (), None
+    )
+    stack_rec.stack_info = f"Stack:\n  headers = {SCOPE['headers']}"
+    WebSocketURLRedactFilter().filter(stack_rec)
+    assert MARKER not in (stack_rec.stack_info or "")
+    assert "(b'cookie', '[Filtered]')" in (stack_rec.stack_info or "")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            r'{"url": "wss:\/\/example.test\/chat?token=' + MARKER + '"}',
+            '{"url": "wss://example.test/chat?[Filtered]"}',
+        ),
+        (
+            r'{"url": "\/ws\/room\/?token=' + MARKER + '"}',
+            '{"url": "/ws/room/?[Filtered]"}',
+        ),
+        (
+            r'{"url": "wss:\/\/example.test\/chat\u003ftoken=' + MARKER + '"}',
+            '{"url": "wss://example.test/chat?[Filtered]"}',
+        ),
+        (
+            r"connect wss:\/\/example.test\/chat?token=" + MARKER,
+            r"connect wss:\/\/example.test\/chat?[Filtered]",
+        ),
+        (
+            r"connect \/ws\/room\/?token=" + MARKER,
+            r"connect \/ws\/room\/?[Filtered]",
+        ),
+    ],
+)
+def test_escaped_slash_targets_are_filtered(tmp_path, raw, expected):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(raw)
+
+    [record] = handler.records
+    assert record.msg == expected
+    assert handler.lines == [expected]
+    assert MARKER not in handler.lines[0]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            b'{"cookie": "session=' + MARKER.encode() + b'", "ok": 1}',
+            b'{"cookie": "[Filtered]", "ok": 1}',
+        ),
+        (
+            b'{"\\u0063ookie": "' + MARKER.encode() + b'"}',
+            b'{"cookie": "[Filtered]"}',
+        ),
+        (
+            b'{"url": "wss:\\/\\/example.test\\/chat?token=' + MARKER.encode() + b'"}',
+            b'{"url": "wss://example.test/chat?[Filtered]"}',
+        ),
+        (
+            b'{"cookie": "session=' + MARKER.encode() + b'", "note": "caf\xc3\xa9"}',
+            b'{"cookie": "[Filtered]", "note": "caf\\u00e9"}',
+        ),
+    ],
+)
+def test_bytes_json_is_decoded_and_filtered(tmp_path, payload, expected):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info("payload %r", payload)
+    logger.info(payload)
+
+    as_arg, as_msg = handler.records
+    assert as_arg.args == (expected,)
+    assert as_msg.msg == expected
+    assert not [line for line in handler.lines if MARKER in line]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            '{"cookie": "session=' + MARKER + '", "cookie": "[Filtered]"}',
+            '{"cookie": "[Filtered]"}',
+        ),
+        (
+            '{"x": "wss://example.test/chat?token=' + MARKER + '", "x": "ok"}',
+            '{"x": "ok"}',
+        ),
+        (
+            '{"outer": {"cookie": "session=' + MARKER + '", "cookie": "[Filtered]"}}',
+            '{"outer": {"cookie": "[Filtered]"}}',
+        ),
+        (
+            r'{"\u0063ookie": "' + MARKER + '", "cookie": "[Filtered]"}',
+            '{"cookie": "[Filtered]"}',
+        ),
+    ],
+)
+def test_duplicate_key_json_drops_earlier_secret_values(tmp_path, payload, expected):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(payload)
+    logger.info("raw %r", payload.encode())
+
+    text_rec, bytes_rec = handler.records
+    assert text_rec.msg == expected
+    assert bytes_rec.args == (expected.encode(),)
+    assert not [line for line in handler.lines if MARKER in line]
+
+
+@pytest.mark.parametrize(
+    ("serialized", "expected"),
+    [
+        (
+            _compact({"cookie": f"session={MARKER}", "path": "/ws/connect/", "n": "?"}),
+            '{"cookie":"[Filtered]","path":"/ws/connect/","n":"?[Filtered]',
+        ),
+        (
+            _compact({"note": "headers ok", "path": "/ws/connect/", "n": "?"}),
+            '{"note":"headers ok","path":"/ws/connect/","n":"?[Filtered]',
+        ),
+        (
+            _compact(
+                {
+                    "nested": {
+                        "cookie": f"session={MARKER}",
+                        "path": "/ws/connect/",
+                        "n": "?",
+                    }
+                }
+            ),
+            '{"nested":{"cookie":"[Filtered]","path":"/ws/connect/","n":"?[Filtered]',
+        ),
+    ],
+)
+def test_compact_fallback_output_is_idempotent(tmp_path, serialized, expected):
+    from tfc.logging.ws_privacy import WebSocketURLRedactFilter
+
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(serialized)
+    first = handler.lines[-1]
+    assert first == expected
+
+    # Re-logging the compact fallback output as a plain string changes nothing.
+    logger.info(first)
+    assert handler.lines[-1] == first
+
+    # Running the handler filter a second time on the same record changes nothing.
+    WebSocketURLRedactFilter().filter(handler.records[-1])
+    assert handler.records[-1].msg == first
+
+    # Bytes JSON compact fallback is idempotent too.
+    logger.info("raw %r", serialized.encode())
+    first_bytes = handler.records[-1].args[0]
+    assert first_bytes == expected.encode()
+    logger.info("raw %r", first_bytes)
+    assert handler.records[-1].args[0] == first_bytes
+
+
+def test_forged_truncated_compact_json_with_raw_cookie_is_filtered(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    forged = f'{{"cookie":"session={MARKER}","path":"/ws/connect/","n":"?[Filtered]'
+
+    logger.info(forged)
+
+    [record] = handler.records
+    assert record.msg == "[Filtered]"
+    assert MARKER not in handler.lines[0]
+
+
+def test_traceback_quoting_get_query_string_is_filtered_narrowly(tmp_path, monkeypatch):
+    class _FailingWebSocketScope:
+        def get(self, key, default=b""):
+            raise ValueError(f"websocket handshake rejected for {key}")
+
+    def _parse_ws_handshake(scope):
+        return scope.get("query_string", b"")
+
+    logger, handler = server_logger(tmp_path)
+    try:
+        _parse_ws_handshake(_FailingWebSocketScope())
+    except ValueError:
+        logger.exception("ws_error")
+
+    [record] = handler.records
+    assert record.exc_text is not None
+    assert record.exc_text != "[Filtered]"
+    assert "Traceback (most recent call last):" in record.exc_text
+    assert 'scope.get("query_string", "[Filtered]")' in record.exc_text
+    expected_err = "ValueError: websocket handshake rejected for query_string"
+    assert expected_err in record.exc_text
+
+    # Structlog format_exc_info keeps the traceback intact as well.
+    struct_logger, stream = production_stream(tmp_path, monkeypatch)
+    bound = structlog.wrap_logger(struct_logger)
+    try:
+        _parse_ws_handshake(_FailingWebSocketScope())
+    except ValueError:
+        bound.exception("ws_error")
+
+    [event] = map(json.loads, stream.getvalue().splitlines())
+    assert event["exception"] != "[Filtered]"
+    assert "Traceback (most recent call last):" in event["exception"]
+    assert 'scope.get("query_string", "[Filtered]")' in event["exception"]
+
+    # A literal secret passed as the default value is still projected narrowly.
+    from tfc.logging.ws_privacy import sanitize_websocket_text
+
+    tb_with_secret = (
+        "Traceback (most recent call last):\n"
+        '  File "/app/sockets/auth.py", line 10, in connect\n'
+        f'    raw = scope.get("query_string", b"token={MARKER}")\n'
+        "ValueError: websocket closed"
+    )
+    cleaned = sanitize_websocket_text(tb_with_secret)
+    assert cleaned != "[Filtered]"
+    assert MARKER not in cleaned
+    assert 'scope.get("query_string", "[Filtered]")' in cleaned
+    assert "ValueError: websocket closed" in cleaned
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            f"upstream rejected Bearer {MARKER}",
+            "upstream rejected Bearer [Filtered]",
+        ),
+        (
+            f"retry with BEARER eyJhbGciOiJIUzI1NiJ9.e30.{MARKER}",
+            "retry with BEARER [Filtered]",
+        ),
+        (
+            f"upstream rejected Bearer\t{MARKER}",
+            "upstream rejected Bearer\t[Filtered]",
+        ),
+        (
+            f'upstream rejected Bearer "{MARKER}"',
+            'upstream rejected Bearer "[Filtered]"',
+        ),
+        (
+            f"callback Bearer%20{MARKER}",
+            "callback Bearer%20[Filtered]",
+        ),
+        (
+            f"callback bearer%2e{MARKER}",
+            "callback bearer%2e[Filtered]",
+        ),
+        (
+            f"callback Bearer+{MARKER}",
+            "callback Bearer+[Filtered]",
+        ),
+        (
+            f"bearer={MARKER}",
+            "bearer=[Filtered]",
+        ),
+        (
+            f"bearer:{MARKER}",
+            "bearer:[Filtered]",
+        ),
+        (
+            f"bearer='{MARKER}'",
+            "bearer='[Filtered]'",
+        ),
+        (
+            f"flag bearer: Bearer {MARKER}",
+            "flag bearer: Bearer [Filtered]",
+        ),
+    ],
+)
+def test_non_dot_bearer_forms_are_filtered(tmp_path, text, expected):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(text)
+    assert handler.lines[-1] == expected
+    assert MARKER not in handler.lines[-1]
+
+    # Idempotent on a second pass.
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "standard-bearer of the release",
+        "the bearer bonds matured",
+        "flag bearer: the team lead",
+        "bearer, the person",
+        "who is the bearer?",
+        "the bearer is.",
+        "bearers 12 left",
+        "Bearer scheme rejected",
+        "unsupported auth scheme bearer",
+        '        if not auth_header.startswith("Bearer "):',
+        "    expected 'Bearer ' prefix",
+        "flag bearer: bearer of the news",
+    ],
+)
+def test_ordinary_uses_of_bearer_stay_unchanged(tmp_path, text):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(text)
+
+    assert handler.lines == [text]
+
+
+def test_unclosed_container_literal_filters_remaining_lines(tmp_path):
+    from tfc.logging.ws_privacy import sanitize_websocket_text
+
+    logger, handler = server_logger(tmp_path)
+    truncated = f"state {{'cookies': {{\n  'sessionid': '{MARKER}',"
+
+    logger.info(truncated)
+
+    assert handler.lines == ["state {'cookies': '[Filtered]'"]
+    assert MARKER not in handler.lines[0]
+    assert "'cookies': '[Filtered]'" in handler.lines[0]
+    assert sanitize_websocket_text(truncated) == "state {'cookies': '[Filtered]'"
+    assert sanitize_websocket_text(handler.lines[0]) == handler.lines[0]
+
+
+def test_repeated_unclosed_containers_scale_linearly(monkeypatch):
+    from tfc.logging import ws_privacy
+
+    calls = 0
+    original = ws_privacy._consume_container_literal
+
+    def counting_consume(text, pos, key_quote):
+        nonlocal calls
+        calls += 1
+        return original(text, pos, key_quote)
+
+    monkeypatch.setattr(ws_privacy, "_consume_container_literal", counting_consume)
+    repeated = "'cookie': {\n" * 20_000
+
+    start = time.perf_counter()
+    cleaned = ws_privacy.sanitize_websocket_text(repeated)
+    elapsed = time.perf_counter() - start
+
+    assert cleaned == "'cookie': '[Filtered]'"
+    assert calls == 1
+    assert elapsed < 10.0
+
+
+@pytest.mark.parametrize(
+    ("message", "expected", "header"),
+    [
+        (
+            f'upstream rejected Cookie: prefs="x"; sessionid={MARKER}',
+            "upstream rejected Cookie: [Filtered]",
+            "Cookie:",
+        ),
+        (
+            f'upstream rejected Set-Cookie: sid="{MARKER}"; Path=/',
+            "upstream rejected Set-Cookie: [Filtered]",
+            "Set-Cookie:",
+        ),
+        (
+            f'upstream rejected Authorization: "Basic {MARKER}"',
+            "upstream rejected Authorization: [Filtered]",
+            "Authorization:",
+        ),
+    ],
+)
+def test_credential_headers_filter_values_to_end_of_line(
+    tmp_path, message, expected, header
+):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(message)
+
+    assert handler.lines[-1] == expected
+    assert header in handler.lines[-1]
+    assert MARKER not in handler.lines[-1]
+
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "X-Secret-Key",
+        "X-Auth-Token",
+        "X-Agentcc-Provider-Key",
+        "token",
+        "access_token",
+        "refresh_token",
+        "api_key",
+        "apikey",
+        "password",
+    ],
+)
+def test_additional_credential_headers_are_filtered(tmp_path, header):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(f"upstream rejected {header}: {MARKER}")
+
+    expected = f"upstream rejected {header}: [Filtered]"
+    assert handler.lines[-1] == expected
+    assert f"{header}:" in handler.lines[-1]
+    assert MARKER not in handler.lines[-1]
+
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "X-Secret-Key",
+        "x-agentcc-provider-key",
+        "token",
+        "access_token",
+        "refresh_token",
+        "api_key",
+        "apikey",
+        "password",
+        "x-auth-token",
+    ],
+)
+def test_additional_quoted_credential_keys_are_filtered(tmp_path, key):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(f"payload {{'{key}': '{MARKER}', 'ok': 1}}")
+    logger.info("payload %s", {key: MARKER, "ok": 1})
+
+    expected_line = f"payload {{'{key}': '[Filtered]', 'ok': 1}}"
+    assert handler.lines == [expected_line, expected_line]
+    assert f"'{key}':" in handler.lines[0]
+    assert handler.records[1].args == {key: "[Filtered]", "ok": 1}
+    assert not [line for line in handler.lines if MARKER in line]
+
+    logger.info(handler.lines[0])
+    assert handler.lines[-1] == expected_line
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (f"upstream cookie={MARKER}", "upstream cookie=[Filtered]"),
+        (
+            f"upstream cookie=session={MARKER} status=401",
+            "upstream cookie=[Filtered] status=401",
+        ),
+        (
+            f'upstream cookie="prefs=\\"x\\"; sessionid={MARKER}"',
+            'upstream cookie="[Filtered]"',
+        ),
+        (
+            f"upstream cookie='session={MARKER}'",
+            "upstream cookie='[Filtered]'",
+        ),
+        (
+            f'upstream cookie=prefs="x"; sessionid={MARKER}',
+            "upstream cookie=[Filtered]",
+        ),
+        (
+            f"connect(cookie={MARKER}, host='a')",
+            "connect(cookie=[Filtered], host='a')",
+        ),
+        (
+            f"upstream set_cookie=sid={MARKER}",
+            "upstream set_cookie=[Filtered]",
+        ),
+        (
+            f"upstream cookie=[Filtered]{MARKER}",
+            "upstream cookie=[Filtered]",
+        ),
+    ],
+)
+def test_cookie_assignment_forms_are_filtered(tmp_path, message, expected):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(message)
+
+    assert handler.lines[-1] == expected
+    assert "cookie=" in handler.lines[-1]
+    assert MARKER not in handler.lines[-1]
+
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected", "prefix"),
+    [
+        (
+            f"upstream authorization=Basic {MARKER}",
+            "upstream authorization=[Filtered]",
+            "authorization=",
+        ),
+        (
+            f"upstream authorization=Bearer {MARKER} status=401",
+            "upstream authorization=[Filtered] status=401",
+            "authorization=",
+        ),
+        (
+            f'upstream authorization="Basic {MARKER}"',
+            'upstream authorization="[Filtered]"',
+            "authorization=",
+        ),
+        (
+            f"upstream authorization={MARKER}",
+            "upstream authorization=[Filtered]",
+            "authorization=",
+        ),
+        (
+            f"upstream proxy-authorization=Basic {MARKER}",
+            "upstream proxy-authorization=[Filtered]",
+            "proxy-authorization=",
+        ),
+        (
+            f"upstream token={MARKER}",
+            "upstream token=[Filtered]",
+            "token=",
+        ),
+        (
+            f"upstream token='{MARKER}'",
+            "upstream token='[Filtered]'",
+            "token=",
+        ),
+        (
+            f"connect(token={MARKER}, host='a')",
+            "connect(token=[Filtered], host='a')",
+            "token=",
+        ),
+        (
+            f"upstream access_token={MARKER}",
+            "upstream access_token=[Filtered]",
+            "access_token=",
+        ),
+        (
+            f"upstream refresh_token={MARKER}",
+            "upstream refresh_token=[Filtered]",
+            "refresh_token=",
+        ),
+    ],
+)
+def test_authorization_and_token_assignment_forms_are_filtered(
+    tmp_path, message, expected, prefix
+):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(message)
+
+    assert handler.lines[-1] == expected
+    assert prefix in handler.lines[-1]
+    assert MARKER not in handler.lines[-1]
+
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected", "header"),
+    [
+        (
+            f"curl -H 'Authorization: Basic {MARKER}'",
+            "curl -H 'Authorization: [Filtered]",
+            "Authorization:",
+        ),
+        (
+            f"raw 'GET /ws\\r\\nAuthorization: Bearer {MARKER}\\r\\nHost: a'",
+            "raw 'GET /ws\\r\\nAuthorization: [Filtered]",
+            "Authorization:",
+        ),
+        (
+            f"raw 'GET /ws\\r\\nX-Secret-Key: {MARKER}\\r\\nHost: a'",
+            "raw 'GET /ws\\r\\nX-Secret-Key: [Filtered]",
+            "X-Secret-Key:",
+        ),
+    ],
+)
+def test_headers_after_quote_or_escaped_newline_are_filtered(
+    tmp_path, message, expected, header
+):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(message)
+
+    assert handler.lines[-1] == expected
+    assert header in handler.lines[-1]
+    assert MARKER not in handler.lines[-1]
+
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+def test_non_credential_token_count_keys_stay_unchanged(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    bare_repr = "{'prompt_tokens': 10, 'max_tokens': 20}"
+    prefixed_repr = f"usage {bare_repr}"
+    valid_json = '{"prompt_tokens": 10, "max_tokens": 20}'
+    assign_line = "usage max_tokens=4096 token_count=12"
+
+    logger.info(bare_repr)
+    logger.info(prefixed_repr)
+    logger.info(valid_json)
+    logger.info("usage %s", {"prompt_tokens": 10, "max_tokens": 20})
+    logger.info(assign_line)
+
+    assert handler.lines == [
+        bare_repr,
+        prefixed_repr,
+        valid_json,
+        prefixed_repr,
+        assign_line,
+    ]
+    assert handler.records[3].args == {"prompt_tokens": 10, "max_tokens": 20}
+
+
+def test_getattr_query_string_default_is_filtered_narrowly(tmp_path):
+    from tfc.logging.ws_privacy import sanitize_websocket_text
+
+    logger, handler = server_logger(tmp_path)
+    text = f'websocket lookup getattr(scope, "query_string", b"token={MARKER}")'
+    expected = 'websocket lookup getattr(scope, "query_string", "[Filtered]")'
+
+    logger.info(text)
+    logger.info("keys ['a', 'cookie', 'b']")
+
+    assert handler.lines == [expected, "keys ['a', 'cookie', 'b']"]
+    assert '"query_string"' in handler.lines[0]
+    assert MARKER not in handler.lines[0]
+    assert sanitize_websocket_text(text) == expected
+    assert sanitize_websocket_text(expected) == expected
