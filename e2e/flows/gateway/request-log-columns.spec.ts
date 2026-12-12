@@ -231,7 +231,22 @@ test(
     const page = await context.newPage();
     const columnsButton = page.getByRole("button", { name: "Columns" });
     const dialog = page.getByRole("dialog", { name: "Choose columns" });
-    const headers = page.locator(".ag-header-cell .ag-header-cell-text");
+    // AG Grid places header cells by position and keeps their DOM order as created, so a
+    // column moved in Choose columns shows in its new place while its node stays put. Read
+    // the labels in displayed order: by aria-colindex, the grid's own column position.
+    const displayedHeaders = () =>
+      page.locator(".ag-header-cell").evaluateAll((cells) =>
+        cells
+          .filter((cell) => cell.querySelector(".ag-header-cell-text"))
+          .map((cell) => ({
+            index: Number(cell.getAttribute("aria-colindex")),
+            text: ((cell.querySelector(".ag-header-cell-text") as HTMLElement).innerText ?? "")
+              .replace(/\s+/g, " ")
+              .trim(),
+          }))
+          .sort((a, b) => a.index - b.index)
+          .map((header) => header.text),
+      );
     const rows = page.locator(".ag-center-cols-container .ag-row");
     const tenantCells = page.locator(
       `.ag-center-cols-container .ag-row [col-id="metadata:${propertyName}"]`,
@@ -274,10 +289,7 @@ test(
           waitUntil: "domcontentloaded",
         });
         await expect(rows).toHaveCount(4, { timeout: UI_READY });
-        await expect(headers).toHaveText(DEFAULT_HEADERS, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(DEFAULT_HEADERS);
         expect(await readRecord()).toBeNull();
       },
       { timeout: STEP_BUDGET },
@@ -373,10 +385,7 @@ test(
         await expect(dialog).toBeHidden({ timeout: UI_READY });
         await expect(columnsButton).toBeFocused({ timeout: UI_READY });
 
-        await expect(headers).toHaveText(savedHeaders, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedHeaders);
         await expect(tenantCells).toHaveText(tenantColumnText, {
           timeout: UI_READY,
         });
@@ -427,10 +436,7 @@ test(
         await expect(tenantCells).toHaveText(tenantColumnText, {
           timeout: UI_READY,
         });
-        await expect(headers).toHaveText(savedHeaders, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedHeaders);
 
         const foreignKey = `${STORAGE_PREFIX}:other-user:${owner.organizationId}:requests`;
         await page.evaluate(
@@ -444,10 +450,7 @@ test(
         await columnsButton.click();
         await dialog.getByRole("button", { name: "Reset to default" }).click();
         await page.keyboard.press("Escape");
-        await expect(headers).toHaveText(DEFAULT_HEADERS, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(DEFAULT_HEADERS);
         await expect(tenantColumn).toHaveCount(0, { timeout: UI_READY });
         expect(await readRecord()).toBeNull();
         expect(
@@ -512,10 +515,9 @@ test(
         await columnsButton.click();
         await dialog.getByRole("checkbox", { name: "Provider" }).uncheck();
         await page.keyboard.press("Escape");
-        await expect(headers).toHaveText([...savedBuiltins, propertyName], {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect
+          .poll(displayedHeaders, { timeout: UI_READY })
+          .toEqual([...savedBuiltins, propertyName]);
         savedRecord = await readRecord();
         expect(JSON.parse(savedRecord || "null")).toMatchObject({
           v: 1,
@@ -529,10 +531,7 @@ test(
         await expect
           .poll(() => failedCalls.length, { timeout: UI_READY })
           .toBe(1);
-        await expect(headers).toHaveText(savedBuiltins, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedBuiltins);
         await columnsButton.click();
         await expect(
           dialog.getByText(
@@ -561,24 +560,17 @@ test(
         });
         // The error is what the app reached after its own retry, not one 500.
         expect(failedCalls.length).toBeGreaterThanOrEqual(2);
-        await expect(headers).toHaveText(savedBuiltins, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedBuiltins);
         expect(await customNameOnPage()).toEqual({ text: 0, column: 0 });
         expect(await readRecord()).toBe(savedRecord);
 
         // Built-in columns stay usable while declarations fail.
         await dialog.getByRole("checkbox", { name: "Model" }).uncheck();
-        await expect(headers).toHaveText(
-          savedBuiltins.filter((h) => h !== "Model"),
-          { useInnerText: true, timeout: UI_READY },
-        );
+        await expect
+          .poll(displayedHeaders, { timeout: UI_READY })
+          .toEqual(savedBuiltins.filter((h) => h !== "Model"));
         await dialog.getByRole("checkbox", { name: "Model" }).check();
-        await expect(headers).toHaveText(savedBuiltins, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedBuiltins);
         expect(await customNameOnPage()).toEqual({ text: 0, column: 0 });
         expect(await readRecord()).toBe(savedRecord);
       },
@@ -605,10 +597,9 @@ test(
           timeout: UI_READY,
         });
         await page.keyboard.press("Escape");
-        await expect(headers).toHaveText([...savedBuiltins, propertyName], {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect
+          .poll(displayedHeaders, { timeout: UI_READY })
+          .toEqual([...savedBuiltins, propertyName]);
         await expect(tenantCells).toHaveText(tenantColumnText, {
           timeout: UI_READY,
         });
@@ -714,10 +705,7 @@ test(
         await expect(dialog.getByText("No longer declared")).toBeVisible({
           timeout: UI_READY,
         });
-        await expect(headers).toHaveText(savedBuiltins, {
-          useInnerText: true,
-          timeout: UI_READY,
-        });
+        await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedBuiltins);
         await expect(tenantColumn).toHaveCount(0, { timeout: UI_READY });
 
         const before = JSON.parse((await readRecord()) || "null");
