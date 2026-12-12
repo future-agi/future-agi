@@ -14,7 +14,9 @@
 - The Helm chart ships the store dormant: by default the read flag is not
   rendered (the backend reads unset as readers off), readMode auto, true and
   false render as set, and any dedup mode other than off is refused, as this
-  release's collector refuses it at startup.
+  release's collector refuses it at startup. The seen store's own Redis
+  (fiCollector.trajectory.seenRedis) renders nothing with dedup off, and its
+  password is only ever secret-backed.
 
 Files are parsed, never run. Where helm is installed the chart is also
 rendered with helm template (no cluster).
@@ -165,6 +167,36 @@ class NamesAreRead(unittest.TestCase):
             ["FI_TRAJECTORY_STORE_READ_ENDABLED"],
         )
 
+    def test_the_seen_redis_password_is_only_secret_backed(self):
+        # fiCollector.trajectory.seenRedis takes no plain password: the chart
+        # renders FI_TRAJECTORY_SEEN_REDIS_PASSWORD only from its Secret.
+        # validate.yaml only names it to refuse it in extraEnv (rendered
+        # below in test_seen_redis_password_is_refused_as_a_plain_value).
+        name = "FI_TRAJECTORY_SEEN_REDIS_PASSWORD"
+        lines = [
+            line
+            for path in CHART.glob("templates/**/*")
+            if path.is_file() and path.name != "validate.yaml"
+            for line in path.read_text().splitlines()
+            if name in line
+        ]
+        self.assertTrue(any("futureagi.secretEnv" in line for line in lines), lines)
+        # Every other line naming it is the extraEnv override guard.
+        others = [
+            line
+            for line in lines
+            if "futureagi.secretEnv" not in line
+            and f'hasKey $overrides "{name}"' not in line
+        ]
+        self.assertEqual(others, [])
+        # The guard renders it only with dedup on, an address and a Secret.
+        (guard,) = [line for line in lines if "hasKey $overrides" in line]
+        for condition in ("$trajectoryOn", '"address"', '"existingSecret"'):
+            self.assertIn(condition, guard)
+        values = yaml.safe_load((CHART / "values.yaml").read_text())
+        seen_redis = values["fiCollector"]["trajectory"]["seenRedis"]
+        self.assertNotIn("password", seen_redis)
+
 
 def _helm_template(*args: str) -> subprocess.CompletedProcess:
     """helm template over examples/bundled.yaml, as hack/check.sh renders."""
@@ -276,6 +308,65 @@ class ChartRendersTheStoreDormant(unittest.TestCase):
                 )
                 self.assertIn("dedup arrives with the next release", output)
                 self.assertNotIn(READERS_OFF, output)
+
+    def test_seen_redis_renders_nothing_with_dedup_off(self):
+        # The seen store's own Redis is read only with dedup on, which this
+        # release refuses: its address, TLS flag and Secret render nothing.
+        envs = self._render(
+            "--set-string",
+            "fiCollector.trajectory.seenRedis.address=seen-redis:6379",
+            "--set",
+            "fiCollector.trajectory.seenRedis.tls=true",
+            "--set-string",
+            "fiCollector.trajectory.seenRedis.existingSecret=seen-redis-auth",
+        )
+        for env in envs:
+            self.assertEqual(
+                sorted(n for n in env if n.startswith("FI_TRAJECTORY_SEEN_REDIS_")),
+                [],
+            )
+
+    def test_seen_redis_password_is_refused_as_a_plain_value(self):
+        # Only seenRedis.existingSecret may carry the password: extraEnv and
+        # user info in the address are refused, with a scheme, without one
+        # and scheme-relative.
+        for args, message in (
+            (
+                (
+                    "--set-string",
+                    "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD=x",
+                ),
+                "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render",
+            ),
+            (
+                (
+                    "--set-string",
+                    "fiCollector.trajectory.seenRedis.address=redis://:x@r:6379",
+                ),
+                "fiCollector.trajectory.seenRedis.address carries a user or password",
+            ),
+            (
+                (
+                    "--set-string",
+                    "fiCollector.trajectory.seenRedis.address=user@r:6379",
+                ),
+                "fiCollector.trajectory.seenRedis.address carries a user or password",
+            ),
+            (
+                (
+                    "--set-string",
+                    "fiCollector.trajectory.seenRedis.address=//u:x@r:6379",
+                ),
+                "fiCollector.trajectory.seenRedis.address carries a user or password",
+            ),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(message, self._refused(*args))
+        # An address without user info renders (nothing, with dedup off).
+        self._render(
+            "--set-string",
+            "fiCollector.trajectory.seenRedis.address=rediss://r:6380/2?x@y",
+        )
 
     def test_readers_left_unset_count_as_off(self):
         # The default readMode (empty) is readers off: dedup would also need

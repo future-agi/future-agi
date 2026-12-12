@@ -2043,6 +2043,30 @@ default renders and behaves as before. The enable steps are in
     text = "Whole-instance memory stop for the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`), as a whole percent of Redis `maxmemory`, `1` to `99`; `0` uses 90. While Redis `used_memory` is above it, the store refuses its own writes: new items are not shared across collector pods (spans are still written and billed), entries shared earlier are still reused, and an entry due for a refresh is re-written (credited, not billed) on every request until it ages out. Usage and metering writes are never blocked. Refusals count in the collector's `instance_mem_stops` and `budget_skips`. No effect while Redis `maxmemory` is 0. A value outside 0 to 99 stops the collector at startup. Helm: `fiCollector.extraEnv`."
 
     [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_ADDR"]
+    default = "unset (shares `FI_AUTH_REDIS_ADDR`)"
+    setups = ["D", "H"]
+    text = "A Redis of the seen store's own: `host:port`, or a `redis://` or `rediss://` URL whose path picks the database. The store's keys (its seen sets, `traj:epoch`, the reservation ledger and the reuse contract) then live there, and its startup memory check, `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` and `FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT` apply to that Redis; the dedup gate key, metering, the usage stream and billed claims stay on `FI_AUTH_REDIS_ADDR`. Unset, the store shares `FI_AUTH_REDIS_ADDR`. Read only while dedup is on, which this release refuses. With dedup on and `FI_TRAJECTORY_SEEN_REDIS=off`, a set address stops the collector at startup. Point the backend's `FI_TRAJECTORY_SEEN_REDIS_URL` at the same Redis. Its configuration errors never show the address. Helm: `fiCollector.trajectory.seenRedis.address`, which may not carry a user or password."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_PASSWORD"]
+    default = "unset"
+    setups = ["D", "H"]
+    text = "Password of `FI_TRAJECTORY_SEEN_REDIS_ADDR`; a password in its URL wins. The seen store's Redis never uses `FI_AUTH_REDIS_PASSWORD`. Helm: only from a Secret, `fiCollector.trajectory.seenRedis.existingSecret` and `passwordKey`; the chart refuses it in `fiCollector.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_TLS"]
+    default = "`false`"
+    setups = ["D", "H"]
+    text = "`true` connects to `FI_TRAJECTORY_SEEN_REDIS_ADDR` over TLS 1.2 or later (a `rediss://` address always does); `FI_REDIS_TLS` does not apply to it. With an address set and dedup on, a value other than `true`, `1`, `yes`, `on`, `false`, `0`, `no`, `off` or empty stops the collector at startup. Helm: `fiCollector.trajectory.seenRedis.tls`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_URL"]
+    default = "unset"
+    setups = ["D", "H"]
+    text = "The backend's view of the seen store's own Redis: a `redis://` or `rediss://` URL with its database, naming the Redis of the collectors' `FI_TRAJECTORY_SEEN_REDIS_ADDR`; leave it unset while that is unset. `trajectory_seen_reset`, `trajectory_store_gate --open` and `--status`, and the canary report's memory section read the store there; the dedup gate key stays on `REDIS_URL`, and `trajectory_store_gate --close` never opens this Redis. Unlike the collector's address it is read with dedup off too: set while no collector has ever named a store, it makes `trajectory_seen_reset` refuse as unverified. Helm: `config.extraEnvFrom`, from a Secret, as the URL can carry a password."
+
+    [[part.section.row]]
     keys = ["FI_REDIS_TLS"]
     default = "`false`"
     setups = ["H"]

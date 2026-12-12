@@ -53,6 +53,12 @@ listener (rendered only while dedup is on). */}}
 {{- $_ := set $out "FI_TRAJECTORY_DEDUP_MODE" $mode -}}
 {{- with (dig "canaryProjects" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_DEDUP_PROJECTS" . }}{{ end -}}
 {{- with (dig "maxReuseAge" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_MAX_REUSE_AGE" . }}{{ end -}}
+{{- /* The seen store's own Redis. Its password is secret-backed only, in
+futureagi.env.collector; it is never a plain value here. */ -}}
+{{- with (dig "seenRedis" "address" "" $collector | toString | trim) -}}
+{{- $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_ADDR" . -}}
+{{- if dig "seenRedis" "tls" false $collector }}{{ $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_TLS" "true" }}{{ end -}}
+{{- end -}}
 {{- end -}}
 {{- /* false is the billing kill switch: render it whenever it is set. */ -}}
 {{- $bill := dig "billDedupedBytes" "" $collector | toString | lower | trim -}}
@@ -380,6 +386,12 @@ Redis stays unconfigured, as before. */ -}}
 {{- end }}
 {{- if and $collectorRedis (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "FI_AUTH_REDIS_PASSWORD")) }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "FI_AUTH_REDIS_PASSWORD") }}
+{{- end }}
+{{- /* The seen store's own Redis password, only from its Secret and only with
+dedup on and an address (futureagi.env.trajectoryCollector renders both). */ -}}
+{{- $seenRedis := dig "trajectory" "seenRedis" dict ($v.fiCollector | default dict) -}}
+{{- if and $trajectoryOn (dig "address" "" $seenRedis | toString | trim) (dig "existingSecret" "" $seenRedis) (not (hasKey $overrides "FI_TRAJECTORY_SEEN_REDIS_PASSWORD")) }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" "secret" (dig "existingSecret" "" $seenRedis) "key" (dig "passwordKey" "password" $seenRedis | default "password")) }}
 {{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
