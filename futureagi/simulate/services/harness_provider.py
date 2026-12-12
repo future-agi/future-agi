@@ -2745,6 +2745,7 @@ def run_preflight_checks(
         from simulate.services.harness_source_inspection import (
             finding_to_preflight_check,
             inspect_source,
+            manifest_finding,
         )
 
         try:
@@ -2765,13 +2766,23 @@ def run_preflight_checks(
                 finding_to_preflight_check(finding)
                 for finding in source_inspection.findings
             ]
+            agent = secret_payload["agent"]
+            if agent.get("mode") == "environment_backed":
+                # The repo's lifecycle manifest must declare the platform built for.
+                manifest = manifest_finding(
+                    archive,
+                    (agent.get("config") or {}).get("lifecycle_manifest"),
+                    str(agent.get("connector") or ""),
+                )
+                if manifest is not None:
+                    source_checks.append(finding_to_preflight_check(manifest))
             if source_inspection.has_blocker:
                 empty_readiness = {
                     "missing": [],
                     "required_files": [],
                     "source_inspection": source_inspection,
                     "report": {
-                        "scanned_files": 0,
+                        "scanned_files": source_inspection.files_read,
                         "detected_connectors": [],
                         "requirements": [],
                         "credential_choices": [],
