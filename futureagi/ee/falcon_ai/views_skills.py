@@ -40,8 +40,10 @@ def _foreign_workspace(request, workspace):
 
 @transaction.atomic
 def _create_custom_skill(organization, workspace, slug, data, user):
+    # Retired (inactive) built-ins are hidden from lists and slash lookup, so
+    # they must not reserve their slug.
     if Skill.no_workspace_objects.filter(
-        organization__isnull=True, is_builtin=True, slug=slug
+        organization__isnull=True, is_builtin=True, is_active=True, slug=slug
     ).exists():
         return None
 
