@@ -30,7 +30,8 @@ import { SCORING_STATUS } from "../runs.constants";
 import {
   LIVE_CALL_STATUSES,
   REQUIRED_EVAL_COPY,
-  runOutcome,
+  callRowOutcome,
+  isCallNotStarted,
 } from "./trace/traceTable.constants";
 import AgentLogsPane from "./AgentLogsPane";
 import ChatTranscriptPane from "./ChatTranscriptPane";
@@ -595,7 +596,7 @@ export default function ChatCallDrawer({
                 label="Type"
                 value={hasVisualReplay ? surfaceTypeLabel : "Chat"}
               />
-              <Meta label="Status" value={runOutcome(task.status).label} />
+              <Meta label="Status" value={callRowOutcome(task).label} />
               {task.requiredEvalsFailed?.length > 0 && (
                 <Meta
                   label={REQUIRED_EVAL_COPY.label}
@@ -623,7 +624,9 @@ export default function ChatCallDrawer({
             <Box sx={{ mx: 2, mb: 1.5 }}>
               <SideNote note={sideNoteOf(task)} reason={task.outcomeReason} />
             </Box>
-          ) : task.status === "error" && task.outcomeReason ? (
+          ) : task.status === "error" &&
+            task.outcomeReason &&
+            !isCallNotStarted(task) ? (
             <Stack
               role="alert"
               direction="row"
@@ -857,7 +860,7 @@ export default function ChatCallDrawer({
               <Stack>
                 <Attr label="scenario" value={task.scenario} />
                 <Attr label="persona" value={task.persona} />
-                <Attr label="status" value={runOutcome(task.status).label} />
+                <Attr label="status" value={callRowOutcome(task).label} />
               </Stack>
             )}
           </Box>
