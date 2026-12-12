@@ -62,6 +62,16 @@ PROVIDER_UNKNOWN = (
 VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
 )
+VERTEX_SIGN_IN_FAILED = (
+    "Vertex AI could not sign in with the saved service account. Check the key "
+    "in your Vertex AI credentials."
+)
+
+# Google's own sign-in addresses. A saved service account always signs in
+# here, whatever addresses the saved key gives.
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+GOOGLE_UNIVERSE_DOMAIN = "googleapis.com"
 
 _AWS_PROVIDERS = ("bedrock", "sagemaker")
 _AWS_FIELDS = ("aws_access_key_id", "aws_secret_access_key", "aws_region_name")
@@ -282,6 +292,9 @@ def service_account_info(config):
     ``vertex_credentials``. Only a ``service_account`` key with its private
     key, client email and project ID counts: any other credential type can
     make Google's client fall back on the platform's own identity.
+
+    The token URI, auth URI and universe domain are always Google's own,
+    whatever the saved key gives.
     """
     if isinstance(config, str):
         try:
@@ -299,11 +312,53 @@ def service_account_info(config):
         is_filled_secret(info.get(field)) for field in _SERVICE_ACCOUNT_REQUIRED
     ):
         return None
-    return {
+    service_account = {
         field: info[field]
         for field in _SERVICE_ACCOUNT_FIELDS
         if info.get(field) is not None
     }
+    # The platform signs in only at Google's own addresses: Google's client
+    # sends the signed sign-in request to the token URI, so a saved value is
+    # never used for these three fields.
+    service_account["token_uri"] = GOOGLE_TOKEN_URI
+    service_account["auth_uri"] = GOOGLE_AUTH_URI
+    service_account["universe_domain"] = GOOGLE_UNIVERSE_DOMAIN
+    return service_account
+
+
+def _google_sign_in_error_types():
+    try:
+        from google.auth.exceptions import RefreshError, TransportError
+    except ImportError:  # google-auth is a base dependency; be safe anyway.
+        return ()
+    return (RefreshError, TransportError)
+
+
+def vertex_sign_in_failed(exc):
+    """True when Google's token exchange for a service account failed.
+
+    LiteLLM wraps google-auth's ``RefreshError`` (Google answered the token
+    request with an error) or ``TransportError`` (the token request did not
+    complete) in one of its own exceptions, chosen from the error text, and
+    keeps the original in the exception chain. Both ``__cause__`` and
+    ``__context__`` are followed, since the wrapper is raised while the
+    google-auth error is being handled.
+    """
+    error_types = _google_sign_in_error_types()
+    if not error_types:
+        return False
+    seen = set()
+    stack = [exc]
+    while stack and len(seen) < 20:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, error_types):
+            return True
+        stack.append(getattr(current, "__cause__", None))
+        stack.append(getattr(current, "__context__", None))
+    return False
 
 
 def vertex_location(config):

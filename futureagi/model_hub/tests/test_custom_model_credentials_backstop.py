@@ -16,13 +16,18 @@ use. These tests pin each rule of that check and of the copy helpers:
 import json
 import re
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import litellm
 import pytest
+from google.auth.exceptions import RefreshError, TransportError
 
+from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from agentic_eval.core_evals.run_prompt.runprompt_handlers import ModelHandlerContext
-from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers import ImageHandler
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers import (
+    ImageHandler,
+    LLMHandler,
+)
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.tts.speech_api_handler import (
     SpeechAPIHandler,
 )
@@ -35,10 +40,13 @@ from model_hub.utils.custom_model_credentials import (
     DISALLOWED_CREDENTIAL_FIELDS,
     VERTEX_AUDIO_NOT_SUPPORTED,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     audio_api_key,
     check_litellm_payload_credentials,
     custom_model_credential_error,
+    service_account_info,
+    vertex_sign_in_failed,
 )
 from model_hub.utils.utils import validate_model_working
 
@@ -63,7 +71,9 @@ SERVICE_ACCOUNT = {
     "private_key": "synthetic-private-key",
     "client_email": "synthetic@synthetic-project.iam.gserviceaccount.com",
     "client_id": "000000000000000000000",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
     "token_uri": "https://oauth2.googleapis.com/token",
+    "universe_domain": "googleapis.com",
 }
 NOT_A_SERVICE_ACCOUNT = {"project_id": "synthetic-project", "location": "us-central1"}
 # Settings a Bedrock row may carry next to valid keys that must never reach
@@ -1067,3 +1077,283 @@ def test_run_prompt_drops_a_saved_profile_and_logs_its_name(credential_log):
         site="run_prompt_payload",
         fields=["aws_profile_name"],
     )
+
+
+# ---------------------------------------------------------------------------
+# Vertex AI service accounts sign in only at Google's own addresses
+# ---------------------------------------------------------------------------
+
+GOOGLE_SIGN_IN = {
+    "token_uri": "https://oauth2.googleapis.com/token",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+    "universe_domain": "googleapis.com",
+}
+# A saved key whose sign-in addresses point somewhere other than Google.
+SIGNS_IN_ELSEWHERE = {
+    **SERVICE_ACCOUNT,
+    "token_uri": "https://sign-in.example.test/token",
+    "auth_uri": "https://sign-in.example.test/auth",
+    "universe_domain": "example.test",
+}
+# Text from the token endpoint's reply; it must never reach the user.
+ENDPOINT_REPLY = "endpoint-reply-text-7f3a"
+
+
+def _sign_in_addresses(vertex_credentials):
+    credentials = json.loads(vertex_credentials)
+    return {field: credentials.get(field) for field in GOOGLE_SIGN_IN}
+
+
+def _sign_in_failure():
+    """A failed token exchange as LiteLLM raises it.
+
+    google-auth raises RefreshError with the endpoint's reply. LiteLLM raises
+    its own error while handling it, with no explicit cause, so the
+    RefreshError is reachable only as the wrapper's ``__context__``.
+    """
+    try:
+        try:
+            raise RefreshError(
+                f"invalid_grant: {ENDPOINT_REPLY}",
+                {"error": "invalid_grant", "error_description": ENDPOINT_REPLY},
+            )
+        except RefreshError as error:
+            raise litellm.APIConnectionError(  # noqa: B904
+                message=f"{error}",
+                llm_provider="vertex_ai",
+                model=VERTEX_MODEL,
+            )
+    except litellm.APIConnectionError as wrapper:
+        return wrapper
+
+
+def _assert_fixed_message(text):
+    assert text == VERTEX_SIGN_IN_FAILED
+    assert ENDPOINT_REPLY not in text
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        dict(SIGNS_IN_ELSEWHERE),
+        {"config_json": dict(SIGNS_IN_ELSEWHERE)},
+        json.dumps(SIGNS_IN_ELSEWHERE),
+        {
+            field: value
+            for field, value in SERVICE_ACCOUNT.items()
+            if field not in GOOGLE_SIGN_IN
+        },
+    ],
+    ids=["flat", "wrapped", "json-string", "addresses-not-saved"],
+)
+def test_service_account_info_always_uses_googles_sign_in_addresses(saved):
+    info = service_account_info(saved)
+
+    assert {field: info[field] for field in GOOGLE_SIGN_IN} == GOOGLE_SIGN_IN
+    assert info["private_key"] == SERVICE_ACCOUNT["private_key"]
+    assert info["client_email"] == SERVICE_ACCOUNT["client_email"]
+    assert info["project_id"] == SERVICE_ACCOUNT["project_id"]
+
+
+def test_vertex_sign_in_failure_is_recognised_through_the_exception_context():
+    assert vertex_sign_in_failed(_sign_in_failure())
+
+    try:
+        try:
+            raise TransportError("token request did not complete")
+        except TransportError:
+            raise litellm.APIConnectionError(  # noqa: B904
+                message="token request did not complete",
+                llm_provider="vertex_ai",
+                model=VERTEX_MODEL,
+            )
+    except litellm.APIConnectionError as wrapper:
+        assert vertex_sign_in_failed(wrapper)
+
+
+def test_other_provider_errors_keep_their_own_text():
+    try:
+        try:
+            raise ValueError("unrelated")
+        except ValueError:
+            raise litellm.APIConnectionError(  # noqa: B904
+                message="connection reset",
+                llm_provider="vertex_ai",
+                model=VERTEX_MODEL,
+            )
+    except litellm.APIConnectionError as wrapper:
+        assert not vertex_sign_in_failed(wrapper)
+    assert not vertex_sign_in_failed(RuntimeError("unrelated"))
+
+
+# Caller 1: RunPrompt's own payload (the run-prompt path used while the new
+# handlers are switched off).
+
+
+def test_run_prompt_payload_signs_in_at_googles_address():
+    payload = _run_prompt(model=f"vertex_ai/{VERTEX_MODEL}")._create_payload(
+        "vertex_ai", dict(SIGNS_IN_ELSEWHERE)
+    )
+
+    assert _sign_in_addresses(payload["vertex_credentials"]) == GOOGLE_SIGN_IN
+
+
+@pytest.mark.django_db
+def test_run_prompt_sign_in_failure_shows_the_fixed_message(monkeypatch):
+    from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+
+    monkeypatch.setattr(
+        LiteLLMModelManager, "get_provider", lambda *_args, **_kwargs: "vertex_ai"
+    )
+    monkeypatch.setattr(
+        LiteLLMModelManager,
+        "get_api_key",
+        lambda *_args, **_kwargs: dict(SIGNS_IN_ELSEWHERE),
+    )
+    provider_call = Mock(side_effect=_sign_in_failure())
+    monkeypatch.setattr(litellm, "completion", provider_call)
+    prompt = RunPrompt(
+        model=f"vertex_ai/{VERTEX_MODEL}",
+        messages=[{"role": "user", "content": "Say hello"}],
+        organization_id=None,
+        output_format="string",
+        temperature=None,
+        frequency_penalty=None,
+        presence_penalty=None,
+        max_tokens=None,
+        top_p=None,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+
+    with pytest.raises(Exception, match=_matches(VERTEX_SIGN_IN_FAILED)) as caught:
+        prompt._litellm_response_old()
+
+    _assert_fixed_message(str(caught.value))
+    sent = provider_call.call_args.kwargs["vertex_credentials"]
+    assert _sign_in_addresses(sent) == GOOGLE_SIGN_IN
+
+
+# Caller 2: the run-prompt handlers' PayloadBuilder.
+
+
+def test_payload_builder_signs_in_at_googles_address():
+    payload = _add_api_key(
+        "vertex_ai", {"config_json": dict(SIGNS_IN_ELSEWHERE)}, model=VERTEX_MODEL
+    )
+
+    assert _sign_in_addresses(payload["vertex_credentials"]) == GOOGLE_SIGN_IN
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("streaming", [False, True], ids=["regular", "streamed"])
+def test_run_prompt_handler_sign_in_failure_shows_the_fixed_message(
+    monkeypatch, streaming
+):
+    ws_manager = MagicMock()
+    ws_manager.is_streaming_stopped.return_value = False
+    handler = LLMHandler(
+        ModelHandlerContext(
+            model=VERTEX_MODEL,
+            messages=[{"role": "user", "content": "Hello"}],
+            organization_id="synthetic-org",
+            api_key={"config_json": dict(SIGNS_IN_ELSEWHERE)},
+            provider="vertex_ai",
+            ws_manager=ws_manager,
+            template_id="template-id",
+            version="v1",
+            result_index=0,
+            num_results=1,
+        )
+    )
+    provider_call = Mock(side_effect=_sign_in_failure())
+    monkeypatch.setattr(litellm, "completion", provider_call)
+
+    with pytest.raises(Exception, match=_matches(VERTEX_SIGN_IN_FAILED)) as caught:
+        handler.execute_sync(streaming=streaming)
+
+    _assert_fixed_message(str(caught.value))
+    sent = provider_call.call_args.kwargs["vertex_credentials"]
+    assert _sign_in_addresses(sent) == GOOGLE_SIGN_IN
+    if streaming:
+        streamed = ws_manager.send_error_message.call_args.kwargs["error"]
+        cached = ws_manager.set_cached_response.call_args.kwargs["response_data"]
+        _assert_fixed_message(streamed)
+        _assert_fixed_message(cached["error"])
+
+
+# Caller 3: validation when a custom model is created or edited.
+
+
+def test_validation_signs_in_at_googles_address(completion):
+    result = validate_model_working(
+        f"vertex_ai/{VERTEX_MODEL}",
+        {"config_json": dict(SIGNS_IN_ELSEWHERE)},
+        "vertex_ai",
+    )
+
+    assert result == "ok"
+    sent = completion.call_args.kwargs["vertex_credentials"]
+    assert _sign_in_addresses(sent) == GOOGLE_SIGN_IN
+
+
+def test_validation_sign_in_failure_shows_the_fixed_message(completion):
+    completion.side_effect = _sign_in_failure()
+
+    result = validate_model_working(
+        f"vertex_ai/{VERTEX_MODEL}",
+        {"config_json": dict(SIGNS_IN_ELSEWHERE)},
+        "vertex_ai",
+    )
+
+    assert isinstance(result, Exception)
+    _assert_fixed_message(str(result))
+
+
+@pytest.mark.django_db
+def test_create_vertex_sign_in_failure_returns_the_fixed_message(
+    auth_client, organization, completion, sdk_available
+):
+    completion.side_effect = _sign_in_failure()
+
+    response = auth_client.post(
+        CREATE_URL,
+        _create_body("vertex_ai", dict(SIGNS_IN_ELSEWHERE), VERTEX_MODEL),
+        format="json",
+    )
+
+    assert response.status_code == 400, response.data
+    assert VERTEX_SIGN_IN_FAILED in str(response.data)
+    assert ENDPOINT_REPLY not in str(response.data)
+    sent = completion.call_args.kwargs["vertex_credentials"]
+    assert _sign_in_addresses(sent) == GOOGLE_SIGN_IN
+    assert not CustomAIModel.no_workspace_objects.filter(
+        organization=organization, provider="vertex_ai"
+    ).exists()
+
+
+# Caller 4: evaluator calls through LLM.call_llm.
+
+
+@pytest.mark.django_db
+def test_evaluator_signs_in_at_googles_address(monkeypatch):
+    llm, provider_call = _evaluator(monkeypatch, "vertex_ai", dict(SIGNS_IN_ELSEWHERE))
+
+    assert llm.call_llm(PROMPT, "vertex_ai") == "ok"
+
+    sent = provider_call.call_args.kwargs["vertex_credentials"]
+    assert _sign_in_addresses(sent) == GOOGLE_SIGN_IN
+
+
+@pytest.mark.django_db
+def test_evaluator_sign_in_failure_shows_the_fixed_message(monkeypatch):
+    llm, provider_call = _evaluator(monkeypatch, "vertex_ai", dict(SIGNS_IN_ELSEWHERE))
+    provider_call.side_effect = _sign_in_failure()
+
+    with pytest.raises(ValueError) as caught:
+        llm.call_llm(PROMPT, "vertex_ai")
+
+    expected = f"LLM call failed (local-model): {VERTEX_SIGN_IN_FAILED}"
+    assert str(caught.value) == expected
+    assert ENDPOINT_REPLY not in str(caught.value)
