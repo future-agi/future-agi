@@ -549,11 +549,17 @@ def build_reliability(
     results = scenario_counts(row["verdict"] for row in rows)
     flaky = results["scenarios_flaky"]
     conclusive = [row for row in rows if row["evaluated"]]
-    # pass^k needs one k shared by every scenario; at k = 1 it is pass^1 again.
-    run_counts = {row["runs"] for row in rows if row["runs"]}
-    k = run_counts.pop() if len(run_counts) == 1 else None
+    # pass^k reads the run's configured k, so one scenario that lost a trial
+    # does not hide it for the rest; at k = 1 it is pass^1 again.
+    k: int | None
+    if trials:
+        k = trials
+    else:
+        run_counts = {row["runs"] for row in rows if row["runs"]}
+        k = run_counts.pop() if len(run_counts) == 1 else None
     pass_hat_k_shown = bool(k and k > 1)
-    # A scenario with an inconclusive trial cannot show k of k passing.
+    # A scenario with an inconclusive or not-comparable trial cannot show k of k
+    # passing.
     complete = [row for row in rows if pass_hat_k_shown and row["evaluated"] == k]
     all_passed = sum(row["passed"] == k for row in complete)
     pooled = trial_pass_from(

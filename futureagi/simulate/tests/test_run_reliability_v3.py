@@ -173,18 +173,9 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
     [
         # k = 1: pass^k would only repeat pass^1.
         ([("a", "A", "passed"), ("b", "B", "failed")], 1),
-        # Uneven trial counts: no single k to report.
-        (
-            [
-                ("a", "A", "passed"),
-                ("a", "A", "passed"),
-                ("b", "B", "passed"),
-            ],
-            2,
-        ),
     ],
 )
-def test_pass_hat_k_needs_one_shared_k_above_one(calls, trials):
+def test_pass_hat_k_needs_a_k_above_one(calls, trials):
     result = _reliability(calls, trials=trials)
     assert result["pass_hat_k"] is None
     assert result["pass_hat_1"] is not None
