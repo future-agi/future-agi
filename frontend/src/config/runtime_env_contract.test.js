@@ -34,6 +34,11 @@ describe("frontend runtime environment contract", () => {
     expect(containerEntrypointSource).toMatch(/^VITE_PUBLIC_API_ORIGIN$/m);
   });
 
+  // Read by src/sections/gateway/utils/gatewayEndpoint.js to derive self-hosted gateway URLs.
+  it("exposes AGENTCC_GATEWAY_PORT through the container entrypoint", () => {
+    expect(containerEntrypointSource).toMatch(/^AGENTCC_GATEWAY_PORT$/m);
+  });
+
   // Read by src/config-global.js (runtime first, then the build), so an image
   // built without the reCAPTCHA site key can still be given one.
   it("exposes and documents VITE_GOOGLE_SITE_KEY", () => {

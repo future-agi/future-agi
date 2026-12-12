@@ -134,6 +134,7 @@ services:
       # in the shell rather than in .env.
       FRONTEND_PORT: ${FRONTEND_PORT:-3000}
       BACKEND_PORT: ${BACKEND_PORT:-8000}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
       # List pages publish the rows found within this wall plus a cursor
       # ("degraded" when the walk stopped early). Standalone's ClickHouse runs
       # two threads a query (clickhouse/users.d/zz-small-host.xml), so it gets
