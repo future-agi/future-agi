@@ -76,12 +76,19 @@ import { CONNECT_PARAM } from "../helpers/useWorkspaceTab";
 // The ways that save a real agent here, each through the Agents page's own flow. A code agent is
 // a chat agent, so GitHub and upload are live for a chat environment only. Every other way still
 // finishes with a sample agent.
-const LIVE_PLATFORMS = { retell: "retell", vapi: "vapi" };
+const LIVE_PLATFORMS = {
+  retell: "retell",
+  vapi: "vapi",
+  chat_endpoint: "chat_endpoint",
+};
 const LIVE_CODE = new Set(["github", "upload"]);
 // The source an agent saved by each way gets; a platform's is its own name.
 const LIVE_SOURCE = { github: "github", upload: "archive" };
 const liveFlowOf = (item, modality) => {
-  if (item?.setup?.panel === "hosted" && LIVE_PLATFORMS[item.id])
+  if (
+    (item?.setup?.panel === "hosted" || item?.setup?.panel === "chat_endpoint") &&
+    LIVE_PLATFORMS[item.id]
+  )
     return { kind: "platform", platform: LIVE_PLATFORMS[item.id] };
   if (modality === "text" && LIVE_CODE.has(item?.id)) return { kind: item.id };
   return null;
@@ -260,8 +267,10 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   useEffect(() => {
     if (atEnd && hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [atEnd, hasNextPage, isFetchingNextPage, fetchNextPage]);
-  const listed = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const rawListed = data?.items ?? [];
+  const listed = rawListed.filter((a) => a.source !== "public_benchmark");
+  const excludedCount = rawListed.length - listed.length;
+  const total = Math.max(0, (data?.total ?? 0) - excludedCount);
   // Agents connected here are in this browser only, so they're matched here.
   const local = samples.filter(
     (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),

@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.substack.com/",
+    "sha256": "e5d1ca4d9e5189f62aafe7b85cf820e1d7b4f1c03d1bb33a4ef13139d0ef8e03"
+  },
+  "tools": [
+    {
+      "name": "list_substack_drafts",
+      "title": "List Substack substack drafts",
+      "description": "Retrieve a paginated list of substack drafts from Substack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum substack drafts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_substack_draft",
+      "title": "Get Substack substack draft",
+      "description": "Fetch full details for one Substack substack draft by draft_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "description": "Substack substack draft identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_substack_draft",
+      "title": "Create Substack substack draft",
+      "description": "Create a new substack draft record in Substack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_title": {
+            "type": "string",
+            "description": "Issue headline"
+          },
+          "draft_subtitle": {
+            "type": "string",
+            "description": "Issue subtitle"
+          },
+          "draft_body": {
+            "type": "string",
+            "description": "ProseMirror JSON body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "draft_title",
+          "draft_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_substack_draft",
+      "title": "Update Substack substack draft",
+      "description": "Update fields on an existing Substack substack draft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "description": "Substack substack draft identifier"
+          },
+          "draft_title": {
+            "type": "string",
+            "description": "Issue headline"
+          },
+          "draft_subtitle": {
+            "type": "string",
+            "description": "Issue subtitle"
+          },
+          "draft_body": {
+            "type": "string",
+            "description": "ProseMirror JSON body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_substack_draft",
+      "title": "Delete Substack substack draft",
+      "description": "Permanently delete a substack draft from Substack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "description": "Substack substack draft identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_substack_posts",
+      "title": "List Substack substack posts",
+      "description": "Retrieve a paginated list of substack posts from Substack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum substack posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_substack_post",
+      "title": "Get Substack substack post",
+      "description": "Fetch full details for one Substack substack post by post_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts/{post_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_slug": {
+            "type": "string",
+            "description": "Substack substack post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "post_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_substack_posts",
+      "title": "Search Substack substack posts",
+      "description": "Search and filter Substack substack posts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for substack posts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_substack_post",
+      "title": "Update Substack substack post",
+      "description": "Update fields on an existing Substack substack post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/posts/{post_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_slug": {
+            "type": "string",
+            "description": "Substack substack post identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Published edition title"
+          },
+          "audience": {
+            "type": "string",
+            "description": "everyone or only_paid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "post_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_substack_notes",
+      "title": "List Substack substack notes",
+      "description": "Retrieve a paginated list of substack notes from Substack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/comment/feed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum substack notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_substack_note",
+      "title": "Get Substack substack note",
+      "description": "Fetch full details for one Substack substack note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/comment/feed/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Substack substack note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_substack_note",
+      "title": "Create Substack substack note",
+      "description": "Create a new substack note record in Substack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/comment/feed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body_json": {
+            "type": "object",
+            "description": "Short-form Note payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "body_json"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_substack_note",
+      "title": "Delete Substack substack note",
+      "description": "Permanently delete a substack note from Substack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/comment/feed/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Substack substack note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_publication_sections",
+      "title": "List Substack publication sections",
+      "description": "Retrieve a paginated list of publication sections from Substack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publication sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publication_section",
+      "title": "Get Substack publication section",
+      "description": "Fetch full details for one Substack publication section by section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "description": "Substack publication section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_publication_section",
+      "title": "Create Substack publication section",
+      "description": "Create a new publication section record in Substack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Publication section title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Section URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "name",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_publication_section",
+      "title": "Update Substack publication section",
+      "description": "Update fields on an existing Substack publication section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "description": "Substack publication section identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Publication section title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Section URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_substack_draft",
+      "title": "Publish Substack newsletter draft",
+      "description": "Send and publish a finalized Substack draft to free or paid subscribers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/drafts/{draft_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "integer",
+            "description": "Draft ID"
+          },
+          "send": {
+            "type": "boolean",
+            "description": "Email subscribers flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "draft_id",
+          "send"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_substack_post_stats",
+      "title": "Get Substack edition stats",
+      "description": "Fetch email open rate, views, likes, and new paid conversions for an issue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts/{post_slug}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_slug": {
+            "type": "string",
+            "description": "Post slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://substack.com",
+        "required": [
+          "post_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

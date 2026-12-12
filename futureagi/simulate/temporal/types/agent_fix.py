@@ -88,6 +88,17 @@ class AgentFixWatch:
 
 
 @dataclass(frozen=True)
+class AgentFixEndedSignal:
+    """Sent after a terminal AgentFixRun state commits so the workflow wakes immediately."""
+
+    # Segment counter for in-place continued Epochs; stale signals for earlier
+    # segments are ignored by newer workflow runs.
+    segment: int = 0
+    # Terminal AgentFixRun.State value that closed this segment.
+    state: str = ""
+
+
+@dataclass(frozen=True)
 class AgentFixVariations:
     step: VariationsStep
     # While the step writes or checks: how long it may have taken by now, in minutes.

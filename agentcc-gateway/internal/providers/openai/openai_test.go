@@ -377,15 +377,15 @@ func TestCreateSpeech_SemaphoreReleasedOnClose(t *testing.T) {
 
 	// Semaphore slot is held (not released via defer since speech streams).
 	// Verify by checking semaphore length.
-	if len(p.semaphore) != 1 {
-		t.Errorf("semaphore occupied = %d, want 1", len(p.semaphore))
+	if p.slots.InFlight() != 1 {
+		t.Errorf("semaphore occupied = %d, want 1", p.slots.InFlight())
 	}
 
 	body.Close()
 
 	// After close, semaphore should be released.
-	if len(p.semaphore) != 0 {
-		t.Errorf("semaphore after close = %d, want 0", len(p.semaphore))
+	if p.slots.InFlight() != 0 {
+		t.Errorf("semaphore after close = %d, want 0", p.slots.InFlight())
 	}
 }
 
@@ -407,8 +407,8 @@ func TestCreateSpeech_SemaphoreReleasedOnError(t *testing.T) {
 	}
 
 	// Semaphore should be released on error path.
-	if len(p.semaphore) != 0 {
-		t.Errorf("semaphore after error = %d, want 0", len(p.semaphore))
+	if p.slots.InFlight() != 0 {
+		t.Errorf("semaphore after error = %d, want 0", p.slots.InFlight())
 	}
 }
 
@@ -812,8 +812,8 @@ func TestNewProvider_Defaults(t *testing.T) {
 	if p.baseURL != "https://api.openai.com" {
 		t.Errorf("baseURL = %q, want https://api.openai.com", p.baseURL)
 	}
-	if cap(p.semaphore) != 100 {
-		t.Errorf("semaphore cap = %d, want 100", cap(p.semaphore))
+	if p.slots.Cap() != 1024 {
+		t.Errorf("semaphore cap = %d, want 1024", p.slots.Cap())
 	}
 }
 
@@ -1092,4 +1092,46 @@ func TestNormalizeMaxTokens(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestParseProviderError_ModelLevel403WithNumericCode(t *testing.T) {
+	// OpenRouter returns HTTP 403 with a numeric error.code for model-level
+	// policy refusals (e.g. "Model ... is banned"). It must stay HTTP 403
+	// permission_error and preserve the provider message rather than falling
+	// back to 502 or misreporting the provider API key as invalid.
+	body := []byte(`{"error":{"message":"Model openai/restricted-model is banned for this region","code":403}}`)
+	apiErr := parseProviderError(http.StatusForbidden, body)
+	if apiErr.Status != http.StatusForbidden {
+		t.Fatalf("Status = %d, want %d", apiErr.Status, http.StatusForbidden)
+	}
+	if apiErr.Type != models.ErrTypePermission {
+		t.Fatalf("Type = %q, want %q", apiErr.Type, models.ErrTypePermission)
+	}
+	if apiErr.Code != "403" {
+		t.Fatalf("Code = %q, want %q", apiErr.Code, "403")
+	}
+	if !strings.Contains(apiErr.Message, "is banned") {
+		t.Fatalf("Message = %q, want model ban detail preserved", apiErr.Message)
+	}
+	if strings.Contains(strings.ToLower(apiErr.Message), "api key") {
+		t.Fatalf("Message = %q, must not blame provider API key", apiErr.Message)
+	}
+}
+
+func TestParseProviderError_StringAndMissingCode(t *testing.T) {
+	t.Run("401 preserves authentication type", func(t *testing.T) {
+		body := []byte(`{"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}`)
+		apiErr := parseProviderError(http.StatusUnauthorized, body)
+		if apiErr.Status != http.StatusUnauthorized || apiErr.Type != models.ErrTypeAuthentication || apiErr.Code != "invalid_api_key" {
+			t.Fatalf("got %+v", apiErr)
+		}
+	})
+
+	t.Run("403 without code defaults to permission_denied", func(t *testing.T) {
+		body := []byte(`{"error":{"message":"Access to model denied by upstream policy"}}`)
+		apiErr := parseProviderError(http.StatusForbidden, body)
+		if apiErr.Status != http.StatusForbidden || apiErr.Type != models.ErrTypePermission || apiErr.Code != "permission_denied" {
+			t.Fatalf("got %+v", apiErr)
+		}
+	})
 }

@@ -1,0 +1,810 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.yotpo.com/",
+    "sha256": "870741b3ffeea641a3d95b072e1c40ce7e07a9074916b42ca94415fa6d61ad39"
+  },
+  "tools": [
+    {
+      "name": "list_yotpo_reviews",
+      "title": "List Yotpo yotpo reviews",
+      "description": "Retrieve a paginated list of yotpo reviews from Yotpo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yotpo reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yotpo_review",
+      "title": "Get Yotpo yotpo review",
+      "description": "Fetch full details for one Yotpo yotpo review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Yotpo yotpo review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yotpo_review",
+      "title": "Create Yotpo yotpo review",
+      "description": "Create a new yotpo review record in Yotpo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v3/stores/{store_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Reviewed product SKU"
+          },
+          "score": {
+            "type": "integer",
+            "description": "1-5 star rating"
+          },
+          "title": {
+            "type": "string",
+            "description": "Review headline"
+          },
+          "content": {
+            "type": "string",
+            "description": "Review body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "sku",
+          "score",
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_yotpo_review",
+      "title": "Update Yotpo yotpo review",
+      "description": "Update fields on an existing Yotpo yotpo review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/v3/stores/{store_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Yotpo yotpo review identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Reviewed product SKU"
+          },
+          "score": {
+            "type": "integer",
+            "description": "1-5 star rating"
+          },
+          "title": {
+            "type": "string",
+            "description": "Review headline"
+          },
+          "content": {
+            "type": "string",
+            "description": "Review body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yotpo_review",
+      "title": "Delete Yotpo yotpo review",
+      "description": "Permanently delete a yotpo review from Yotpo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/core/v3/stores/{store_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Yotpo yotpo review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yotpo_products",
+      "title": "List Yotpo yotpo products",
+      "description": "Retrieve a paginated list of yotpo products from Yotpo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yotpo products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yotpo_product",
+      "title": "Get Yotpo yotpo product",
+      "description": "Fetch full details for one Yotpo yotpo product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Yotpo yotpo product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yotpo_product",
+      "title": "Create Yotpo yotpo product",
+      "description": "Create a new yotpo product record in Yotpo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v3/stores/{store_id}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Store product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "url": {
+            "type": "string",
+            "description": "Storefront product URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "external_id",
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_yotpo_product",
+      "title": "Update Yotpo yotpo product",
+      "description": "Update fields on an existing Yotpo yotpo product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/v3/stores/{store_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Yotpo yotpo product identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Store product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "url": {
+            "type": "string",
+            "description": "Storefront product URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_loyalty_customers",
+      "title": "List Yotpo loyalty customers",
+      "description": "Retrieve a paginated list of loyalty customers from Yotpo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/loyalty/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loyalty customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loyalty_customer",
+      "title": "Get Yotpo loyalty customer",
+      "description": "Fetch full details for one Yotpo loyalty customer by customer_email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/loyalty/customers/{customer_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Yotpo loyalty customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_loyalty_customer",
+      "title": "Create Yotpo loyalty customer",
+      "description": "Create a new loyalty customer record in Yotpo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v3/stores/{store_id}/loyalty/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "points_balance": {
+            "type": "integer",
+            "description": "Current points balance"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_loyalty_customer",
+      "title": "Update Yotpo loyalty customer",
+      "description": "Update fields on an existing Yotpo loyalty customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/v3/stores/{store_id}/loyalty/customers/{customer_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Yotpo loyalty customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "points_balance": {
+            "type": "integer",
+            "description": "Current points balance"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ugc_albums",
+      "title": "List Yotpo ugc albums",
+      "description": "Retrieve a paginated list of ugc albums from Yotpo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/ugc/albums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ugc albums per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ugc_album",
+      "title": "Get Yotpo ugc album",
+      "description": "Fetch full details for one Yotpo ugc album by album_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/ugc/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "album_id": {
+            "type": "string",
+            "description": "Yotpo ugc album identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ugc_album",
+      "title": "Create Yotpo ugc album",
+      "description": "Create a new ugc album record in Yotpo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v3/stores/{store_id}/ugc/albums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shoppable customer photo gallery"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ugc_album",
+      "title": "Delete Yotpo ugc album",
+      "description": "Permanently delete a ugc album from Yotpo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/core/v3/stores/{store_id}/ugc/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "album_id": {
+            "type": "string",
+            "description": "Yotpo ugc album identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "award_yotpo_loyalty_points",
+      "title": "Award Yotpo loyalty points",
+      "description": "Credit or deduct bonus loyalty points on a shopper's Yotpo rewards ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v3/stores/{store_id}/loyalty/points/adjust"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "point_adjustment_amount": {
+            "type": "integer",
+            "description": "Signed points delta"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Adjustment description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "customer_email",
+          "point_adjustment_amount",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yotpo_bottomline",
+      "title": "Get Yotpo product star-rating summary",
+      "description": "Retrieve aggregate average star score and verified review count for a SKU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v3/stores/{store_id}/products/{product_id}/bottomline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Yotpo store id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yotpo.com",
+        "required": [
+          "store_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

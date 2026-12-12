@@ -1,0 +1,773 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://buttercms.com/docs/api/",
+    "sha256": "f5a660ddd8f01af7dba832689ed14d75cf30342387875d7c50e25bf668125b83"
+  },
+  "tools": [
+    {
+      "name": "list_butter_posts",
+      "title": "List ButterCMS butter posts",
+      "description": "Retrieve a paginated list of butter posts from ButterCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum butter posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_butter_post",
+      "title": "Get ButterCMS butter post",
+      "description": "Fetch full details for one ButterCMS butter post by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/posts/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "ButterCMS butter post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_butter_post",
+      "title": "Create ButterCMS butter post",
+      "description": "Create a new butter post record in ButterCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Blog post headline"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML article body"
+          },
+          "author_email": {
+            "type": "string",
+            "description": "Author email"
+          },
+          "status": {
+            "type": "string",
+            "description": "draft or published"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "title",
+          "body",
+          "author_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_butter_post",
+      "title": "Update ButterCMS butter post",
+      "description": "Update fields on an existing ButterCMS butter post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/posts/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "ButterCMS butter post identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Blog post headline"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML article body"
+          },
+          "author_email": {
+            "type": "string",
+            "description": "Author email"
+          },
+          "status": {
+            "type": "string",
+            "description": "draft or published"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_butter_post",
+      "title": "Delete ButterCMS butter post",
+      "description": "Permanently delete a butter post from ButterCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/posts/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "ButterCMS butter post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_butter_pages",
+      "title": "List ButterCMS butter pages",
+      "description": "Retrieve a paginated list of butter pages from ButterCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pages/{page_type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_type": {
+            "type": "string",
+            "description": "ButterCMS page type parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum butter pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "page_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_butter_page",
+      "title": "Get ButterCMS butter page",
+      "description": "Fetch full details for one ButterCMS butter page by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pages/{page_type}/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_type": {
+            "type": "string",
+            "description": "ButterCMS page type parameter"
+          },
+          "slug": {
+            "type": "string",
+            "description": "ButterCMS butter page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "page_type",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_butter_page",
+      "title": "Create ButterCMS butter page",
+      "description": "Create a new butter page record in ButterCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/pages/{page_type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_type": {
+            "type": "string",
+            "description": "ButterCMS page type parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "CMS page title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Component field payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "page_type",
+          "title",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_butter_page",
+      "title": "Update ButterCMS butter page",
+      "description": "Update fields on an existing ButterCMS butter page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/pages/{page_type}/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_type": {
+            "type": "string",
+            "description": "ButterCMS page type parameter"
+          },
+          "slug": {
+            "type": "string",
+            "description": "ButterCMS butter page identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "CMS page title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Component field payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "page_type",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_butter_page",
+      "title": "Delete ButterCMS butter page",
+      "description": "Permanently delete a butter page from ButterCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/pages/{page_type}/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_type": {
+            "type": "string",
+            "description": "ButterCMS page type parameter"
+          },
+          "slug": {
+            "type": "string",
+            "description": "ButterCMS butter page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "page_type",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_butter_collections",
+      "title": "List ButterCMS butter collections",
+      "description": "Retrieve a paginated list of butter collections from ButterCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/content/{collection_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_key": {
+            "type": "string",
+            "description": "ButterCMS collection key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum butter collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "collection_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_butter_collection",
+      "title": "Get ButterCMS butter collection",
+      "description": "Fetch full details for one ButterCMS butter collection by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/content/{collection_key}/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_key": {
+            "type": "string",
+            "description": "ButterCMS collection key parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "ButterCMS butter collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "collection_key",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_butter_collection",
+      "title": "Create ButterCMS butter collection",
+      "description": "Create a new butter collection record in ButterCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/content/{collection_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_key": {
+            "type": "string",
+            "description": "ButterCMS collection key parameter"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Collection item key-values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "collection_key",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_butter_collection",
+      "title": "Update ButterCMS butter collection",
+      "description": "Update fields on an existing ButterCMS butter collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/content/{collection_key}/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_key": {
+            "type": "string",
+            "description": "ButterCMS collection key parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "ButterCMS butter collection identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Collection item key-values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "collection_key",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_blog_authors",
+      "title": "List ButterCMS blog authors",
+      "description": "Retrieve a paginated list of blog authors from ButterCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/authors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum blog authors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_blog_author",
+      "title": "Get ButterCMS blog author",
+      "description": "Fetch full details for one ButterCMS blog author by author_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/authors/{author_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_slug": {
+            "type": "string",
+            "description": "ButterCMS blog author identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "author_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_blog_authors",
+      "title": "Search ButterCMS blog authors",
+      "description": "Search and filter ButterCMS blog authors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/authors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for blog authors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_blog_author",
+      "title": "Update ButterCMS blog author",
+      "description": "Update fields on an existing ButterCMS blog author.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/authors/{author_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_slug": {
+            "type": "string",
+            "description": "ButterCMS blog author identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Author first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Author last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "author_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_buttercms_posts",
+      "title": "Search ButterCMS blog posts",
+      "description": "Full-text search published ButterCMS blog posts by keyword and locale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/posts/search/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Optional locale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buttercms_feeds",
+      "title": "Fetch ButterCMS RSS/Sitemap feed",
+      "description": "Retrieve generated RSS, Atom, or XML sitemap feeds for SEO indexing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/feeds/{feed_type}/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_type": {
+            "type": "string",
+            "description": "rss, atom, or sitemap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buttercms.com",
+        "required": [
+          "feed_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

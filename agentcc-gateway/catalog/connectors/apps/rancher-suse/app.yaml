@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rancher-suse"
+version: "1.0.0"
+name: "SUSE Rancher"
+description: "Operate SUSE Rancher multi-cluster Kubernetes, projects, Helm catalogs, and Fleet GitOps."
+vendor:
+  name: "SUSE"
+  domains:
+    - "rancher.com"
+    - "rancher.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "multi-cluster"
+  - "devops"
+tags:
+  - "rancher"
+  - "rke2"
+  - "k3s"
+  - "fleet"
+docsUrl: "https://ranchermanager.docs.rancher.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ranchermanager.docs.rancher.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

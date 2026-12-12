@@ -1,0 +1,18 @@
+# H8 replica, MCP fixture profiles only (OME-1159). bin/e2e adds this after
+# docker-compose.mcp-replica.yml when E2E_GATEWAY_REPLICAS=2 and the selected
+# profile's overlays include docker-compose.mcp-e2e.yml or
+# docker-compose.mcp-otel-e2e.yml (mcp, mcp-signin, mcp-otel in
+# e2e/stack/gateway-profiles.json). Those profiles' gateway YAML names
+# connectors.catalog_dir and trusts the MCP mock's CA. The app's gateway gets
+# both from that overlay; the replica mounts them the same way, or it exits 1 at
+# start ("wiring connectors: connectors.catalog_dir ... is not a directory").
+# Other mcp* profiles (mcp-catalog) mount no fixture, so they never get these
+# binds to host paths `bin/e2e build mcpmock` has not created.
+# Compose appends volumes across files: the agentcc.yaml bind stays first.
+services:
+  agentcc-gateway-2:
+    environment:
+      SSL_CERT_FILE: /opt/e2e/mcp/ca.pem
+    volumes:
+      - ./e2e/.mcp/catalog:/opt/e2e/mcp/catalog:ro
+      - ./e2e/.mcp/ca.pem:/opt/e2e/mcp/ca.pem:ro

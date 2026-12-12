@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -20,13 +21,18 @@ from datetime import timedelta
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, JSONField, Max, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.credential_validation import is_reserved_environment_name
+from simulate.credential_validation import (
+    choice_label,
+    is_reserved_environment_name,
+    user_env_choices,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -45,7 +51,6 @@ from simulate.serializers.harness_job import (
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
     complete_connection,
-    configured_runtime,
     runtime_connection,
 )
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
@@ -243,6 +248,22 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
     return sorted({str(name) for name in runtime.required_variable_names or []} - held)
 
 
+def missing_required_choices(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> list[list[str]]:
+    if runtime is None or not runtime.required_variable_choices:
+        return []
+    held = set(version_credential_names(runtime))
+    return [names for names in stored_choices(runtime) if not held & set(names)]
+
+
+def stored_choices(runtime: HarnessAgentVersionRuntime) -> list[list[str]]:
+    return user_env_choices(
+        runtime.required_variable_choices or (),
+        runtime.required_variable_names or (),
+    )
+
+
 def values_gate(
     runtime: HarnessAgentVersionRuntime | None,
     *,
@@ -277,7 +298,9 @@ def values_to_warn_of(
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
         names |= set(version_credential_names(production))
-    missing = sorted(names - set(version_credential_names(runtime)))
+    missing = sorted(names - set(version_credential_names(runtime))) + [
+        choice_label(choice) for choice in missing_required_choices(runtime)
+    ]
     return missing if missing and own_credential_set(runtime) else []
 
 
@@ -505,6 +528,16 @@ def merge_required_names(
     return sorted(written), {**payload, REQUIRED_NAMES_FROM_PARENT: False}
 
 
+def merged_choices(
+    runtime: HarnessAgentVersionRuntime,
+    choices: Iterable[Iterable[str]],
+    required: Iterable[str] | None,
+) -> list[list[str]]:
+    return user_env_choices(
+        [*(runtime.required_variable_choices or []), *choices], required or ()
+    )
+
+
 _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first")
 _RUN_SOURCE_KINDS = (
     HarnessAgentVersionRuntime.SourceKind.GITHUB,
@@ -640,8 +673,12 @@ def apply_agent_version(
         agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
+    from simulate.services.harness_credentials import infer_credential_purpose
+
     agent["secret_refs"] = {
-        name: agent_version_secret_ref(name)
+        name: agent_version_secret_ref(
+            name, purpose=infer_credential_purpose(name, payload)
+        )
         for name in version_credential_names(runtime)
     }
     payload["agent"] = runtime_connection(runtime, agent)
@@ -774,6 +811,16 @@ def _side_row(
     return rows.first()
 
 
+def version_runtime(
+    version_id: Any, *, lock: bool = False, blob: bool = False, job: Any = None
+) -> HarnessAgentVersionRuntime | None:
+    """Public lookup for an agent version's harness runtime row."""
+    return cast(
+        HarnessAgentVersionRuntime | None,
+        _side_row(version_id, lock=lock, blob=blob, job=job),
+    )
+
+
 # --- credential sets ----------------------------------------------------------------
 
 
@@ -854,18 +901,25 @@ def _row_values(row: ProviderCredentials | None) -> dict[str, str]:
     return {alias: value for alias, value in secret_values.items() if value}
 
 
-def pinned_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+def pinned_credential_values(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> dict[str, str] | None:
     """Every value the job's pinned agent version holds, by alias; ``None`` when the job
     is unpinned or pinned to a legacy version, which resolve their refs as before."""
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
-    if job.environment_id is None and not versioning_enabled():
+    if (
+        job.environment_id is None
+        and agent_version_id is None
+        and not versioning_enabled()
+    ):
         # With versioning off an environment's own jobs read its stored refs, as its
         # unpinned runs do; a run pinned before reads the names-only refs it holds.
         return None
-    return _version_values(job.organization_id, job.agent_version_id)
+    return _version_values(job.organization_id, target_id)
 
 
 def _version_values(organization_id: Any, version_id: Any) -> dict[str, str] | None:
@@ -1429,6 +1483,8 @@ def create_agent_version(
     force_new: bool = False,
     copy_parent_preflight: bool = False,
     raise_on_promotion_error: bool = False,
+    required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> AgentVersion:
     """The next agent version of ``definition``, asked for by environment ``env``, as a
     draft whose preflight is queued.
@@ -1712,6 +1768,13 @@ def create_agent_version(
             and parent_runtime.required_variable_names is not None
         ):
             payload[REQUIRED_NAMES_FROM_PARENT] = True
+        seeded = (
+            sorted({str(name) for name in required_names})
+            if parent_runtime is None and required_names
+            else None
+        )
+        if seeded:
+            payload[REQUIRED_NAMES_FROM_PARENT] = False
         resolved_skills = (
             {k: dict(v) for k, v in library_skills.items()}
             if library_skills is not None
@@ -1727,6 +1790,16 @@ def create_agent_version(
             and parent_runtime is not None
             and parent_runtime.preflight_status in (Status.PASSED, Status.LEGACY)
         )
+        inherited_report = (
+            copy.deepcopy(parent_runtime.preflight_report)
+            if inherit_preflight and parent_runtime is not None
+            else None
+        )
+        if inherited_report:
+            from simulate.services.ready_agent_reading import NOTE
+
+            # Preparation belongs to one version; its completion never updates a child.
+            inherited_report.pop(NOTE, None)
         runtime = HarnessAgentVersionRuntime(
             agent_definition=definition,
             organization=organization,
@@ -1743,18 +1816,19 @@ def create_agent_version(
             required_variable_names=(
                 copy.deepcopy(parent_runtime.required_variable_names)
                 if parent_runtime is not None
-                else None
+                else seeded
+            ),
+            required_variable_choices=(
+                copy.deepcopy(parent_runtime.required_variable_choices)
+                if parent_runtime is not None
+                else user_env_choices(required_choices or (), seeded or ()) or None
             ),
             preflight_status=(
                 parent_runtime.preflight_status
                 if inherit_preflight and parent_runtime is not None
                 else Status.PENDING
             ),
-            preflight_report=(
-                copy.deepcopy(parent_runtime.preflight_report)
-                if inherit_preflight and parent_runtime is not None
-                else None
-            ),
+            preflight_report=inherited_report,
             preflighted_at=(
                 parent_runtime.preflighted_at
                 if inherit_preflight and parent_runtime is not None
@@ -2080,7 +2154,7 @@ def compare_credentials(
 
 
 def change_credentials(
-    environment: HostedHarnessJob,
+    environment: HostedHarnessJob | None,
     *,
     secret_values: Mapping[str, str],
     secret_files: Iterable[CredentialFile] = (),
@@ -2093,9 +2167,13 @@ def change_credentials(
     files over its credential set."""
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not versioning_enabled() or environment.environment_id is not None:
+    if not versioning_enabled() or (
+        environment is not None and environment.environment_id is not None
+    ):
         raise _agent_versions_unavailable()
     if parent is None:
+        if environment is None:
+            raise _agent_versions_unavailable()
         parent = (
             AgentVersion.no_workspace_objects.select_related("agent_definition")
             .filter(
@@ -2114,7 +2192,11 @@ def change_credentials(
     names = [*secret_values, *(one.alias for one in secret_files)]
     values_made_by_environment(names, generated_value_names(parent.id))
     # A rerun's caller checks against the rerun's own pair.
-    if activate and not changed_set_runnable(environment, environment, parent, names):
+    if (
+        activate
+        and environment is not None
+        and not changed_set_runnable(environment, environment, parent, names)
+    ):
         from simulate.services.harness_versioning.backfill import effective_runtime
 
         runtime = effective_runtime(environment, _side_row(parent.id), version=parent)
@@ -2371,9 +2453,13 @@ def _run_preflight(
         optional_api_keys,
         nullable_api_keys,
     ) = analysis
-    passed = not any(check["status"] == "failed" for check in secret_checks) or (
-        allow_unchecked_keys
-        and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+    blocked = any(check["status"] == "block" for check in secret_checks)
+    passed = not blocked and (
+        not any(check["status"] == "failed" for check in secret_checks)
+        or (
+            allow_unchecked_keys
+            and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+        )
     )
     error = source_error.code if source_error is not None else None
     found = (
@@ -2389,7 +2475,7 @@ def _run_preflight(
                 else {}
             ),
         }
-        if source_error is None
+        if source_error is None and not blocked
         else None
     )
     return passed, _report(
@@ -2606,6 +2692,9 @@ def preflight_agent_version(
     logger.info(
         "harness_agent_version_preflighted version=%s status=%s", version.id, status
     )
+    from simulate.services.harness_held_builds import release_on_commit
+
+    release_on_commit(version.id)
     payload = runtime.agent_payload or {}
     if passed and activate:
         activate_agent_version(version)
@@ -3664,6 +3753,7 @@ class CreationCheck:
     # None when the check did not run (an environment built from a connected agent):
     # it has no answer, so it writes nothing.
     required_variable_names: list[str] | None
+    required_variable_choices: list[list[str]] | None = None
 
 
 def environment_owned(definition_id: Any) -> bool:
@@ -4149,10 +4239,12 @@ def lineage_version_ids(
     return allowed
 
 
-def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+def environment_credential_values(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> dict[str, str] | None:
     """The values names-only refs of a job no version answers for are read from: its
     own pin's, else its environment's default's. ``None`` without a credential set."""
-    version_id = job.agent_version_id
+    version_id = agent_version_id or job.agent_version_id
     if version_id is None and job.environment_id is not None:
         version_id = (
             HostedHarnessJob.no_workspace_objects.filter(
@@ -4285,13 +4377,26 @@ def check_creation_credentials(
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
     met_by_config = names_met_by_config(agent)
-    required = {
-        str(item["environment_name"])
-        for item in readiness["report"]["requirements"]
-        if item.get("required")
-    }
+    required = sorted(
+        {
+            str(item["environment_name"])
+            for item in readiness["report"]["requirements"]
+            if item.get("required")
+        }
+        - met_by_config
+    )
+    choices = user_env_choices(
+        [
+            [name for option in choice.get("options") or () for name in option]
+            for choice in readiness["report"].get("credential_choices") or ()
+            if choice.get("id") == "model_provider"
+        ],
+        required,
+    )
     return CreationCheck(
-        report=report, required_variable_names=sorted(required - met_by_config)
+        report=report,
+        required_variable_names=required,
+        required_variable_choices=choices or None,
     )
 
 
@@ -4633,10 +4738,28 @@ def _named_version(
     return _version_of(definition.id, requested)
 
 
+def _runtime_label(runtime: HarnessAgentVersionRuntime) -> str:
+    version = getattr(runtime, "agent_version", None)
+    if version is None:
+        return "This version"
+    return version.version_name or f"v{version.version_number}"
+
+
 def version_not_ready_message(runtime: HarnessAgentVersionRuntime) -> str:
     """Clear status-specific message when a version isn't ready for production or building."""
     if runtime.preflight_status == Status.PENDING:
-        return "This version is still being checked; wait a moment and try again."
+        from simulate.services.agent_version_steps import STEP_READING, check_step
+
+        label = _runtime_label(runtime)
+        if check_step(runtime) == STEP_READING:
+            return (
+                f"{label} is still being read, so nothing was built. Build again"
+                " once the read finishes; it usually takes a few minutes."
+            )
+        return (
+            f"{label} is still being checked, so nothing was built. Build again"
+            " once the check passes."
+        )
     if runtime.preflight_status == Status.DISCARDED:
         return "This version was discarded and can't be used."
     from simulate.services.agent_version_steps import check_failure
@@ -4648,22 +4771,51 @@ def version_not_ready_message(runtime: HarnessAgentVersionRuntime) -> str:
     return "This version failed its check; fix the issue and retry the check first."
 
 
-def _require_ready(runtime: HarnessAgentVersionRuntime | None) -> None:
-    if runtime is not None and runtime.preflight_status not in (
-        Status.PASSED,
-        Status.LEGACY,
-    ):
+def _require_ready(
+    runtime: HarnessAgentVersionRuntime | None, *, job_id: Any = None
+) -> None:
+    """Refuse a version whose check hasn't passed, or one an environment other than
+    ``job_id`` is still reading."""
+    from simulate.services.agent_version_steps import STEP_READING, check_step
+    from simulate.services.harness_design_review import reading_environment
+
+    if runtime is None:
+        return
+    if runtime.preflight_status not in (Status.PASSED, Status.LEGACY):
         raise HostedHarnessError(
             "version_not_ready",
             version_not_ready_message(runtime),
             status_code=409,
-            details={"preflight_status": runtime.preflight_status},
+            details={
+                "preflight_status": runtime.preflight_status,
+                "check_step": check_step(runtime),
+            },
+        )
+    reader = reading_environment(
+        runtime.agent_version_id,
+        organization_id=runtime.organization_id,
+        exclude_job_id=job_id,
+    )
+    if reader is not None:
+        raise HostedHarnessError(
+            "version_not_ready",
+            f"{_runtime_label(runtime)} is still being read for the environment"
+            f' "{reader["name"]}", so nothing was built. Build again once the read'
+            " finishes; it usually takes a few minutes.",
+            status_code=409,
+            details={
+                "preflight_status": runtime.preflight_status,
+                "check_step": STEP_READING,
+                "reading_environment": reader,
+            },
         )
 
 
 # How a bound version must be ready, one value per rule a build has: a build naming
-# a connected agent, a build reusing one, and a build of an environment's own agent.
+# a connected agent, a build held until the version it names passes its check, a
+# build reusing one, and a build of an environment's own agent.
 READY_NAMED = "named"
+READY_HELD = "held"
 READY_REUSED = "reused"
 READY_ENVIRONMENT = "environment"
 
@@ -4681,6 +4833,7 @@ def bind_version(
     *,
     organization_id: Any,
     readiness: str,
+    job_id: Any = None,
 ) -> BoundVersion:
     """The one bind step of a build: exactly ``version_id`` of the agent, never a
     version chosen again here. The agent's row is locked first, and locked again
@@ -4692,8 +4845,12 @@ def bind_version(
 
     - ``named``: what was found about the agent is confirmed, and the version's
       check passed (or it is legacy); a version with no runtime row passes.
-    - ``reused``: any check status but failed or discarded, except a LiveKit or
-      phone version, whose check must have passed (or it is legacy).
+    - ``held``: as ``named``, and a check still pending passes too: the build is
+      started only once it passes.
+    - ``reused``: the version's check passed (or it is legacy); a version with no
+      runtime row passes. A version still being read or checked is refused.
+    - Under every rule, a version another environment is still reading is refused
+      once its check passed; ``job_id`` is the build's own job, never counted.
     - ``environment``: a runtime row whose check passed (or is legacy).
 
     In ``named`` and ``reused``, a version whose legacy row lists credential names but
@@ -4718,19 +4875,18 @@ def bind_version(
                 "This agent version can't be built from here",
                 status_code=409,
             )
-        _require_ready(runtime)
+        _require_ready(runtime, job_id=job_id)
         return BoundVersion(definition, version, runtime)
-    if readiness == READY_NAMED:
+    if readiness in (READY_NAMED, READY_HELD):
         require_found_check(definition)
-        _require_ready(runtime)
-    elif readiness == READY_REUSED:
-        if runtime is not None and (
-            runtime.preflight_status in (Status.FAILED, Status.DISCARDED)
-            or configured_runtime(runtime)
+        if not (
+            readiness == READY_HELD
+            and runtime is not None
+            and runtime.preflight_status == Status.PENDING
         ):
-            # A LiveKit or phone build dispatches straight to the version's worker or
-            # number, so its check must have passed first, never still be pending.
-            _require_ready(runtime)
+            _require_ready(runtime, job_id=job_id)
+    elif readiness == READY_REUSED:
+        _require_ready(runtime, job_id=job_id)
     else:
         raise ValueError(f"unknown readiness {readiness!r}")
     names = names_without_values(runtime)
@@ -4762,6 +4918,7 @@ def _bind_environment_agent(
         version.id,
         organization_id=job.organization_id,
         readiness=READY_ENVIRONMENT,
+        job_id=job.id,
     )
     # An environment bind refuses a version with no runtime row.
     runtime = cast(HarnessAgentVersionRuntime, bound.runtime)
@@ -4799,10 +4956,9 @@ def _bind_connected_agent(
     matched (``version_id``), else the one the creation names (or the one its
     admission resolved), else production. The environment takes the version's source
     and credential names and writes nothing to the agent; it stays pinned unless the
-    creation asks to follow production. A reused agent whose check passed, is legacy,
-    or is still pending is bound, except a LiveKit or phone version, which is bound
-    only once its check passed (or it is legacy), and never when it has no stored
-    settings; failed or discarded versions are refused. A LiveKit or phone version
+    creation asks to follow production. A reused agent's version is bound only once
+    its check passed (or it is legacy): one still being read or checked, failed or
+    discarded is refused. A LiveKit or phone version
     with no stored settings is refused too, named or not and however its agent was
     made. Either way, a version whose legacy row lists credential names but holds no
     values of its own is refused. ``hold_row`` is False where the transaction may
@@ -4834,12 +4990,20 @@ def _bind_connected_agent(
     if claimed_version_id is not None:
         # Holding the claimed row, the bind never waits on a second one.
         hold_row = str(claimed_version_id) == str(version.id)
+    from simulate.services.harness_held_builds import held_version_id
+
+    if reused:
+        readiness = READY_REUSED
+    elif held_version_id(job) == str(version.id):
+        readiness = READY_HELD
+    else:
+        readiness = READY_NAMED
     return _bind_connected_version(
         job,
         definition.id,
         version,
         metadata,
-        readiness=READY_REUSED if reused else READY_NAMED,
+        readiness=readiness,
         hold_row=hold_row,
     )
 
@@ -4877,6 +5041,7 @@ def _bind_connected_version(
         version.id,
         organization_id=job.organization_id,
         readiness=readiness,
+        job_id=job.id,
     )
     definition, runtime = bound.definition, bound.runtime
     source = dict(payload.get("source") or {})
@@ -5172,10 +5337,20 @@ def _production_version(definition_id: Any) -> AgentVersion | None:
     )
 
 
-def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
-    """A connected agent's first version made by a build passes on the build's own
-    credential check, and is the agent's production version."""
-    runtime = _side_row(version.id, lock=True)
+def _write_preflight_pass(
+    runtime: HarnessAgentVersionRuntime,
+    *,
+    report: Mapping[str, Any] | None,
+    required_variable_names: Iterable[str] | None = None,
+    required_variable_choices: Iterable[Iterable[str]] | None = None,
+    only_if_pending: bool = False,
+) -> bool:
+    """Canonical write path for marking a runtime row's preflight PASSED.
+
+    Preserves reading-owned ``_KEPT_REPORT_KEYS`` and always sets
+    ``preflight_status``, ``preflighted_at``, ``preflight_report``, and ``updated_at``
+    together.
+    """
     now = timezone.now()
     kept = {
         name: value
@@ -5183,7 +5358,9 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
         if name in _KEPT_REPORT_KEYS
     }
     merged_report = (
-        {**kept, **(check.report or {})} if (kept or check.report is not None) else None
+        {**kept, **(dict(report) if report is not None else {})}
+        if (kept or report is not None)
+        else None
     )
     finished: dict[str, Any] = {
         "preflight_status": Status.PASSED,
@@ -5191,20 +5368,87 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
         "preflight_report": merged_report,
         "updated_at": now,
     }
-    if check.required_variable_names is not None:
+    if required_variable_names is not None:
         required, own_payload = merge_required_names(
             runtime.required_variable_names,
             dict(runtime.agent_payload or {}),
-            check.required_variable_names,
+            required_variable_names,
             pending=True,
         )
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-        **finished
+    if required_variable_choices:
+        finished["required_variable_choices"] = merged_choices(
+            runtime,
+            required_variable_choices,
+            finished.get("required_variable_names", runtime.required_variable_names),
+        )
+    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id)
+    if only_if_pending:
+        rows = rows.filter(preflight_status=Status.PENDING)
+    updated = rows.update(**finished)
+    if updated:
+        runtime.preflight_status = Status.PASSED
+        runtime.preflighted_at = now
+        runtime.preflight_report = merged_report
+        runtime.updated_at = now
+        if "required_variable_names" in finished:
+            runtime.required_variable_names = finished["required_variable_names"]
+        if "required_variable_choices" in finished:
+            runtime.required_variable_choices = finished["required_variable_choices"]
+        if "agent_payload" in finished:
+            runtime.agent_payload = finished["agent_payload"]
+    return bool(updated)
+
+
+def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
+    """A connected agent's first version made by a build passes on the build's own
+    credential check, and is the agent's production version."""
+    runtime = _side_row(version.id, lock=True)
+    if runtime is None:
+        return
+    _write_preflight_pass(
+        runtime,
+        report=check.report,
+        required_variable_names=check.required_variable_names,
+        required_variable_choices=check.required_variable_choices,
     )
     make_production(version, only_if_none=True)
+
+
+def pass_from_probes(
+    version: AgentVersion,
+    probes: Iterable[Mapping[str, Any]],
+) -> HarnessAgentVersionRuntime | None:
+    """Mark a pending version PASSED after live resume probes verified every touched input.
+
+    Persists the canonical ``_report`` shape (names, statuses, and closed-set reason
+    codes only — never raw probe messages), preserves any parent ``source_scan``, and
+    records ``preflighted_at``.
+    """
+    runtime = _side_row(version.id, lock=True)
+    if runtime is None:
+        return None
+    if runtime.preflight_status != Status.PENDING:
+        return cast(HarnessAgentVersionRuntime, runtime)
+    probe_items = list(probes)
+    report = _report(
+        checks=[
+            {
+                "id": "credentials_valid",
+                "label": "Credentials validated",
+                "status": "passed",
+                "missing": [],
+            }
+        ],
+        missing=[],
+        probe=probe_items,
+        error=None,
+        scan=_parent_scan(runtime),
+    )
+    _write_preflight_pass(runtime, report=report, only_if_pending=True)
+    return cast(HarnessAgentVersionRuntime, runtime)
 
 
 def _bind_source_agent(
@@ -5242,6 +5486,10 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
+        # Made by an environment build rather than connected on its own: its first
+        # version passes on the build's credential check without running the
+        # standalone reading workflow, so it must not wait on found_check.
+        found_checked=True,
     )
     if connected.created:
         if check.required_variable_names is None:
@@ -5271,8 +5519,158 @@ def _reused_agent_removed() -> HostedHarnessError:
     )
 
 
+def reused_credentials_differ(
+    organization: Any,
+    workspace: Any,
+    payload: Mapping[str, Any],
+    version_id: Any,
+    submitted_values: Mapping[str, str],
+    *,
+    submitted_files: Iterable[CredentialFile] = (),
+) -> bool:
+    """Compare submitted credentials against a reused agent version's stored values
+    using ``PlatformSecretResolver`` and ``hmac.compare_digest``.
+
+    Values are never logged; only the boolean outcome is logged.
+    """
+    from simulate.services.harness_credentials import encode_credential_file
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+
+    submitted_map: dict[str, str] = {
+        str(alias): str(secret_value)
+        for alias, secret_value in submitted_values.items()
+        if secret_value is not None and str(secret_value) != ""
+    }
+    for one in submitted_files:
+        submitted_map[one.alias] = (
+            one.content.decode("utf-8", "replace")
+            if one.alias == "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+            else encode_credential_file(one.alias, one.content)
+        )
+    if not submitted_map:
+        return False
+
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=version_id
+        )
+        .only("id", "agent_version_id", "credential_names", "credential_blob")
+        .first()
+    )
+    # Build probe_refs exclusively from the saved AgentVersion's stored
+    # credentials — NEVER from incoming request payload secret_refs, otherwise
+    # an incoming ref would resolve and compare against itself.
+    has_blob = bool(runtime is not None and runtime.credential_blob)
+    probe_refs: dict[str, Any] = (
+        {
+            name: agent_version_secret_ref(name)
+            for name in version_credential_names(runtime)
+        }
+        if has_blob and runtime is not None
+        else {}
+    )
+
+    probe_job = HostedHarnessJob(
+        organization=organization,
+        workspace=workspace,
+        agent_version_id=version_id,
+        payload={
+            "agent": {
+                "secret_refs": probe_refs,
+            },
+        },
+    )
+    resolved_secrets: dict[str, str] = {}
+    if probe_refs:
+        try:
+            resolved_secrets = PlatformSecretResolver().resolve(probe_job)
+        except Exception:  # noqa: BLE001 - nothing of a value may reach logs
+            resolved_secrets = {}
+    if not has_blob:
+        try:
+            provider_stored = _row_values(_own_provider_row(version_id))
+        except Exception:  # noqa: BLE001 - nothing of a value may reach logs
+            provider_stored = {}
+        for alias, stored_val in provider_stored.items():
+            resolved_secrets.setdefault(alias, stored_val)
+
+    differs = False
+    for alias, submitted_val in submitted_map.items():
+        existing_val: str | None = (
+            resolved_secrets[alias]
+            if alias in resolved_secrets
+            else resolved_secrets.get(alias.upper())
+        )
+        if existing_val is None:
+            differs = True
+            break
+        if not hmac.compare_digest(
+            submitted_val.encode("utf-8"),
+            str(existing_val).encode("utf-8"),
+        ):
+            differs = True
+            break
+
+    logger.info(
+        "harness_credential_reuse_guard version=%s differs=%s",
+        version_id,
+        differs,
+    )
+    return differs
+
+
+def fork_reused_version_with_credentials(
+    organization: Any,
+    *,
+    parent_version_id: Any,
+    secret_values: Mapping[str, str],
+    secret_files: Iterable[CredentialFile] = (),
+    user: Any = None,
+) -> AgentVersion:
+    """Create a non-activated child version of a reused connected agent with the
+    submitted credentials overlaid on the parent's set, and run preflight on it.
+
+    Reuses the ``_rerun_credentials_agent`` pattern (``change_credentials(...,
+    activate=False)`` + ``preflight_agent_version(..., activate=False)``) so the
+    parent version remains untouched.
+    """
+    parent = (
+        AgentVersion.no_workspace_objects.select_related("agent_definition")
+        .filter(id=parent_version_id, organization_id=organization.id)
+        .first()
+    )
+    if parent is None:
+        raise _reused_agent_removed()
+    child = change_credentials(
+        None,
+        secret_values=secret_values,
+        secret_files=secret_files,
+        parent=parent,
+        user=user,
+        activate=False,
+    )
+    result = preflight_agent_version(child, activate=False)
+    if result.status != Status.PASSED:
+        raise HostedHarnessError(
+            "agent_preflight_failed",
+            "The changed credentials didn't pass their check, so nothing was built",
+            status_code=422,
+            details={
+                "agent_version_id": str(child.id),
+                "agent_definition_id": str(parent.agent_definition_id),
+                "preflight_report": public_preflight_report(result.report),
+            },
+        )
+    return child
+
+
 def bind_admitted(
-    job: HostedHarnessJob, metadata: dict[str, Any], match: AdmittedMatch
+    job: HostedHarnessJob,
+    metadata: dict[str, Any],
+    match: AdmittedMatch,
+    *,
+    submitted: SubmittedCredentials | None = None,
+    user: Any = None,
 ) -> AgentVersion:
     """Bind a build reusing a connected agent to exactly the version its admission
     matched, from the match alone, never from the job's payload, which submission
@@ -5341,6 +5739,30 @@ def bind_admitted(
             "The agent version this build reuses was removed; build again",
             status_code=409,
         )
+    if (
+        getattr(settings, "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", False)
+        and submitted is not None
+    ):
+        submitted_values = {
+            **submitted.secret_set.env,
+            **submitted.provider_secrets,
+        }
+        submitted_files = tuple(submitted.secret_set.files.values())
+        if (submitted_values or submitted_files) and reused_credentials_differ(
+            job.organization,
+            job.workspace,
+            job.payload or {},
+            version.id,
+            submitted_values,
+            submitted_files=submitted_files,
+        ):
+            version = fork_reused_version_with_credentials(
+                job.organization,
+                parent_version_id=version.id,
+                secret_values=submitted_values,
+                secret_files=submitted_files,
+                user=user,
+            )
     hold_row = True
     if match.kind == MATCH_REPOSITORY:
         claimed = claim_admitted_entry(
@@ -5397,7 +5819,7 @@ def ensure_environment_agent(
     config = agent.get("config") or {}
     metadata = dict(payload.get("metadata") or {})
     if admitted is not None and admitted.kind != MATCH_NAMED:
-        return bind_admitted(job, metadata, admitted)
+        return bind_admitted(job, metadata, admitted, submitted=submitted, user=user)
     if agent_reused:
         # The creation was checked as reusing a connected agent (so its credentials
         # were not), and nothing says which: never make or guess one.
@@ -5537,6 +5959,10 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
+        if check.required_variable_choices:
+            finished["required_variable_choices"] = merged_choices(
+                runtime, check.required_variable_choices, required
+            )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
     )

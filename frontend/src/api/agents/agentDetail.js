@@ -93,6 +93,9 @@ export const toVersion = (v) => ({
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
+  readingEnvironment: v.reading_environment
+    ? { id: v.reading_environment.id, name: v.reading_environment.name }
+    : null,
   source: v.source ?? null,
   librarySkills: (v.library_skills ?? []).map(toLibrarySkill),
 });
@@ -101,12 +104,25 @@ export const CHECK_POLL_MS = 5000;
 
 export const pollWhileChecking = (query) =>
   (query?.state?.data?.pages ?? []).some((page) =>
-    (page?.results ?? []).some((v) => v.preflight_status === "pending"),
+    (page?.results ?? []).some(
+      (v) => v.preflight_status === "pending" || v.reading_environment,
+    ),
   )
     ? CHECK_POLL_MS
     : false;
 
 export const toPolicy = (value) => (value === "pinned" ? "pinned" : "follow");
+
+const initialCheckStepOf = (versions) => {
+  const mapped = Array.isArray(versions) ? versions.map(toVersion) : [];
+  const newest = mapped.find((v) => v.check !== "discarded") ?? null;
+  const hasReady = mapped.some(
+    (v) => !["pending", "failed", "discarded"].includes(v.check),
+  );
+  return !hasReady && newest?.check === "pending"
+    ? newest.checkStep || "checking"
+    : null;
+};
 
 export const mapAgentDetail = (raw) => ({
   id: raw.id,
@@ -160,6 +176,7 @@ export const mapAgentDetail = (raw) => ({
     required: !!raw.found_check?.required,
     doneAt: raw.found_check?.done_at ?? null,
   },
+  initialCheckStep: initialCheckStepOf(raw.versions),
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
@@ -277,7 +294,9 @@ export function useAgentVersion(
     enabled: !!agentId && !!versionId,
     refetchInterval: pollCheck
       ? (query) =>
-          !query.state.data || query.state.data.preflight_status === "pending"
+          !query.state.data ||
+          query.state.data.preflight_status === "pending" ||
+          query.state.data.reading_environment
             ? CHECK_POLL_MS
             : false
       : false,
@@ -320,6 +339,10 @@ export const toVersionValues = (d) => ({
     providerKey: !!one.provider_key,
   })),
   missingRequired: d?.missing_required_names ?? [],
+  requiredChoices: Array.isArray(d?.required_choices) ? d.required_choices : [],
+  missingRequiredChoices: Array.isArray(d?.missing_required_choices)
+    ? d.missing_required_choices
+    : [],
   madeByEnvironment: d?.made_by_environment ?? [],
 });
 

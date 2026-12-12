@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "novita-ai"
+version: "1.0.0"
+name: "Novita AI"
+description: "Serverless open-model LLM, embedding, and multimodal inference cloud via MCP."
+vendor:
+  name: "Novita AI"
+  domains:
+    - "novita.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "serverless-ai"
+  - "multimodal-ai"
+tags:
+  - "novita"
+  - "serverless-gpu"
+  - "open-llm"
+  - "inference"
+docsUrl: "https://novita.ai/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://novita.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

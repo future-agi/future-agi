@@ -395,7 +395,7 @@ def test_trace_detail_endpoint_shallow_bytes_match_stock_renderer(auth_client):
 @pytest.mark.parametrize(
     ("error", "status_code"),
     [
-        (RuntimeError("boom"), status.HTTP_400_BAD_REQUEST),
+        (RuntimeError("boom"), status.HTTP_500_INTERNAL_SERVER_ERROR),
         (
             TraceDetailReadUnavailable("span_limit_exceeded"),
             status.HTTP_503_SERVICE_UNAVAILABLE,

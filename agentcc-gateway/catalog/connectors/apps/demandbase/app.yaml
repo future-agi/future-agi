@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "demandbase"
+version: "1.0.0"
+name: "Demandbase"
+description: "Account-based GTM platform measuring account engagement minutes, intent, and buying groups."
+vendor:
+  name: "Demandbase"
+  domains:
+    - "demandbase.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "abm"
+  - "sales-intelligence"
+  - "b2b"
+tags:
+  - "abm"
+  - "account-lists"
+  - "engagement-minutes"
+  - "b2b"
+docsUrl: "https://developers.demandbase.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.demandbase.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

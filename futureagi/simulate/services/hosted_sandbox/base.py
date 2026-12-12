@@ -23,10 +23,12 @@ class SandboxLaunchSpec:
 @dataclass(frozen=True)
 class SandboxCommandStep:
     """One step of a session command. A harness step is an agent-learning-kit entrypoint that
-    runs each customer process as its own OS user; only a harness step may hold the means."""
+    runs each customer process as its own OS user; only a harness step may hold the means.
+    ``env`` sets step-scoped environment variables without granting ambient capabilities."""
 
     command: str
     harness: bool = False
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,8 @@ class SandboxRuntimeProvider(ABC):
     create_timeout_seconds = 300
     supports_adjustments = False
     supports_public_ingress = False
+    # False when renew_ttl cannot extend a sandbox that already exists.
+    supports_lease_renewal = True
 
     def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
         """Re-arm the sandbox lease after provisioning, when supported.

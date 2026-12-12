@@ -1113,6 +1113,60 @@ class TestWarnings:
             }
         ]
 
+    def test_the_checks_a_run_will_not_measure_are_named_before_it_starts(
+        self, user, workspace, storage
+    ):
+        from simulate.models import HarnessSuiteMember
+
+        environment = _environment(user, workspace, "pk-w-unmeasured", storage)
+        keys = sorted(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).values_list("scenario_key", flat=True)
+        )
+        # The agent runs `post_reply` itself, so validation could only assume it and excused both checks.
+        kept = {
+            "format": 2,
+            "proved": False,
+            "kept_as_written": True,
+            "blocked_reason": "solution_assumed",
+            "assumed": ["post_reply"],
+            "excused": ["reply_posted", "thread_holds_reply"],
+            "evidence": {
+                "reply_posted": ["tool_calls"],
+                "thread_holds_reply": ["world_state"],
+            },
+        }
+        validation = HarnessSuiteValidation.no_workspace_objects.create(
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            status="partial",
+            proved_at=timezone.now(),
+            proofs={keys[0]: kept},
+        )
+
+        (warning,) = [
+            one
+            for one in self._warnings(environment)
+            if one["code"] == "checks_not_measured"
+        ]
+
+        # Only the check the run cannot grade is named, with the tool that left it unconfirmed and its scenario.
+        assert warning["piece"] == "suite"
+        assert warning["scenario_keys"] == [keys[0]]
+        assert "thread_holds_reply" in warning["message"]
+        assert "post_reply" in warning["message"]
+        assert "reply_posted" not in warning["message"]
+
+        # Once every excused check reads the agent's calls alone, the run grades them all: nothing to warn about.
+        kept["evidence"]["thread_holds_reply"] = ["tool_calls"]
+        validation.proofs = {keys[0]: kept}
+        validation.save(update_fields=["proofs"])
+
+        assert "checks_not_measured" not in {
+            one["code"] for one in self._warnings(environment)
+        }
+
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage
     ):

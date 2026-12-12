@@ -1,0 +1,69 @@
+# Expo's hosted MCP server, at the documented URL, signed in with an Expo
+# account. Its authorization server advertises a registration endpoint, so
+# clients register dynamically, with PKCE S256 and one scope, mcp:access. EE
+# reads a pre-registered client from its environment and cannot register one,
+# so it gets none.
+# Cited pages:
+#   https://docs.expo.dev/eas/ai/mcp/  sha256 672651d15d0e0d1d313fe3a400c61615f80c5a0ce01d145c08c61835ba6c3359  (2026-11-21)
+#   https://mcp.expo.dev/.well-known/oauth-protected-resource  sha256 6fea746ecc901e65be45cbf6f464f09ac8b73bd2bdefa15d8fd6f12e795707fb  (2026-11-21)
+#   https://mcp.expo.dev/.well-known/oauth-authorization-server  sha256 1d8cd9ba689408b65097766675b75c38a3798fa6e151aa3bafd7f24619aa7f30  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: expo
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.expo.dev/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.expo.dev/oauth/authorize
+    tokenUrl: https://mcp.expo.dev/oauth/token
+    scopes: [mcp:access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.expo.dev/eas/ai/mcp/
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.expo.dev/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.expo.dev/eas/ai/mcp/
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.expo.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.expo.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://mcp.expo.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.expo.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://mcp.expo.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.expo.dev/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.expo.dev/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

@@ -10,6 +10,7 @@ import {
   pollWhileChecking,
   toRun,
   toVersion,
+  toVersionValues,
   useAgentDetail,
   useAgentEnvironments,
   useAgentRuns,
@@ -167,8 +168,21 @@ describe("toVersion", () => {
       checkStartedAt: null,
       checkFailure: null,
       environmentsCount: 0,
+      readingEnvironment: null,
       source: null,
       librarySkills: [],
+    });
+  });
+
+  it("carries the environment still reading a version", () => {
+    const raw = {
+      ...HOSTED_AGENT_DETAIL.versions[0],
+      preflight_status: "passed",
+      reading_environment: { id: "env-1", name: "Checkout read" },
+    };
+    expect(toVersion(raw).readingEnvironment).toEqual({
+      id: "env-1",
+      name: "Checkout read",
     });
   });
 
@@ -251,6 +265,41 @@ describe("mapAgentDetail", () => {
       githubWriteAccess: false,
       githubAppConfigured: true,
     });
+  });
+
+  it("reports initialCheckStep only while no ready version exists and newest is pending", () => {
+    const reading = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      active_version: null,
+      versions: [
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+      ],
+    });
+    expect(reading.initialCheckStep).toBe("reading");
+
+    const withReady = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      versions: [
+        {
+          id: "v2",
+          version_number: 2,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "passed",
+          check_step: null,
+        },
+      ],
+    });
+    expect(withReady.initialCheckStep).toBeNull();
   });
 });
 
@@ -512,5 +561,29 @@ describe("pollWhileChecking", () => {
       ),
     ).toBe(false);
     expect(pollWhileChecking({ state: {} })).toBe(false);
+  });
+});
+
+describe("toVersionValues", () => {
+  it("reads the groups a version needs one of and the ones it lacks", () => {
+    const values = toVersionValues({
+      names: [{ name: "OPENAI_API_KEY", required: false }],
+      missing_required_names: [],
+      required_choices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+      missing_required_choices: [["A_KEY", "B_KEY"]],
+      made_by_environment: [],
+    });
+
+    expect(values.requiredChoices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(values.missingRequiredChoices).toEqual([["A_KEY", "B_KEY"]]);
+  });
+
+  it("reads no groups from an older backend", () => {
+    const values = toVersionValues({ names: [], missing_required_names: [] });
+
+    expect(values.requiredChoices).toEqual([]);
+    expect(values.missingRequiredChoices).toEqual([]);
   });
 });

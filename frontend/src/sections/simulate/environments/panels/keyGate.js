@@ -1,3 +1,4 @@
+import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import {
   choiceKeysHint,
   failedKeysHint,
@@ -102,9 +103,12 @@ export function keyGate(result) {
         )
         .join(" ")
     : null;
-  const ready = result?.ready_to_submit === true;
+  const hasBlock = hasBlockingPreflightCheck(result);
+  const ready = result?.ready_to_submit === true && !hasBlock;
   const keysOnly =
-    failed.length > 0 && failed.every((check) => KEY_CHECKS.has(check.id));
+    !hasBlock &&
+    failed.length > 0 &&
+    failed.every((check) => KEY_CHECKS.has(check.id));
 
   return {
     blocked,
@@ -114,6 +118,6 @@ export function keyGate(result) {
     rejectedBy,
     failed: failedKeys,
     unchecked,
-    proceed: Boolean(result) && !blocked && (ready || keysOnly),
+    proceed: Boolean(result) && !blocked && !hasBlock && (ready || keysOnly),
   };
 }

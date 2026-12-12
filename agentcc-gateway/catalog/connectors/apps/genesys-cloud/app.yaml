@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "genesys-cloud"
+version: "1.0.0"
+name: "Genesys Cloud CX"
+description: "Enterprise cloud contact center platform for ACD routing, voice interactions, and WFM."
+vendor:
+  name: "Genesys"
+  domains:
+    - "genesys.com"
+    - "mypurecloud.com"
+    - "genesys.cloud"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "contact-center"
+  - "ccaas"
+  - "customer-support"
+tags:
+  - "ccaas"
+  - "acd-routing"
+  - "wfm"
+  - "voice"
+docsUrl: "https://developer.genesys.cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.genesys.cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

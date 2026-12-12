@@ -8,19 +8,41 @@ agent's.
 from collections.abc import Iterable
 from typing import Any
 
-from django.db.models import Case, F, Q, QuerySet, When
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    TextField,
+    Value,
+    When,
+)
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce
 
 from simulate.models import HostedHarnessJob
 
-# An adaptation is followed as a job; its composition is the environment. Only one in review is
-# listed, until it is done. Read as paths, not keys: a path missing at any level is NULL, so a job
-# without metadata is no adaptation, where a negated key lookup would drop it.
+# Automatic adaptations are the pending run until the worker records an execution.
+# They remain visible on failure; inspection and browser lifetime do not own dispatch.
+UNSTARTED_AUTO = Q(
+    payload__metadata__adaptation__mode="run",
+    payload__metadata__adaptation_result__run__isnull=True,
+)
+AUTO_FAILED = UNSTARTED_AUTO & (
+    Q(state__in=[HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED])
+    | Q(payload__metadata__adaptation_result__run_failure__isnull=False)
+    | Q(payload__metadata__adaptation_result__compose__isnull=False)
+)
+# JSON path lookup: adaptation__isnull tests the nested value, not a key named isnull.
 LISTED = (
     Q(payload__metadata__adaptation__isnull=True)
     | (
         Q(payload__metadata__adaptation__mode="review")
         & ~Q(state=HostedHarnessJob.State.COMPLETED)
     )
+    | UNSTARTED_AUTO
 ) & Q(payload__metadata__benchmark_job__isnull=True)
 
 # A build holds its agent through the version it was made from until its scenarios are submitted
@@ -60,6 +82,41 @@ def environment_jobs() -> QuerySet[HostedHarnessJob]:
     )
 
 
+def pending_adaptation_parent() -> Exists:
+    """Whether this composition is still represented by its automatic adaptation."""
+    # A sealed composition replaces its pending entry only after dispatch. During
+    # that gap (or a dispatch failure), keep one list entry, not two environments.
+    pending_parent = (
+        environment_jobs()
+        .alias(
+            composition_id=KT("payload__metadata__adaptation_result__composition_id"),
+            parent_workspace=Coalesce(
+                Cast("workspace_id", TextField()), Value(""), output_field=TextField()
+            ),
+        )
+        .filter(
+            UNSTARTED_AUTO,
+            organization_id=OuterRef("organization_id"),
+            composition_id=Cast(OuterRef("id"), TextField()),
+            parent_workspace=Coalesce(
+                Cast(OuterRef("workspace_id"), TextField()),
+                Value(""),
+                output_field=TextField(),
+            ),
+        )
+    )
+    return Exists(pending_parent)
+
+
 def listed_environment_jobs() -> QuerySet[HostedHarnessJob]:
-    """The environments the Environments list shows, in any tenant; the caller scopes it."""
+    """Jobs eligible for listing and per-environment access; the caller scopes them."""
     return environment_jobs().filter(LISTED)
+
+
+def deduplicate_environment_rows(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Show one row during automatic preparation; keep compositions addressable by ID."""
+    return queryset.alias(
+        pending_adaptation_parent=pending_adaptation_parent(),
+    ).filter(pending_adaptation_parent=False)

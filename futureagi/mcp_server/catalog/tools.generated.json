@@ -9294,6 +9294,30 @@
               "minLength": 1
             }
           },
+          "required_env_names": {
+            "description": "Names the scan found the agent requires; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the scan found the agent needs one of; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
+          },
           "files": {
             "description": "Credential files staged through secret-files/, by their refs.",
             "type": "array",
@@ -9350,7 +9374,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -9386,6 +9412,8 @@
             "subfolder",
             "entry",
             "env_values",
+            "required_env_names",
+            "required_env_choices",
             "files"
           ]
         }
@@ -9678,7 +9706,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -10535,6 +10565,7 @@
             "enum": [
               "reading",
               "awaiting_approval",
+              "needs_input",
               "building",
               "running",
               "completed",
@@ -10680,6 +10711,30 @@
               "type": "string",
               "maxLength": 65536
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           }
         },
         "additionalProperties": false,
@@ -10809,6 +10864,60 @@
                 "maxItems": 100
               }
             }
+          },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "HarnessDesignSourceSelection": {
             "type": "object",
@@ -11012,7 +11121,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11122,6 +11232,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11139,6 +11252,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -11217,10 +11333,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11252,7 +11465,9 @@
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names",
+            "required_env_choices"
           ]
         }
       },
@@ -11278,6 +11493,11 @@
           },
           "source_selection": {
             "$ref": "#/definitions/HarnessDesignSourceSelection"
+          },
+          "hold_until_checked": {
+            "title": "Hold until checked",
+            "description": "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+            "type": "boolean"
           },
           "schema_version": {
             "title": "Schema version",
@@ -11361,6 +11581,30 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           },
           "Idempotency-Key": {
             "type": "string",
@@ -11497,6 +11741,60 @@
               }
             }
           },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "HarnessDesignSourceSelection": {
             "type": "object",
             "properties": {
@@ -11699,7 +11997,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11809,6 +12108,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11826,6 +12128,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -11904,10 +12209,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11926,6 +12328,7 @@
           "body": [
             "test_focus",
             "source_selection",
+            "hold_until_checked",
             "schema_version",
             "run_id",
             "source",
@@ -11939,7 +12342,9 @@
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names",
+            "required_env_choices"
           ],
           "header": [
             "Idempotency-Key"
@@ -17915,6 +18320,11 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "start_over": {
+            "title": "Start over",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17936,7 +18346,9 @@
             "id"
           ],
           "query": [],
-          "body": []
+          "body": [
+            "start_over"
+          ]
         }
       },
       "response": {
@@ -18791,6 +19203,39 @@
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
+          "training_run": {
+            "anyOf": [
+              {
+                "title": "Training run",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "round": {
+            "anyOf": [
+              {
+                "title": "Round",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkpoint": {
+            "anyOf": [
+              {
+                "title": "Checkpoint",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -18860,7 +19305,10 @@
             "lock_id",
             "release_digest",
             "parallelism",
-            "policy"
+            "policy",
+            "training_run",
+            "round",
+            "checkpoint"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -21041,6 +21489,10 @@
             "minLength": 1,
             "description": "Comma-separated HTTP status codes from 100 to 599."
           },
+          "metadata_error": {
+            "type": "boolean",
+            "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection."
+          },
           "page": {
             "type": "integer",
             "minimum": 1
@@ -21147,6 +21599,7 @@
           "path": [],
           "query": [
             "status_code",
+            "metadata_error",
             "page",
             "limit",
             "user_id",
@@ -23885,10 +24338,6 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^\\d{4}-\\d{2}$"
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -23906,8 +24355,7 @@
           "path": [],
           "query": [
             "period",
-            "period_end",
-            "workspace_id"
+            "period_end"
           ],
           "body": []
         }

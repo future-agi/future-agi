@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nile-database"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nile-database/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Nile Postgres API key"
+      help: "API credential from your Nile Postgres developer settings."
+      helpUrl: "https://www.thenile.dev/docs/reference/api-reference"
+  verify:
+    tool: "list_nile_databases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.thenile.dev/docs/reference/api-reference"
+    format: "openapi-3"
+    sha256: "5eba475f22cc66ad1bdb16bcc9747989c1f0ecb9bc19f8ed2014f02b93d6d7cb"
+    licence: "Vendor API specification at thenile.dev"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.thenile.dev/docs/reference/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

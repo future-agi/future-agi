@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vast-ai"
+version: "1.0.0"
+name: "Vast.ai"
+description: "Search GPU marketplace offers and manage Vast.ai GPU container instances, templates, and SSH keys."
+vendor:
+  name: "Vast.ai"
+  domains:
+    - "vast.ai"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "gpu-cloud"
+  - "compute-marketplace"
+  - "infrastructure"
+tags:
+  - "vast-ai"
+  - "gpu"
+  - "containers"
+  - "clusters"
+docsUrl: "https://docs.vast.ai/api-reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vast.ai/api-reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

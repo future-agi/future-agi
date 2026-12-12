@@ -55,6 +55,8 @@ export const CONSOLE_COPY = {
   emptyFrozen: "You can ask the builder for changes once the chat opens.",
   emptyBuilding:
     "The build is running. Once the environment is built, you can ask the builder for changes here.",
+  emptyHeld:
+    "The build starts once the agent version's check passes. Once the environment is built, you can ask the builder for changes here.",
   placeholder: "Reply to the builder…",
   attach: "Attach a dataset, CSV or file",
   attachAccept: BUILD_FILES_ACCEPT,
@@ -66,6 +68,8 @@ export const CONSOLE_COPY = {
   jumpNewMessage: "New message. Jump to latest",
   frozen: "Environment is still being built",
   stopped: "Build stopped. Retry the build to continue.",
+  stoppedUnstarted:
+    "Build stopped before it started. Build again from the agent to continue.",
   stop: "Stop the current turn",
   collapse: "Collapse chat",
   queued: "Queued",

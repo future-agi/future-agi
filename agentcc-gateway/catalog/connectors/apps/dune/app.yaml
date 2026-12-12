@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: dune
+version: 1.0.0
+name: Dune
+description: "Search Dune blockchain data, write and run DuneSQL queries and read results."
+vendor:
+  name: Dune
+  domains: [dune.com]
+eeCategory: data
+group: other
+categories: [data, blockchain]
+tags: [sql, analytics]
+docsUrl: https://docs.dune.com/docs/agents/mcp.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.dune.com/docs/agents/mcp.md
+    fetchedAt: 2026-11-21

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "fastly"
+version: "1.0.0"
+name: "Fastly"
+description: "Inspect Fastly CDN services, backends, and perform instant surrogate-key or full cache purges."
+vendor:
+  name: "Fastly"
+  domains:
+    - "fastly.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+  - "networking"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+  - "networking"
+docsUrl: "https://www.fastly.com/documentation/reference/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.fastly.com/documentation/reference/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.fastly.com/documentation/reference/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

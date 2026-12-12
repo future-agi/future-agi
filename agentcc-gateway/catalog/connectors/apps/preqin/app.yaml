@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "preqin"
+version: "1.0.0"
+name: "Preqin"
+description: "Alternative assets intelligence API covering private equity, private debt, hedge funds, and LPs."
+vendor:
+  name: "BlackRock"
+  domains:
+    - "preqin.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "private-markets"
+  - "alternatives"
+  - "market-data"
+tags:
+  - "preqin"
+  - "blackrock"
+  - "lp-data"
+  - "private-equity"
+docsUrl: "https://docs.preqin.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.preqin.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

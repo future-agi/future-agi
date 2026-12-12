@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,6 +14,7 @@ import {
   Box,
   Button,
   IconButton,
+  Skeleton,
   Slide,
   Stack,
   Typography,
@@ -22,12 +24,23 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import SideDrawer from "../components/SideDrawer";
+import { UploadLockContext, useUploadLock } from "../components/uploadLock";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
 import useConnectWays, { requiresReading } from "./useConnectWays";
-import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
+import {
+  AGENT_WAY_PREFIX,
+  buildDraftKey,
+  clearBuildDrafts,
+} from "./buildDraft";
+import DiscardChangesDialog from "src/sections/agent-playground/connect/DiscardChangesDialog";
+import {
+  connectDraftRow,
+  readConnectDraft,
+  useDraftsVersion,
+} from "src/sections/agent-playground/connect/connectDraft";
 import {
   ConnectModeContext,
   ConnectNewAgentContext,
@@ -88,6 +101,9 @@ const headerSx = {
   flexShrink: 0,
 };
 
+// These setups keep a draft (no API keys in it), so closing them loses nothing.
+const DRAFT_PANELS = new Set(["repo", "upload", "hosted", "livekit", "phone"]);
+
 const titleOf = (layer, titles = {}) =>
   titles[layer.at] ||
   (layer.kind === "connect"
@@ -102,8 +118,9 @@ const titleOf = (layer, titles = {}) =>
  * form. Every layer stays mounted under the one above, so going back finds it
  * as it was. Each layer slides in over the one below, as the design's nested drawers
  * do. The back arrow (and Esc) slides it back out; the X closes the whole
- * drawer. While a build is being created nothing closes, so its hand-off
- * to the environment page always runs.
+ * drawer and keeps the drafts, which the page offers to continue. A click
+ * outside never closes it. While a build is being created or a file is
+ * uploading nothing closes, so the hand-off and the upload always finish.
  */
 export default function BuildEnvironmentDrawer({
   open,
@@ -126,8 +143,18 @@ export default function BuildEnvironmentDrawer({
   const [layers, setLayers] = useState([]);
   // "catalog", or "worlds" while browsing every prebuilt world (standalone fallback).
   const [view, setView] = useState("catalog");
-  const [busy, setBusy] = useState(false);
+  const [creating, setBusy] = useState(false);
+  const [uploading, reportUpload] = useUploadLock();
+  const busy = creating || uploading;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // An upload or repository the user is working on: kept on close, discarded only after asking.
+  useDraftsVersion();
+  const [discardWay, setDiscardWay] = useState(null);
+  const clearOnExit = useRef(null);
+  const hasChanges = (way) =>
+    !!connectDraftRow(way, readConnectDraft(way, buildDraftKey(way, "flow")));
+  // Setups typed into that keep no draft; × asks before losing them.
+  const typedIn = useRef(new Set());
   const [agentWay, setAgentWay] = useState(null);
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
@@ -234,19 +261,29 @@ export default function BuildEnvironmentDrawer({
     backRef.current?.focus({ preventScroll: true });
   }, [topAt, count]);
 
-  const finish = () => {
-    clearBuildDrafts();
+  // Reset once the drawer has slid shut, so it doesn't flip to the catalog on the way out.
+  const resetPending = useRef(false);
+  const reset = () => {
+    resetPending.current = false;
     setLayers([]);
     setView("catalog");
     setSamples([]);
     setAgentWay(null);
     setResumeFrom(null);
+    typedIn.current.clear();
+  };
+  const finish = () => {
+    resetPending.current = true;
     setConfirmDiscard(false);
     onClose();
   };
+  // Reopened mid-slide, the slide never finishes: reset before the new open paints.
+  useLayoutEffect(() => {
+    if (open && resetPending.current) reset();
+  }, [open]);
   const requestClose = () => {
     if (busy) return;
-    if (live.length || agentWay) setConfirmDiscard(true);
+    if (live.some((l) => typedIn.current.has(l.at))) setConfirmDiscard(true);
     else finish();
   };
   const back = () => {
@@ -335,7 +372,8 @@ export default function BuildEnvironmentDrawer({
         worlds.some((w) => w.id === resumeWorld.worldId)) ||
         (resumeItem &&
           (startItemsForResume.includes(resumeItem) ||
-            availableItems.includes(resumeItem)))),
+            availableItems.includes(resumeItem) ||
+            (requiresReading(resumeItem) && availabilityPending)))),
   );
 
   const resumed = useRef(false);
@@ -359,11 +397,15 @@ export default function BuildEnvironmentDrawer({
     if (worldWay) {
       const world = worlds.find((w) => w.id === worldWay.worldId);
       if (world && !picked)
-        push({ kind: "setup", item: worldItem(world, worldWay.tab) });
+        push({
+          kind: "setup",
+          item: worldItem(world, worldWay.tab),
+          resumed: true,
+        });
       return;
     }
     if (!picked && (startItems.includes(item) || availableItems.includes(item)))
-      push({ kind: "setup", item });
+      push({ kind: "setup", item, resumed: true });
   }, [
     open,
     showingCatalogue,
@@ -440,6 +482,17 @@ export default function BuildEnvironmentDrawer({
             </Typography>
           )}
         </Box>
+        {isTop && item && hasChanges(item.id) && (
+          <Button
+            size="small"
+            color="inherit"
+            disabled={busy}
+            onClick={() => setDiscardWay(item.id)}
+            sx={{ flexShrink: 0, color: "text.secondary" }}
+          >
+            Discard changes
+          </Button>
+        )}
         <CloseButton label="Close" onClick={closeAll} disabled={busy} />
       </Stack>
     );
@@ -476,7 +529,7 @@ export default function BuildEnvironmentDrawer({
             agent, or customize a copy.
           </Typography>
         </Box>
-        <CloseButton label="Close" onClick={closeAll} />
+        <CloseButton label="Close" onClick={closeAll} disabled={busy} />
       </Stack>
     );
   } else {
@@ -505,7 +558,7 @@ export default function BuildEnvironmentDrawer({
         >
           Build from scratch
         </Button>
-        <CloseButton label="Close" onClick={closeAll} />
+        <CloseButton label="Close" onClick={closeAll} disabled={busy} />
       </Stack>
     );
   }
@@ -610,86 +663,129 @@ export default function BuildEnvironmentDrawer({
   return (
     <SideDrawer
       open={open}
-      onClose={(_event, reason) =>
-        reason === "backdropClick" ? requestClose() : close()
-      }
+      onClose={(_event, reason) => {
+        if (reason !== "backdropClick") close();
+      }}
+      onExited={() => {
+        if (resetPending.current) reset();
+        // The flow can still save while it slides out; clear again once it's gone.
+        if (clearOnExit.current) clearBuildDrafts(clearOnExit.current);
+        clearOnExit.current = null;
+      }}
       width={DRAWER_WIDTH}
       hideClose
     >
-      <ConnectNewAgentContext.Provider value={connectApi}>
-        <Box
-          ref={stageRef}
-          sx={{
-            position: "relative",
-            height: "100%",
-            overflow: "hidden",
-          }}
-        >
+      <UploadLockContext.Provider value={reportUpload}>
+        <ConnectNewAgentContext.Provider value={connectApi}>
           <Box
-            aria-hidden={!!top || undefined}
-            inert={top ? "" : undefined}
+            ref={stageRef}
             sx={{
+              position: "relative",
               height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
+              overflow: "hidden",
             }}
           >
-            {showingCatalogue ? (
-              <EnvironmentCatalogueView
-                inDrawer
-                onBack={onBackFromCatalogue || finish}
-                backLabel="Back to build environment"
-                onClose={closeAll}
-              />
-            ) : (
-              <>
-                {header}
-                <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
-              </>
-            )}
-          </Box>
-          {layers.map((layer) => (
-            <Slide
-              key={layer.at}
-              direction="left"
-              in={!layer.leaving}
-              container={stageRef.current}
-              timeout={slideMs}
-              onExited={() => removeLayer(layer.at)}
+            <Box
+              aria-hidden={!!top || undefined}
+              inert={top ? "" : undefined}
+              sx={{
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+                minHeight: 0,
+              }}
             >
-              <Box
-                aria-hidden={layer !== top || undefined}
-                inert={layer !== top ? "" : undefined}
-                sx={{
-                  position: "absolute",
-                  inset: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  minHeight: 0,
-                  bgcolor: "background.paper",
-                  boxShadow: (t) =>
-                    `-10px 0 40px ${alpha(t.palette.common.black, 0.18)}`,
-                }}
-              >
-                {layerHeader(layer)}
-                <Box
-                  ref={(el) => {
-                    if (el) scrollBoxes.current.set(layer.at, el);
-                    else scrollBoxes.current.delete(layer.at);
-                  }}
-                  sx={{ ...scrollSx, ...layerPad(layer) }}
-                >
-                  {layerBody(layer)}
+              {/* A resumed setup opens in place; until it does, its shape instead of the start screen. */}
+              {resumingSetup ? (
+                <Box data-testid="build-resume-skeleton">
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1.5}
+                    sx={{ ...headerSx, px: 2.5, py: 1.75 }}
+                  >
+                    <Skeleton
+                      variant="rounded"
+                      width={36}
+                      height={36}
+                      sx={{ bgcolor: "divider" }}
+                    />
+                    <Skeleton width={160} sx={{ bgcolor: "divider" }} />
+                  </Stack>
+                  <Stack spacing={1.5} sx={{ px: 2, pt: 2 }}>
+                    <Skeleton
+                      variant="rounded"
+                      height={120}
+                      sx={{ bgcolor: "divider" }}
+                    />
+                    <Skeleton width="60%" sx={{ bgcolor: "divider" }} />
+                    <Skeleton width="40%" sx={{ bgcolor: "divider" }} />
+                  </Stack>
                 </Box>
-              </Box>
-            </Slide>
-          ))}
-        </Box>
-      </ConnectNewAgentContext.Provider>
+              ) : showingCatalogue ? (
+                <EnvironmentCatalogueView
+                  inDrawer
+                  onBack={onBackFromCatalogue || finish}
+                  backLabel="Back to build environment"
+                  onClose={closeAll}
+                />
+              ) : (
+                <>
+                  {header}
+                  <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
+                </>
+              )}
+            </Box>
+            {layers.map((layer) => (
+              <Slide
+                key={layer.at}
+                direction="left"
+                in={!layer.leaving}
+                appear={!layer.resumed}
+                container={stageRef.current}
+                timeout={slideMs}
+                onExited={() => removeLayer(layer.at)}
+              >
+                <Box
+                  aria-hidden={layer !== top || undefined}
+                  inert={layer !== top ? "" : undefined}
+                  sx={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    minHeight: 0,
+                    bgcolor: "background.paper",
+                    boxShadow: (t) =>
+                      `-10px 0 40px ${alpha(t.palette.common.black, 0.18)}`,
+                  }}
+                >
+                  {layerHeader(layer)}
+                  <Box
+                    ref={(el) => {
+                      if (el) scrollBoxes.current.set(layer.at, el);
+                      else scrollBoxes.current.delete(layer.at);
+                    }}
+                    sx={{ ...scrollSx, ...layerPad(layer) }}
+                    onChange={
+                      layer.kind === "setup" &&
+                      !DRAFT_PANELS.has(layer.item.setup.panel)
+                        ? () => typedIn.current.add(layer.at)
+                        : undefined
+                    }
+                  >
+                    {layerBody(layer)}
+                  </Box>
+                </Box>
+              </Slide>
+            ))}
+          </Box>
+        </ConnectNewAgentContext.Provider>
+      </UploadLockContext.Provider>
       <ConfirmDialog
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}
+        focusCancel
         title="Discard this environment?"
         content={
           <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
@@ -707,6 +803,16 @@ export default function BuildEnvironmentDrawer({
             Discard
           </Button>
         }
+      />
+      <DiscardChangesDialog
+        open={!!discardWay}
+        onCancel={() => setDiscardWay(null)}
+        onDiscard={() => {
+          clearBuildDrafts(discardWay);
+          clearOnExit.current = discardWay;
+          setDiscardWay(null);
+          finish();
+        }}
       />
     </SideDrawer>
   );

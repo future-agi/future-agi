@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "signalwire"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/signalwire/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "SignalWire API key"
+      help: "API credential from your SignalWire developer settings."
+      helpUrl: "https://developer.signalwire.com/rest/"
+  verify:
+    tool: "list_sw_ai_agents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.signalwire.com/rest/"
+    format: "openapi-3"
+    sha256: "fa4ac8365c9d012f03e0ec8683aee0f0897121d1990f1eca000eccc47cd308fb"
+    licence: "Vendor API specification at signalwire.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.signalwire.com/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

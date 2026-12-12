@@ -278,6 +278,24 @@ class TestCheckFailureAndSecretSafety:
         assert "credentials didn't pass" not in msg.lower()
         assert "couldn't find this agent" in msg.lower()
 
+    def test_version_not_ready_message_says_a_version_being_read_is_still_being_read(
+        self,
+    ):
+        reading = HarnessAgentVersionRuntime(
+            preflight_status=Status.PENDING, preflight_report={"step": "reading"}
+        )
+        checking = HarnessAgentVersionRuntime(
+            preflight_status=Status.PENDING, preflight_report={"step": "check"}
+        )
+
+        read_msg = version_not_ready_message(reading)
+        check_msg = version_not_ready_message(checking)
+
+        assert "is still being read, so nothing was built" in read_msg
+        assert "once the read finishes" in read_msg
+        assert "is still being checked, so nothing was built" in check_msg
+        assert "once the check passes" in check_msg
+
     def test_version_not_ready_message_distinguishes_pending_failed_and_discarded(self):
         pending = HarnessAgentVersionRuntime(preflight_status=Status.PENDING)
         discarded = HarnessAgentVersionRuntime(preflight_status=Status.DISCARDED)

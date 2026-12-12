@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sellfy"
+version: "1.0.0"
+name: "Sellfy"
+description: "Creator ecommerce storefront selling digital downloads, subscriptions, and print-on-demand merch."
+vendor:
+  name: "Sellfy"
+  domains:
+    - "sellfy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "creator-ecommerce"
+  - "storefront"
+  - "merch"
+tags:
+  - "digital-store"
+  - "pod-merch"
+  - "storefront"
+  - "creators"
+docsUrl: "https://docs.sellfy.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sellfy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

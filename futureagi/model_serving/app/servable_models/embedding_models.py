@@ -8,20 +8,13 @@ import numpy as np
 import structlog
 import torch
 import urllib3
-from app.servable_models import ModelServing
-from app.utils.outbound_guard import (
-    IMAGE_FETCH_TIMEOUT_SECONDS,
-    IMAGE_FETCH_TOTAL_TIMEOUT_SECONDS,
-    MAX_IMAGE_FILE_SIZE,
-    BodyTooLarge,
-    SsrfBlocked,
-    safe_fetch,
-    storage_endpoint_address,
-)
-from app.utils.utils import download_audio_from_url
 from PIL import Image
 from sentence_transformers import SentenceTransformer
 from transformers import AutoProcessor, CLIPModel, Wav2Vec2Model, Wav2Vec2Processor
+
+from app.servable_models import ModelServing
+from app.utils.outbound_guard import BodyTooLarge, SsrfBlocked
+from app.utils.utils import download_audio_from_url
 
 logger = structlog.get_logger(__name__)
 
@@ -38,22 +31,33 @@ _IMAGE_FETCH_HEADERS = {
 }
 
 
+_IMAGE_FETCH_FAILED_MESSAGE = "Failed to fetch image from URL."
+
+
 def _fetch_image_from_url(url: str) -> Image.Image:
-    """Download and open an image URL through the outbound address guard."""
+    """Download and open an image URL through the outbound address guard.
+
+    Public addresses only, IP-pinned, redirects re-checked, identity-encoded
+    bodies only, capped at ``MAX_SERVING_IMAGE_BYTES``, one total time budget.
+    """
+    from app.utils.utils import (
+        MAX_SERVING_IMAGE_BYTES,
+        safe_download_media_bytes,
+    )
+
     try:
-        response = safe_fetch(
+        img_bytes, _ = safe_download_media_bytes(
             url,
-            method="GET",
-            timeout=IMAGE_FETCH_TIMEOUT_SECONDS,
-            total_timeout=IMAGE_FETCH_TOTAL_TIMEOUT_SECONDS,
-            max_bytes=MAX_IMAGE_FILE_SIZE,
+            max_bytes=MAX_SERVING_IMAGE_BYTES,
+            timeout=10,
             headers=_IMAGE_FETCH_HEADERS,
-            refuse_address=storage_endpoint_address,
         )
-        response.raise_for_status()
-        return Image.open(io.BytesIO(response.content))
-    except (SsrfBlocked, BodyTooLarge):
+        return Image.open(io.BytesIO(img_bytes))
+    except BodyTooLarge:
         raise
+    except SsrfBlocked as e:
+        logger.warning("image_url_fetch_refused", error=str(e))
+        raise SsrfBlocked(_IMAGE_FETCH_FAILED_MESSAGE) from e
     except (
         ValueError,
         OSError,
@@ -61,7 +65,7 @@ def _fetch_image_from_url(url: str) -> Image.Image:
         Image.DecompressionBombError,
     ) as e:
         logger.error("image_url_fetch_failed", error=str(e))
-        raise ValueError("Failed to fetch image from URL.") from e
+        raise ValueError(_IMAGE_FETCH_FAILED_MESSAGE) from e
 
 
 class TextEmbeddingModel(ModelServing):
@@ -124,7 +128,7 @@ class ImageEmbeddingModel(ModelServing):
                 except Exception as e:
                     logger.error(f"Error processing base64 image: {e}")
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
-            # Handle image URL
+            # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
                 return _fetch_image_from_url(data)
             else:
@@ -261,7 +265,7 @@ class ImageTextEmbeddingModel(ModelServing):
                 except Exception as e:
                     logger.error(f"Error processing base64 image: {e}")
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
-            # Handle image URL
+            # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
                 return {"data": _fetch_image_from_url(data), "type": "image"}
             else:
