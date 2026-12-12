@@ -1084,6 +1084,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
         child=serializers.CharField(),
         help_text="Names of the required evaluations this call failed; any one fails the call.",
     )
+    outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()
     evaluations = EvaluationResultSerializer(many=True)
     function_calls = FunctionCallSerializer(many=True)
@@ -1118,6 +1119,10 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     scoring_status = serializers.ChoiceField(choices=SCORING_STATUSES)
     csat_status = serializers.ChoiceField(choices=CSAT_STATUSES)
     csat_reason = serializers.CharField(allow_null=True)
+    failure_domain = serializers.ChoiceField(
+        choices=HARNESS_FAILURE_DOMAINS, allow_null=True
+    )
+    failure_code = serializers.CharField(allow_null=True)
 
     class Meta(CallExecutionDetailSerializer.Meta):
         fields = [
@@ -1132,6 +1137,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "sub_goal_results",
             "outcome",
             "required_evals_failed",
+            "outcome_reason",
             "cost_breakdown_cents",
             "evaluations",
             "function_calls",
@@ -1148,6 +1154,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "scoring_status",
             "csat_status",
             "csat_reason",
+            "failure_domain",
+            "failure_code",
         ]
 
 
@@ -1569,6 +1577,7 @@ def build_call_execution_detail(
             "sub_goal_results": normalized["sub_goal_results"],
             "outcome": normalized["outcome"],
             "required_evals_failed": normalized["required_evals_failed"],
+            "outcome_reason": normalized["outcome_reason"],
             "overall_score": normalized["csat"],
             "csat_score": normalized["csat"],
             "cost_breakdown_cents": normalized["cost_breakdown_cents"],
@@ -1587,6 +1596,8 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "failure_domain": normalized["failure_domain"],
+            "failure_code": normalized["failure_code"],
             "visual_evidence": build_visual_evidence(call),
         }
     )
