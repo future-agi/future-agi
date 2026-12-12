@@ -55,7 +55,7 @@ flows/dashboards/trace-star-annotation-widget.spec.ts	factory ingestion=request	
 flows/dashboards/trace-text-annotation-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/widget-y-axis.spec.ts	factory req=request	4	collector
 flows/dashboards/widget-y-axis.spec.ts	send req.post `${cfg.collectorUrl}/v1/traces`	1	reviewed first-hop expression
-flows/datasets/pdf-document-preview.spec.ts	attached context.request	1	managed storage
+flows/datasets/pdf-document-preview.parts.ts	attached context.request	1	managed storage
 flows/error-feed/escalation-settings-scope.spec.ts	factory req=request	1	collector
 flows/error-feed/slack-alert.spec.ts	factory req=request	1	collector + Slack mock :28081
 flows/error-feed/slack-alert.spec.ts	send req.get `${E2E.slackMockUrl}/messages`	1	reviewed first-hop expression
@@ -64,8 +64,8 @@ flows/error-feed/slack-integration-management.spec.ts	send req.get install.resul
 flows/error-feed/trigger-matrix.spec.ts	factory req=request	1	Slack first hop; backend callback is a redirect + collector
 flows/error-feed/trigger-matrix.spec.ts	send req.get `${E2E.slackMockUrl}/messages`	1	reviewed first-hop expression
 flows/error-feed/trigger-matrix.spec.ts	send req.get install.result.authorization_url	1	reviewed first-hop expression
-flows/evals/catalog-result-types.spec.ts	factory extraContext=browser	1	browser; not an API context
-flows/evals/catalog-result-types.spec.ts	factory req=request	1	collector
+flows/evals/catalog-result-types.parts.ts	factory extraContext=browser	1	browser; not an API context
+flows/evals/catalog-result-types.parts.ts	factory req=request	1	collector
 flows/evals/choice-catalog.spec.ts	factory req=request	1	collector
 flows/evals/cohort-sampling.spec.ts	factory req=request	1	collector
 flows/evals/eval-log-source-navigation.spec.ts	factory req=request	1	collector
@@ -75,9 +75,9 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
-flows/gateway/key-guardrail-policy-builtins.spec.ts	factory gateway=request	1	gateway → mock-LLM
-flows/gateway/key-guardrail-policy-builtins.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
-flows/gateway/key-guardrail-policy-builtins.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
+flows/gateway/key-guardrail-policy-builtins.parts.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-guardrail-policy-builtins.parts.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
+flows/gateway/key-guardrail-policy-builtins.parts.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/key-guardrail-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway → mock-LLM
@@ -119,21 +119,21 @@ flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,prob
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
+flows/observe/list-pagination-boundaries.spec.ts	factory req=request	3	collector
 flows/observe/list-pagination-interaction.spec.ts	factory req=request	4	collector
-flows/observe/list-pagination.spec.ts	factory req=request	5	collector
+flows/observe/list-pagination.spec.ts	factory req=request	2	collector
 flows/observe/native-accounting-and-source-details.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-accounting-filters-and-sorts.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.parts.ts	factory req=request	1	collector
-flows/observe/saved-view-bookmark-dates-session-user-compare.spec.ts	factory req=request	1	collector
-flows/observe/saved-view-bookmark-dates-trace-span.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-bookmark-dates.parts.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates.spec.ts	factory req=request	3	collector
-flows/observe/saved-view-user-dates-trace-span-tabs.spec.ts	factory req=request	1	collector
-flows/observe/saved-view-user-dates-workspace-session.spec.ts	factory req=request	2	collector
+flows/observe/saved-view-user-dates-workspace-session.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-user-dates.parts.ts	factory req=request	1	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector

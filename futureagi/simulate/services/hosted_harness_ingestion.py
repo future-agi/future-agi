@@ -6,17 +6,20 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, cast
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
@@ -138,16 +141,41 @@ def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None
     return "This scenario can't be graded. Fix the scenario's sub-goals."
 
 
+def _truncate_sub_goal_reason(value: str) -> str:
+    if len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+        return value
+    return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
+
+
 def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
     """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
-    failure = body.get("failure")
+    result = body
+    failure = result.get("failure")
     if (
         isinstance(failure, dict)
         and failure.get("code") == "check_broken"
         and failure.get("domain") != "grading"
     ):
-        return {**body, "failure": {**failure, "domain": "grading"}}
-    return body
+        result = {**result, "failure": {**failure, "domain": "grading"}}
+    sub_goals = result.get("sub_goals")
+    if isinstance(sub_goals, list):
+        normalized_goals = []
+        changed = False
+        for goal in sub_goals:
+            if (
+                isinstance(goal, dict)
+                and isinstance(goal.get("reason"), str)
+                and len(goal["reason"]) > HARNESS_SUB_GOAL_REASON_MAX_LENGTH
+            ):
+                normalized_goals.append(
+                    {**goal, "reason": _truncate_sub_goal_reason(goal["reason"])}
+                )
+                changed = True
+            else:
+                normalized_goals.append(goal)
+        if changed:
+            result = {**result, "sub_goals": normalized_goals}
+    return result
 
 
 _ARTIFACT_KINDS = {
@@ -481,6 +509,16 @@ def ingest_result_receipt(
     return receipt, True
 
 
+def _artifact_object_exists(object_key: str) -> bool:
+    try:
+        get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return False
+        raise
+    return True
+
+
 def ingest_artifact(
     attempt: HostedHarnessAttempt,
     *,
@@ -502,6 +540,7 @@ def ingest_artifact(
         raise HostedHarnessError(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
+    stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -528,14 +567,19 @@ def ingest_artifact(
                     "artifact digest already exists with different metadata",
                     status_code=409,
                 )
-            return existing, False
-        absolute_budget = int(job.max_artifact_bytes * 1.1)
-        if job.uploaded_artifact_bytes + size > absolute_budget:
-            raise HostedHarnessError(
-                "artifact_budget_exceeded",
-                "artifact exceeds the remaining job upload budget",
-                status_code=413,
-            )
+            stored = existing
+        else:
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                raise HostedHarnessError(
+                    "artifact_budget_exceeded",
+                    "artifact exceeds the remaining job upload budget",
+                    status_code=413,
+                )
+
+    # Checked outside the transaction so row locks are not held over storage I/O.
+    if stored is not None and _artifact_object_exists(stored.object_key):
+        return stored, False
 
     temporary = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     actual_size = 0
@@ -572,6 +616,11 @@ def ingest_artifact(
         TRIAL_MEDIA_PREFIX if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS else "alk-harness/"
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
+    if stored is not None:
+        # Restoring a missing object: keep the row's own key and type, and leave the job's
+        # byte accounting alone because the row was already counted when it was created.
+        object_key = stored.object_key
+        content_type = stored.content_type
     try:
         get_storage_client().put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
@@ -584,6 +633,8 @@ def ingest_artifact(
         # Every scenario can upload artifacts concurrently; do not retain a spooled file when
         # storage is unavailable or rejects the object.
         temporary.close()
+    if stored is not None:
+        return stored, False
 
     try:
         with transaction.atomic():
@@ -1362,6 +1413,8 @@ def _apply_receipt_to_call(
                 },
             )
     call.call_metadata = metadata
+    call.surface_measurement_status = extract_surface_measurement_status(metadata)
+    update_fields.append("surface_measurement_status")
     from simulate.services.public_benchmarks import (
         grade_benchmark_trial,
         is_public_benchmark_environment,
@@ -1783,7 +1836,7 @@ def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
                 "name": str(goal["name"]),
                 "kind": "judge" if goal.get("judged") else "checkpoint",
                 "passed": SUB_GOAL_PASSED.get(result),
-                "reason": str(goal.get("reason") or ""),
+                "reason": _truncate_sub_goal_reason(str(goal.get("reason") or "")),
                 **({"result": result} if result not in ("pass", "fail") else {}),
                 # A worker's own check, reported beside the task's: kept apart wherever results are listed.
                 **(
@@ -1934,6 +1987,277 @@ def _read_hosted_json_artifact(artifact: HostedHarnessArtifact, *, field: str) -
                 )
 
 
+_SAFE_REMOTE_BROWSER_TIMELINE_KEYS = (
+    "provider",
+    "session_id",
+    "replay_ref",
+    "context_mode",
+    "egress_policy",
+    "viewer_url",
+)
+
+_SENSITIVE_URL_QUERY_MARKERS = (
+    "token",
+    "secret",
+    "key",
+    "sig",
+    "auth",
+    "pass",
+    "cred",
+)
+
+_VALID_SURFACE_MEASUREMENT_STATUSES = frozenset(
+    choice for choice, _label in CallExecution.SurfaceMeasurementStatus.choices
+)
+
+
+def _sanitize_viewer_url(raw_url: str) -> str | None:
+    """Return a credential-free http(s) viewer URL, or None if unsafe."""
+    trimmed = raw_url.strip()
+    if not trimmed or len(trimmed) > 2048:
+        return None
+    try:
+        parsed = urlsplit(trimmed)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    safe_query = ""
+    if parsed.query:
+        kept_params = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if not any(marker in k.lower() for marker in _SENSITIVE_URL_QUERY_MARKERS)
+        ]
+        safe_query = urlencode(kept_params)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, safe_query, ""))
+
+
+def sanitize_remote_browser_metadata(raw: Any) -> dict[str, Any] | None:
+    """Return a sanitized remote-browser timeline metadata dict without credentials/tokens."""
+    if not isinstance(raw, dict):
+        return None
+    sanitized: dict[str, Any] = {}
+    for key in _SAFE_REMOTE_BROWSER_TIMELINE_KEYS:
+        val = raw.get(key)
+        if not isinstance(val, str):
+            continue
+        trimmed = val.strip()
+        if not trimmed:
+            continue
+        if key == "viewer_url":
+            safe_url = _sanitize_viewer_url(trimmed)
+            if safe_url is not None:
+                sanitized[key] = safe_url
+        else:
+            sanitized[key] = trimmed[:256]
+    return sanitized or None
+
+
+def extract_live_web_health(metadata: Any) -> dict[str, Any] | None:
+    """Extract ``live_web_health`` dict from ingested call metadata if present."""
+    if not isinstance(metadata, dict):
+        return None
+    visual = metadata.get("alk_visual_artifacts")
+    if not isinstance(visual, dict):
+        return None
+    guards = visual.get("cua_guards")
+    if isinstance(guards, dict) and isinstance(guards.get("live_web_health"), dict):
+        return dict(guards["live_web_health"])
+    if isinstance(visual.get("live_web_health"), dict):
+        return dict(visual["live_web_health"])
+    return None
+
+
+def extract_surface_measurement_status(metadata: Any) -> str | None:
+    """Return a valid ``CallExecution.SurfaceMeasurementStatus`` value from call metadata, or None."""
+    if not isinstance(metadata, dict):
+        return None
+    candidates: list[Any] = []
+    health = extract_live_web_health(metadata)
+    if isinstance(health, dict):
+        candidates.append(health.get("status"))
+    visual = metadata.get("alk_visual_artifacts")
+    if isinstance(visual, dict):
+        guards = visual.get("cua_guards")
+        if isinstance(guards, dict):
+            candidates.append(guards.get("measurement_status"))
+        candidates.append(visual.get("surface_measurement_status"))
+    candidates.append(metadata.get("surface_measurement_status"))
+
+    for raw in candidates:
+        if isinstance(raw, str):
+            normalized = raw.strip().lower()
+            if normalized in _VALID_SURFACE_MEASUREMENT_STATUSES:
+                return normalized
+    return None
+
+
+def extract_bot_challenge_step(metadata: Any) -> int | None:
+    """Return the first step index where a bot challenge was observed, if any."""
+    health = extract_live_web_health(metadata)
+    candidates: list[Any] = []
+    if isinstance(health, dict):
+        candidates.append(health.get("first_seen_step"))
+    if isinstance(metadata, dict):
+        visual = metadata.get("alk_visual_artifacts")
+        if isinstance(visual, dict):
+            guards = visual.get("cua_guards")
+            if isinstance(guards, dict):
+                candidates.append(guards.get("bot_challenge_step"))
+    for raw in candidates:
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            return raw
+    return None
+
+
+def live_web_run_metrics(
+    test_execution: Any, *, only_if_present: bool = False
+) -> dict[str, Any] | None:
+    """Aggregate live-web measurement metrics for a ``TestExecution`` in one SQL query.
+
+    ``measured_calls`` and ``measured_pass_rate`` exclude ``bot_challenge`` and
+    ``provider_error`` from the denominator while retaining ``agent_induced_block``
+    in the denominator as an agent failure. When ``only_if_present`` is True, returns
+    ``None`` for runs with no ``surface_measurement_status`` recorded on any call.
+    """
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+
+    test_execution_id = getattr(test_execution, "id", test_execution)
+    status_enum = CallExecution.SurfaceMeasurementStatus
+    terminal_statuses = (
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+    )
+    measured_q = Q(status__in=terminal_statuses) & (
+        Q(
+            surface_measurement_status__in=(
+                status_enum.MEASURED,
+                status_enum.AGENT_INDUCED_BLOCK,
+            )
+        )
+        | Q(surface_measurement_status__isnull=True)
+    )
+    passed_q = (
+        measured_q
+        & ~Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
+        & Q(status=CallExecution.CallStatus.COMPLETED)
+        & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
+    )
+
+    agg = CallExecution.no_workspace_objects.filter(
+        test_execution_id=test_execution_id,
+        deleted=False,
+    ).aggregate(
+        total_calls=Count("id"),
+        surface_status_calls=Count(
+            "id",
+            filter=Q(surface_measurement_status__isnull=False),
+        ),
+        measured_calls=Count("id", filter=measured_q),
+        passed_calls=Count("id", filter=passed_q),
+        bot_challenge_count=Count(
+            "id",
+            filter=Q(surface_measurement_status=status_enum.BOT_CHALLENGE),
+        ),
+        provider_error_count=Count(
+            "id",
+            filter=Q(surface_measurement_status=status_enum.PROVIDER_ERROR),
+        ),
+        agent_induced_block_count=Count(
+            "id",
+            filter=Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK),
+        ),
+    )
+
+    if only_if_present and int(agg["surface_status_calls"] or 0) == 0:
+        return None
+
+    total_calls = int(agg["total_calls"] or 0)
+    measured_calls = int(agg["measured_calls"] or 0)
+    passed_calls = int(agg["passed_calls"] or 0)
+    bot_challenge_count = int(agg["bot_challenge_count"] or 0)
+    provider_error_count = int(agg["provider_error_count"] or 0)
+    agent_induced_block_count = int(agg["agent_induced_block_count"] or 0)
+
+    return {
+        "total_calls": total_calls,
+        "measured_calls": measured_calls,
+        "bot_challenge_count": bot_challenge_count,
+        "provider_error_count": provider_error_count,
+        "agent_induced_block_count": agent_induced_block_count,
+        "bot_challenge_rate": (
+            bot_challenge_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "provider_error_rate": (
+            provider_error_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "measured_pass_rate": (
+            passed_calls / measured_calls if measured_calls > 0 else None
+        ),
+    }
+
+
+def live_web_run_metrics_from_rows(
+    rows: Sequence[Mapping[str, Any]], *, only_if_present: bool = False
+) -> dict[str, Any] | None:
+    """Aggregate live-web measurement metrics from already-fetched call rows (zero SQL queries)."""
+    status_enum = CallExecution.SurfaceMeasurementStatus
+    terminal_statuses = {
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+    }
+    total_calls = len(rows)
+    surface_status_calls = 0
+    measured_calls = 0
+    passed_calls = 0
+    bot_challenge_count = 0
+    provider_error_count = 0
+    agent_induced_block_count = 0
+    for row in rows:
+        sms = row.get("surface_measurement_status")
+        call_status = row.get("status")
+        if sms is not None:
+            surface_status_calls += 1
+            if sms == status_enum.BOT_CHALLENGE:
+                bot_challenge_count += 1
+            elif sms == status_enum.PROVIDER_ERROR:
+                provider_error_count += 1
+            elif sms == status_enum.AGENT_INDUCED_BLOCK:
+                agent_induced_block_count += 1
+        if call_status in terminal_statuses and (
+            sms in (status_enum.MEASURED, status_enum.AGENT_INDUCED_BLOCK)
+            or sms is None
+        ):
+            measured_calls += 1
+            if (
+                sms != status_enum.AGENT_INDUCED_BLOCK
+                and call_status == CallExecution.CallStatus.COMPLETED
+                and bool(row.get("result_harness_passed"))
+            ):
+                passed_calls += 1
+    if only_if_present and surface_status_calls == 0:
+        return None
+    return {
+        "total_calls": total_calls,
+        "measured_calls": measured_calls,
+        "bot_challenge_count": bot_challenge_count,
+        "provider_error_count": provider_error_count,
+        "agent_induced_block_count": agent_induced_block_count,
+        "bot_challenge_rate": (
+            bot_challenge_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "provider_error_rate": (
+            provider_error_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "measured_pass_rate": (
+            passed_calls / measured_calls if measured_calls > 0 else None
+        ),
+    }
+
+
 def _ingest_hosted_visual_artifacts(
     artifacts: list[HostedHarnessArtifact],
     metadata: dict[str, Any],
@@ -1973,6 +2297,16 @@ def _ingest_hosted_visual_artifacts(
     if timeline_art is not None:
         parsed_tl = _read_hosted_json_artifact(timeline_art, field="visual timeline")
         if isinstance(parsed_tl, (dict, list)):
+            if isinstance(parsed_tl, dict) and "remote_browser" in parsed_tl:
+                parsed_tl = dict(parsed_tl)
+                sanitized_rb = sanitize_remote_browser_metadata(
+                    parsed_tl.get("remote_browser")
+                )
+                if sanitized_rb is not None:
+                    parsed_tl["remote_browser"] = sanitized_rb
+                    visual["remote_browser"] = sanitized_rb
+                else:
+                    parsed_tl.pop("remote_browser", None)
             visual["timeline"] = parsed_tl
             if isinstance(parsed_tl, dict):
                 if parsed_tl.get("surface"):
@@ -1989,6 +2323,8 @@ def _ingest_hosted_visual_artifacts(
         parsed_guards = _read_hosted_json_artifact(guards_art, field="cua guards")
         if isinstance(parsed_guards, dict):
             visual["cua_guards"] = parsed_guards
+            if isinstance(parsed_guards.get("live_web_health"), dict):
+                visual["live_web_health"] = dict(parsed_guards["live_web_health"])
     if rlds_art is not None:
         is_parquet = "parquet" in str(rlds_art.content_type or "").lower()
         rlds_meta: dict[str, Any] = {
@@ -2118,6 +2454,9 @@ def _ingest_hosted_visual_artifacts(
         visual["screenshots"] = built_shots
     visual.setdefault("surface", "browser")
     metadata["alk_visual_artifacts"] = visual
+    measurement_status = extract_surface_measurement_status(metadata)
+    if measurement_status is not None:
+        visual["surface_measurement_status"] = measurement_status
 
 
 def _read_hosted_tool_trace(

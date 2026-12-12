@@ -208,6 +208,7 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const liveWebMetrics = query.data?.summary?.live_web_metrics ?? null;
   const { data: kpis } = useKpis(executionId, {
     enabled:
       !!execution &&
@@ -371,13 +372,14 @@ export function useRunDetail(
       flaky: 0,
       dropped: 0,
       failedCritical: 0,
+      liveWebMetrics,
     }),
-    [execution, summary, kpis],
+    [execution, summary, kpis, liveWebMetrics],
   );
 
   const isLoading = !!executionId && query.isPending;
 
-  return { identity, stats, isLoading, error: query.error };
+  return { identity, stats, liveWebMetrics, isLoading, error: query.error };
 }
 
 /**

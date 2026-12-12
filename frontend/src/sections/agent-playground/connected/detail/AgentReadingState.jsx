@@ -130,6 +130,7 @@ export default function AgentReadingState({ agent }) {
       subtitle={
         isReading ? "Live while reading the agent" : `Version ${newest.label}`
       }
+      backLabel="Back to the agent"
       focusLineId={
         newest.check === "failed"
           ? firstErrorOf(readingLog)?.line?.id
@@ -245,7 +246,7 @@ export default function AgentReadingState({ agent }) {
     );
   }
 
-  if (agent.foundCheck?.required && newest.check !== "failed") {
+  if (agent.foundCheck?.required && newest.check === "passed") {
     return (
       <>
         <Alert
