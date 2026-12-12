@@ -20,7 +20,7 @@ export const SOURCE_DIAGNOSTIC_MESSAGES = {
   source_read_timed_out:
     "Reading this file took too long. Split it into smaller files, or try again.",
   source_text_unstorable:
-    "Some text in this file couldn't be saved. Export it again as a PDF and upload that copy.",
+    "Some text in this file couldn't be saved. Re-export or save a fresh copy and upload it again.",
   source_request_invalid:
     "This file couldn't be sent to the reader. Remove it and add it again.",
   source_processor_invalid:

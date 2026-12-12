@@ -713,7 +713,7 @@ def process_preparation(review_id, *, retry_available=False) -> None:
             row.id,
             code,
             type(exc).__name__,
-            exc_info=not isinstance(exc, HostedHarnessError),
+            exc_info=not isinstance(exc, (HostedHarnessError, DataError)),
         )
         if retryable and retry_available:
             raise
@@ -1579,7 +1579,7 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
             row.id,
             code,
             type(exc).__name__,
-            exc_info=not isinstance(exc, HostedHarnessError),
+            exc_info=not isinstance(exc, (HostedHarnessError, DataError)),
         )
         if retryable and retry_available:
             raise

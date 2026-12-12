@@ -58,7 +58,9 @@ def execute_source_request(payload: dict) -> dict:
     if sandbox_url:
         # shortcut: local dev only; HarnessSandboxClient uses a 300 s HTTP timeout
         # and maps timeouts to source_processor_unavailable rather than
-        # source_read_timed_out.
+        # source_read_timed_out. Upgrade if ALK_HARNESS_SANDBOX_URL is ever used
+        # outside local dev by enforcing READ_LIMIT_SECONDS and mapping HTTP read
+        # timeouts to source_read_timed_out.
         from simulate.services.harness_sandbox import HarnessSandboxClient
 
         try:

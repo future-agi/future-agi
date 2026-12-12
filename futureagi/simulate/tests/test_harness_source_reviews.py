@@ -977,7 +977,9 @@ def test_unstorable_draft_text_fails_once_with_a_reason(
     assert str(row.id) in warnings[0].getMessage()
     assert "source_text_unstorable" in warnings[0].getMessage()
     assert "DataError" in warnings[0].getMessage()
-    assert bad_text not in warnings[0].getMessage()
+    assert not warnings[0].exc_info
+    assert "Customer policy" not in caplog.text
+    assert "\\u0000" not in caplog.text
 
 
 @pytest.mark.django_db
@@ -1145,4 +1147,6 @@ def test_unstorable_acceptance_receipt_fails_once_with_a_reason(
     assert str(row.id) in warnings[0].getMessage()
     assert "source_text_unstorable" in warnings[0].getMessage()
     assert "DataError" in warnings[0].getMessage()
-    assert bad_note not in warnings[0].getMessage()
+    assert not warnings[0].exc_info
+    assert "receipt" not in caplog.text
+    assert "\\u0000" not in caplog.text
