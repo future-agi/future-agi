@@ -65,9 +65,10 @@ const { seedFromTemplate } = await import("../helpers/seedEnvState");
 const { PIPELINE_CHECKS_COPY } = await import(
   "../../buildEnvironment/build.constants"
 );
-const { SAVE_GRACE_MS } = await import(
+const environmentModule = await import(
   "src/api/simulate-environments/environment"
 );
+const { SAVE_GRACE_MS } = environmentModule;
 
 const NOW = "2026-09-15T09:00:00Z";
 
@@ -174,13 +175,16 @@ function LocationProbe() {
 // The workspace reads theme.palette.status / .data, so render with the app theme.
 const appTheme = createTheme({ palette: palette("light") });
 
-function renderWorkspace(entry) {
+function renderWorkspace(entry, cachedJob) {
   const client = new QueryClient({
     // harnessJobQuery sets its own `retry` fn (no-retry on 404), which overrides
     // the client default; retryDelay:0 keeps the non-404 retry path instant here.
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
-  return render(
+  if (cachedJob) {
+    client.setQueryData(["harness-job", "job-build"], cachedJob);
+  }
+  const rendered = render(
     <ThemeProvider theme={appTheme}>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[entry]}>
@@ -205,6 +209,7 @@ function renderWorkspace(entry) {
       </QueryClientProvider>
     </ThemeProvider>,
   );
+  return { ...rendered, client };
 }
 
 const seedClientEnv = (env, envState) =>
@@ -255,6 +260,147 @@ describe("EnvironmentWorkspace route shell", () => {
             : EXECUTIONS,
       });
     });
+  });
+
+  it("resumes the existing Runs table on a direct link without opening approval", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...COMPLETED_JOB,
+      job: {
+        ...COMPLETED_JOB.job,
+        metadata: {
+          name: "Internal knowledge · Shadow",
+          adaptation: { mode: "run" },
+          adaptation_result: { composition_id: "ready-env" },
+        },
+      },
+      status: { state: "completed", stage: "completed" },
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    expect(await screen.findByRole("tab", { name: /Runs/ })).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/environments/job-done?tab=runs",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+    expect(screen.getAllByText("Starting")).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: /Runs/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Overview/ })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+    expect(
+      axios.get.mock.calls.some(([url]) =>
+        String(url).includes("/test-executions/"),
+      ),
+    ).toBe(false);
+  });
+
+  it("inspects the same automatic job and returns to Runs without creating or approving a job", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: { ...BUILDING_JOB.job, metadata: { adaptation: { mode: "run" } } },
+    });
+    const previousGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, ...args) =>
+      String(url).includes("/harness-adaptations/job-build/design/")
+        ? Promise.resolve({
+            data: {
+              state: "checking",
+              world: {
+                title: "Internal knowledge",
+                records: {},
+                tools: [],
+                rules: [],
+                people: [],
+              },
+              agent: { name: "Shadow", version: "v2" },
+              scenarios: [],
+              fit: {
+                rows: [],
+                unmeasured: [],
+                agent_tools: [],
+                platform_actions: [],
+              },
+              conflicts: { conflicts: [], checked: true },
+            },
+          })
+        : previousGet(url, ...args),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-build?tab=runs");
+    fireEvent.click((await screen.findAllByText("Adapting")).at(-1));
+    expect(
+      await screen.findByText("Internal knowledge · Shadow"),
+    ).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/environments/job-build?view=adaptation",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Back to run" })[0]);
+    expect(await screen.findByRole("tab", { name: /Runs/ })).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/environments/job-build?tab=runs",
+    );
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("keeps an automatic job visible when status refresh fails and retries only the read", async () => {
+    const automatic = {
+      ...BUILDING_JOB,
+      job: { ...BUILDING_JOB.job, metadata: { adaptation: { mode: "run" } } },
+    };
+    getHarnessJob.mockResolvedValue(automatic);
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build?tab=runs",
+    );
+    await screen.findByRole("link", { name: "View adaptation" });
+    getHarnessJob.mockRejectedValue(new Error("temporarily unavailable"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["harness-job", "job-build"] });
+    });
+    expect(
+      await screen.findByText(/Couldn't refresh this run's status/),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "View adaptation" })).toBeVisible();
+    getHarnessJob.mockResolvedValue(automatic);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Couldn't refresh this run's status/),
+      ).toBeNull(),
+    );
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("opens the composition Runs tab when the automatic run arrives", async () => {
+    getHarnessJob.mockImplementation((id) =>
+      Promise.resolve(
+        id === "job-build"
+          ? {
+              ...BUILDING_JOB,
+              job: {
+                ...BUILDING_JOB.job,
+                metadata: {
+                  adaptation: { mode: "run" },
+                  adaptation_result: {
+                    composition_id: "job-done",
+                    run: { run_test_id: "rt1", test_execution_id: "ex1" },
+                  },
+                },
+              },
+              status: { state: "completed", stage: "completed" },
+            }
+          : COMPLETED_JOB,
+      ),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-done?tab=runs",
+      ),
+    );
   });
 
   it("renders a seeded client env: name, Live pill and its tabs, without Runs before a run", async () => {
@@ -315,6 +461,46 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Environment not found")).toBeNull();
   });
+
+  it.each(["not-found", "server-error"])(
+    "shows %s instead of an endless automatic-run spinner when resolution fails",
+    async (failure) => {
+      const resolveSpy = vi
+        .spyOn(environmentModule, "useEnvironment")
+        .mockReturnValue({
+          env: null,
+          source: null,
+          notFound: failure === "not-found",
+          error: failure === "server-error" ? new Error("Unavailable") : null,
+          refetch: vi.fn(),
+        });
+      const cachedJob = {
+        ...BUILDING_JOB,
+        job: { ...BUILDING_JOB.job, metadata: { adaptation: { mode: "run" } } },
+      };
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-build",
+        cachedJob,
+      );
+      try {
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expect(
+          screen.getByText(
+            failure === "not-found"
+              ? "Environment not found"
+              : /Couldn.t load this environment/,
+          ),
+        ).toBeVisible();
+        expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+        if (failure === "server-error") {
+          expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+        }
+      } finally {
+        cleanup();
+        resolveSpy.mockRestore();
+      }
+    },
+  );
 
   it("shows the not-found state for an unknown id", async () => {
     // The axios interceptor rejects with statusCode (not response.status).

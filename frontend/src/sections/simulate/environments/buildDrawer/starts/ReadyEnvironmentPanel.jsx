@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -25,12 +25,12 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessAdaptation,
   createHarnessCustomization,
 } from "src/api/harness/releases";
-import { harnessJobQuery } from "src/api/simulate-environments/environment";
 import {
   containerImageRuntimeLabel,
   formatInspectDate,
@@ -318,157 +318,6 @@ WorldTab.propTypes = {
 const suiteLabel = (suite) =>
   suite.name.endsWith("_base") ? "Base suite" : suite.name;
 
-// What running the measurable cases waits for, in the order the adaptation does it.
-const preparingSteps = (lockedBenchmark) => [
-  { key: "reading", label: "Reading your agent" },
-  {
-    key: "mapping",
-    label: lockedBenchmark
-      ? "Mapping arguments and checking them on every task"
-      : "Mapping arguments and checking them on every case",
-  },
-  { key: "starting", label: "Starting the run" },
-];
-const STEP_OF_STATE = { queued: 0, provisioning: 0, running: 1 };
-
-// A run starts just after its adaptation completes; how long it is waited for, and how often.
-const RUN_WAIT_MS = 30000;
-const RUN_POLL_MS = 2000;
-const ENDED = ["failed", "canceled"];
-
-/* Run the measurable cases: the adaptation is drafted and checked without a session, then its
-   run opens. The environment page is never shown. */
-function Preparing({ jobId, lockedBenchmark = false, onFailed, onClose }) {
-  const navigate = useNavigate();
-  const jobQuery = harnessJobQuery(jobId);
-  const { data, error, isError, refetch } = useQuery({
-    ...jobQuery,
-    // The poll stops when the job ends; a completed one is read on until its run shows.
-    refetchInterval: (query) =>
-      jobQuery.refetchInterval?.(query) ||
-      (query.state.data?.status?.state === "completed" ? RUN_POLL_MS : false),
-  });
-  const result = data?.job?.metadata?.adaptation_result;
-  const status = data?.status;
-  const completed = status?.state === "completed";
-  const run = result?.run;
-  const refused = result?.compose?.message;
-  const notStarted = result?.run_failure?.message || result?.run_failure?.code;
-  const compositionId = result?.composition_id;
-  const failure = status?.failure?.message;
-  const ended = ENDED.includes(status?.state);
-  const current = STEP_OF_STATE[status?.state] ?? (result ? 2 : 0);
-  useEffect(() => {
-    if (run) {
-      startTransition(() =>
-        navigate(
-          paths.dashboard.simulate.environments.execution(
-            compositionId,
-            run.run_test_id,
-            run.test_execution_id,
-          ),
-        ),
-      );
-    } else if (ended) {
-      onFailed(failure || "Preparing your run failed");
-    } else if (completed && refused) {
-      onFailed(`Your run can't start: ${refused}`);
-    } else if (completed && notStarted) {
-      onFailed(
-        `Your environment is ready, but its run didn't start: ${notStarted}`,
-        compositionId,
-      );
-    }
-  }, [
-    run,
-    ended,
-    failure,
-    completed,
-    refused,
-    notStarted,
-    compositionId,
-    navigate,
-    onFailed,
-  ]);
-  const [waitExpired, setWaitExpired] = useState(false);
-  const overdue = completed && !run && !refused && !notStarted;
-  useEffect(() => {
-    if (!overdue) return undefined;
-    // Elapsed time is not a run outcome. Keep polling this job with the original
-    // operation intact until the server confirms a run or an explicit failure.
-    const timer = setTimeout(() => setWaitExpired(true), RUN_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [overdue]);
-  return (
-    <Stack spacing={0.75}>
-      <Stack spacing={0.75} role="status" aria-label="Preparing your run">
-        <Typography sx={{ ...T13, fontWeight: 600 }}>
-          Preparing your run
-        </Typography>
-        {preparingSteps(lockedBenchmark).map((step, index) => (
-          <Stack key={step.key} direction="row" spacing={1} alignItems="center">
-            <Iconify
-              icon={
-                index < current
-                  ? "solar:check-circle-linear"
-                  : index === current
-                    ? "solar:refresh-circle-linear"
-                    : "solar:record-circle-linear"
-              }
-              width={16}
-              sx={{
-                color: index < current ? "status.success.fg" : "text.tertiary",
-              }}
-            />
-            <Typography
-              sx={{
-                ...T12,
-                color: index === current ? "text.primary" : "text.secondary",
-              }}
-            >
-              {step.label}
-            </Typography>
-          </Stack>
-        ))}
-      </Stack>
-      {overdue && waitExpired && (
-        <Alert severity="info" sx={{ ...T12 }}>
-          Run status is not confirmed yet. Still checking the original run.
-        </Alert>
-      )}
-      {isError && (
-        <Alert
-          severity="error"
-          sx={{ ...T12 }}
-          action={
-            <Button size="small" color="inherit" onClick={() => refetch()}>
-              Retry
-            </Button>
-          }
-        >
-          {`Couldn't read how your run is going: ${errorMessage(error)}`}
-        </Alert>
-      )}
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
-          This keeps going if you close it. Its environment shows in My
-          environments once it&apos;s ready.
-        </Typography>
-        <Button size="small" color="inherit" onClick={onClose} sx={BTN_SX}>
-          Close
-        </Button>
-      </Stack>
-    </Stack>
-  );
-}
-Preparing.propTypes = {
-  jobId: PropTypes.string.isRequired,
-  lockedBenchmark: PropTypes.bool,
-  // (message, the environment it made if any)
-  onFailed: PropTypes.func.isRequired,
-  onClose: PropTypes.func.isRequired,
-};
-
 /*
   Use with my agent (env-world-use-agent, env-world-agent-picked, env-world-no-match): pick a
   connected agent and see how it fits, the world's tools paired with its own and the cases that
@@ -559,13 +408,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     ...fitQuery.fit,
     rows: pairedRows(fitQuery.fit, pairing),
   };
-  // The run being prepared.
-  const [job, setJob] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  // { message, compositionId }: what went wrong, and the environment it still made.
+  // A failed creation request stays in the drawer with a retry.
   const [error, setError] = useState(null);
-  // One key per choice, so a retried click cannot start a second adaptation. An adaptation that
-  // ended without its run, or a key already spent, takes a new one.
+  // One key per choice, so a retried click cannot start a second adaptation.
+  // A conflicting key takes a new one; a lost response reuses the original.
   const [attempt, setAttempt] = useState(0);
   const keys = useMemo(
     () => ({ review: harnessIdempotencyKey(), run: harnessIdempotencyKey() }),
@@ -595,21 +442,12 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     });
   const stopped = useCallback(
     (failure) => {
-      setJob(null);
       setSubmitting(false);
       setError(failure);
       onBusyChange?.(false);
     },
     [onBusyChange],
   );
-  const runFailed = useCallback(
-    (message, compositionId = null) => {
-      setAttempt((n) => n + 1);
-      stopped({ message, compositionId });
-    },
-    [stopped],
-  );
-
   const start = async (mode) => {
     setSubmitting(true);
     onBusyChange?.(true);
@@ -624,31 +462,20 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         mode,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      const adaptationResult = created.job?.metadata?.adaptation_result;
-      if (mode === "review") {
-        onBusyChange?.(false);
-        const targetId = adaptationResult?.composition_id || created.job.job_id;
-        startTransition(() =>
-          navigate(paths.dashboard.simulate.environments.detail(targetId)),
-        );
-      } else if (
-        adaptationResult?.composition_id &&
-        adaptationResult?.run?.run_test_id &&
-        adaptationResult?.run?.test_execution_id
-      ) {
-        onBusyChange?.(false);
-        startTransition(() =>
-          navigate(
-            paths.dashboard.simulate.environments.execution(
-              adaptationResult.composition_id,
-              adaptationResult.run.run_test_id,
-              adaptationResult.run.test_execution_id,
-            ),
-          ),
-        );
-      } else {
-        setJob({ id: created.job.job_id });
-      }
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      // Both choices open a durable page as soon as the job exists. Run mode keeps
+      // its automatic preparation and execution; it never asks for design approval.
+      onBusyChange?.(false);
+      startTransition(() =>
+        navigate(
+          mode === "run"
+            ? paths.dashboard.simulate.environments.workspaceTab(
+                created.job.job_id,
+                "runs",
+              )
+            : paths.dashboard.simulate.environments.detail(created.job.job_id),
+        ),
+      );
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
         setAttempt((n) => n + 1);
@@ -899,14 +726,6 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 {error.message}
               </Alert>
             )}
-            {job && (
-              <Preparing
-                jobId={job.id}
-                lockedBenchmark={isLockedBenchmark}
-                onFailed={runFailed}
-                onClose={() => stopped(null)}
-              />
-            )}
           </Stack>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
             <Typography sx={{ ...T12, color: "text.secondary" }}>
@@ -1094,6 +913,7 @@ function CustomizeTab({ world }) {
         idempotency_key: submission.current.key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       startTransition(() =>
         navigate(
           paths.dashboard.simulate.environments.detail(created.job.job_id),
