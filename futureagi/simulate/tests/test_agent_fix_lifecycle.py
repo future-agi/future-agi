@@ -1416,7 +1416,9 @@ class TestStaleRecheckAndDisposition:
             fix_run=recheck, fix_label=RECHECK_CANDIDATE_LABEL
         )
         # A re-check still runs each scenario once: verify-change's repeated trials stop there.
-        assert cand_run.scenario_executions.count() == len(KEYS)
+        # The original fix targeted one scenario, so one trial is one execution.
+        assert orig.request["target_scenario_keys"] == [KEYS[0]]
+        assert cand_run.scenario_executions.count() == 1
         assert recheck.plan["repeats"] == 1
         assert not HostedHarnessJob.no_workspace_objects.filter(
             fix_run=recheck, fix_label=RECHECK_BASELINE_LABEL
