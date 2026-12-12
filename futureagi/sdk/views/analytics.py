@@ -93,6 +93,36 @@ def _compute_latency_percentiles_sql(execution_id):
     }
 
 
+def _get_user_execution(execution_id, organization):
+    """Return one user-visible, non-deleted execution in ``organization``."""
+    return (
+        user_executions()
+        .select_related("run_test")
+        .get(
+            id=execution_id,
+            run_test__organization=organization,
+            run_test__deleted=False,
+        )
+    )
+
+
+def _get_user_call_execution(
+    call_execution_id,
+    organization,
+    *,
+    select_related=("test_execution__run_test",),
+):
+    """Return one call of a visible, non-deleted execution in ``organization``."""
+    visible_executions = user_executions().filter(
+        run_test__organization=organization,
+        run_test__deleted=False,
+    )
+    return CallExecution.objects.select_related(*select_related).get(
+        id=call_execution_id,
+        test_execution__in=visible_executions,
+    )
+
+
 class SimulationMetricsView(APIView):
     """
     GET /simulation/metrics/
@@ -154,10 +184,7 @@ class SimulationMetricsView(APIView):
 
     def _handle_call_execution(self, call_execution_id, organization):
         try:
-            call = CallExecution.objects.select_related("test_execution__run_test").get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
-            )
+            call = _get_user_call_execution(call_execution_id, organization)
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_CALL_EXECUTION_NOT_FOUND")
@@ -168,9 +195,7 @@ class SimulationMetricsView(APIView):
 
     def _handle_execution(self, execution_id, organization):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -346,11 +371,10 @@ class SimulationRunsView(APIView):
 
     def _handle_call_execution(self, call_execution_id, organization, eval_names):
         try:
-            call = CallExecution.objects.select_related(
-                "test_execution__run_test", "scenario"
-            ).get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
+            call = _get_user_call_execution(
+                call_execution_id,
+                organization,
+                select_related=("test_execution__run_test", "scenario"),
             )
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
@@ -364,9 +388,7 @@ class SimulationRunsView(APIView):
         self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -537,9 +559,7 @@ class SimulationAnalyticsView(APIView):
         self, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
