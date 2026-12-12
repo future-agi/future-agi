@@ -575,7 +575,7 @@ func TestSharedStores_CrossReplicaAndRestartHTTP(t *testing.T) {
 	}
 }
 
-func TestSharedStores_BootDuringRedisOutageFailsClosedAndReportsNotReady(t *testing.T) {
+func TestSharedStores_BootDuringRedisOutageFailsClosedAndStaysReadyWithRedisDegraded(t *testing.T) {
 	resilient, connected, err := redisstate.NewResilientClient(redisstate.Config{
 		Address: "127.0.0.1:1",
 		Timeout: 100 * time.Millisecond,
@@ -590,10 +590,19 @@ func TestSharedStores_BootDuringRedisOutageFailsClosedAndReportsNotReady(t *test
 
 	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", resilient, "agentcc:outage-test:")
 
-	// /readyz must fail closed with 503 while Redis is unavailable.
+	// /readyz is the readiness probe for every replica, and they all share this
+	// Redis: an outage must not take the pods out of service. It stays 200 and
+	// reports Redis as degraded while the circuit breaker is open.
 	wReady := doReplicaHTTP(srv, http.MethodGet, "/readyz", "", nil, nil)
-	if wReady.Code != http.StatusServiceUnavailable || !strings.Contains(wReady.Body.String(), "redis_unavailable") {
-		t.Fatalf("/readyz during Redis outage = %d %s, want 503 redis_unavailable", wReady.Code, wReady.Body.String())
+	var ready struct {
+		Status string `json:"status"`
+		Redis  string `json:"redis"`
+	}
+	if err := json.Unmarshal(wReady.Body.Bytes(), &ready); err != nil {
+		t.Fatalf("/readyz during Redis outage: body %q is not JSON: %v", wReady.Body.String(), err)
+	}
+	if wReady.Code != http.StatusOK || ready.Status != "ready" || ready.Redis != "degraded" {
+		t.Fatalf("/readyz during Redis outage = %d %s, want 200 with status ready and redis degraded", wReady.Code, wReady.Body.String())
 	}
 
 	// File upload must fail closed with 503 rather than writing to private memory.

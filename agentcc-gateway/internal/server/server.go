@@ -1450,13 +1450,20 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"not_ready"}`))
 		return
 	}
+	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
+	// (and the GKE Gateway health check when that is on), and every replica shares
+	// the same Redis, so answering 503 here would take every gateway pod out of
+	// service at once during a Redis blip, including requests that do not need
+	// Redis. The Redis-backed stores already answer 503 on their own routes while
+	// Redis is down. The Ping still goes through the circuit breaker so the probe
+	// keeps driving its half-open recovery.
 	if s.redisClient != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		err := s.redisClient.Ping(ctx)
 		cancel()
 		if err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(`{"status":"ready","redis":"degraded"}`))
 			return
 		}
 	}
