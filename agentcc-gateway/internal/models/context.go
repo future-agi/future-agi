@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
@@ -49,21 +50,22 @@ type TraceSnapshot struct {
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
-	RequestID     string
-	TraceID       string
-	StartTime     time.Time
-	Model         string
-	ResolvedModel string
-	Provider      string
-	Request       *ChatCompletionRequest
-	Response      *ChatCompletionResponse
-	IsStream      bool
-	Metadata      map[string]string
-	SessionID     string
-	UserID        string
-	Flags         RequestFlags
-	Timings       map[string]time.Duration
-	Errors        []error
+	CallerMetadata map[string]json.RawMessage
+	RequestID      string
+	TraceID        string
+	StartTime      time.Time
+	Model          string
+	ResolvedModel  string
+	Provider       string
+	Request        *ChatCompletionRequest
+	Response       *ChatCompletionResponse
+	IsStream       bool
+	Metadata       map[string]string
+	SessionID      string
+	UserID         string
+	Flags          RequestFlags
+	Timings        map[string]time.Duration
+	Errors         []error
 
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
@@ -181,6 +183,10 @@ type RequestContext struct {
 
 	// Per-org model fallback chains: model → ordered fallback models.
 	OrgModelFallbacks map[string][]string
+
+	// CallerFallbacks holds ordered per-request fallback models supplied by the
+	// caller via OpenRouter-compatible `models` or `fallbacks` fields.
+	CallerFallbacks []string
 
 	// FallbackModel is the fallback model chosen while the provider was
 	// resolved, before the pre-plugins ran. The pre-plugins check Model, so
@@ -303,6 +309,7 @@ func AcquireRequestContext() *RequestContext {
 
 // Release returns the RequestContext to the pool after resetting it.
 func (rc *RequestContext) Release() {
+	rc.CallerMetadata = nil
 	rc.RequestID = ""
 	rc.TraceID = ""
 	rc.StartTime = time.Time{}
@@ -348,6 +355,7 @@ func (rc *RequestContext) Release() {
 	rc.DecisionResponse = nil
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
+	rc.CallerFallbacks = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
