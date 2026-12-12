@@ -153,7 +153,7 @@ export function getJevValidationErrors({
     else if (
       new Set(levels.map((level) => level.trim())).size !== levels.length
     )
-      errors.push(JEV_RUBRIC_REPEAT_ERROR);
+      errors.push(JEV_RUBRIC_ERROR);
   }
   if (mapping.question_type === "choice") {
     const { labels } = mapping.choice;
