@@ -469,6 +469,11 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    tools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()),
+        required=False,
+    )
+    tool_choice = JsonValueField(required=False, allow_null=True)
 
 
 class GatewayBudgetSetRequestSerializer(serializers.Serializer):
@@ -577,6 +582,9 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
     metadata = serializers.DictField()
+    metadata_enforcement = serializers.ChoiceField(
+        choices=["off", "log_only", "reject"], default="off"
+    )
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

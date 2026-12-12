@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from saml2_auth.models import SAMLMetadataModel
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class SAMLSerializer(serializers.ModelSerializer):
@@ -65,7 +66,7 @@ class SAMLIDPUploadDetailResponseSerializer(serializers.Serializer):
 
 
 class SAMLIDPLoginQuerySerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     next = serializers.CharField(required=False, allow_blank=True)
 
 

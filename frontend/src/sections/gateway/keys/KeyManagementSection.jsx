@@ -39,6 +39,8 @@ import CreateKeyDialog from "./CreateKeyDialog";
 import KeyDetailDrawer from "./KeyDetailDrawer";
 import { formatDate } from "../utils/formatters";
 import EmptyState from "src/components/empty-state";
+import { useAuthContext } from "src/auth/hooks";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 
 const STATUS_FILTERS = [
   { value: "", label: "All" },
@@ -53,6 +55,26 @@ const KeyManagementSection = () => {
   const [selectedKeyId, setSelectedKeyId] = useState(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const { gatewayId } = useGatewayContext();
+  const { user, orgLevel, wsLevel } = useAuthContext();
+  const { currentWorkspaceRole } = useWorkspace();
+
+  const orgRole = String(
+    user?.organization_role ?? user?.organizationRole ?? user?.role ?? "",
+  ).toLowerCase();
+  const wsRole = String(currentWorkspaceRole || "").toLowerCase();
+  const isOrgAdmin =
+    orgRole === "owner" ||
+    orgRole === "admin" ||
+    (typeof orgLevel === "number" && orgLevel >= 8);
+  const isViewer =
+    !isOrgAdmin &&
+    (wsRole === "workspace_viewer" ||
+      wsRole === "workspace viewer" ||
+      wsRole === "viewer" ||
+      wsLevel === 1 ||
+      (!wsRole &&
+        typeof wsLevel !== "number" &&
+        (orgRole === "viewer" || orgRole === "member_view_only")));
 
   const { data: keys, isLoading, error, refetch } = useApiKeys(gatewayId);
   const syncMutation = useSyncApiKeys();
@@ -145,27 +167,31 @@ const KeyManagementSection = () => {
         icon={GATEWAY_ICONS.keys}
         title="API Keys"
         subtitle="Create and manage API keys for gateway access"
-        actions={[
-          {
-            label: syncMutation.isPending ? "Syncing..." : "Sync",
-            variant: "outlined",
-            size: "small",
-            icon: "solar:refresh-linear",
-            onClick: handleSync,
-            disabled: syncMutation.isPending,
-          },
-          ...(keys?.length === 0
+        actions={
+          isViewer
             ? []
             : [
                 {
-                  label: "Create Key",
-                  variant: "contained",
+                  label: syncMutation.isPending ? "Syncing..." : "Sync",
+                  variant: "outlined",
                   size: "small",
-                  icon: "solar:add-linear",
-                  onClick: () => setCreateDialogOpen(true),
+                  icon: "solar:refresh-linear",
+                  onClick: handleSync,
+                  disabled: syncMutation.isPending,
                 },
-              ]),
-        ]}
+                ...(keys?.length === 0
+                  ? []
+                  : [
+                      {
+                        label: "Create Key",
+                        variant: "contained",
+                        size: "small",
+                        icon: "solar:add-linear",
+                        onClick: () => setCreateDialogOpen(true),
+                      },
+                    ]),
+              ]
+        }
       />
 
       {/* Filters */}
@@ -212,11 +238,13 @@ const KeyManagementSection = () => {
           }
           description={
             keys?.length === 0
-              ? "Create a key to send requests through the gateway from your code."
+              ? isViewer
+                ? "Viewers have read-only access and cannot create gateway keys."
+                : "Create a key to send requests through the gateway from your code."
               : undefined
           }
           action={
-            keys?.length === 0 ? (
+            keys?.length === 0 && !isViewer ? (
               <Button
                 variant="contained"
                 color="primary"

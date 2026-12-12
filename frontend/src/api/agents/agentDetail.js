@@ -332,6 +332,10 @@ export const toVersionValues = (d) => ({
     providerKey: !!one.provider_key,
   })),
   missingRequired: d?.missing_required_names ?? [],
+  requiredChoices: Array.isArray(d?.required_choices) ? d.required_choices : [],
+  missingRequiredChoices: Array.isArray(d?.missing_required_choices)
+    ? d.missing_required_choices
+    : [],
   madeByEnvironment: d?.made_by_environment ?? [],
 });
 

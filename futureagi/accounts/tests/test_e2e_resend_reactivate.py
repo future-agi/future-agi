@@ -2211,8 +2211,31 @@ class TestResendAccountIdentity:
                 },
                 format="json",
             )
-        assert signup.status_code == status.HTTP_400_BAD_REQUEST, signup.content
-        assert signup.json()["message"] == "User with this email already exists."
+        assert signup.status_code == status.HTTP_403_FORBIDDEN, signup.content
+        assert signup.json()["result"]["error_code"] == "SIGNUP_CLOSED"
+        with (
+            patch("accounts.views.signup.is_oss", return_value=True),
+            patch.dict("os.environ", {"OSS_ALLOW_PUBLIC_SIGNUP": "true"}),
+        ):
+            open_signup = _anonymous().post(
+                "/accounts/signup/",
+                {
+                    "email": address.lower(),
+                    "full_name": "Reader",
+                    "company_name": "",
+                    "password": NEW_PASSWORD,
+                    "allow_email": True,
+                    "recaptcha_response": "",
+                },
+                format="json",
+            )
+        assert open_signup.status_code == status.HTTP_400_BAD_REQUEST, (
+            open_signup.content
+        )
+        assert (
+            open_signup.json()["message"]
+            == "Unable to complete sign-up with the provided details."
+        )
         account = User.objects.get(email__iexact=address)
         assert not account.is_active
         assert not _has_active_membership(account, org)

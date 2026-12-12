@@ -305,9 +305,9 @@ const renderGridSubject = ({ kind, ref, props, filters }) =>
 // these grids with no project (org scope): rows from every project, and the
 // same trace id can be listed once per project. The drawers read detail by
 // trace id, so the row's project must travel with the click.
-const cellClick = (data) => ({
+const cellClick = (data, colId = "input") => ({
   node: { id: `${data.project_id}:${data.trace_id}` },
-  column: { colId: "input", getColId: () => "input" },
+  column: { colId, getColId: () => colId },
   data,
 });
 
@@ -378,6 +378,24 @@ describe("row click detail pin", () => {
         project_id: "project-b",
       }),
     );
+  });
+
+  it.each([
+    ["trace", TraceGrid, drawerStore.setTraceDetailDrawerOpen],
+    ["span", SpanGrid, drawerStore.setSpanDetailDrawerOpen],
+  ])("opens %s detail from the Status cell", (_, Grid, openDrawer) => {
+    render(<Grid {...baseProps()} />);
+
+    act(() => {
+      gridState.props.onCellClicked(
+        cellClick(
+          { trace_id: "trace-1", span_id: "span-1", project_id: "project-b" },
+          "status",
+        ),
+      );
+    });
+
+    expect(openDrawer).toHaveBeenCalled();
   });
 });
 

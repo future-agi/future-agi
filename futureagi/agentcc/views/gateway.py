@@ -386,6 +386,85 @@ def _guardrail_checks_map(guardrails):
     return None
 
 
+class _GuardrailRuleNotFound(Exception):
+    """Raised when a guardrail rule removal targets a check that is not stored."""
+
+
+def _remove_guardrail_rule(org, cfg: AgentccOrgConfig, guardrail_name: str) -> None:
+    """Remove ``guardrail_name`` (and any alias) from every stored guardrail shape.
+
+    Handles all three stored representations:
+    - ``guardrails["rules"]`` (list, written by Add check / POST update-guardrail)
+    - ``guardrails["checks"]`` (dict map, written by the Settings editor)
+    - ``guardrails["checks"]`` (list, written by global policy sync — also
+      removes matching checks from active SCOPE_GLOBAL policies so the next
+      sync cannot restore the deleted rule)
+
+    Raises ``_GuardrailRuleNotFound`` when the rule is absent from all shapes so
+    callers never falsely report ``"removed"`` without actually changing config.
+    """
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+
+    guardrails = dict(cfg.guardrails) if isinstance(cfg.guardrails, dict) else {}
+    canonical = canonical_check_name(guardrail_name)
+    removed = False
+
+    def _entry_matches(entry: Any) -> bool:
+        return (
+            isinstance(entry, dict)
+            and isinstance(entry.get("name"), str)
+            and canonical_check_name(entry["name"]) == canonical
+        )
+
+    # 1. Remove from guardrails["rules"] list (Add check / update-guardrail).
+    rules = guardrails.get("rules")
+    if isinstance(rules, list):
+        remaining_rules = [entry for entry in rules if not _entry_matches(entry)]
+        if len(remaining_rules) != len(rules):
+            guardrails["rules"] = remaining_rules
+            removed = True
+
+    # 2. Remove from guardrails["checks"] dict map.
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict):
+        next_checks = {
+            key: value
+            for key, value in checks.items()
+            if canonical_check_name(key) != canonical
+        }
+        if len(next_checks) != len(checks):
+            guardrails["checks"] = next_checks
+            removed = True
+
+    # 3. Remove from guardrails["checks"] list and backing SCOPE_GLOBAL policies.
+    elif isinstance(checks, list):
+        remaining_checks = [entry for entry in checks if not _entry_matches(entry)]
+        if len(remaining_checks) != len(checks):
+            policies = (
+                AgentccGuardrailPolicy.no_workspace_objects.select_for_update().filter(
+                    organization=org,
+                    deleted=False,
+                    is_active=True,
+                    scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                )
+            )
+            for policy in policies:
+                policy_checks = policy.checks or []
+                kept = [c for c in policy_checks if not _entry_matches(c)]
+                if len(kept) != len(policy_checks):
+                    policy.checks = kept
+                    policy.save(update_fields=["checks", "updated_at"])
+            guardrails["checks"] = remaining_checks
+            if not remaining_checks and not guardrails.get("rules"):
+                guardrails.pop("enabled", None)
+            removed = True
+
+    if not removed:
+        raise _GuardrailRuleNotFound(f"Guardrail rule '{guardrail_name}' not found")
+
+    cfg.guardrails = guardrails
+
+
 def _guardrail_check_key(checks, name):
     """
     The checks{} key that `name` refers to. A rule name and its registry name
@@ -1718,6 +1797,46 @@ class AgentccGatewayViewSet(ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_guardrail_error", e)
 
+    @update_guardrail.mapping.delete
+    @validated_request(
+        request_serializer=GatewayNameRequestSerializer,
+        responses={
+            200: GatewayMutationResponseSerializer,
+            **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    def remove_guardrail(self, request, pk=None):
+        """Remove an org-wide guardrail rule from all stored shapes and push."""
+        try:
+            org = self._current_org(request)
+            guardrail_name = (request.validated_data.get("name") or "").strip()
+            if not guardrail_name:
+                return self._gm.bad_request("name is required")
+
+            def updater(cfg: AgentccOrgConfig) -> None:
+                _remove_guardrail_rule(org, cfg, guardrail_name)
+
+            new_config, synced = self._update_org_config(
+                org,
+                updater,
+                user=request.user,
+                desc=f"Remove guardrail {guardrail_name}",
+            )
+            data = {
+                "guardrail": guardrail_name,
+                "action": "removed",
+                "version": new_config.version,
+                "gateway_synced": synced,
+            }
+            if not synced:
+                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            return self._gm.success_response(data)
+        except _GuardrailRuleNotFound as e:
+            return self._gm.not_found(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("remove_guardrail_error", e)
+
     # ------------------------------------------------------------------
     # test-playground
     # ------------------------------------------------------------------
@@ -1741,6 +1860,8 @@ class AgentccGatewayViewSet(ViewSet):
 
             model = request.validated_data.get("model", "")
             system_prompt = request.validated_data.get("system_prompt", "")
+            tools = request.validated_data.get("tools")
+            tool_choice = request.validated_data.get("tool_choice")
             client = get_gateway_client()
             # Ensure the org's active config is pushed to the gateway
             org_id = self._current_org_id(request)
@@ -1774,6 +1895,8 @@ class AgentccGatewayViewSet(ViewSet):
                 api_key=api_key,
                 system_prompt=system_prompt or None,
                 cache_control="no-store",
+                tools=tools,
+                tool_choice=tool_choice,
             )
 
             # Extract guardrail info from response

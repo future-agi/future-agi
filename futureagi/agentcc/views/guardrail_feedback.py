@@ -100,10 +100,12 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
                     "Request log does not belong to your organization"
                 )
 
+            # One answer per (request log, check, reviewer): a second answer
+            # from the same reviewer replaces the first.
             existing = (
-                AgentccGuardrailFeedback.no_workspace_objects.filter(
-                    organization=org,
-                    deleted=False,
+                super()
+                .get_queryset()
+                .filter(
                     request_log=request_log,
                     check_name=serializer.validated_data.get("check_name"),
                     created_by=request.user,
@@ -143,8 +145,8 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
         return None
 
     def update(self, request, *args, **kwargs):
-        """Change a saved answer: its feedback and comment only, and only by
-        the reviewer who gave it."""
+        # Change a saved answer: its feedback and comment only, and only by
+        # the reviewer who gave it.
         instance = self.get_object()
         try:
             denied = self._check_reviewer_owner(instance, request.user, "change")
@@ -200,8 +202,8 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
-        """Aggregate feedback stats per check_name: one answer per
-        (request log, check, reviewer), the reviewer's latest."""
+        """Aggregate feedback stats per check_name."""
+        # One answer per (request log, check, reviewer), the reviewer's latest.
         try:
             qs = self.get_queryset()
             feedback_data = _latest_answers(qs)

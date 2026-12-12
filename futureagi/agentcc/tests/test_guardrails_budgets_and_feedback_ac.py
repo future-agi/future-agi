@@ -336,7 +336,7 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
     def test_gateway_config_probes_org_sections_enforced_for_cache_enabled(
         self, auth_client, organization
     ):
-        """OME-1526: GET /agentcc/gateways/<id>/config/ probes /-/config
+        """GET /agentcc/gateways/<id>/config/ probes /-/config
         org_sections_enforced / org_sections_not_enforced for gateway.cache_enabled."""
         from unittest.mock import MagicMock, patch
 
@@ -389,8 +389,7 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
     def test_update_guardrail_refuses_plaintext_secrets_and_org_config_encrypts_list_checks_and_scrubs_rows(
         self, auth_client, organization
     ):
-        """OME-1850 AC1/AC4:
-        - SENSITIVE_KEYS includes token, client_id, client_secret
+        """SENSITIVE_KEYS includes token, client_id, client_secret
         - update-guardrail refuses plaintext secrets (400) and allows sentinel/non-secret edits
         - POST /agentcc/org-configs/ encrypts list-shaped guardrails.checks
         - scrub_existing_guardrail_secrets migrates & scrubs pre-existing plaintext rows"""
