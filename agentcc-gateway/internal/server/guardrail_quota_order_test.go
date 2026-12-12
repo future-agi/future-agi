@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -70,7 +69,6 @@ func newQuotaRedis(t *testing.T, values quotaValues) *redis.Client {
 }
 
 func TestQuota_ARefusedOrgIsRefusedBeforeTheChecksReadTheRequest(t *testing.T) {
-	period := time.Now().UTC().Format("2006-01")
 	const benign = "What time does the cafeteria open on Mondays?"
 	for _, quota := range []struct {
 		name   string
@@ -80,7 +78,7 @@ func TestQuota_ARefusedOrgIsRefusedBeforeTheChecksReadTheRequest(t *testing.T) {
 		{"paused (budget limit reached)", quotaValues{"pause:" + cacheOrderOrg + ":gateway_requests": "1"}, "usage_paused"},
 		{"over the free-tier request limit", quotaValues{
 			"quota:" + cacheOrderOrg + ":gateway_requests":           "10",
-			"usage:" + cacheOrderOrg + ":gateway_requests:" + period: "10",
+			"usage:" + cacheOrderOrg + ":gateway_requests:lifetime": "10",
 		}, "quota_exceeded"},
 	} {
 		for _, shape := range []struct {
@@ -118,7 +116,7 @@ func TestQuota_ARefusedOrgIsRefusedBeforeTheChecksReadTheRequest(t *testing.T) {
 	t.Run("an org the quota lets through", func(t *testing.T) {
 		g := newCacheOrderGateway(t, cacheOrderSetup{checks: cacheOrderCheck, quota: newQuotaRedis(t, quotaValues{
 			"quota:" + cacheOrderOrg + ":gateway_requests":           "10",
-			"usage:" + cacheOrderOrg + ":gateway_requests:" + period: "9",
+			"usage:" + cacheOrderOrg + ":gateway_requests:lifetime": "9",
 		})})
 		if c := g.chat(t, cacheOrderKey, benign, nil); c.status != http.StatusOK || c.content != "upstream answer 1" {
 			t.Errorf("a passing request: %+v", c)

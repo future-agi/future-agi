@@ -56,9 +56,10 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		return pipeline.ResultContinue()
 	}
 
-	period := time.Now().UTC().Format("2006-01")
+	// Developer sign-up request caps are lifetime (non-resetting) rather than
+	// monthly-resetting so exhausted sign-up credits do not renew on the 1st.
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
-	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
+	usageKey := fmt.Sprintf("usage:%s:gateway_requests:lifetime", orgID)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
