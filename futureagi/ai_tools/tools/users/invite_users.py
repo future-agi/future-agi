@@ -1,5 +1,6 @@
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
@@ -35,6 +36,81 @@ class InviteUsersInput(PydanticBaseModel):
 class _AddressRefused(Exception):
     """One address is refused. Raised inside its transaction, so nothing
     written for that address is kept."""
+
+
+class _InviterRefused(Exception):
+    """The acting inviter failed a locked authorization re-check.
+
+    Raised inside an address transaction so all writes for that address roll
+    back and the tool immediately returns the refusal ``ToolResult``.
+    """
+
+    def __init__(self, result: ToolResult) -> None:
+        super().__init__(result.content)
+        self.result = result
+
+
+_INVITER_LOCK_STATE: ContextVar[dict[str, Any] | None] = ContextVar(
+    "_INVITER_LOCK_STATE", default=None
+)
+
+
+def _locked_actor_level(
+    locked_actor: Any,
+    actor_membership_rows: list[Any],
+    organization: Any,
+) -> int:
+    """Compute the acting user's organization level from already-locked rows.
+
+    Reads the locked ``User`` and ``OrganizationMembership`` rows directly so
+    authorization checks inside the transaction reflect concurrent role
+    changes, removals, or account deactivations without falling back to stale
+    in-memory state or legacy roles for removed members.
+    """
+    from tfc.constants.levels import Level
+
+    if locked_actor is None or not locked_actor.is_active:
+        return 0
+    active_rows = [
+        row for row in actor_membership_rows if row.is_active and not row.deleted
+    ]
+    if active_rows:
+        return max(int(row.level_or_legacy) for row in active_rows)
+    if actor_membership_rows:
+        return 0
+    if locked_actor.organization_id and locked_actor.organization_id == organization.id:
+        return int(
+            Level.ORG_STRING_TO_LEVEL.get(
+                locked_actor.organization_role or "", Level.VIEWER
+            )
+        )
+    return 0
+
+
+def _sort_workspace_access_by_seat_pk(
+    workspace_access: list[dict[str, Any]],
+    seat_rows: list[Any],
+) -> list[dict[str, Any]]:
+    """Order workspace access entries by existing seat PK, then workspace UUID.
+
+    Existing ``WorkspaceMembership`` rows are written in ascending primary-key
+    order, matching the ``ORDER BY id`` lock order shared with
+    ``member_role_service``. Workspaces without a seat row yet follow in
+    ascending workspace UUID order.
+    """
+    seat_pk_by_ws: dict[str, UUID] = {
+        str(seat.workspace_id): seat.pk for seat in seat_rows
+    }
+    zero_uuid = UUID(int=0)
+
+    def _sort_key(entry: dict[str, Any]) -> tuple[int, UUID, UUID]:
+        ws_id = str(entry["workspace_id"])
+        seat_pk = seat_pk_by_ws.get(ws_id)
+        if seat_pk is not None:
+            return (0, seat_pk, UUID(ws_id))
+        return (1, zero_uuid, UUID(ws_id))
+
+    return sorted(workspace_access, key=_sort_key)
 
 
 # Reported after a second unique-key failure or deadlock for the address.
@@ -88,13 +164,44 @@ def _sqlstate(error):
 
 def _locked_account_for_address(address, organization):
     """Resolve only an unambiguous account in this organization, under lock."""
+    from django.db.models import Q
+
     from accounts.models.user import User
     from ai_tools.tools.users._membership import org_member_user_ids
     from tfc.utils.error_codes import get_error_message
 
+    inviter_state = _INVITER_LOCK_STATE.get()
+    inviter_id = inviter_state["inviter_id"] if inviter_state is not None else None
+
     matches = User.objects.filter(email__iexact=address)
-    locking = matches.select_for_update(no_key=True).order_by("pk")
-    candidates = list(locking)
+    if inviter_id is not None:
+        locking = (
+            User.objects.filter(Q(email__iexact=address) | Q(pk=inviter_id))
+            .select_for_update(no_key=True)
+            .order_by("pk")
+        )
+    else:
+        locking = matches.select_for_update(no_key=True).order_by("pk")
+    locked_users = list(locking)
+    if inviter_state is not None:
+        locked_inviter = next(
+            (user for user in locked_users if user.pk == inviter_id),
+            None,
+        )
+        inviter_state["locked_inviter"] = locked_inviter
+        inviter_state["inviter_checked"] = True
+        if locked_inviter is None or not locked_inviter.is_active:
+            raise _InviterRefused(
+                ToolResult.error(
+                    "You do not have permission to invite users. "
+                    "Only Owner or Admin roles can invite.",
+                    error_code="PERMISSION_DENIED",
+                )
+            )
+    folded_address = address.casefold()
+    candidates = [
+        user for user in locked_users if (user.email or "").casefold() == folded_address
+    ]
     # Row locks do not cover a new spelling committed during the locking
     # query, so read the matches again from the database that took the locks.
     locked_ids = {user.pk for user in candidates}
@@ -248,7 +355,7 @@ class InviteUsersTool(BaseTool):
                 organization=org,
                 is_active=True,
                 deleted=False,
-            )
+            ).order_by("id")
             if workspaces.count() != len(params.workspace_ids):
                 return ToolResult.error(
                     "Some workspace IDs were not found or don't belong to this organization.",
@@ -257,7 +364,7 @@ class InviteUsersTool(BaseTool):
         else:
             workspaces = Workspace.objects.filter(
                 id=context.workspace.id, organization=org, is_active=True, deleted=False
-            )
+            ).order_by("id")
 
         if not workspaces.exists():
             return ToolResult.error(
@@ -340,7 +447,16 @@ class InviteUsersTool(BaseTool):
                     # and takes it first. After a deadlock it may not have
                     # yet, and some conflicts last, so that retry can fail in
                     # turn; then the address is reported as conflicting.
-                    found_user = _locked_account_for_address(address, org)
+                    inviter_lock_state: dict[str, Any] = {
+                        "inviter_id": inviter.pk,
+                        "locked_inviter": None,
+                        "inviter_checked": False,
+                    }
+                    lock_token = _INVITER_LOCK_STATE.set(inviter_lock_state)
+                    try:
+                        found_user = _locked_account_for_address(address, org)
+                    finally:
+                        _INVITER_LOCK_STATE.reset(lock_token)
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;
@@ -421,17 +537,62 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
-                    # After the account and the pending invite, its
-                    # membership rows here and then its workspace seats
-                    # here are read locked, so a role change, removal or
-                    # seat change running at the same time waits, or is
-                    # seen, before the levels below are worked out from
-                    # them.
-                    membership_rows = list(
+                    # After the account and the pending invite, the inviter's
+                    # and target's membership rows here (in one PK-ordered
+                    # statement) and then the target's workspace seats here
+                    # (in PK order) are read locked, so a role change, removal
+                    # or seat change running at the same time waits, or is
+                    # seen, before authorization and levels are worked out
+                    # from them.
+                    locked_memberships = list(
                         OrganizationMembership._base_manager.select_for_update()
-                        .filter(user=target_user, organization=org)
+                        .filter(
+                            user_id__in={inviter.pk, target_user.pk},
+                            organization=org,
+                        )
                         .order_by("id")
                     )
+                    inviter_membership_rows = [
+                        row for row in locked_memberships if row.user_id == inviter.pk
+                    ]
+                    membership_rows = [
+                        row
+                        for row in locked_memberships
+                        if row.user_id == target_user.pk
+                    ]
+                    locked_inviter = (
+                        inviter_lock_state["locked_inviter"]
+                        if inviter_lock_state["inviter_checked"]
+                        else User.objects.filter(pk=inviter.pk).first()
+                    )
+                    current_inviter_level = _locked_actor_level(
+                        locked_inviter, inviter_membership_rows, org
+                    )
+                    if current_inviter_level < Level.ADMIN:
+                        raise _InviterRefused(
+                            ToolResult.error(
+                                "You do not have permission to invite users. "
+                                "Only Owner or Admin roles can invite.",
+                                error_code="PERMISSION_DENIED",
+                            )
+                        )
+                    if is_org_role and not can_invite_at_level(
+                        current_inviter_level, org_level
+                    ):
+                        raise _InviterRefused(
+                            ToolResult.error(
+                                "You can't invite someone with a role above your own.",
+                                error_code="PERMISSION_DENIED",
+                            )
+                        )
+                    if pending_invite and not may_replace_pending_invite(
+                        inviter, current_inviter_level, pending_invite
+                    ):
+                        raise _AddressRefused(
+                            "Already invited, with an invite you can't "
+                            "change here. Resend or change it on the "
+                            "Members page."
+                        )
                     seat_rows = list(
                         WorkspaceMembership._base_manager.select_for_update(
                             of=("self",)
@@ -475,8 +636,8 @@ class InviteUsersTool(BaseTool):
                     if (
                         removed is not None
                         and not waiting
-                        and inviter_level < Level.OWNER
-                        and inviter_level <= removed.level_or_legacy
+                        and current_inviter_level < Level.OWNER
+                        and current_inviter_level <= removed.level_or_legacy
                     ):
                         raise _AddressRefused(
                             "This account was removed from the organization "
@@ -506,7 +667,7 @@ class InviteUsersTool(BaseTool):
                     # could grant, as for a requested role; an Admin does
                     # not write an invite for an Owner. That address is
                     # refused, with nothing written.
-                    if not can_invite_at_level(inviter_level, invite_level):
+                    if not can_invite_at_level(current_inviter_level, invite_level):
                         raise _AddressRefused(
                             "This account's organization role is above what "
                             "you can grant. Change it on the Members page."
@@ -559,6 +720,13 @@ class InviteUsersTool(BaseTool):
                         }
                         for entry in workspace_access
                     ]
+                    # Write existing workspace seats in ascending PK order
+                    # (matching the ORDER BY id lock order above and in
+                    # member_role_service), followed by new workspaces in
+                    # deterministic UUID order.
+                    workspace_access = _sort_workspace_access_by_seat_pk(
+                        workspace_access, seat_rows
+                    )
 
                     # The invite held above, at the address as it is stored,
                     # which persist_pending_org_invite matches exactly. It
@@ -616,6 +784,8 @@ class InviteUsersTool(BaseTool):
                 # ends, and is retried, leaves no row of its own.
                 results.append(row)
 
+            except _InviterRefused as refusal:
+                return refusal.result
             except _AddressRefused as refusal:
                 errors.append({"email": email, "error": str(refusal)})
             except (IntegrityError, OperationalError) as failure:
