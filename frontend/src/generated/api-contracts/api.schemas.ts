@@ -45574,6 +45574,10 @@ export interface CallExecutionDetailApi {
   readonly csat_score?: string;
   readonly processing_skipped?: string;
   readonly processing_skip_reason?: string;
+  readonly ttfw_ms?: number;
+  readonly media_connected_offset_ms?: number;
+  /** @minLength 1 */
+  readonly provider_end_reason?: string;
   readonly rerun_snapshots?: string;
   readonly is_snapshot?: string;
   readonly snapshot_timestamp?: string;
@@ -48617,6 +48621,10 @@ export interface CallExecutionV3DetailResponseApi {
   readonly csat_score?: string;
   readonly processing_skipped?: string;
   readonly processing_skip_reason?: string;
+  readonly ttfw_ms?: number;
+  readonly media_connected_offset_ms?: number;
+  /** @minLength 1 */
+  readonly provider_end_reason?: string;
   readonly rerun_snapshots?: string;
   readonly is_snapshot?: string;
   readonly snapshot_timestamp?: string;

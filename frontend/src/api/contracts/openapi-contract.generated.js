@@ -82961,6 +82961,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
         rerun_snapshots: {
           title: "Rerun snapshots",
           type: "string",
@@ -83582,6 +83601,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Processing skip reason",
           type: "string",
           readOnly: true,
+        },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
         rerun_snapshots: {
           title: "Rerun snapshots",
