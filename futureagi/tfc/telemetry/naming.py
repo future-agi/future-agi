@@ -97,8 +97,6 @@ def django_response_hook(
         # Add user info if authenticated (after auth middleware)
         if hasattr(request, "user") and request.user.is_authenticated:
             span.set_attribute("enduser.id", str(request.user.id))
-            if hasattr(request.user, "email"):
-                span.set_attribute("enduser.email", request.user.email)
 
     except Exception:
         pass  # Don't fail the request if hook fails
