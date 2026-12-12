@@ -25,6 +25,7 @@ HAND_OFFS_INCOMPLETE = "hand_offs_incomplete"
 SCENARIO_FAILURE_CODES = frozenset({"actor_missing", "worker_limits_not_enforced"})
 # The cancel reason and failure code of a run the user stopped; a fix ending or an environment delete has its own.
 USER_CANCELED = "user_canceled"
+HARNESS_SUB_GOAL_REASON_MAX_LENGTH = 2000
 
 
 # Draft reasons a validation with the pairing's agent version settles: never proved there, not reached, ended or failed

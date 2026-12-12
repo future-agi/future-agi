@@ -1,0 +1,269 @@
+import React, { useMemo, useState } from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import { useNavigate, useSearchParams } from "react-router-dom";
+
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
+import { OMEGA_PART } from "src/sections/omega/shell/rollout";
+import { projectWords } from "src/sections/omega/shell/switches";
+import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
+
+import CodeButton from "../code/CodeButton";
+import { deploymentListRequests } from "../code/deploymentRequests";
+import { useCredentials, useDeploymentList } from "./api/queries";
+import DeployIcon from "./components/DeployIcon";
+import DeployInstrumentStrip from "./components/DeployInstrumentStrip";
+import DeploymentErrorState from "./components/DeploymentErrorState";
+import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
+import DeploymentsFrame from "./components/DeploymentsFrame";
+import SessionGate, { LoadingRows } from "./components/SessionGate";
+import StatePanel from "./components/StatePanel";
+import { newDeploymentPath, secretsPath } from "./lib/links";
+import { errorWithoutData } from "./lib/queryState";
+import DeploymentsTable from "./list/DeploymentsTable";
+
+const STATUS_OPTIONS = [
+  { value: "", label: "All statuses" },
+  { value: "live", label: "Live" },
+  { value: "building", label: "Building" },
+  { value: "deploying", label: "Deploying" },
+  { value: "queued", label: "Queued" },
+  { value: "stopped", label: "Stopped" },
+  { value: "failed", label: "Failed" },
+];
+
+function effectiveStatus(deployment) {
+  if (deployment.stopped) return "stopped";
+  return deployment.status || "";
+}
+
+/** What Deployments can deploy, in the words the P23 switch decides. */
+function useProjectWords() {
+  return projectWords(useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS));
+}
+
+const description = (words) =>
+  `${words.kind} served from this workspace, each at its own URL.`;
+
+function NewButton({ variant = "contained" }) {
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant={variant}
+      color="primary"
+      size="small"
+      onClick={() => navigate(newDeploymentPath())}
+      startIcon={<DeployIcon name="plus" size={16} />}
+      data-testid="new-deployment"
+    >
+      New deployment
+    </Button>
+  );
+}
+
+NewButton.propTypes = { variant: PropTypes.string };
+
+/** The workspace's secrets; offered once the vault answers, so it never opens on a dead end. */
+function SecretsButton() {
+  const navigate = useNavigate();
+  const credentials = useCredentials();
+  if (!credentials.data && !credentials.error) return null;
+  return (
+    <>
+      {errorWithoutData(credentials) && (
+        <DeploymentErrorState
+          compact
+          error={credentials.error}
+          onRetry={() => credentials.refetch()}
+        />
+      )}
+      {credentials.data && (
+        <Button
+          variant="outlined"
+          color="inherit"
+          size="small"
+          onClick={() => navigate(secretsPath())}
+          startIcon={<DeployIcon name="key" size={16} />}
+          data-testid="open-secrets"
+        >
+          Secrets
+        </Button>
+      )}
+    </>
+  );
+}
+
+function ListBody() {
+  const words = useProjectWords();
+  const list = useDeploymentList();
+  const [params] = useSearchParams();
+  const previewState = params.get("state");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const deployments = useMemo(() => list.data ?? [], [list.data]);
+
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return deployments.filter((item) => {
+      if (statusFilter && effectiveStatus(item) !== statusFilter) return false;
+      if (!needle) return true;
+      return (
+        item.name?.toLowerCase().includes(needle) ||
+        item.id?.toLowerCase().includes(needle) ||
+        item.url?.toLowerCase().includes(needle)
+      );
+    });
+  }, [deployments, search, statusFilter]);
+
+  const hasFilter = Boolean(search.trim() || statusFilter);
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("");
+  };
+
+  let content;
+  if (previewState === "loading" || list.isLoading) content = <LoadingRows />;
+  else if (previewState === "error" || errorWithoutData(list))
+    content = (
+      <DeploymentErrorState
+        error={
+          list.error || {
+            state: "unavailable",
+            message: "Unable to load deployments right now.",
+          }
+        }
+        onRetry={() => list.refetch()}
+      />
+    );
+  else if (previewState === "empty" || deployments.length === 0)
+    content = (
+      <StatePanel
+        testId="deployments-empty"
+        title="No deployments yet"
+        description={`Deploy ${words.one} (${words.folder}) and it gets a URL, an access token, and revisions you can roll back to.`}
+        action={<NewButton />}
+      />
+    );
+  else
+    content = (
+      <>
+        <DeployInstrumentStrip deployments={deployments} />
+        <ListToolbar sx={{ pt: 0.5, pb: 1.5, flexWrap: "wrap" }}>
+          <FormSearchField
+            searchQuery={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search deployments"
+            inputProps={{
+              "aria-label": "Search deployments",
+              "data-testid": "deployments-search",
+            }}
+            sx={{ minWidth: { xs: "100%", sm: 240 }, flex: { xs: "1 1 100%", sm: "0 0 auto" } }}
+          />
+          <TextField
+            select
+            size="small"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+            SelectProps={{
+              displayEmpty: true,
+              inputProps: {
+                "aria-label": "Filter by status",
+                "data-testid": "deployments-status-filter",
+              },
+            }}
+            sx={{ minWidth: 150 }}
+          >
+            {STATUS_OPTIONS.map((option) => (
+              <MenuItem key={option.value || "all"} value={option.value}>
+                {option.label}
+              </MenuItem>
+            ))}
+          </TextField>
+          {hasFilter && (
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              onClick={clearFilters}
+              data-testid="deployments-clear-filters"
+            >
+              Clear filters
+            </Button>
+          )}
+          <Box sx={{ flex: 1 }} />
+        </ListToolbar>
+        {filtered.length === 0 ? (
+          <StatePanel
+            compact
+            testId="deployments-no-results"
+            title="No deployments match these filters"
+            description="Try a different search term or clear the status filter."
+            action={
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={clearFilters}
+              >
+                Clear filters
+              </Button>
+            }
+          />
+        ) : (
+          <DeploymentsTable deployments={filtered} />
+        )}
+      </>
+    );
+
+  const showHeaderCreate =
+    previewState !== "empty" &&
+    (deployments.length > 0 || (list.error && list.data != null));
+
+  return (
+    <DeploymentsFrame
+      testId="omega-tab-deployments"
+      title="Deployments"
+      badge={deployments.length > 0 && previewState !== "empty" ? deployments.length : null}
+      description={description(words)}
+      action={
+        <>
+          {list.data && (
+            <CodeButton
+              requests={deploymentListRequests()}
+              subject="Deployments"
+            />
+          )}
+          <SecretsButton />
+          {showHeaderCreate && <NewButton />}
+        </>
+      }
+    >
+      <DeploymentPreviewNotice />
+      {content}
+    </DeploymentsFrame>
+  );
+}
+
+export default function DeploymentsListPage() {
+  const words = useProjectWords();
+  return (
+    <SessionGate
+      fallbackFrame={(node) => (
+        <DeploymentsFrame
+          testId="omega-tab-deployments"
+          title="Deployments"
+          description={description(words)}
+        >
+          <DeploymentPreviewNotice />
+          {node}
+        </DeploymentsFrame>
+      )}
+    >
+      <ListBody />
+    </SessionGate>
+  );
+}
