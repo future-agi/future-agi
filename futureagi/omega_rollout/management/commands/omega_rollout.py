@@ -140,9 +140,7 @@ class Command(BaseCommand):
         elif not before["operate_rollout"]:
             notice = " (nothing to revoke)"
         elif after["operator"]:
-            notice = (
-                " (direct grant removed; still an operator through a group or superuser status)"
-            )
+            notice = " (direct grant removed; still an operator through a group or superuser status)"
         self.stdout.write(
             f"{action} {person.email}: operator now = {'yes' if after['operator'] else 'no'}{notice}"
         )
