@@ -46,7 +46,10 @@ vi.mock("src/api/integrations", () => ({
 
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
-  useAuthContext: () => ({ role: "Owner" }),
+  useAuthContext: () => ({
+    role: "Owner",
+    user: { organization_role: "Owner" },
+  }),
 }));
 
 vi.mock("../AddIntegrationWizard", () => ({ default: () => null }));

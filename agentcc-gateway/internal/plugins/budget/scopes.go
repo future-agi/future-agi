@@ -54,7 +54,10 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 	}
 	add("team", team, b.Teams[team])
 	add("user", user, b.Users[user])
-	add("key", key, b.Keys[key])
+	for _, keyID := range extractKeyIdentifiers(rc) {
+		add("key", keyID, b.Keys[keyID])
+	}
+	_ = key
 	tags := extractTags(rc)
 	keys := make([]string, 0, len(tags))
 	for k, v := range tags {

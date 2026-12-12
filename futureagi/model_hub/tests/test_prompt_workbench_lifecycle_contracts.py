@@ -900,6 +900,7 @@ def test_prompt_assistant_helpers_validate_required_fields_before_agent(
 def test_prompt_assistant_helpers_submit_scoped_payloads(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder-key")
     submitted = []
     suggestions = []
     generated_variable_payloads = []

@@ -2314,6 +2314,7 @@ const EvalPickerConfigFull = ({
                     showVersions={!(isSystemEval && evalType === "code")}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
+                    onReadyChange={handleSourceReadyChange}
                     isComposite={false}
                     model={model}
                     functionParamsSchema={functionParamsSchema}

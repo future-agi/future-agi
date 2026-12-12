@@ -459,8 +459,8 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 }
 
 // snapshot builds a read-only Batch from shared state. Counters follow the
-// replica-local ones: completed counts every item that got an answer, success or
-// error; failed counts the errors.
+// replica-local ones: completed counts successes, failed counts errors, and
+// cancelled counts cancelled items so completed + failed + cancelled <= total.
 func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 	b := &Batch{
 		ID:          m.ID,
@@ -484,11 +484,13 @@ func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 		case "success":
 			completed++
 		case "error":
-			completed++
 			failed++
 		case "cancelled":
 			cancelled++
 		}
+	}
+	if b.Status == "completed" && m.Total > 0 && int(failed) == m.Total {
+		b.Status = "failed"
 	}
 	b.completed.Store(completed)
 	b.failed.Store(failed)

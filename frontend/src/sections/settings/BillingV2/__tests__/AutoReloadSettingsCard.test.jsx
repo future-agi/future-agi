@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const mockGet = vi.fn();
+const mockPut = vi.fn();
+const mockSnackbar = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args) => mockGet(...args),
+    put: (...args) => mockPut(...args),
+  },
+  endpoints: {
+    settings: {
+      v2: {
+        autoReload: "/usage/v2/auto-reload/",
+      },
+    },
+  },
+}));
+
+vi.mock("src/utils/format-number", () => ({
+  fCurrency: (val) => `$${Number(val || 0).toFixed(2)}`,
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => mockSnackbar(...args),
+}));
+
+function renderWithQuery(ui) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+const MOCK_AUTO_RELOAD_OFF = {
+  data: {
+    result: {
+      available: true,
+      enabled: false,
+      threshold_usd: null,
+      amount_usd: null,
+      has_payment_method: true,
+      default_payment_method_id: "pm_card_4242",
+      consent_version: "auto-reload-v1",
+      consent_terms: "I authorize automatic credit reloads.",
+      min_threshold_usd: 5,
+      min_amount_usd: 25,
+    },
+  },
+};
+
+describe("AutoReloadSettingsCard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGet.mockResolvedValue(MOCK_AUTO_RELOAD_OFF);
+  });
+
+  it("blocks saving enabled auto-reload until consent is checked, then persists via PUT", async () => {
+    mockPut.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          enabled: true,
+          threshold_usd: 5,
+          amount_usd: 25,
+        },
+      },
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+
+    const toggle = screen.getByLabelText("Enable automatic credit reload");
+    fireEvent.click(toggle);
+
+    // Attempt save without consent -> inline error, no PUT sent
+    fireEvent.click(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    );
+    expect(
+      await screen.findByText(/Accept the automatic reload authorization/i),
+    ).toBeInTheDocument();
+    expect(mockPut).not.toHaveBeenCalled();
+
+    // Check consent and save -> sends exact PUT payload
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    );
+
+    await waitFor(() => {
+      expect(mockPut).toHaveBeenCalledWith("/usage/v2/auto-reload/", {
+        enabled: true,
+        threshold_usd: 5,
+        amount_usd: 25,
+        consent_version: "auto-reload-v1",
+        payment_method_id: "pm_card_4242",
+      });
+    });
+    expect(mockSnackbar).toHaveBeenCalledWith(
+      "Automatic credit reload enabled",
+      { variant: "success" },
+    );
+  });
+
+  it("disables save and warns when no saved payment method exists", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          has_payment_method: false,
+          default_payment_method_id: null,
+        },
+      },
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByLabelText("Enable automatic credit reload"));
+    expect(
+      screen.getByText(/Add a default payment method below/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    ).toBeDisabled();
+  });
+
+  it("displays unified single credit wallet copy mentioning $10 sign-up + $10 card-verified credits (OME-1594)", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+
+    expect(
+      screen.getByText(/\$10 sign-up \+ \$10 card-verified credits/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/single credit wallet/i),
+    ).toBeInTheDocument();
+  });
+});

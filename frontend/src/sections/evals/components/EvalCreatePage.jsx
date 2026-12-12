@@ -19,6 +19,7 @@ import Iconify from "src/components/iconify";
 import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSnackbar } from "notistack";
 import {
   useFeatureLocked,
@@ -282,6 +283,9 @@ function EvalCreateForm() {
   const [choiceScores, setChoiceScores] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
+  useEvalDrawerDirty(
+    Boolean(name.trim() || instructions.trim() || description.trim()),
+  );
   const [checkInternet, setCheckInternet] = useState(false);
   const [agentMode, setAgentMode] = useState("agent");
   // The Agents editor unmounts on tab changes; keep its non-Jev mode here.
@@ -313,7 +317,9 @@ function EvalCreateForm() {
   // {{var}} tokens stay red even after the user binds them in the test
   // panel.
   const [playgroundMapping, setPlaygroundMapping] = useState({});
-  const handlePlaygroundReadyChange = useCallback((_ready, mapping) => {
+  const [playgroundReady, setPlaygroundReady] = useState(true);
+  const handlePlaygroundReadyChange = useCallback((ready, mapping) => {
+    setPlaygroundReady(ready !== false);
     if (mapping && typeof mapping === "object") {
       setPlaygroundMapping(mapping);
     }
@@ -756,6 +762,12 @@ function EvalCreateForm() {
     // needed since the composite hasn't been (and won't be) saved as a
     // single-eval draft. Single evals still need their draft up to date
     // so the playground sees the latest instructions/code/config.
+    if (!playgroundReady) {
+      enqueueSnackbar("Fix invalid test input before running a test.", {
+        variant: "error",
+      });
+      return;
+    }
     if (fagiLocked && evalType !== "code" && !model && !isComposite) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
       setOpenModelMenuSignal((n) => n + 1);
@@ -794,6 +806,7 @@ function EvalCreateForm() {
     mode,
     isComposite,
     draftId,
+    playgroundReady,
     fagiLocked,
     evalType,
     model,
@@ -1337,7 +1350,9 @@ function EvalCreateForm() {
                         .map((tag) => (
                           <Chip
                             key={tag}
-                            icon={<Iconify icon="mdi:tag-outline" width={14} />}
+                            icon={
+                              <Iconify icon="solar:tag-linear" width={14} />
+                            }
                             label={tag}
                             size="small"
                             color="primary"
@@ -1535,6 +1550,7 @@ function EvalCreateForm() {
                   const testDisabled =
                     isTesting ||
                     !hasTestInput ||
+                    !playgroundReady ||
                     (mode !== "composite" && !!jevBlockedReason);
 
                   let testDisabledReason = "";
@@ -1542,6 +1558,9 @@ function EvalCreateForm() {
                     testDisabledReason = jevBlockedReason;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
+                  } else if (!playgroundReady) {
+                    testDisabledReason =
+                      "Fix invalid JSON or select required test input before running a test.";
                   } else if (mode === "composite" && !hasCompositeChildren) {
                     testDisabledReason =
                       "Add at least one child evaluation to run a test.";

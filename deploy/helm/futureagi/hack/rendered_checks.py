@@ -308,6 +308,42 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_url_db(url: str) -> str:
+    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
+    no_query = re.sub(r"[?#].*$", "", url or "")
+    match = re.search(r"/([0-9]+)$", no_query)
+    return match.group(1) if match else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
+    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
+    consumer in every chart mode."""
+    failed = []
+    backend_redis_url = next(
+        (
+            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        None,
+    )
+    if not backend_redis_url:
+        return failed
+    expected_db = _redis_url_db(backend_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
+            continue
+        values = env_values(pod_spec(doc)["containers"][0])
+        actual_db = values.get("FI_AUTH_REDIS_DB")
+        if actual_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
+                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
+            )
+    return failed
+
+
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
@@ -699,7 +735,11 @@ def check_local(docs: list[dict]) -> list[str]:
 
 
 def check_render(name: str, docs: list[dict]) -> list[str]:
-    failed = check_gateway_redis(name, docs) + check_scheduling(name, docs)
+    failed = (
+        check_gateway_redis(name, docs)
+        + check_collector_redis_db(name, docs)
+        + check_scheduling(name, docs)
+    )
     workloads = [d for d in docs if d["kind"] in WORKLOADS]
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")

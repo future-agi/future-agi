@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir \
     "granian[uvloop,reload]==2.8.3" \
     "channels-redis==4.3.0" \
     "asgiref==3.11.0" \
-    "django==5.1.15" \
+    "django==5.2.20" \
     "litellm==1.100.4" \
     "boto3==1.44.3" \
     "botocore==1.44.3" \

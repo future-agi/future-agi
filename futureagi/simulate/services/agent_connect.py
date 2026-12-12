@@ -346,6 +346,71 @@ def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan
     )
 
 
+def _warm_scan_archive(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> bytes | None:
+    """Return an already-stored archive for ``source`` without triggering a cold git clone."""
+    kind = source.get("kind")
+    if kind == "archive":
+        artifact_id = source.get("archive_artifact_id")
+        if not artifact_id:
+            return None
+        from simulate.services.hosted_harness_gateway import load_source_archive
+
+        return load_source_archive(organization_id, artifact_id)
+    if kind == "github":
+        pinned_commit = str(source.get("commit_sha") or "").strip().lower()
+        repository = str(source.get("repository") or "").strip()
+        if not pinned_commit or not repository:
+            return None
+        from simulate.services.code_archives import stored_commit_archive
+
+        return stored_commit_archive(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            repository=repository,
+            commit_sha=pinned_commit,
+        )
+    return None
+
+
+def _inspect_scan_source(organization, workspace, source: Mapping[str, Any]) -> None:
+    """When static source inspection is enabled and a warm/stored archive is
+    available, refuse blocked sources (such as unsupported languages or
+    committed secrets) before creating a scan or launching a scan sandbox.
+    Cold uncached GitHub scans are inspected asynchronously in ``scan_source``
+    right after acquisition so ``start_scan`` never blocks HTTP on a git clone."""
+    if not getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
+        return
+    if source.get("kind") not in {"github", "archive"}:
+        return
+    archive = _warm_scan_archive(
+        organization.id, getattr(workspace, "id", None), source
+    )
+    if archive is None:
+        return
+    from simulate.services.harness_source_inspection import (
+        blocker_error_message,
+        inspect_source,
+    )
+
+    inspection = inspect_source(archive, subfolder=source.get("subfolder"))
+    blocker = inspection.first_blocker
+    if blocker is not None:
+        raise HostedHarnessError(
+            blocker.reason_code or "source_folder_unusable",
+            blocker_error_message(blocker),
+            status_code=422,
+            details={
+                "attribution": blocker.attribution,
+                "reason_code": blocker.reason_code,
+                "evidence": [
+                    {"path": path, "line": line} for path, line in blocker.evidence
+                ],
+            },
+        )
+
+
 def start_scan(
     *, organization, workspace, user, source: Mapping[str, Any]
 ) -> AgentScan:
@@ -356,6 +421,7 @@ def start_scan(
 
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, getattr(workspace, "id", None), cleaned)
+    _inspect_scan_source(organization, workspace, cleaned)
     content_key = _scan_content_key(
         organization.id, getattr(workspace, "id", None), cleaned
     )

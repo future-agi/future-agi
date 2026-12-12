@@ -1,6 +1,14 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Typography, Box, Stack, Grid, Button, Divider } from "@mui/material";
+import {
+  Alert,
+  Typography,
+  Box,
+  Stack,
+  Grid,
+  Button,
+  Divider,
+} from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
@@ -115,7 +123,31 @@ const CacheStatusView = ({ config, gatewayId }) => {
         {!cache?.enabled && (
           <>
             <Divider sx={{ my: 2 }} />
-            <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Response caching is off on this gateway. Organization cache
+              settings take effect only after an operator enables the{" "}
+              <Typography component="code" variant="caption">
+                cache.enabled: true
+              </Typography>{" "}
+              block in{" "}
+              <Typography component="code" variant="caption">
+                agentcc-gateway/config.yaml
+              </Typography>{" "}
+              (copied from{" "}
+              <Typography component="code" variant="caption">
+                config.example.yaml
+              </Typography>
+              ), sets{" "}
+              <Typography component="code" variant="caption">
+                AGENTCC_CONFIG_PATH
+              </Typography>
+              , and restarts the gateway (see{" "}
+              <Typography component="code" variant="caption">
+                INSTALLATION.md#gateway-response-cache
+              </Typography>
+              ).
+            </Alert>
+            <Stack alignItems="center" spacing={1} sx={{ py: 1 }}>
               <Iconify
                 icon="solar:refresh-linear"
                 width={40}
@@ -126,8 +158,8 @@ const CacheStatusView = ({ config, gatewayId }) => {
                 color="text.secondary"
                 textAlign="center"
               >
-                Cache is not enabled. Configure cache to reduce latency and
-                costs by caching repeated LLM responses.
+                Configure your organization&apos;s cache defaults so they apply
+                as soon as gateway caching is enabled.
               </Typography>
               <Button
                 variant="outlined"
@@ -135,7 +167,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
                 onClick={() => setEditorOpen(true)}
                 startIcon={<Iconify icon="solar:add-linear" width={20} />}
               >
-                Enable Cache
+                Configure Org Cache
               </Button>
             </Stack>
           </>

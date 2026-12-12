@@ -167,14 +167,50 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refuse background:true upfront when the routed provider does not support
+	// asynchronous background Responses execution (e.g., OpenRouter), rather
+	// than silently executing synchronously and dropping the flag.
+	if req.Background != nil && *req.Background && responsesBackgroundUnsupported(rc.Provider, provider) {
+		models.WriteError(w, models.ErrBadRequest(
+			"background_not_supported",
+			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
+		))
+		return
+	}
+
+	storeOrgID := extractOrgID(r, h)
+	if storeOrgID == "" {
+		storeOrgID = orgID
+	}
+
 	if req.Stream {
-		h.handleResponseStream(ctx, w, rc, rp, body, orgID)
+		h.handleResponseStream(ctx, w, rc, rp, body, storeOrgID)
 	} else {
-		h.handleResponseNonStream(ctx, w, rc, rp, body, orgID)
+		h.handleResponseNonStream(ctx, w, rc, rp, body, storeOrgID)
 	}
 }
 
+func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
+	if strings.EqualFold(providerID, "openrouter") {
+		return true
+	}
+	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
+		host := strings.ToLower(hoster.BaseURLHost())
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, reqBody []byte, orgID string) {
+	var reqFlags struct {
+		Store      *bool `json:"store"`
+		Background *bool `json:"background"`
+	}
+	if len(reqBody) > 0 {
+		_ = json.Unmarshal(reqBody, &reqFlags)
+	}
 	// Wrap the provider call so it runs through the pipeline engine
 	// (auth, rate limiting, budget, cost, logging, guardrails).
 	var respBody []byte
@@ -221,16 +257,32 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return
 	}
 
-	// Store the response for later retrieval if a store is configured.
+	// Guard against upstreams that silently ignore background=true and execute
+	// synchronously by echoing background=false.
+	if reqFlags.Background != nil && *reqFlags.Background {
+		var bgCheck struct {
+			Background *bool `json:"background"`
+		}
+		if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
+			models.WriteError(w, models.ErrBadRequest(
+				"background_not_supported",
+				fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
+			))
+			return
+		}
+	}
+
+	// Store the response in the gateway's org-scoped store unless the caller
+	// explicitly opted out with store=false. Do not let an upstream proxy's
+	// echoed store=false (e.g. stateless OpenRouter) disable gateway storage.
 	if h.responsesStore != nil {
 		var parsed struct {
-			ID    string `json:"id"`
-			Store *bool  `json:"store"`
+			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(respBody, &parsed); err == nil && parsed.ID != "" {
 			shouldStore := true
-			if parsed.Store != nil {
-				shouldStore = *parsed.Store
+			if reqFlags.Store != nil {
+				shouldStore = *reqFlags.Store
 			}
 			if shouldStore {
 				h.responsesStore.Put(parsed.ID, orgID, respBody)

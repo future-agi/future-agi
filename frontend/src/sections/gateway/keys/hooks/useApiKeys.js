@@ -11,8 +11,16 @@ const QUERY_KEY = "agentcc-api-keys";
 export function normalizeApiKey(key) {
   if (!key) return key;
 
+  const expiresAt = key.expiresAt ?? key.expires_at ?? null;
+  const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  const status =
+    key.status === "active" && !Number.isNaN(expiresMs) && expiresMs <= Date.now()
+      ? "expired"
+      : key.status;
+
   return {
     ...key,
+    status,
     gatewayKeyId: key.gatewayKeyId ?? key.gateway_key_id ?? "",
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],
@@ -20,7 +28,7 @@ export function normalizeApiKey(key) {
     createdAt: key.createdAt ?? key.created_at ?? null,
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
-    expiresAt: key.expiresAt ?? key.expires_at ?? null,
+    expiresAt,
   };
 }
 

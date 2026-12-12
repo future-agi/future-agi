@@ -55,6 +55,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.experiment_contracts import (
     ExperimentAddEvalResponseSerializer,
     ExperimentComparisonDetailsResponseSerializer,
+    ExperimentCreateV2ResponseSerializer,
     ExperimentDatasetComparisonResponseSerializer,
     ExperimentDerivedVariablesResponseSerializer,
     ExperimentEvaluationStatsResponseSerializer,
@@ -4010,7 +4011,7 @@ class ExperimentsTableV2View(APIView):
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentCreateV2ResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4304,6 +4305,7 @@ class ExperimentsTableV2View(APIView):
             _build_and_save_v2_column_order(experiment, snapshot_dataset)
 
             # Start V2 Temporal workflow
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_v2_workflow
 
@@ -4323,12 +4325,25 @@ class ExperimentsTableV2View(APIView):
                     error=str(e),
                 )
 
-            # Carry the id in the message: the response contract is
-            # {status, result: str}, and without the id a caller that just
-            # created an experiment has no handle to poll it with. Keeping it
-            # inside `result` avoids changing the published response shape.
             return self._gm.success_response(
-                f"Experiment created successfully. experiment_id={experiment.id}"
+                {
+                    "id": str(experiment.id),
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id,
+                    "name": experiment.name,
+                    "status": experiment.status,
+                    "dataset_id": str(experiment.dataset_id),
+                    "snapshot_dataset_id": (
+                        str(experiment.snapshot_dataset_id)
+                        if experiment.snapshot_dataset_id
+                        else None
+                    ),
+                    "experiment_type": experiment.experiment_type,
+                    "workflow_id": workflow_id,
+                    "message": (
+                        f"Experiment created successfully. experiment_id={experiment.id}"
+                    ),
+                }
             )
 
         except ValueError as e:

@@ -567,8 +567,21 @@ func main() {
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
+		seededPeriod := ""
 		if startupRestore != nil {
-			startupRestore.ConfigChanged(orgID)
+			seededPeriod = startupRestore.ConfigChangedSeededPeriod(orgID)
+		}
+		if budgetPlugin != nil && cfg.ControlPlane.URL != "" {
+			budgetPlugin.ReseedOrg(orgID, seededPeriod, func(period string) *tenant.SpendSummary {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+				if err != nil {
+					slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
+					return nil
+				}
+				return summary
+			})
 		}
 	}
 

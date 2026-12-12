@@ -317,15 +317,12 @@ func TestGatewayReplayDoesNotRepriceStoredCacheReads(t *testing.T) {
 			if rc.Metadata["cache_status"] != status || !rc.Flags.CacheHit || rc.Response.Usage.CachedTokens() != 800 {
 				t.Fatalf("expected stored response from %s, got %q", status, rc.Metadata["cache_status"])
 			}
-			want := "" // exact replay skips the cost plugin
-			if status == "hit_semantic" {
-				want = "0.000450"
-				if org != "" {
-					want = "0.002000"
-				}
+			// Both exact and semantic gateway cache hits incur zero upstream cost.
+			if got := rc.Metadata["cost"]; got != "0.000000" {
+				t.Errorf("org=%q status=%s cost=%q want %q", org, status, got, "0.000000")
 			}
-			if got := rc.Metadata["cost"]; got != want {
-				t.Errorf("org=%q status=%s cost=%q want %q", org, status, got, want)
+			if got := rc.Metadata["cost_source"]; got != CostSourceCacheHit {
+				t.Errorf("org=%q status=%s cost_source=%q want %q", org, status, got, CostSourceCacheHit)
 			}
 		}
 	}

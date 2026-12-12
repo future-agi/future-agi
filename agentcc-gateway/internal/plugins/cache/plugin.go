@@ -147,6 +147,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
 				rc.Metadata["cache_status"] = "hit_conditional"
 				rc.Metadata["edge_cache"] = "HIT"
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
 				// Return 304 via short-circuit with nil response (handler checks for 304).
 				rc.Flags.CacheHit = true
 				return pipeline.ResultShortCircuit(nil)
@@ -172,6 +174,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		rc.Response = resp
 		rc.Flags.CacheHit = true
 		rc.Metadata["cache_status"] = "hit_exact"
+		rc.Metadata["cost"] = "0.000000"
+		rc.Metadata["cost_source"] = "cache_hit"
 
 		// Edge cache headers.
 		if p.edgeHandler != nil {
@@ -191,6 +195,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 				rc.Response = resp
 				rc.Flags.CacheHit = true
 				rc.Metadata["cache_status"] = "hit_semantic"
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
 				rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
 				if p.edgeHandler != nil {

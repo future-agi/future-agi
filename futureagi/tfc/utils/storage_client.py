@@ -371,6 +371,7 @@ PRIVATE_PREFIXES = (
     "harness-sources/",
     "code-archives/",
     "harness-conversations/",
+    "falcon-ai/",
     "agent-contracts/",
     # Harness archives and records built around the agent.
     "harness-environments/",

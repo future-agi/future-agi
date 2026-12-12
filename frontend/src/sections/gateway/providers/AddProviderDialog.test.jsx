@@ -2659,4 +2659,72 @@ describe("AddProviderDialog provider names", () => {
       ).toBe(option.textContent);
     });
   });
+
+  it("splits comma-separated model IDs into separate chips on Enter and blur and saves exact list with no commas", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenAI" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+
+    const modelInput = screen.getByPlaceholderText(/model/i);
+    await userEvent.type(modelInput, "gpt-5.2, gpt-5.2-mini{enter}");
+
+    // Assert two distinct chips immediately after pressing Enter.
+    expect(screen.getByText("gpt-5.2")).toBeInTheDocument();
+    expect(screen.getByText("gpt-5.2-mini")).toBeInTheDocument();
+    expect(screen.queryByText("gpt-5.2, gpt-5.2-mini")).toBeNull();
+
+    await userEvent.type(modelInput, "o4-mini, gpt-4.1");
+    fireEvent.blur(modelInput);
+
+    expect(screen.getByText("o4-mini")).toBeInTheDocument();
+    expect(screen.getByText("gpt-4.1")).toBeInTheDocument();
+    expect(screen.queryByText("o4-mini, gpt-4.1")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const savedModels = updateMutate.mock.calls[0][0].config.models;
+    expect(savedModels).toEqual([
+      "gpt-5.2",
+      "gpt-5.2-mini",
+      "o4-mini",
+      "gpt-4.1",
+    ]);
+    expect(savedModels.every((modelId) => !modelId.includes(","))).toBe(true);
+  });
+
+  it("splits pasted comma/newline model lists into individual chips and saves exact list", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenAI" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+
+    const modelInput = screen.getByPlaceholderText(/model/i);
+    fireEvent.paste(modelInput, {
+      clipboardData: {
+        getData: () =>
+          "openai/gpt-4o-mini, deepseek/deepseek-chat-v3.1\nanthropic/claude-3.5-sonnet",
+      },
+    });
+
+    expect(screen.getByText("openai/gpt-4o-mini")).toBeInTheDocument();
+    expect(screen.getByText("deepseek/deepseek-chat-v3.1")).toBeInTheDocument();
+    expect(screen.getByText("anthropic/claude-3.5-sonnet")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const savedModels = updateMutate.mock.calls[0][0].config.models;
+    expect(savedModels).toEqual([
+      "openai/gpt-4o-mini",
+      "deepseek/deepseek-chat-v3.1",
+      "anthropic/claude-3.5-sonnet",
+    ]);
+    expect(savedModels.every((modelId) => !modelId.includes(","))).toBe(true);
+  });
 });

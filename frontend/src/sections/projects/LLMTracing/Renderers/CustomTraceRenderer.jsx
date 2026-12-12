@@ -1,7 +1,6 @@
 import React from "react";
 import { Box, ButtonBase, Tooltip } from "@mui/material";
 import { useNavigate } from "react-router-dom";
-import StatusChip from "src/components/custom-status-chip/CustomStatusChip";
 import StatusBadge from "src/components/status-badge";
 import { paths } from "src/routes/paths";
 import VersionCellRenderer from "src/sections/workbench/createPrompt/Metrics/CellRenderers/VersionCellRenderer";
@@ -80,14 +79,7 @@ const CustomTraceRenderer = (params) => {
   if (colId === CELL_TYPES.STATUS && value) {
     return (
       <Box paddingX={1.5}>
-        <StatusChip
-          label={value}
-          status={value}
-          // TH-4088: neutral status text on the span list measured below 4.5:1 against the
-          // chip background with the shared `text.disabled` token. Only the span list opts
-          // into the readable token; the trace list and other consumers are unchanged.
-          neutralTextColor={isSpanLevel ? "text.secondary" : undefined}
-        />
+        <StatusBadge label={value} status={value} />
       </Box>
     );
   }
@@ -96,8 +88,7 @@ const CustomTraceRenderer = (params) => {
     const list = Array.isArray(value) ? value : [];
     if (!list.length) return null;
     const first = list[0];
-    const countLabel =
-      list.length === 1 ? "1 issue" : `${list.length} issues`;
+    const countLabel = list.length === 1 ? "1 issue" : `${list.length} issues`;
     const tooltipText = list
       .map((iss, idx) => `${idx + 1}. ${iss.title || "Error Feed issue"}`)
       .join("\n");

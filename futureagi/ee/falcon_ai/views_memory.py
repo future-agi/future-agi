@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import FalconMemory
 from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
@@ -21,7 +22,7 @@ from tfc.utils.general_methods import GeneralMethods
 _gm = GeneralMethods()
 
 
-class MemoryListView(APIView):
+class MemoryListView(FalconAILicenseRequired, APIView):
     """List and create workspace memories."""
 
     permission_classes = [IsAuthenticated]
@@ -89,7 +90,7 @@ class MemoryListView(APIView):
         )
 
 
-class MemoryDeleteView(APIView):
+class MemoryDeleteView(FalconAILicenseRequired, APIView):
     """Delete a workspace memory."""
 
     permission_classes = [IsAuthenticated]

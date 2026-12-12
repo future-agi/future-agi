@@ -8,6 +8,9 @@ on:
       - '.github/workflows/frontend-main.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Comprehensive testing for main branch
   comprehensive-tests:

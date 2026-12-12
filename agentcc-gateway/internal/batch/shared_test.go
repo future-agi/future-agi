@@ -398,7 +398,7 @@ func TestSharedBatchCancelledOnAnotherReplicaStopsTheExecutor(t *testing.T) {
 		if failed != 1 || cancelledItems != 4 {
 			t.Fatalf("errors = %d, cancelled = %d, want 1 and 4", failed, cancelledItems)
 		}
-		if s := done.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 4 {
+		if s := done.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 4 {
 			t.Fatalf("summary = %+v", s)
 		}
 		if hB.total() != 0 {

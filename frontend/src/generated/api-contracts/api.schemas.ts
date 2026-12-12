@@ -39,7 +39,6 @@ export type AccountsErrorResponseApiResult =
       error_code?: string;
       message?: string;
       blocked?: boolean;
-      remaining_attempts?: number;
       block_time?: number;
       block_time_remaining?: number;
     };
@@ -487,6 +486,49 @@ export interface AccountsUserProfileResponseApi {
   /** @minLength 1 */
   email: string;
   org_name: string;
+}
+
+export type HandoffRedeemRequestApiKind =
+  (typeof HandoffRedeemRequestApiKind)[keyof typeof HandoffRedeemRequestApiKind];
+
+export const HandoffRedeemRequestApiKind = {
+  aws_marketplace: "aws_marketplace",
+  saml: "saml",
+  sos: "sos",
+  sso: "sso",
+} as const;
+
+export interface HandoffRedeemRequestApi {
+  /** @minLength 1 */
+  code: string;
+  kind: HandoffRedeemRequestApiKind;
+}
+
+export interface HandoffRedeemResponseApi {
+  /** @minLength 1 */
+  access: string;
+  /** @minLength 1 */
+  refresh: string;
+}
+
+export interface HandoffRefusedResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+}
+
+export type WebSocketTicketRequestApiQuery = { [key: string]: string };
+
+export interface WebSocketTicketRequestApi {
+  /** @minLength 1 */
+  path: string;
+  query?: WebSocketTicketRequestApiQuery;
+}
+
+export interface WebSocketTicketResponseApi {
+  /** @minLength 1 */
+  ticket: string;
 }
 
 export interface UserSecretKeyApi {
@@ -1306,7 +1348,6 @@ export type TeamCreateErrorResponseApiResult = {
   error_code?: string;
   message?: string;
   blocked?: boolean;
-  remaining_attempts?: number;
   block_time?: number;
   block_time_remaining?: number;
   created_members?: TeamCreatedMemberResponseApi[];
@@ -3110,11 +3151,25 @@ export interface GatewayMCPToolTestResponseApi {
   result: GatewayMCPToolTestResultApi;
 }
 
+export type GatewayPlaygroundTestRequestApiToolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayPlaygroundTestRequestApiToolChoice = {
+  [key: string]: unknown;
+};
+
 export interface GatewayPlaygroundTestRequestApi {
   /** @minLength 1 */
   prompt: string;
   model?: string;
   system_prompt?: string;
+  tools?: GatewayPlaygroundTestRequestApiToolsItem[];
+  /** Any valid JSON value. */
+  tool_choice?: GatewayPlaygroundTestRequestApiToolChoice;
 }
 
 export type GatewayPlaygroundTestResultApiBody = { [key: string]: unknown };
@@ -4130,8 +4185,11 @@ export interface SdkUrlsApi {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  total_spend_budgets_enforced: boolean;
+  budget_notices_delivered: boolean;
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
+  account_exists?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -6702,12 +6760,23 @@ export interface SyncLogListResponseApi {
   result: SyncLogListResultApi;
 }
 
+export interface MCPUsageTimelineApi {
+  timestamp: string;
+  call_count: number;
+  error_count?: number;
+  avg_latency_ms?: number;
+}
+
 export interface MCPUsageSummaryApi {
   total_calls: number;
   total_sessions: number;
   avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  error_count: number;
   error_rate: number;
   active_sessions: number;
+  buckets: MCPUsageTimelineApi[];
 }
 
 export interface MCPAnalyticsSummaryResponseApi {
@@ -6747,11 +6816,6 @@ export interface MCPErrorResponseApi {
   attr?: string;
   details?: MCPErrorResponseApiDetails;
   retry_after?: number;
-}
-
-export interface MCPUsageTimelineApi {
-  timestamp: string;
-  call_count: number;
 }
 
 export interface MCPAnalyticsTimelineResponseApi {
@@ -13197,6 +13261,27 @@ export interface ExperimentCreateV2Api {
   experiment_type?: ExperimentCreateV2ApiExperimentType;
   prompt_config: PromptConfigEntryApi[];
   user_eval_metrics: EvalMetricEntryApi[];
+}
+
+export interface ExperimentCreateV2ResultApi {
+  id: string;
+  experiment_id: string;
+  run_id?: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  dataset_id: string;
+  snapshot_dataset_id?: string;
+  experiment_type?: string;
+  workflow_id?: string;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface ExperimentCreateV2ResponseApi {
+  status: boolean;
+  result: ExperimentCreateV2ResultApi;
 }
 
 export type ExperimentListV2ApiStatus =
@@ -30523,6 +30608,50 @@ export interface HarnessBuildCheckpointApi {
   reason: string;
 }
 
+export type HarnessPublicFailureApiAttribution =
+  (typeof HarnessPublicFailureApiAttribution)[keyof typeof HarnessPublicFailureApiAttribution];
+
+export const HarnessPublicFailureApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPublicFailureFieldsApi {
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  path?: string;
+  line?: number;
+  options?: string[];
+}
+
+export type HarnessPublicFailureApiActionsItem =
+  (typeof HarnessPublicFailureApiActionsItem)[keyof typeof HarnessPublicFailureApiActionsItem];
+
+export const HarnessPublicFailureApiActionsItem = {
+  retry: "retry",
+  answer: "answer",
+  edit_source: "edit_source",
+  contact_support: "contact_support",
+} as const;
+
+export interface HarnessPublicFailureApi {
+  attribution: HarnessPublicFailureApiAttribution;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  message: string;
+  fields?: HarnessPublicFailureFieldsApi;
+  actions: HarnessPublicFailureApiActionsItem[];
+  /** @minLength 1 */
+  incident_ref: string;
+  charge_waived: boolean;
+  retryable: boolean;
+}
+
 /**
  * Where trying or resuming a stopped build starts; null when it cannot be resumed.
  */
@@ -30570,6 +30699,7 @@ export interface HarnessJobStatusApi {
   failure_summary?: HarnessBuildFailureSummaryApi;
   input_request?: HarnessBuildInputRequestApi;
   checkpoint?: HarnessBuildCheckpointApi;
+  public_failure?: HarnessPublicFailureApi;
   /** Where trying or resuming a stopped build starts; null when it cannot be resumed. */
   retry_from?: HarnessJobStatusApiRetryFrom;
 }
@@ -40652,6 +40782,31 @@ export const HarnessSourceApiVisibility = {
   private: "private",
 } as const;
 
+export type HarnessBuildOptionsApiPythonVersion =
+  (typeof HarnessBuildOptionsApiPythonVersion)[keyof typeof HarnessBuildOptionsApiPythonVersion];
+
+export const HarnessBuildOptionsApiPythonVersion = {
+  "312": "3.12",
+  "313": "3.13",
+  "311": "3.11",
+  "314": "3.14",
+} as const;
+
+export type HarnessBuildOptionsApiNodeLockfile =
+  (typeof HarnessBuildOptionsApiNodeLockfile)[keyof typeof HarnessBuildOptionsApiNodeLockfile];
+
+export const HarnessBuildOptionsApiNodeLockfile = {
+  use_committed: "use_committed",
+  ignore_and_resolve: "ignore_and_resolve",
+} as const;
+
+export interface HarnessBuildOptionsApi {
+  python_version?: HarnessBuildOptionsApiPythonVersion;
+  node_lockfile?: HarnessBuildOptionsApiNodeLockfile;
+  /** @maxItems 8 */
+  python_extras?: string[];
+}
+
 export type HarnessSourceApiEnvironmentValues = { [key: string]: string };
 
 export interface HarnessSourceApi {
@@ -40689,6 +40844,7 @@ export interface HarnessSourceApi {
   website?: WebsiteSourceApi;
   visibility?: HarnessSourceApiVisibility;
   environment_values?: HarnessSourceApiEnvironmentValues;
+  build_options?: HarnessBuildOptionsApi;
 }
 
 export type HarnessRuntimeApiIsolation =
@@ -40926,7 +41082,26 @@ export const HarnessPreflightCheckApiStatus = {
   passed: "passed",
   failed: "failed",
   skipped: "skipped",
+  pass: "pass",
+  warn: "warn",
+  block: "block",
 } as const;
+
+export type HarnessPreflightCheckApiAttribution =
+  (typeof HarnessPreflightCheckApiAttribution)[keyof typeof HarnessPreflightCheckApiAttribution];
+
+export const HarnessPreflightCheckApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPreflightEvidenceApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
 
 export interface HarnessPreflightCheckApi {
   /** @minLength 1 */
@@ -40938,6 +41113,9 @@ export interface HarnessPreflightCheckApi {
   missing: string[];
   /** @minLength 1 */
   fix: string;
+  reason_code?: string;
+  attribution?: HarnessPreflightCheckApiAttribution;
+  evidence?: HarnessPreflightEvidenceApi[];
 }
 
 export type HarnessPreflightCredentialsApiRequirementsItem = {
@@ -40960,6 +41138,13 @@ export interface HarnessPreflightCredentialsApi {
   probe: HarnessPreflightCredentialsApiProbeItem[];
 }
 
+export interface HarnessPreflightSourceApi {
+  languages?: string[];
+  candidates?: string[];
+  entrypoint_candidates?: string[];
+  python_extras?: string[];
+}
+
 export interface HarnessPreflightResponseApi {
   ready_to_submit: boolean;
   state: HarnessPreflightResponseApiState;
@@ -40973,6 +41158,9 @@ export interface HarnessPreflightResponseApi {
   credential_files: string[];
   /** @minLength 1 */
   agent_definition_id?: string;
+  /** @minimum 0 */
+  elapsed_ms?: number;
+  source?: HarnessPreflightSourceApi;
 }
 
 export interface HarnessSecretFileUploadResponseApi {
@@ -60266,6 +60454,9 @@ export interface SQLCatalogApi {
   max_rows: number;
   max_window_days: number;
   can_save: boolean;
+  query_execution_available?: boolean;
+  /** @minLength 1 */
+  query_unavailable_reason?: string;
 }
 
 export interface SQLQueryInputApi {
@@ -62040,6 +62231,10 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62078,11 +62273,7 @@ export interface UserAlertMonitorApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -62323,6 +62514,10 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62361,11 +62556,7 @@ export interface UserAlertMonitorPreviewGraphApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];
@@ -64245,6 +64436,25 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
+export interface BuildSecretAnswerApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  value: string;
+}
+
+export type BuildSecretAnswerResponseApiStatus =
+  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
+
+export const BuildSecretAnswerResponseApiStatus = {
+  accepted: "accepted",
+} as const;
+
+export interface BuildSecretAnswerResponseApi {
+  status: BuildSecretAnswerResponseApiStatus;
+}
+
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -64533,6 +64743,24 @@ export type AgentPlaygroundNodeTemplatesList200 = {
   next?: string;
   previous?: string;
   results: NodeTemplateListApi[];
+};
+
+export type AgentccAnalyticsAttributionParams = {
+  /**
+   * A page number within the paginated result set.
+   */
+  page?: number;
+  /**
+   * Number of results to return per page.
+   */
+  limit?: number;
+};
+
+export type AgentccAnalyticsAttribution200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: AgentccRequestLogApi[];
 };
 
 export type AgentccAnalyticsCostBreakdownParams = {

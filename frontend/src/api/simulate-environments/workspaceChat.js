@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import {
   sendHarnessConversationMessage,
   harnessIdempotencyKey,
@@ -32,6 +34,8 @@ import {
 } from "./versions";
 import { useNudgeActions } from "./nudgeActions";
 import {
+  SECRET_VAR_NAME_RE,
+  isTrustedBuildQuestionPayload,
   projectConversation,
   conversationInFlight,
   conversationStopping,
@@ -43,6 +47,98 @@ import {
 const NO_WORKSPACE =
   "This run has no saved workspace to restore, so chat isn't available.";
 const NOT_A_HARNESS_ENV = "Chat connects once this environment is built.";
+const DEFAULT_BUILD_IN_PROGRESS_NOTICE =
+  "You can chat again once the build finishes. Answer the question above or stop the build.";
+
+const buildQuestionSecretPath = (jobId, questionId) =>
+  `${apiPath("/simulate/api/harness-jobs/{id}/", { id: jobId })}build-questions/${encodeURIComponent(String(questionId))}/secret/`;
+
+/**
+ * Submit a secret build-question answer straight to the dedicated secret endpoint.
+ * Never persists the value in React state, query/mutation caches, or logs.
+ */
+export async function answerBuildQuestionSecret(jobId, questionId, value) {
+  if (!jobId || !questionId) {
+    throw new Error("Missing job or question identifier.");
+  }
+  const response = await axios.post(
+    buildQuestionSecretPath(jobId, questionId),
+    { value },
+  );
+  return response?.data;
+}
+
+function isSecretBuildQuestion(item) {
+  return (
+    isTrustedBuildQuestionPayload(item) &&
+    item.type === "supply_missing_env_var" &&
+    (Boolean(item.secret) ||
+      SECRET_VAR_NAME_RE.test(String(item.subject || "")))
+  );
+}
+
+function allowedOptionTokens(options) {
+  const allowed = new Set();
+  for (const opt of Array.isArray(options) ? options : []) {
+    if (typeof opt === "string") {
+      allowed.add(opt);
+    } else if (opt && typeof opt === "object") {
+      if (opt.label != null) allowed.add(String(opt.label));
+      if (opt.value != null) allowed.add(String(opt.value));
+    }
+  }
+  return allowed;
+}
+
+// Match a ", "-joined multi-select string against exact option tokens without
+// splitting option labels that themselves contain commas (e.g. "Yes, keep it").
+function matchesJoinedOptions(text, allowedList) {
+  if (!text) return false;
+  const memo = new Map();
+  const canMatchFrom = (pos) => {
+    if (pos === text.length) return true;
+    if (memo.has(pos)) return memo.get(pos);
+    for (const token of allowedList) {
+      if (!token) continue;
+      if (!text.startsWith(token, pos)) continue;
+      const next = pos + token.length;
+      if (next === text.length) {
+        memo.set(pos, true);
+        return true;
+      }
+      if (text.startsWith(", ", next) && canMatchFrom(next + 2)) {
+        memo.set(pos, true);
+        return true;
+      }
+    }
+    memo.set(pos, false);
+    return false;
+  };
+  return canMatchFrom(0);
+}
+
+function isAllowedOptionAnswer(content, open, selectedOptions) {
+  const options = Array.isArray(open?.options) ? open.options : [];
+  if (!options.length) return true;
+  const allowed = allowedOptionTokens(options);
+  if (Array.isArray(selectedOptions)) {
+    return (
+      selectedOptions.length > 0 &&
+      selectedOptions.every((one) => allowed.has(String(one)))
+    );
+  }
+  if (allowed.has(content)) return true;
+  const multi = Boolean(open.multi ?? open.multi_select ?? open.multiSelect);
+  if (multi) {
+    return matchesJoinedOptions(content, [...allowed]);
+  }
+  return false;
+}
+
+function isBuildInProgressError(err) {
+  const code = err?.error || err?.response?.data?.error || err?.code;
+  return code === "build_in_progress";
+}
 
 // A harness-origin env carries the job id as env.id (env.id === job.job_id). Only
 // those have a live ALK conversation; template/adopted client envs have none.
@@ -68,11 +164,18 @@ export function useWorkspaceChat(env, { source } = {}) {
   // clears the draft before onSend, so without this the text vanishes until the
   // 202 returns the persisted message.
   const [pending, setPending] = useState([]);
+  // Inline notice surfaced when the server returns 409 build_in_progress.
+  const [buildInProgressNotice, setBuildInProgressNotice] = useState(null);
+
+  useEffect(() => {
+    setBuildInProgressNotice(null);
+  }, [jobId]);
 
   const mutation = useMutation({
     mutationFn: ({ id, payload }) =>
       sendHarnessConversationMessage(id, payload),
     onSuccess: async (value, { id, requestId }) => {
+      setBuildInProgressNotice(null);
       setPending((prev) => prev.filter((p) => p.id !== requestId));
       if (!value) return;
       // Key off the job that SUBMITTED this send, not the currently-mounted one:
@@ -85,16 +188,26 @@ export function useWorkspaceChat(env, { source } = {}) {
       );
     },
     onError: (err, { requestId }) => {
-      // Surface the backend's structured error ({message, retryable}); the axios
-      // interceptor spreads the response body onto the rejected error.
+      const buildBlocked = isBuildInProgressError(err);
+      const notice = buildBlocked
+        ? err?.message ||
+          err?.response?.data?.message ||
+          DEFAULT_BUILD_IN_PROGRESS_NOTICE
+        : null;
+      if (buildBlocked) {
+        setBuildInProgressNotice(notice);
+      }
+      // Surface the backend's structured error ({message, retryable}) and keep the
+      // pending message as a retryable failed bubble so the user's draft isn't lost;
+      // the axios interceptor spreads the response body onto the rejected error.
       setPending((prev) =>
         prev.map((p) =>
           p.id === requestId
             ? {
                 ...p,
                 failed: true,
-                errorMessage: err?.message,
-                retryable: err?.retryable !== false,
+                errorMessage: notice || err?.message,
+                retryable: buildBlocked ? true : err?.retryable !== false,
               }
             : p,
         ),
@@ -106,7 +219,7 @@ export function useWorkspaceChat(env, { source } = {}) {
   const { mutate } = mutation;
 
   const send = useCallback(
-    (text) => {
+    (text, { selectedOptions } = {}) => {
       const content = (text || "").trim();
       const id = jobIdRef.current;
       if (!content || !id) return;
@@ -122,6 +235,16 @@ export function useWorkspaceChat(env, { source } = {}) {
         blocking &&
         (conv?.messages || []).some((m) => m.reply_to === blocking.message_id);
       const open = blocking && !answered ? blocking : null;
+      // Secret build questions must go through answerBuildQuestionSecret so the
+      // secret never enters message rows, optimistic state, or query caches.
+      if (isSecretBuildQuestion(open)) return;
+      // Enforce options_only client-side as well: refuse free text that isn't an offered option.
+      if (
+        open?.options_only &&
+        !isAllowedOptionAnswer(content, open, selectedOptions)
+      ) {
+        return;
+      }
       const kind = open
         ? open.kind === "confirmation_requested"
           ? "approval"
@@ -140,6 +263,11 @@ export function useWorkspaceChat(env, { source } = {}) {
       // selection has already been cleared and the blocking question may have
       // moved on, so re-deriving it on retry would change the scope and mint a
       // new client_request_id, defeating server-side deduplication.
+      const isMultiReply = Boolean(
+        open &&
+          Array.isArray(selectedOptions) &&
+          (open.multi || open.multi_select || open.multiSelect),
+      );
       const variables = {
         id,
         requestId,
@@ -151,6 +279,9 @@ export function useWorkspaceChat(env, { source } = {}) {
           payload: {
             mode: getBuilderMode(),
             ...(scenarioIds ? { scenario_ids: scenarioIds } : {}),
+            ...(isMultiReply
+              ? { values: selectedOptions, selected: selectedOptions }
+              : {}),
           },
         },
       };
@@ -248,6 +379,17 @@ export function useWorkspaceChat(env, { source } = {}) {
   // including an answered question's turn.
   const stopsRebuild =
     Boolean(activeId) && (activeRunning || dispatched || awaiting || !inFlight);
+  const answerBuildSecret = useCallback(
+    async (questionId, value) => {
+      const id = jobIdRef.current;
+      if (!id || !questionId) return null;
+      const result = await answerBuildQuestionSecret(id, questionId, value);
+      await queryClient.invalidateQueries({ queryKey: ["harness-job", id] });
+      return result;
+    },
+    [queryClient],
+  );
+
   const stop = useCallback(() => {
     if (stopsRebuild) stopNudgeById(activeId);
     else interrupt();
@@ -338,19 +480,56 @@ export function useWorkspaceChat(env, { source } = {}) {
       }
       return {
         ...turn,
-        steps: turn.steps.map((step) =>
-          step.kind === "ask" && !step.resolved
-            ? {
-                ...step,
-                onSubmit: (answers) => send((answers || []).join(", ")),
-              }
-            : step,
-        ),
+        steps: turn.steps.map((step) => {
+          if (step.kind !== "ask" || step.resolved) return step;
+          const isBuild =
+            isTrustedBuildQuestionPayload(step.blockingInput) ||
+            isTrustedBuildQuestionPayload(step.question);
+          if (isBuild) {
+            const q = step.blockingInput || step.question;
+            return {
+              ...step,
+              onAnswer: async (value) => {
+                const selectedOptions = Array.isArray(value)
+                  ? value.map((v) => String(v))
+                  : [String(value ?? "")];
+                const formatted = selectedOptions.join(", ");
+                if (
+                  q?.options_only &&
+                  !isAllowedOptionAnswer(formatted, q, selectedOptions)
+                ) {
+                  return;
+                }
+                send(formatted, { selectedOptions });
+              },
+              onAnswerSecret: (value) =>
+                answerBuildSecret(q?.question_id, value),
+              onStop: stop,
+            };
+          }
+          return {
+            ...step,
+            onSubmit: (answers) => {
+              const list = Array.isArray(answers) ? answers : [];
+              const filtered = step.question?.optionsOnly
+                ? list.filter((ans) =>
+                    allowedOptionTokens(step.question?.options).has(
+                      String(ans),
+                    ),
+                  )
+                : list;
+              if (!filtered.length) return;
+              send(filtered.join(", "), { selectedOptions: filtered });
+            },
+          };
+        }),
       };
     });
   }, [
     conversation,
     send,
+    stop,
+    answerBuildSecret,
     nudges,
     nudgesEnabled,
     drafts,
@@ -454,7 +633,12 @@ export function useWorkspaceChat(env, { source } = {}) {
     answerWithOptions:
       !frozen &&
       conversationWaiting(conversation) &&
-      Boolean(conversation?.blocking_input?.options_only),
+      Boolean(
+        conversation?.blocking_input?.options_only ||
+          isTrustedBuildQuestionPayload(conversation?.blocking_input),
+      ),
+    answerBuildSecret,
+    buildInProgressNotice,
     // The chat holds Save (see draftsBlocked).
     draftsBlocked: draftsBlocked(conversation),
     // A nudge waits for an answer: the collapsed chat shows its dot.

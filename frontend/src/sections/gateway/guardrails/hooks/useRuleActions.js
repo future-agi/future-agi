@@ -1,0 +1,266 @@
+import { useCallback } from "react";
+import { STORED_ONLY_CHECKS } from "../../constants/storedOnlyChecks";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+
+import axios, { endpoints } from "src/utils/axios";
+
+import {
+  buildConfigPatch,
+  guardrailsForSave,
+  guardrailsWithPlaintextSecrets,
+  isStoredChecksMap,
+  postConfigPatch,
+  refreshAfterConfigSave,
+  reportConfigWarnings,
+  saveErrorMessage,
+} from "../../hooks/useConfigPatch";
+import {
+  SavedButNotAppliedError,
+  asRequestError,
+  isSavedButNotApplied,
+} from "../../providers/hooks/useGatewayConfig";
+import {
+  draftCheck,
+  mapEditForSave,
+  normalizeGuardrails,
+  ruleBodyForSave,
+} from "../catalog/rule-model";
+import { writableOrgConfig } from "../../utils/orgConfig";
+
+const REQUEST_CONFIG = { timeout: 30000 };
+
+// What every guardrail write reports: a warning when Django saved the config
+// but could not push it to the gateway (`gateway_synced: false`), in the
+// words every gateway config write uses ("Saved, but the gateway did not
+// apply it: <gateway_warning>"), a success only when the gateway has it, and
+// each warning the write came back with. A save that changed nothing sent
+// nothing, and says so.
+function report(result, success) {
+  if (result === null) {
+    enqueueSnackbar("No changes to save", { variant: "info" });
+    return;
+  }
+  if (result?.gateway_synced === false) {
+    enqueueSnackbar(new SavedButNotAppliedError(result).message, {
+      variant: "warning",
+    });
+  } else {
+    enqueueSnackbar(success, { variant: "success" });
+  }
+  reportConfigWarnings(result?.warnings);
+}
+
+const postGateway = (url, body, action) =>
+  axios
+    .post(url, body, REQUEST_CONFIG)
+    .then(({ data }) => data?.result)
+    .catch((err) => {
+      throw asRequestError(err, action);
+    });
+
+/**
+ * The writes the Guardrails page makes. A rule is switched with
+ * toggle-guardrail and non-secret edits go through update-guardrail. Because
+ * dev's update-guardrail does NOT encrypt partner credentials, any save that
+ * carries a new plaintext credential is NEVER sent to update-guardrail: when
+ * the full orgConfig is available it routes through POST /agentcc/org-configs/
+ * (which encrypts credentials into AgentccGuardrailPolicy), and otherwise it
+ * refuses to save unencrypted. Array-shaped policy-synced checks cannot be
+ * deleted via DELETE update-guardrail (dev accepts POST only), so removal is
+ * disabled for those checks and must be done on the Policies tab.
+ */
+export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
+  const queryClient = useQueryClient();
+  const write = useMutation({
+    mutationFn: (fn) => {
+      if (!gatewayId) {
+        throw new Error("No gateway is connected yet, so nothing was saved.", {
+          cause: "missing_gateway",
+        });
+      }
+      return fn();
+    },
+    onSuccess: (result) =>
+      result === null ? undefined : refreshAfterConfigSave(queryClient),
+    meta: { errorHandled: true },
+  });
+
+  // `rejectUnapplied`: an edit the gateway did not apply rejects with
+  // SavedButNotAppliedError after its one warning, so the drawer that made it
+  // stays open and shows why; it is never reported as an error.
+  const run = useCallback(
+    (fn, success, fallback, { rejectUnapplied = false } = {}) =>
+      write
+        .mutateAsync(fn)
+        .then((result) => {
+          report(result, success);
+          if (rejectUnapplied && result?.gateway_synced === false) {
+            throw new SavedButNotAppliedError(result);
+          }
+          return result;
+        })
+        .catch((err) => {
+          if (!isSavedButNotApplied(err)) {
+            enqueueSnackbar(saveErrorMessage(err, fallback), {
+              variant: "error",
+            });
+          }
+          throw err;
+        }),
+    [write],
+  );
+
+  // The whole section, edited as a checks map, saved through update-config.
+  const saveSection = useCallback(
+    (edit, action) => {
+      const normalized = normalizeGuardrails(saved || {});
+      const edited = { ...normalized, checks: edit({ ...normalized.checks }) };
+      const toSave = guardrailsForSave(edited, saved || {});
+      const patch = buildConfigPatch(
+        { guardrails: saved || {} },
+        { guardrails: toSave },
+        ["guardrails"],
+      );
+      const exposed = guardrailsWithPlaintextSecrets(patch.guardrails, saved);
+      if (exposed.length) {
+        throw new Error(
+          `New credentials for ${exposed.join(", ")} can't be saved this way: they would be stored unencrypted. Nothing was saved.`,
+          { cause: "guardrail_secret_unencrypted" },
+        );
+      }
+      return postConfigPatch(gatewayId, patch, action);
+    },
+    [gatewayId, saved],
+  );
+
+  const saveRule = useCallback(
+    ({ catalogName, meta, check, form, label = undefined }) => {
+      if (STORED_ONLY_CHECKS.has(catalogName))
+        return Promise.reject(new Error("This saved check is read-only."));
+      const name = label || meta?.label || catalogName;
+      const body = isStoredChecksMap(saved)
+        ? mapEditForSave({ check, meta, catalogName, form })
+        : ruleBodyForSave({ saved, check, meta, catalogName, form });
+      const exposed = body
+        ? guardrailsWithPlaintextSecrets(
+            { rules: [{ name: body.name, ...(body.config || {}) }] },
+            saved,
+          )
+        : [];
+      const fn = () => {
+        if (body === null) return null;
+        if (exposed.length) {
+          if (!orgConfig) {
+            throw new Error(
+              `New credentials for ${exposed.join(", ")} can't be saved via update-guardrail: they would be stored unencrypted. Nothing was saved.`,
+              { cause: "guardrail_secret_unencrypted" },
+            );
+          }
+          const normalized = normalizeGuardrails(saved || {});
+          const edited = {
+            ...normalized,
+            checks: {
+              ...normalized.checks,
+              [catalogName]: draftCheck(meta, form, check || {}),
+            },
+          };
+          const toSave = guardrailsForSave(edited, saved || {});
+          return postGateway(
+            endpoints.gateway.orgConfig.create,
+            {
+              ...writableOrgConfig(orgConfig),
+              guardrails: toSave,
+              change_description: `Update ${name} guardrail credentials`,
+            },
+            `Saving ${name}`,
+          );
+        }
+        return postGateway(
+          endpoints.gateway.updateGuardrail(gatewayId),
+          body,
+          `Saving ${name}`,
+        );
+      };
+      return run(fn, `${name} saved`, `Could not save ${name}`, {
+        rejectUnapplied: true,
+      });
+    },
+    [gatewayId, orgConfig, run, saved],
+  );
+
+  const toggleRule = useCallback(
+    (row, enabled) => {
+      if (enabled && STORED_ONLY_CHECKS.has(row.id || row.ruleName))
+        return Promise.reject(
+          new Error("This saved check cannot be enabled here."),
+        );
+      const verb = enabled ? "on" : "off";
+      return run(
+        () =>
+          postGateway(
+            endpoints.gateway.toggleGuardrail(gatewayId),
+            { name: row.ruleName, enabled },
+            `Turning ${row.label} ${verb}`,
+          ),
+        `${row.label} turned ${verb}`,
+        `Could not turn ${row.label} ${verb}`,
+      );
+    },
+    [gatewayId, run],
+  );
+
+  // Only a non-empty checks array represents policy-synced checks; an empty
+  // `checks: []` carrier alongside `rules: [...]` stores ordinary rules that
+  // can be removed via update-config (matching guardrailsForSave).
+  const isPolicyChecksList =
+    Array.isArray(saved?.checks) && saved.checks.length > 0;
+  const canRemoveRule = !isPolicyChecksList;
+
+  const removeRule = useCallback(
+    (row) =>
+      run(
+        () => {
+          if (isPolicyChecksList) {
+            throw new Error(
+              "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
+              { cause: "policy_managed_check_removal" },
+            );
+          }
+          return saveSection((checks) => {
+            const next = { ...checks };
+            delete next[row.id];
+            return next;
+          }, `Removing ${row.label}`);
+        },
+        `${row.label} removed`,
+        `Could not remove ${row.label}`,
+        { rejectUnapplied: true },
+      ),
+    [isPolicyChecksList, run, saveSection],
+  );
+
+  const saveTimeout = useCallback(
+    (timeoutMs) =>
+      run(
+        () =>
+          postConfigPatch(
+            gatewayId,
+            { guardrails: { timeout_ms: timeoutMs } },
+            "Saving the check timeout",
+          ),
+        "Check timeout saved",
+        "Could not save the check timeout",
+      ),
+    [gatewayId, run],
+  );
+
+  return {
+    saveRule,
+    toggleRule,
+    removeRule,
+    canRemoveRule,
+    saveTimeout,
+    isSaving: write.isPending,
+  };
+}

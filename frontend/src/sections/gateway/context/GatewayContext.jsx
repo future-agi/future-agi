@@ -24,6 +24,7 @@ export const GatewayProvider = ({ children }) => {
   const {
     data: gatewaysResponse,
     isLoading,
+    isFetching,
     error,
   } = useQuery({
     queryKey: ["agentcc-gateways"],
@@ -40,9 +41,12 @@ export const GatewayProvider = ({ children }) => {
   // Single gateway — always use the first (and only) one
   const gateway = gateways[0] || null;
 
-  const refreshGateways = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["agentcc-gateways"] });
-  }, [queryClient]);
+  const refreshGateways = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: ["agentcc-gateways"] }),
+    [queryClient],
+  );
+
+  const isRefreshing = isFetching && !isLoading;
 
   const value = useMemo(
     () => ({
@@ -54,9 +58,10 @@ export const GatewayProvider = ({ children }) => {
       // Utilities
       refreshGateways,
       isLoading,
+      isRefreshing,
       error,
     }),
-    [gateway, gateways, refreshGateways, isLoading, error],
+    [gateway, gateways, refreshGateways, isLoading, isRefreshing, error],
   );
 
   return (

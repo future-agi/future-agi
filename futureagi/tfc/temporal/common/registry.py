@@ -83,6 +83,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.alk_sim",
     "simulate.tasks.environment_source_imports",
     "simulate.tasks.hosted_harness_usage",
+    "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
     "simulate.tasks.agent_scans",
     # The ask's job and its later settle

@@ -578,13 +578,30 @@ def adaptation_state(job: HostedHarnessJob) -> str:
     return "building" if (adaptation_of(job) or {}).get("approved_at") else "checking"
 
 
-def adaptation_failure(job: HostedHarnessJob) -> dict[str, Any] | None:
+def adaptation_failure(
+    job: HostedHarnessJob, *, audience: str = "customer"
+) -> dict[str, Any] | None:
     """Why a failed adaptation failed: its job's failure, or why its binding wasn't composed."""
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+        public_failure_for_dict,
+    )
+
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
-    return job.failure or result.get("compose")
+    raw = job.failure or result.get("compose")
+    if attribution_enabled() and audience != "staff" and raw:
+        return (
+            public_failure(job)
+            if job.failure
+            else public_failure_for_dict(raw, can_retry=False)
+        )
+    return raw
 
 
-def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
+def connect_status(
+    environment: HostedHarnessJob, *, audience: str = "customer"
+) -> dict[str, Any] | None:
     """The newest connect of an agent onto `environment`, so a closed connect drawer can be
     found again. Only a Build from scratch environment takes one (`connect_target`)."""
     if not isinstance(
@@ -614,11 +631,13 @@ def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
         }
         if version is not None
         else None,
-        "failure": adaptation_failure(job) if state == "failed" else None,
+        "failure": (
+            adaptation_failure(job, audience=audience) if state == "failed" else None
+        ),
     }
 
 
-def adaptation_design(job) -> dict[str, Any]:
+def adaptation_design(job, *, audience: str = "customer") -> dict[str, Any]:
     """Review the design: what an adaptation takes from the ready world, the pairing the person
     chose and the cases it measures, and where it stands. Nothing is built until it's approved."""
     adaptation = adaptation_of(job) or {}
@@ -636,7 +655,9 @@ def adaptation_design(job) -> dict[str, Any]:
     recovery = open_adaptation_recovery(job)
     return {
         "state": state,
-        "failure": adaptation_failure(job) if state == "failed" else None,
+        "failure": (
+            adaptation_failure(job, audience=audience) if state == "failed" else None
+        ),
         "composition_id": result.get("composition_id"),
         "recovery": recovery if state == "needs_input" else None,
         "ready_environment_id": str(environment.id),

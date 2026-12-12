@@ -74,11 +74,22 @@ class SeedInstructionAgent:
         if llm:
             self.llm = llm
         else:
-            self.llm = LLM(
+            from ee.agenthub.synthetic_data_agent.provider_resolver import (
+                resolve_synthetic_llm_config,
+            )
+
+            resolved = resolve_synthetic_llm_config(
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 provider=provider,
+            )
+            self.llm = LLM(
+                model_name=resolved.model_name,
+                temperature=resolved.temperature,
+                max_tokens=resolved.max_tokens,
+                provider=resolved.provider,
+                api_key=resolved.api_key,
             )
 
     async def infer_payload(

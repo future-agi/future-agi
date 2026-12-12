@@ -2,6 +2,19 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import GatewayOverviewSection from "./GatewayOverviewSection";
+import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
+import { QUICKSTART_GATEWAY } from "src/components/empty-state/quickstarts";
+
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({
+    mode: "oss",
+    isCloud: false,
+    isOSS: true,
+    isEE: false,
+    isLoading: false,
+    isSuccess: true,
+  }),
+}));
 
 const providerHealth = {
   providers: [
@@ -55,5 +68,24 @@ describe("GatewayOverviewSection", () => {
     expect(screen.getByText("Hugging Face")).toBeInTheDocument();
     expect(screen.getByText("Team proxy")).toBeInTheDocument();
     expect(screen.queryByText("openai")).toBeNull();
+  });
+
+  it("resolves self-hosted quickstart URL without falling back to cloud gateway", () => {
+    expect(
+      resolveGatewayQuickstartUrl("http://localhost:8090/v1", {
+        isCloud: false,
+      }),
+    ).toBe("http://localhost:8090/v1");
+
+    const selfHostFallback = resolveGatewayQuickstartUrl("", {
+      isCloud: false,
+    });
+    expect(selfHostFallback).not.toContain("gateway.futureagi.com");
+    expect(selfHostFallback).toMatch(/^https?:\/\/.+:8090\/v1$/);
+
+    expect(resolveGatewayQuickstartUrl("", { isCloud: true })).toBe(
+      "https://gateway.futureagi.com/v1",
+    );
+    expect(QUICKSTART_GATEWAY.snippets[0].code).toContain("sk-agentcc-");
   });
 });

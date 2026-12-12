@@ -279,6 +279,9 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
         display="flex"
         alignItems="center"
         justifyContent="space-between"
+        flexWrap="wrap"
+        rowGap={1}
+        columnGap={1.5}
         sx={{ minHeight: 38 }}
       >
         {/* ── Left: Back + Project dropdown + Tag icon ── */}
@@ -436,7 +439,8 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
         </Box>
 
         {/* ── Right: Last updated + Auto refresh + Action buttons ── */}
-        <Box display="flex" alignItems="center" gap={1}>
+        {/* Wraps under the left group on narrow screens instead of running off the edge. */}
+        <Box display="flex" alignItems="center" gap={1} ml="auto">
           {/* Last updated timestamp */}
           {lastUpdated && (
             <Box

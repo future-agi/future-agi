@@ -8,6 +8,7 @@ import {
 } from "../../components/phoneNumber";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { Field, SegmentedToggle, ToggleRow } from "./formBits";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /** The contact number's problem, or null; an empty number says to add one. */
 export const contactNumberError = (countryIso, number) =>
@@ -88,7 +89,7 @@ export default function VoiceContact({
               mono
               value={form.contactNumber}
               onChange={(value) => set("contactNumber")(toContactDigits(value))}
-              inputProps={{ inputMode: "numeric" }}
+              inputProps={{ id: PREFLIGHT_FIELD.phone, inputMode: "numeric" }}
               placeholder="Number to call for the simulation"
               error={form.contactNumber.trim() ? phoneError : null}
               sx={{ flex: 1 }}

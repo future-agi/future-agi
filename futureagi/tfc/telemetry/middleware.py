@@ -54,6 +54,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
     "/simulate/api/harness-jobs/secret-files/",
+    # Carries plaintext secret values for typed build questions.
+    "/simulate/api/harness-jobs/*/build-questions/",
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-environment-designs/documents/",
     "/simulate/api/harness-environments/*/sources/",

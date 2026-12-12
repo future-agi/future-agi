@@ -186,5 +186,36 @@ export const paths = {
     },
     agents: `${ROOTS.DASHBOARD}/agents`,
     falconAI: `${ROOTS.DASHBOARD}/falcon-ai`,
+    // Agent workspace & infrastructure routes (registered when VITE_OMEGA_CONSOLE=1).
+    studio: `${ROOTS.DASHBOARD}/studio`,
+    deployments: {
+      root: `${ROOTS.DASHBOARD}/deployments`,
+      new: `${ROOTS.DASHBOARD}/deployments/new`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/deployments/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+      agents: {
+        root: `${ROOTS.DASHBOARD}/deployments/agents`,
+        detail: (source, id) =>
+          `${ROOTS.DASHBOARD}/deployments/agents/${encodeURIComponent(
+            source,
+          )}/${encodeURIComponent(id)}`,
+      },
+    },
+    sandboxes: {
+      root: `${ROOTS.DASHBOARD}/sandboxes`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/sandboxes/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+    },
+    console: {
+      root: `${ROOTS.DASHBOARD}/console`,
+    },
+    omegaLanding: `${ROOTS.DASHBOARD}/home`,
+    hub: {
+      root: `${ROOTS.DASHBOARD}/hub`,
+    },
   },
 };

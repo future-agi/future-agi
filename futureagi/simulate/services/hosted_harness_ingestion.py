@@ -336,11 +336,16 @@ def ingest_event_batch(
         )
         _assert_current_attempt(attempt)
         was_terminal = attempt.terminal_event_received
+        attribution_verdict = None
+        attr_fields: list[str] = []
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
                 rejected.append(rejection)
-            _store_event(attempt, event, rejection)
+            stored_verdict, stored_attr_fields = _store_event(attempt, event, rejection)
+            if stored_verdict is not None:
+                attribution_verdict = stored_verdict
+                attr_fields = stored_attr_fields
         _advance_event_watermark(attempt)
         attempt.heartbeat_at = timezone.now()
         attempt.save(
@@ -355,6 +360,7 @@ def ingest_event_batch(
                 "terminal_event_received",
                 "state",
                 "updated_at",
+                *attr_fields,
             ]
         )
         if not was_terminal and attempt.terminal_event_received:
@@ -366,6 +372,12 @@ def ingest_event_batch(
                 ),
                 robust=True,
             )
+        if attribution_verdict is not None:
+            from simulate.services.hosted_harness_gateway import (
+                _emit_attribution_side_effects,
+            )
+
+            _emit_attribution_side_effects(attempt, attribution_verdict, exit_code=None)
         return {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -896,11 +908,11 @@ def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     rejection: dict[str, Any] | None,
-) -> None:
+) -> tuple[Any, list[str]]:
     if HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).exists():
-        return
+        return None, []
     if rejection is None:
         # The digest was checked against the payload as sent. Store, and act on
         # (a terminal failure included), a copy JSONB can hold: NUL dropped.
@@ -1010,11 +1022,55 @@ def _store_event(
         from simulate.services.hosted_harness import platform_set_failure
 
         kept = platform_set_failure(attempt)
+        guest_failure_raw = payload.get("failure")
+        if isinstance(guest_failure_raw, dict):
+            from simulate.services.harness_failure_attribution import (
+                strip_untrusted_public_keys,
+            )
+
+            guest_failure_raw = strip_untrusted_public_keys(guest_failure_raw)
         attempt.terminal_stage = "failed" if kept else payload["stage"]
         attempt.terminal_reason = payload.get("reason")
-        attempt.terminal_failure = kept or payload.get("failure")
+        attempt.terminal_failure = kept or guest_failure_raw
         attempt.terminal_event_received = True
         attempt.state = HostedHarnessAttempt.State.FINALIZING
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import (
+                REASON_ATTRIBUTION,
+                GuestFailureRecord,
+            )
+            from simulate.services.hosted_harness_gateway import (
+                _apply_failure_attribution,
+            )
+
+            guest_payload = payload.get("failure")
+            guest_record = None
+            if kept is None:
+                raw_code = (
+                    str(guest_payload.get("code") or "unknown")
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                raw_cause = (
+                    str(guest_payload.get("cause") or raw_code)
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                guest_record = GuestFailureRecord(
+                    cause=raw_cause,
+                    reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
+                )
+            return _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=(
+                    str(kept.get("code") or "") or None if kept is not None else None
+                ),
+                guest=guest_record,
+            )
+    return None, []
 
 
 def _advance_event_watermark(attempt: HostedHarnessAttempt) -> None:
@@ -1510,7 +1566,15 @@ def _apply_receipt_to_call(
     # to a later completed call.
     call.error_message = ""
     if body.get("failure"):
-        call.error_message = body["failure"]["message"]
+        from simulate.services.harness_failure_attribution import (
+            attribution_enabled,
+            public_sentence_for_receipt_failure,
+        )
+
+        if attribution_enabled():
+            call.error_message = public_sentence_for_receipt_failure(body["failure"])
+        else:
+            call.error_message = body["failure"]["message"]
     # A sealed voice call stores its transcript, but the hosted path never
     # derived the conversation analytics the non-hosted voice flow computes
     # (turn/message counts, talk ratio, WPM, interruptions, agent latency,
@@ -1755,14 +1819,14 @@ def case_key(allocation: Any) -> str:
     return str(source.scenario_key if source is not None else allocation.scenario_key)
 
 
-def unverified_checks_for_versions(
+def case_proofs_for_versions(
     suite_version_id: Any,
     environment_version_id: Any,
     scenario_keys: Iterable[str],
     *,
     agent_version_id: Any = None,
-) -> dict[str, list[str]]:
-    """Current proof-excused checks per scenario key for ``(suite_version_id,
+) -> dict[str, dict[str, Any]]:
+    """Current proof entry per scenario key for ``(suite_version_id,
     environment_version_id)`` in one query: ``agent_version_id``'s own entry when it has
     one, else the case's entry; none without a proof."""
     from simulate.services.harness_starting_records import scenario_token
@@ -1785,17 +1849,82 @@ def unverified_checks_for_versions(
     for key, entry in proofs.items():
         by_token.setdefault(scenario_token(key), entry)
     agent_id = str(agent_version_id)
-    out: dict[str, list[str]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for key in keys:
         entry = by_token.get(scenario_token(key))
         if not isinstance(entry, dict):
             continue
         own = (entry.get(OTHER_AGENTS) or {}).get(agent_id)
-        entry = own if isinstance(own, dict) else entry
-        excused = sorted(str(one) for one in entry.get("excused") or [])
-        if excused:
-            out[key] = excused
+        out[key] = own if isinstance(own, dict) else entry
     return out
+
+
+def never_verified(entry: Mapping[str, Any], *, calls_seen: bool = True) -> list[str]:
+    """A proof entry's `excused` checks, less each that reads the agent's calls alone (`evidence` is exactly
+    `tool_calls`) when a run sees those calls (`calls_seen`): it records them with their outcomes, so its verdict on
+    such a check is the agent's. One that reads the world, or whose evidence the proof does not name, stays
+    unverified."""
+    evidence = entry.get("evidence")
+    reads = evidence if isinstance(evidence, Mapping) else {}
+    return sorted(
+        str(one)
+        for one in entry.get("excused") or []
+        if not (
+            calls_seen
+            and isinstance(kinds := reads.get(one), list)
+            and {str(kind) for kind in kinds} == {"tool_calls"}
+        )
+    )
+
+
+def calls_seen(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    entries: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Whether a run of the pair sees the agent's tool calls: False when its `tool_routing` readiness reads Blocked or
+    Unavailable (`uncaptured`). Read only when a proof excuses a check and names what it reads."""
+    if not any(one.get("excused") and one.get("evidence") for one in entries.values()):
+        return True
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.services.harness_scenario_lifecycle import uncaptured
+
+    environment_version = (
+        HarnessEnvironmentVersion.no_workspace_objects.select_related("job")
+        .filter(id=environment_version_id)
+        .first()
+    )
+    suite_version = HarnessSuiteVersion.no_workspace_objects.filter(
+        id=suite_version_id
+    ).first()
+    if environment_version is None or suite_version is None:
+        return True
+    return "tool_calls" not in uncaptured(
+        environment_version.job, suite_version, environment_version, entries
+    )
+
+
+def unverified_checks_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, list[str]]:
+    """Current unverified checks (`never_verified`) per scenario key, from `case_proofs_for_versions`: one list for a
+    run's grading and for Epoch, so both read a trial the same way."""
+    entries = case_proofs_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    seen = calls_seen(suite_version_id, environment_version_id, entries)
+    return {
+        key: names
+        for key, entry in entries.items()
+        if (names := never_verified(entry, calls_seen=seen))
+    }
 
 
 def unverified_checks_for_run(
@@ -1813,10 +1942,9 @@ def unverified_checks_for_run(
 
 
 def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
-    """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
-    step it could only assume would have decided): the run's agent version's own entry when it has one, else the
-    case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
-    which checks it could verify."""
+    """The checks the case's proof on the run's suite and environment versions could not verify (`never_verified`): the
+    run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
+    reference, not the agent, so another version's still says which checks it could verify."""
     return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
 
 

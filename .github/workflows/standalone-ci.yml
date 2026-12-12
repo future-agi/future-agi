@@ -46,9 +46,9 @@ on:
     # The default activity types plus ready_for_review: a draft's runs skip
     # the installs and the upgrade, and marking it ready starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [dev, main]
+    branches: [dev, main, "release/**"]
   push:
-    branches: [dev, main]
+    branches: [dev, main, "release/**"]
     paths:
       - "docker-compose.yml"
       - "docker-compose.distributed.yml"
@@ -76,9 +76,10 @@ on:
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
   workflow_dispatch:
-  # The upgrade job only.
+  # Weekly upgrade check (Monday) + nightly default Standalone compose smoke.
   schedule:
     - cron: "23 3 * * 1"
+    - cron: "23 4 * * *"
 
 permissions:
   contents: read
@@ -679,7 +680,7 @@ jobs:
     # The label is read from the event: a re-run keeps the labels of the run
     # it repeats.
     if: >-
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      ((github.event_name == 'schedule' && github.event.schedule == '23 3 * * 1') || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'upgrade-check')))
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
@@ -848,3 +849,47 @@ jobs:
           path: ${{ runner.temp }}/diagnostics
           if-no-files-found: ignore
           retention-days: 7
+
+  # Nightly and release-branch readiness gate: boot docker-compose.yml with
+  # `cp .env.example .env && docker compose up -d` and no version override, and
+  # require HTTP 200 from /health/ within a hard deadline.
+  standalone-compose-default-smoke:
+    name: standalone default compose smoke
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '23 4 * * *') ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) ||
+      (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')))
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot default Standalone Compose stack and verify /health/
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
+          deadline=$(( $(date +%s) + 600 ))
+          while true; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
+            if [ "$code" = "200" ]; then
+              echo "Standalone default compose smoke passed: /health/ returned HTTP 200"
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Standalone default compose smoke timed out waiting for /health/ HTTP 200 (last status: ${code:-none})"
+              docker compose ps -a || true
+              docker compose logs --no-color --tail 200 app || true
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Tear down smoke stack
+        if: always()
+        shell: bash
+        run: docker compose down -v --remove-orphans || true

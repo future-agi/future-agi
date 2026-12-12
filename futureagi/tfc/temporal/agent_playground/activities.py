@@ -165,6 +165,24 @@ def _resolve_sinks(
     return resolved
 
 
+def _resolve_graph_execution_id(
+    graph_execution_id: UUID | str | None,
+    metadata: dict | None,
+) -> UUID | None:
+    """Resolve graph_execution_id from explicit kwarg or metadata fallback."""
+    candidate = graph_execution_id
+    if candidate is None and isinstance(metadata, dict):
+        candidate = metadata.get("graph_execution_id")
+    if candidate is None:
+        return None
+    if isinstance(candidate, UUID):
+        return candidate
+    try:
+        return UUID(str(candidate))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def _call_sinks_safe(
     resolved_sinks: list,
     node_id: str,
@@ -173,16 +191,22 @@ def _call_sinks_safe(
     inputs: dict,
     outputs: dict,
     status: str,
-    graph_execution_id: UUID,
+    graph_execution_id: UUID | str | None = None,
     metadata: dict | None = None,
 ) -> None:
     """Call output sinks if any are configured. Failures are logged, never raised.
 
     Sinks get the run id as a typed field and as metadata["graph_execution_id"].
+    Callers may pass graph_execution_id as a keyword argument or inside metadata.
     """
     if not resolved_sinks:
         return
     from agent_playground.services.engine.output_sink import call_sinks
+
+    resolved_exec_id = _resolve_graph_execution_id(graph_execution_id, metadata)
+    sink_metadata = dict(metadata or {})
+    if resolved_exec_id is not None:
+        sink_metadata["graph_execution_id"] = str(resolved_exec_id)
 
     call_sinks(
         sink_configs=resolved_sinks,
@@ -193,11 +217,8 @@ def _call_sinks_safe(
             "inputs": inputs,
             "outputs": outputs,
             "status": status,
-            "metadata": {
-                "graph_execution_id": str(graph_execution_id),
-                **(metadata or {}),
-            },
-            "graph_execution_id": graph_execution_id,
+            "metadata": sink_metadata,
+            "graph_execution_id": resolved_exec_id,
         },
     )
 

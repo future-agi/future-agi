@@ -32,6 +32,8 @@ import GettingStartedCard from "./components/GettingStartedCard";
 import { useApiKeys } from "./keys/hooks/useApiKeys";
 import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
 
 const QUICK_LINKS = [
   {
@@ -78,6 +80,7 @@ const QUICK_LINKS = [
 
 const GatewayOverviewSection = () => {
   const navigate = useNavigate();
+  const { isCloud } = useDeploymentMode();
   const { gateway, gatewayId, isLoading, error, refreshGateways } =
     useGatewayContext();
   const [copied, setCopied] = useState(false);
@@ -254,7 +257,7 @@ const GatewayOverviewSection = () => {
           <CodeBlock
             code={QUICKSTART_GATEWAY.snippets[0].code.replace(
               "https://gateway.futureagi.com/v1",
-              gateway.baseUrl || "https://gateway.futureagi.com/v1",
+              resolveGatewayQuickstartUrl(gateway.baseUrl, { isCloud }),
             )}
           />
           <Typography

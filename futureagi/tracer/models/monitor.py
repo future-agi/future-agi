@@ -1,13 +1,78 @@
 import uuid
 
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
-from django.core.validators import MinValueValidator
+from django.core.validators import MinValueValidator, URLValidator
 from django.db import models
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
+
+ENCRYPTED_DELIVERY_PREFIX = "enc:v1:"
+
+
+def _delivery_fernet() -> MultiFernet | None:
+    keys: list[str] = []
+    for raw in (
+        getattr(settings, "INTEGRATION_ENCRYPTION_KEYS", "") or "",
+        getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "") or "",
+        getattr(settings, "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", "") or "",
+    ):
+        for item in str(raw).split(","):
+            token = item.strip()
+            if token and token not in keys:
+                keys.append(token)
+    if not keys:
+        return None
+    return MultiFernet([Fernet(k.encode("utf-8")) for k in keys])
+
+
+def encrypt_delivery_value(value: str) -> str:
+    if not value or value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    fernet = _delivery_fernet()
+    if fernet is None:
+        return value
+    token = fernet.encrypt(value.encode("utf-8")).decode("utf-8")
+    return f"{ENCRYPTED_DELIVERY_PREFIX}{token}"
+
+
+def decrypt_delivery_value(value: str) -> str:
+    if not value or not value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    fernet = _delivery_fernet()
+    if fernet is None:
+        return value
+    token = value[len(ENCRYPTED_DELIVERY_PREFIX) :]
+    try:
+        return fernet.decrypt(token.encode("utf-8")).decode("utf-8")
+    except InvalidToken:
+        return value
+
+
+class EncryptedDeliveryField(models.TextField):
+    """Stores monitor webhook URLs encrypted at rest with ``enc:v1:`` Fernet ciphertext."""
+
+    default_validators = [URLValidator()]
+
+    def get_prep_value(self, value):
+        prepared = super().get_prep_value(value)
+        if prepared is None or prepared == "":
+            return prepared
+        return encrypt_delivery_value(str(prepared))
+
+    def from_db_value(self, value, expression, connection):
+        if value is None or value == "":
+            return value
+        return decrypt_delivery_value(str(value))
+
+    def to_python(self, value):
+        if value is None or value == "":
+            return value
+        return decrypt_delivery_value(str(value))
 
 
 class ComparisonOperatorChoices(models.TextChoices):
@@ -143,9 +208,9 @@ class UserAlertMonitor(BaseModel):
 
     # Notification settings
     notification_emails: ArrayField = ArrayField(models.EmailField(), default=list)
-    slack_webhook_url = models.URLField(null=True, blank=True)
+    slack_webhook_url = EncryptedDeliveryField(null=True, blank=True)
     slack_notes = models.TextField(null=True, blank=True)
-    webhook_url = models.URLField(null=True, blank=True)
+    webhook_url = EncryptedDeliveryField(null=True, blank=True)
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)

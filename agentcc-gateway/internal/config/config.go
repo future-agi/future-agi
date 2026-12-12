@@ -346,6 +346,7 @@ type ServerConfig struct {
 	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
@@ -1427,14 +1428,34 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+func expandEnvWithDefaults(s string) string {
+	return os.Expand(s, func(expr string) string {
+		if idx := strings.Index(expr, ":-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+2:]
+			if val := os.Getenv(name); val != "" {
+				return val
+			}
+			return fallback
+		}
+		if idx := strings.Index(expr, "-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+1:]
+			if val, ok := os.LookupEnv(name); ok {
+				return val
+			}
+			return fallback
+		}
+		return os.Getenv(expr)
+	})
+}
+
 func loadFromFile(cfg *Config, path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	warnUnreadKeys(data)
-	// Expand ${VAR} and $VAR references from environment variables.
-	expanded := os.ExpandEnv(string(data))
+	// Expand ${VAR}, $VAR, ${VAR:-default}, and ${VAR-default} references from environment variables.
+	expanded := expandEnvWithDefaults(string(data))
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
 		return err

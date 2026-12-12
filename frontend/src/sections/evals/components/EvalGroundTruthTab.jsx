@@ -888,10 +888,10 @@ export const UploadDrawer = ({
                 <Iconify
                   icon={
                     file.name.endsWith(".csv")
-                      ? "mdi:file-delimited-outline"
+                      ? "solar:file-text-linear"
                       : file.name.endsWith(".json")
                         ? "solar:code-linear"
-                        : "mdi:file-excel-outline"
+                        : "solar:file-text-linear"
                   }
                   width={20}
                   sx={{ color: "primary.main", flexShrink: 0 }}

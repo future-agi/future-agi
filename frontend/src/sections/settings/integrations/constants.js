@@ -53,7 +53,7 @@ export const GITHUB_INSTALL_OUTCOMES = {
   connected: { severity: "success", text: INSTALL_FLOWS.github.connected },
   requested: {
     severity: "info",
-    text: "An owner of the GitHub organization has to approve the install. Once they approve it, GitHub connects here on its own. Refresh to see it.",
+    text: "An owner of the GitHub organization has to approve the install. Once they approve it, GitHub connects here on its own.",
   },
   already_connected: {
     severity: "warning",

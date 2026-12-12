@@ -16,6 +16,7 @@ const FILTER_KEY_MAP = {
   userId: "user_id",
   sessionId: "session_id",
   apiKeyId: "api_key_id",
+  accountPoolId: "account_pool_id",
   minLatency: "min_latency",
   maxLatency: "max_latency",
   minCost: "min_cost",

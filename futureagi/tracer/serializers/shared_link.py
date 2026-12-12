@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.shared_link import (
     AccessType,
     ResourceType,
@@ -72,7 +73,7 @@ class SharedLinkCreateSerializer(serializers.Serializer):
     )
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
     emails = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         required=False,
         default=list,
         help_text="Emails to grant access to (for restricted links).",
@@ -86,7 +87,7 @@ class SharedLinkUpdateSerializer(serializers.Serializer):
 
 
 class AddAccessSerializer(serializers.Serializer):
-    emails = serializers.ListField(child=serializers.EmailField(), min_length=1)
+    emails = serializers.ListField(child=IDNAEmailField(), min_length=1)
 
 
 class SharedLinkDetailSerializer(serializers.ModelSerializer):

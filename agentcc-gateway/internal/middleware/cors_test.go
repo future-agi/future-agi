@@ -99,6 +99,16 @@ func TestCORS_SpecificOrigins(t *testing.T) {
 	if got := rec2.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("expected no CORS header for disallowed origin, got %q", got)
 	}
+
+	// Disallowed origin preflight — answered 403 instead of falling through to auth.
+	req3 := httptest.NewRequest("OPTIONS", "/v1/chat/completions", nil)
+	req3.Header.Set("Origin", "https://evil.com")
+	req3.Header.Set("Access-Control-Request-Method", "POST")
+	rec3 := httptest.NewRecorder()
+	handler.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusForbidden {
+		t.Errorf("expected 403 for disallowed preflight origin, got %d", rec3.Code)
+	}
 }
 
 func TestCORS_NoOriginHeader(t *testing.T) {

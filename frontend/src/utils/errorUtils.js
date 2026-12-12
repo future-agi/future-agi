@@ -1,6 +1,26 @@
 import { DatasetLimitCheckFailedErrorApiCode } from "src/generated/api-contracts/api.schemas";
 import { RESPONSE_CODES } from "./constants";
 
+// This is the only gateway authentication text trusted for display. A backend
+// proxy must never be allowed to surface arbitrary upstream credential details.
+export const GATEWAY_AUTHENTICATION_REMEDY =
+  "Gateway authentication failed. Ask your administrator to check the gateway credentials.";
+
+// Null means the caller must keep its existing copy, including its precedence.
+// Do not flatten or mutate the AxiosError: session handling belongs to axios.js.
+export function getGatewayAuthenticationErrorMessage(error) {
+  if (
+    error?.response?.status !== 401 ||
+    error?.response?.data?.code !== "gateway_request_rejected"
+  )
+    return null;
+
+  const message = error.response.data.message;
+  return message === GATEWAY_AUTHENTICATION_REMEDY
+    ? message
+    : GATEWAY_AUTHENTICATION_REMEDY;
+}
+
 const VIEWER_READ_ONLY_CODE = "viewer_read_only";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";

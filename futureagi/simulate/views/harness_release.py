@@ -293,7 +293,9 @@ class HarnessAdaptationViewSet(viewsets.ViewSet):
         if job is None:
             return _adaptation_not_found()
         try:
-            return Response(adaptation_design(job))
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(adaptation_design(job, audience=viewer_audience(request)))
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
 

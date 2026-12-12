@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 )
+
+// ErrAuthStoreUnavailable indicates a transient backend error (such as a Redis
+// timeout or open circuit breaker) while verifying key revocation state. Callers
+// must fail closed with HTTP 503 + Retry-After rather than 401 invalid_api_key.
+var ErrAuthStoreUnavailable = errors.New("auth store unavailable")
 
 // USDToMicros converts a USD float to microdollars (millionths of a dollar).
 func USDToMicros(usd float64) int64 {
@@ -168,6 +174,20 @@ type KeyStore struct {
 	// legacyBalanceHeld reports whether a credit balance is still stored under
 	// one of those ids. Nil when there is no shared credit store.
 	legacyBalanceHeld func(id string) bool
+
+	// revocationCheck optionally checks a shared store (e.g. Redis) for live
+	// revocation state outside ks.mu. Returning a non-nil error causes
+	// AuthenticateContext to return ErrAuthStoreUnavailable (503), never a
+	// false 401 unknown_api_key.
+	revocationCheck func(ctx context.Context, key *APIKey) (revoked bool, err error)
+}
+
+// SetRevocationChecker registers an optional external revocation check invoked
+// by AuthenticateContext without holding ks.mu.
+func (ks *KeyStore) SetRevocationChecker(fn func(ctx context.Context, key *APIKey) (revoked bool, err error)) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.revocationCheck = fn
 }
 
 // NewKeyStore creates a KeyStore from config.
@@ -244,19 +264,57 @@ func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 // Uses direct map lookup on the SHA-256 hash — safe because SHA-256 is a
 // one-way function and timing on hash comparisons doesn't leak the raw key.
 func (ks *KeyStore) Authenticate(rawKey string) *APIKey {
+	key, err := ks.AuthenticateContext(context.Background(), rawKey)
+	if err != nil {
+		return nil
+	}
+	return key
+}
+
+// AuthenticateContext looks up rawKey and, if a revocation checker is configured,
+// verifies revocation outside the store lock. If a concurrent SyncFromHashes
+// replaces the map entry while the revocation check is in flight, identity is
+// re-verified by key ID, hash, and active status rather than pointer equality so
+// active keys are never rejected with 401 across a periodic key sync.
+//
+// Transient revocation-store errors return ErrAuthStoreUnavailable so callers
+// fail closed with HTTP 503 + Retry-After instead of 401 invalid_api_key.
+func (ks *KeyStore) AuthenticateContext(ctx context.Context, rawKey string) (*APIKey, error) {
 	hash := HashKey(rawKey)
 
 	ks.mu.RLock()
 	key, ok := ks.byHash[hash]
+	checkFn := ks.revocationCheck
 	ks.mu.RUnlock()
 
 	if !ok || !key.IsActive() {
-		return nil
+		return nil, nil
 	}
+
+	if checkFn != nil {
+		revoked, err := checkFn(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
+		}
+		if revoked {
+			return nil, nil
+		}
+		// Re-check identity (ID + hash + active status), never pointer equality,
+		// so a concurrent periodic sync that swaps map entries cannot cause a
+		// false nil/401 for an active key.
+		ks.mu.RLock()
+		cur, stillExists := ks.byHash[hash]
+		ks.mu.RUnlock()
+		if !stillExists || cur == nil || cur.ID != key.ID || cur.KeyHash != key.KeyHash || !cur.IsActive() {
+			return nil, nil
+		}
+		key = cur
+	}
+
 	// Best-effort last-used timestamp — atomic pointer swap, no write lock needed.
 	now := time.Now()
 	key.lastUsedAt.Store(&now)
-	return key
+	return key, nil
 }
 
 // Lookup finds a key by its raw value without updating last-used metadata.
@@ -569,11 +627,14 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	// Remove all previously synced keys (not from config).
+	// Build replacement maps atomically, preserving config-sourced keys and
+	// carrying forward keyUsage (lastUsedAt, creditBalance) for unchanged keys.
+	nextByHash := make(map[string]*APIKey, len(ks.byHash))
+	nextByID := make(map[string]*APIKey, len(ks.byID))
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" {
-			delete(ks.byHash, hash)
-			delete(ks.byID, key.ID)
+		if key.Source != "sync" {
+			nextByHash[hash] = key
+			nextByID[key.ID] = key
 		}
 	}
 
@@ -584,7 +645,7 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 			continue
 		}
 		// Skip if hash belongs to a config key (config.yaml wins).
-		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source == "config" {
+		if existing, exists := nextByHash[sk.KeyHash]; exists && existing.Source == "config" {
 			continue
 		}
 
@@ -592,16 +653,23 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 		if id == "" {
 			id = newKeyID()
 		}
-		if refused[id] || idTaken(ks.byID, id, sk) {
+		if refused[id] || idTaken(nextByID, id, sk) {
 			continue
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		if prev, hadPrev := ks.byHash[sk.KeyHash]; hadPrev && prev != nil && prev.Source == "sync" && prev.ID == id {
+			// Preserve existing usage counters and timestamps across syncs.
+			key.keyUsage = prev.keyUsage
+		}
 
-		ks.byHash[sk.KeyHash] = key
-		ks.byID[id] = key
+		nextByHash[sk.KeyHash] = key
+		nextByID[id] = key
 		loaded++
 	}
+
+	ks.byHash = nextByHash
+	ks.byID = nextByID
 
 	return loaded
 }

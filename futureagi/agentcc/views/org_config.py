@@ -78,6 +78,72 @@ _SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retr
 _SAVE_WORDED_ERRORS = (*WORDED_ERRORS, DRFValidationError)
 
 
+def _has_active_data_masking(privacy: object) -> bool:
+    """True when the privacy payload enables data masking / PII redaction.
+
+    Empty or explicitly disabled privacy payloads (``{}`` or ``{"enabled": False}``
+    with no masking/patterns) do not trigger the Enterprise Data Masking gate so
+    basic Community OSS gateway config saves continue working smoothly.
+    """
+    if not isinstance(privacy, dict) or not privacy:
+        return False
+    if privacy.get("enabled") is True:
+        return True
+    masking = privacy.get("masking")
+    if isinstance(masking, dict) and masking.get("enabled") is True:
+        return True
+    patterns = privacy.get("redact_patterns") or privacy.get("redactPatterns")
+    if isinstance(patterns, list) and len(patterns) > 0:
+        return True
+    mode = privacy.get("mode")
+    if isinstance(mode, str) and mode.lower() not in ("", "none"):
+        return True
+    return False
+
+
+def _has_enabled_protect_guardrail(guardrails: object) -> bool:
+    """True when guardrails enable a Future AGI Protect check."""
+    if not isinstance(guardrails, dict):
+        return False
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict):
+        for name, cfg in checks.items():
+            if not isinstance(cfg, dict):
+                continue
+            if cfg.get("enabled", True) is False:
+                continue
+            provider = str(cfg.get("provider") or "").lower()
+            if name in ("futureagi-eval", "protect") or provider in (
+                "futureagi",
+                "protect",
+            ):
+                return True
+    elif isinstance(checks, list):
+        for cfg in checks:
+            if not isinstance(cfg, dict) or cfg.get("enabled", True) is False:
+                continue
+            name = str(cfg.get("name") or "").lower()
+            provider = str(cfg.get("provider") or "").lower()
+            if name in ("futureagi-eval", "protect") or provider in (
+                "futureagi",
+                "protect",
+            ):
+                return True
+    rules = guardrails.get("rules")
+    if isinstance(rules, list):
+        for rule in rules:
+            if not isinstance(rule, dict) or rule.get("enabled", True) is False:
+                continue
+            name = str(rule.get("name") or "").lower()
+            provider = str(rule.get("provider") or "").lower()
+            if name in ("futureagi-eval", "protect") or provider in (
+                "futureagi",
+                "protect",
+            ):
+                return True
+    return False
+
+
 class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     """Per-org gateway configuration management. Configs are versioned and immutable."""
 
@@ -135,10 +201,15 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             data = write_serializer.validated_data
 
-            if data.get("privacy"):
+            if _has_active_data_masking(data.get("privacy")):
                 from tfc.ee_gating import EEFeature, check_ee_feature
 
                 check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
+
+            if _has_enabled_protect_guardrail(data.get("guardrails")):
+                from tfc.ee_gating import EEFeature, check_ee_feature
+
+                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
 
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:

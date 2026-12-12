@@ -1,6 +1,5 @@
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -8,6 +7,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import SvgColor from "src/components/svg-color";
@@ -143,7 +143,7 @@ export default function ConfirmAlertsDialog() {
   );
 
   return (
-    <Dialog
+    <ClosableDialog
       PaperProps={{
         sx: {
           p: 2,
@@ -228,6 +228,6 @@ export default function ConfirmAlertsDialog() {
           {action?.title}
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }

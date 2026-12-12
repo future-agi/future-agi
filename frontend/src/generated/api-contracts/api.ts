@@ -163,6 +163,8 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
+  AgentccAnalyticsAttribution200,
+  AgentccAnalyticsAttributionParams,
   AgentccAnalyticsCostBreakdown200,
   AgentccAnalyticsCostBreakdownParams,
   AgentccAnalyticsErrorBreakdown200,
@@ -289,6 +291,8 @@ import type {
   AutomationRuleEvaluateResponseApi,
   BaseColumnsResponseApi,
   BillingPortalResponseApi,
+  BuildSecretAnswerApi,
+  BuildSecretAnswerResponseApi,
   BulkAnnotationRequestApi,
   BulkAnnotationResponseApi,
   BulkCreateScoresApi,
@@ -583,6 +587,7 @@ import type {
   ExperimentComparisonDetailsResponseApi,
   ExperimentComparisonWeightsRequestApi,
   ExperimentCreateV2Api,
+  ExperimentCreateV2ResponseApi,
   ExperimentDatasetComparisonResponseApi,
   ExperimentDerivedVariablesResponseApi,
   ExperimentEvaluationStatsResponseApi,
@@ -692,6 +697,9 @@ import type {
   GroupingOutboxAckApi,
   GroupingOutboxRequestApi,
   GroupingOutboxResponseApi,
+  HandoffRedeemRequestApi,
+  HandoffRedeemResponseApi,
+  HandoffRefusedResponseApi,
   HarnessAcceptedResponseApi,
   HarnessActorLimitsWriteApi,
   HarnessActorListApi,
@@ -2207,6 +2215,8 @@ import type {
   ViewerReadOnlyErrorApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
+  WebSocketTicketRequestApi,
+  WebSocketTicketResponseApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
   WhyChangePointsRequestApi,
@@ -4124,6 +4134,110 @@ export const accountsGetUserProfileDetailsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type accountsHandoffRedeemCreateResponse200 = {
+  data: HandoffRedeemResponseApi;
+  status: 200;
+};
+
+export type accountsHandoffRedeemCreateResponse400 = {
+  data: HandoffRefusedResponseApi;
+  status: 400;
+};
+
+export type accountsHandoffRedeemCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type accountsHandoffRedeemCreateResponseSuccess =
+  accountsHandoffRedeemCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsHandoffRedeemCreateResponseError = (
+  | accountsHandoffRedeemCreateResponse400
+  | accountsHandoffRedeemCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsHandoffRedeemCreateResponse =
+  | accountsHandoffRedeemCreateResponseSuccess
+  | accountsHandoffRedeemCreateResponseError;
+
+export const getAccountsHandoffRedeemCreateUrl = () => {
+  return `/accounts/handoff/redeem/`;
+};
+
+/**
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ */
+export const accountsHandoffRedeemCreate = async (
+  handoffRedeemRequestApi: HandoffRedeemRequestApi,
+  options?: RequestInit,
+): Promise<accountsHandoffRedeemCreateResponse> => {
+  return apiMutator<accountsHandoffRedeemCreateResponse>(
+    getAccountsHandoffRedeemCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(handoffRedeemRequestApi),
+    },
+  );
+};
+
+export type accountsHandoffWsTicketCreateResponse200 = {
+  data: WebSocketTicketResponseApi;
+  status: 200;
+};
+
+export type accountsHandoffWsTicketCreateResponse400 = {
+  data: HandoffRefusedResponseApi;
+  status: 400;
+};
+
+export type accountsHandoffWsTicketCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type accountsHandoffWsTicketCreateResponseSuccess =
+  accountsHandoffWsTicketCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsHandoffWsTicketCreateResponseError = (
+  | accountsHandoffWsTicketCreateResponse400
+  | accountsHandoffWsTicketCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsHandoffWsTicketCreateResponse =
+  | accountsHandoffWsTicketCreateResponseSuccess
+  | accountsHandoffWsTicketCreateResponseError;
+
+export const getAccountsHandoffWsTicketCreateUrl = () => {
+  return `/accounts/handoff/ws-ticket/`;
+};
+
+/**
+ * Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.
+ */
+export const accountsHandoffWsTicketCreate = async (
+  webSocketTicketRequestApi: WebSocketTicketRequestApi,
+  options?: RequestInit,
+): Promise<accountsHandoffWsTicketCreateResponse> => {
+  return apiMutator<accountsHandoffWsTicketCreateResponse>(
+    getAccountsHandoffWsTicketCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(webSocketTicketRequestApi),
     },
   );
 };
@@ -11839,6 +11953,67 @@ export const agentPlaygroundNodeTemplatesRead = async (
   );
 };
 
+export type agentccAnalyticsAttributionResponse200 = {
+  data: AgentccAnalyticsAttribution200;
+  status: 200;
+};
+
+export type agentccAnalyticsAttributionResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAnalyticsAttributionResponseSuccess =
+  agentccAnalyticsAttributionResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAnalyticsAttributionResponseError =
+  agentccAnalyticsAttributionResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAnalyticsAttributionResponse =
+  | agentccAnalyticsAttributionResponseSuccess
+  | agentccAnalyticsAttributionResponseError;
+
+export const getAgentccAnalyticsAttributionUrl = (
+  params?: AgentccAnalyticsAttributionParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/analytics/attribution/?${stringifiedParams}`
+    : `/agentcc/analytics/attribution/`;
+};
+
+/**
+ * Per-user and per-API-key usage attribution with org-scoped enrichment.
+ */
+export const agentccAnalyticsAttribution = async (
+  params?: AgentccAnalyticsAttributionParams,
+  options?: RequestInit,
+): Promise<agentccAnalyticsAttributionResponse> => {
+  return apiMutator<agentccAnalyticsAttributionResponse>(
+    getAgentccAnalyticsAttributionUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccAnalyticsCostBreakdownResponse200 = {
   data: AgentccAnalyticsCostBreakdown200;
   status: 200;
@@ -14968,37 +15143,37 @@ export const agentccGatewaysUpdateConfig = async (
   );
 };
 
-export type agentccGatewaysUpdateGuardrailResponse200 = {
+export type agentccGatewaysUpdateGuardrailCreateResponse200 = {
   data: GatewayMutationResponseApi;
   status: 200;
 };
 
-export type agentccGatewaysUpdateGuardrailResponse400 = {
+export type agentccGatewaysUpdateGuardrailCreateResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
-export type agentccGatewaysUpdateGuardrailResponseDefault = {
+export type agentccGatewaysUpdateGuardrailCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
-export type agentccGatewaysUpdateGuardrailResponseSuccess =
-  agentccGatewaysUpdateGuardrailResponse200 & {
+export type agentccGatewaysUpdateGuardrailCreateResponseSuccess =
+  agentccGatewaysUpdateGuardrailCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type agentccGatewaysUpdateGuardrailResponseError = (
-  | agentccGatewaysUpdateGuardrailResponse400
-  | agentccGatewaysUpdateGuardrailResponseDefault
+export type agentccGatewaysUpdateGuardrailCreateResponseError = (
+  | agentccGatewaysUpdateGuardrailCreateResponse400
+  | agentccGatewaysUpdateGuardrailCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type agentccGatewaysUpdateGuardrailResponse =
-  | agentccGatewaysUpdateGuardrailResponseSuccess
-  | agentccGatewaysUpdateGuardrailResponseError;
+export type agentccGatewaysUpdateGuardrailCreateResponse =
+  | agentccGatewaysUpdateGuardrailCreateResponseSuccess
+  | agentccGatewaysUpdateGuardrailCreateResponseError;
 
-export const getAgentccGatewaysUpdateGuardrailUrl = (id: string) => {
+export const getAgentccGatewaysUpdateGuardrailCreateUrl = (id: string) => {
   return `/agentcc/gateways/${id}/update-guardrail/`;
 };
 
@@ -15006,18 +15181,77 @@ export const getAgentccGatewaysUpdateGuardrailUrl = (id: string) => {
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
-export const agentccGatewaysUpdateGuardrail = async (
+export const agentccGatewaysUpdateGuardrailCreate = async (
   id: string,
   gatewayNamedConfigRequestApi: GatewayNamedConfigRequestApi,
   options?: RequestInit,
-): Promise<agentccGatewaysUpdateGuardrailResponse> => {
-  return apiMutator<agentccGatewaysUpdateGuardrailResponse>(
-    getAgentccGatewaysUpdateGuardrailUrl(id),
+): Promise<agentccGatewaysUpdateGuardrailCreateResponse> => {
+  return apiMutator<agentccGatewaysUpdateGuardrailCreateResponse>(
+    getAgentccGatewaysUpdateGuardrailCreateUrl(id),
     {
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gatewayNamedConfigRequestApi),
+    },
+  );
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse200 = {
+  data: GatewayMutationResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponseSuccess =
+  agentccGatewaysUpdateGuardrailDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysUpdateGuardrailDeleteResponseError = (
+  | agentccGatewaysUpdateGuardrailDeleteResponse400
+  | agentccGatewaysUpdateGuardrailDeleteResponse404
+  | agentccGatewaysUpdateGuardrailDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse =
+  | agentccGatewaysUpdateGuardrailDeleteResponseSuccess
+  | agentccGatewaysUpdateGuardrailDeleteResponseError;
+
+export const getAgentccGatewaysUpdateGuardrailDeleteUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/update-guardrail/`;
+};
+
+/**
+ * Remove an org-wide guardrail rule from all stored shapes and push.
+ */
+export const agentccGatewaysUpdateGuardrailDelete = async (
+  id: string,
+  gatewayNameRequestApi: GatewayNameRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysUpdateGuardrailDeleteResponse> => {
+  return apiMutator<agentccGatewaysUpdateGuardrailDeleteResponse>(
+    getAgentccGatewaysUpdateGuardrailDeleteUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayNameRequestApi),
     },
   );
 };
@@ -42053,7 +42287,7 @@ export const modelHubExperimentsReRunCreate = async (
 };
 
 export type modelHubExperimentsV2CreateResponse200 = {
-  data: ExperimentStringResultResponseApi;
+  data: ExperimentCreateV2ResponseApi;
   status: 200;
 };
 
@@ -95949,9 +96183,14 @@ export type simulateApiHarnessGithubWebhookCreateResponse429 = {
   status: 429;
 };
 
+export type simulateApiHarnessGithubWebhookCreateResponse503 = {
+  data: void;
+  status: 503;
+};
+
 export type simulateApiHarnessGithubWebhookCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204 | 429>;
+  status: Exclude<HTTPStatusCodes, 204 | 429 | 503>;
 };
 
 export type simulateApiHarnessGithubWebhookCreateResponseSuccess =
@@ -95960,6 +96199,7 @@ export type simulateApiHarnessGithubWebhookCreateResponseSuccess =
   };
 export type simulateApiHarnessGithubWebhookCreateResponseError = (
   | simulateApiHarnessGithubWebhookCreateResponse429
+  | simulateApiHarnessGithubWebhookCreateResponse503
   | simulateApiHarnessGithubWebhookCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -95974,7 +96214,7 @@ export const getSimulateApiHarnessGithubWebhookCreateUrl = () => {
 };
 
 /**
- * GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, or 429 when throttled.
+ * GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, 429 when throttled, or 503 when GitHub could not be read and the event should be redelivered.
  */
 export const simulateApiHarnessGithubWebhookCreate = async (
   options?: RequestInit,
@@ -132854,6 +133094,93 @@ export const workspaceConfigStateList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse200 =
+  {
+    data: BuildSecretAnswerResponseApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse400 =
+  {
+    data: ApiErrorWithDetailsResponseApi;
+    status: 400;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse404 =
+  {
+    data: ApiErrorResponseApi;
+    status: 404;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse409 =
+  {
+    data: ApiErrorWithDetailsResponseApi;
+    status: 409;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponseSuccess =
+  simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponseError =
+  (
+    | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse400
+    | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse403
+    | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse404
+    | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse409
+    | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
+  | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponseSuccess
+  | simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponseError;
+
+export const getSimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretUrl = (
+  id: string,
+  questionId: string,
+) => {
+  return `/simulate/api/harness-jobs/${id}/build-questions/${questionId}/secret/`;
+};
+
+/**
+ * The value is write-only, never stored in message rows or job payloads, and
+triggers a park-and-relaunch with a freshly minted secret_ref.
+ * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
+ */
+export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecret = async (
+  id: string,
+  questionId: string,
+  buildSecretAnswerApi: BuildSecretAnswerApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse> => {
+  return apiMutator<simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse>(
+    getSimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretUrl(
+      id,
+      questionId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(buildSecretAnswerApi),
     },
   );
 };

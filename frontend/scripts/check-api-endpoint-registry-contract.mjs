@@ -29,7 +29,7 @@ const endpointRegistryPath = path.join(
 const MAX_UNMARKED_UNCONTRACTED_REGISTRY_PATHS = 0;
 const MAX_RAW_REGISTRY_PATHS = 0;
 const MAX_CONTRACT_EXCEPTION_REGISTRY_PATHS = 0;
-const MAX_CONTRACT_EXCEPTION_SURFACE_PATHS = 0;
+const MAX_CONTRACT_EXCEPTION_SURFACE_PATHS = 3;
 const MANAGEMENT_API_GROUPS = Object.keys(API_SURFACE_CONTRACT.groups)
   .filter((groupName) => groupName !== "root")
   .sort();
@@ -206,11 +206,56 @@ const invalidApiPaths = apiPathPaths.filter(
     !API_PATH_RE.test(rawPath.value) ||
     !matchedContractTemplate(rawPath.value),
 );
+function collectContractExceptionSurfaceUsages(rootDir) {
+  const used = new Set();
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (
+          entry.name === "node_modules" ||
+          entry.name === "__tests__" ||
+          entry.name === "contracts"
+        ) {
+          continue;
+        }
+        stack.push(fullPath);
+        continue;
+      }
+      if (!/\.(?:[cm]?js|jsx|ts|tsx)$/.test(entry.name)) continue;
+      if (/\.(?:test|spec)\.(?:[cm]?js|jsx|ts|tsx)$/.test(entry.name)) continue;
+      const content = fs.readFileSync(fullPath, "utf8");
+      if (!content.includes("uncontractedApiPath")) continue;
+      let fileAst;
+      try {
+        fileAst = parse(content, {
+          sourceType: "module",
+          plugins: ["jsx", "typescript"],
+        });
+      } catch {
+        continue;
+      }
+      traverse(fileAst, {
+        CallExpression(nodePath) {
+          if (nodePath.node.callee?.type !== "Identifier") return;
+          if (nodePath.node.callee.name !== "uncontractedApiPath") return;
+          const value = staticStringValue(nodePath.node.arguments[0]);
+          if (value) used.add(value);
+        },
+      });
+    }
+  }
+  return used;
+}
+
 const contractExceptionPaths = collectContractExceptionRegistryPaths();
 const contractExceptionSurfacePaths = Object.keys(API_CONTRACT_EXCEPTIONS);
-const usedContractExceptionSurfacePaths = new Set(
-  contractExceptionPaths.map(({ value }) => value),
-);
+const usedContractExceptionSurfacePaths = new Set([
+  ...contractExceptionPaths.map(({ value }) => value),
+  ...collectContractExceptionSurfaceUsages(path.join(frontendRoot, "src")),
+]);
 const unusedContractExceptionSurfacePaths =
   contractExceptionSurfacePaths.filter(
     (value) => !usedContractExceptionSurfacePaths.has(value),

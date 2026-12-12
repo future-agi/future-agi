@@ -47,6 +47,10 @@ type APIError struct {
 	// own value, passed on so the caller waits as long as the vendor asked.
 	RetryAfter string
 
+	// RetryAfterSec, when positive, is sent as the Retry-After header.
+	// When both RetryAfterSec and RetryAfter are set, RetryAfterSec wins.
+	RetryAfterSec int
+
 	// UpstreamStatus, when set, is the status the upstream answered with,
 	// sent as x-agentcc-upstream-status so a caller can tell the gateway's
 	// refusal from the vendor's.
@@ -208,6 +212,35 @@ func ErrGuardrailMisconfigured(message string) *APIError {
 	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_misconfigured", message)
 }
 
+// CodeProviderBusy is the code of the 503 the gateway answers when every
+// upstream slot of a provider entry (its max_concurrent) stayed in use for the
+// entry's queue wait (queue_timeout). Nothing was sent upstream.
+const CodeProviderBusy = "provider_busy"
+
+// ProviderBusyRetryAfterSec is the Retry-After of a provider_busy refusal: a
+// slot frees as soon as any call on the entry ends, so the wait is short.
+const ProviderBusyRetryAfterSec = 1
+
+// ErrProviderBusy is the refusal of a call that found no free upstream slot on
+// provider entry within its queue wait. The message names the entry and
+// carries no request or configuration value; the code is repeated in it so
+// the Anthropic and Google dialects, whose bodies have no code field, still
+// show it.
+func ErrProviderBusy(entry string) *APIError {
+	e := newAPIError(http.StatusServiceUnavailable, ErrTypeServer, CodeProviderBusy,
+		fmt.Sprintf("%s: provider entry %q has no free upstream slot; the request was not sent upstream, retry after the Retry-After interval", CodeProviderBusy, entry))
+	e.RetryAfterSec = ProviderBusyRetryAfterSec
+	return e
+}
+
+// IsProviderBusy reports whether err is a provider_busy refusal the gateway
+// made (ErrProviderBusy): a call that was never dispatched.
+func IsProviderBusy(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Code == CodeProviderBusy &&
+		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
+}
+
 // WriteError writes an OpenAI-compatible error JSON response.
 //
 // The message is redacted here as well as at construction. Most of this
@@ -226,6 +259,9 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Code == "guardrail_unavailable" || err.Code == "guardrail_misconfigured" {
 		w.Header().Set("x-should-retry", "false")
 	}
+	if err.Type == ErrTypeGuardrail {
+		w.Header().Set("x-agentcc-guardrail-triggered", "true")
+	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
 			Message: RedactForCaller(err.Message),
@@ -235,7 +271,10 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if err.RetryAfter != "" {
+	switch {
+	case err.RetryAfterSec > 0:
+		w.Header().Set("Retry-After", strconv.Itoa(err.RetryAfterSec))
+	case err.RetryAfter != "":
 		w.Header().Set("Retry-After", err.RetryAfter)
 	}
 	if err.UpstreamStatus > 0 {

@@ -696,7 +696,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
             variant="outlined"
             startIcon={<Iconify icon="solar:eye-linear" width={14} />}
             onClick={onOpenTrace}
-            sx={{ ml: "auto", fontSize: "11px", height: 26 }}
+            sx={{ ml: "auto" }}
           >
             Open trace
           </Button>

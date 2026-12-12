@@ -1,0 +1,77 @@
+"""Tests for standalone compose image pinning, runtime UI env forwarding, and production setup secrets."""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class SelfHostComposeAndSetupTests(unittest.TestCase):
+    def test_standalone_compose_pins_release_version_instead_of_latest(self):
+        manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
+        expected_tag = f"v{manifest['.']}"
+        compose_text = (ROOT / "docker-compose.yml").read_text()
+
+        self.assertIn(
+            f"image: futureagi/standalone:${{FUTURE_AGI_VERSION:-{expected_tag}}}",
+            compose_text,
+        )
+        self.assertIn(
+            f"FUTURE_AGI_VERSION: ${{FUTURE_AGI_VERSION:-{expected_tag}}}",
+            compose_text,
+        )
+        self.assertIn(
+            f"image: futureagi/serving:${{SERVING_VERSION:-{expected_tag}}}",
+            compose_text,
+        )
+        self.assertNotIn(
+            "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}", compose_text
+        )
+
+        rp_config = json.loads((ROOT / "release-please-config.json").read_text())
+        extra_paths = {
+            entry["path"] for entry in rp_config["packages"]["."]["extra-files"]
+        }
+        self.assertIn("docker-compose.yml", extra_paths)
+
+    def test_frontend_entrypoint_and_compose_forward_runtime_ui_vars(self):
+        entrypoint = (ROOT / "frontend/docker-entrypoint.sh").read_text()
+        standalone = (ROOT / "docker-compose.yml").read_text()
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+
+        for var in ("VITE_AG_GRID_LICENSE_KEY", "VITE_OMEGA_CONSOLE_URL"):
+            with self.subTest(var=var):
+                self.assertIn(var, entrypoint)
+                self.assertIn(f"{var}: ${{{var}:-}}", standalone)
+                self.assertIn(f"{var}: ${{{var}:-}}", distributed)
+
+    def test_production_setup_writes_ch_redis_peerdb_secrets_and_app_url(self):
+        setup_text = (ROOT / "deploy/setup.sh").read_text()
+        example_text = (ROOT / "deploy/.env.production.example").read_text()
+
+        required_secrets = (
+            "CH_PASSWORD",
+            "REDIS_PASSWORD",
+            "PEERDB_CATALOG_PASSWORD",
+            "PEERDB_MINIO_ROOT_PASSWORD",
+            "PEERDB_SERVER_PASSWORD",
+            "PEERDB_UI_PASSWORD",
+            "PEERDB_UI_NEXTAUTH_SECRET",
+        )
+        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", setup_text, re.M)
+        self.assertIsNotNone(match)
+        secret_names = set(match.group(1).split())
+
+        for secret in required_secrets:
+            with self.subTest(secret=secret):
+                self.assertIn(secret, secret_names)
+                self.assertIn(f"{secret}=${{{secret}:-$(openssl rand -hex", setup_text)
+                self.assertIn(f"{secret}=", example_text)
+
+        self.assertIn("APP_URL=${APP_URL:-${FRONTEND_URL}}", setup_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

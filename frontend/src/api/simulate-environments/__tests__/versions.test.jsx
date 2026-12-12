@@ -76,6 +76,9 @@ const { harnessScenariosListKey, useHarnessScenarios } = await import(
 );
 const { sourceSummaryKey } = await import("../sourceImports");
 const { evidenceImportsKey } = await import("../evidenceImports");
+const { INTERACTIVE_REQUEST_TIMEOUT_MS } = await import(
+  "src/config/runtime_limits"
+);
 
 let client;
 const wrapper = ({ children }) => (
@@ -1729,8 +1732,13 @@ describe("drafts", () => {
     axios.get.mockResolvedValue({ data: DRAFTS });
     const { result } = renderHook(() => useDrafts("env-1"), { wrapper });
     await waitFor(() => expect(result.current.data?.any).toBe(true));
+    // A hung read must time out, or every later poll waits behind it.
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/drafts/",
+      {
+        signal: expect.any(AbortSignal),
+        timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+      },
     );
     expect(client.getQueryData(draftsKey("env-1"))).toEqual(DRAFTS);
 

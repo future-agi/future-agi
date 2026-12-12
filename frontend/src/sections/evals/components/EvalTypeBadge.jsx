@@ -5,7 +5,7 @@ import Iconify from "src/components/iconify";
 const EVAL_TYPE_CONFIG = {
   llm: {
     label: "LLM",
-    icon: "mdi:gavel",
+    icon: "solar:scale",
   },
   code: {
     label: "Code",

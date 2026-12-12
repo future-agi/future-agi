@@ -58,7 +58,13 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
         }
       },
       onError: (error) => {
+        const resultMsg =
+          typeof error?.response?.data?.result === "string"
+            ? error.response.data.result
+            : error?.response?.data?.result?.error ||
+              error?.response?.data?.result?.message;
         const msg =
+          resultMsg ||
           error?.response?.data?.error ||
           error?.response?.data?.message ||
           error?.message ||
@@ -81,7 +87,13 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
       onSuccess(data);
     },
     onError: (error) => {
+      const resultMsg =
+        typeof error?.response?.data?.result === "string"
+          ? error.response.data.result
+          : error?.response?.data?.result?.error ||
+            error?.response?.data?.result?.message;
       const msg =
+        resultMsg ||
         error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||

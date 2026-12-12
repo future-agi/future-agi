@@ -14,6 +14,7 @@ type ResponsesRequest struct {
 	TopP               *float64        `json:"top_p,omitempty"`
 	MaxOutputTokens    *int            `json:"max_output_tokens,omitempty"`
 	Store              *bool           `json:"store,omitempty"`
+	Background         *bool           `json:"background,omitempty"`
 	Metadata           json.RawMessage `json:"metadata,omitempty"`
 	User               string          `json:"user,omitempty"`
 	// Pass-through fields for the provider.
@@ -41,7 +42,7 @@ func (r *ResponsesRequest) UnmarshalJSON(data []byte) error {
 		"model": true, "input": true, "instructions": true, "tools": true,
 		"previous_response_id": true, "stream": true, "temperature": true,
 		"top_p": true, "max_output_tokens": true, "store": true,
-		"metadata": true, "user": true,
+		"background": true, "metadata": true, "user": true,
 	}
 
 	for k, v := range raw {

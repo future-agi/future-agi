@@ -491,6 +491,33 @@ export const AccountsGetUserProfileDetailsListResponse = zod.object({
   org_name: zod.string(),
 });
 
+/**
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ */
+
+export const AccountsHandoffRedeemCreateBody = zod.object({
+  code: zod.string().min(1),
+  kind: zod.enum(["aws_marketplace", "saml", "sos", "sso"]),
+});
+
+export const AccountsHandoffRedeemCreateResponse = zod.object({
+  access: zod.string().min(1),
+  refresh: zod.string().min(1),
+});
+
+/**
+ * Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.
+ */
+
+export const AccountsHandoffWsTicketCreateBody = zod.object({
+  path: zod.string().min(1),
+  query: zod.record(zod.string(), zod.string().min(1)).optional(),
+});
+
+export const AccountsHandoffWsTicketCreateResponse = zod.object({
+  ticket: zod.string().min(1),
+});
+
 export const AccountsKeyDeleteSecretKeyBody = zod.object({
   key_id: zod.string().uuid(),
 });
@@ -3791,6 +3818,56 @@ export const AgentPlaygroundNodeTemplatesReadResponse = zod.object({
 });
 
 /**
+ * Per-user and per-API-key usage attribution with org-scoped enrichment.
+ */
+export const AgentccAnalyticsAttributionQueryParams = zod.object({
+  page: zod
+    .number()
+    .optional()
+    .describe("A page number within the paginated result set."),
+  limit: zod
+    .number()
+    .optional()
+    .describe("Number of results to return per page."),
+});
+
+export const AgentccAnalyticsAttributionResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().url().optional(),
+  previous: zod.string().url().optional(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      request_id: zod.string().min(1).optional(),
+      model: zod.string().min(1).optional(),
+      provider: zod.string().min(1).optional(),
+      resolved_model: zod.string().min(1).optional(),
+      latency_ms: zod.number().optional(),
+      started_at: zod.string().datetime({ offset: true }).optional(),
+      input_tokens: zod.number().optional(),
+      output_tokens: zod.number().optional(),
+      total_tokens: zod.number().optional(),
+      cost: zod.string().optional(),
+      status_code: zod.number().optional(),
+      is_stream: zod.boolean().optional(),
+      is_error: zod.boolean().optional(),
+      error_message: zod.string().min(1).optional(),
+      cache_hit: zod.boolean().optional(),
+      fallback_used: zod.boolean().optional(),
+      guardrail_triggered: zod.boolean().optional(),
+      api_key_id: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      session_id: zod.string().min(1).optional(),
+      routing_strategy: zod.string().min(1).optional(),
+      metadata: zod.object({}).passthrough().optional(),
+      organization: zod.string().uuid().optional(),
+      workspace: zod.string().uuid().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+/**
  * Cost breakdown by dimension.
  */
 export const AgentccAnalyticsCostBreakdownQueryParams = zod.object({
@@ -5668,6 +5745,19 @@ export const AgentccGatewaysTestPlaygroundBody = zod.object({
   prompt: zod.string().min(1),
   model: zod.string().optional(),
   system_prompt: zod.string().optional(),
+  tools: zod
+    .array(
+      zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+    )
+    .optional(),
+  tool_choice: zod
+    .object({})
+    .passthrough()
+    .optional()
+    .describe("Any valid JSON value."),
 });
 
 export const AgentccGatewaysTestPlaygroundResponse = zod.object({
@@ -5828,11 +5918,11 @@ export const AgentccGatewaysUpdateConfigResponse = zod.object({
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
-export const AgentccGatewaysUpdateGuardrailParams = zod.object({
+export const AgentccGatewaysUpdateGuardrailCreateParams = zod.object({
   id: zod.string(),
 });
 
-export const AgentccGatewaysUpdateGuardrailBody = zod.object({
+export const AgentccGatewaysUpdateGuardrailCreateBody = zod.object({
   name: zod.string().min(1),
   config: zod.record(
     zod.string(),
@@ -5840,7 +5930,34 @@ export const AgentccGatewaysUpdateGuardrailBody = zod.object({
   ),
 });
 
-export const AgentccGatewaysUpdateGuardrailResponse = zod.object({
+export const AgentccGatewaysUpdateGuardrailCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.boolean().optional(),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    action: zod.string().optional(),
+    provider: zod.string().optional(),
+    guardrail: zod.string().optional(),
+    budget: zod.string().optional(),
+    server: zod.string().optional(),
+    enabled: zod.boolean().optional(),
+  }),
+});
+
+/**
+ * Remove an org-wide guardrail rule from all stored shapes and push.
+ */
+export const AgentccGatewaysUpdateGuardrailDeleteParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysUpdateGuardrailDeleteBody = zod.object({
+  name: zod.string().min(1),
+});
+
+export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     status: zod.boolean().optional(),
@@ -9559,6 +9676,8 @@ export const ApiDeploymentInfoListResponse = zod.object({
   status: zod.boolean().default(apiDeploymentInfoListResponseStatusDefault),
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
+    total_spend_budgets_enforced: zod.boolean(),
+    budget_notices_delivered: zod.boolean(),
     host_update_status: zod.boolean(),
     sdk_urls: zod.union([
       zod.object({
@@ -9567,6 +9686,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
       }),
       zod.null(),
     ]),
+    account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
   }),
 });
 
@@ -13797,6 +13917,8 @@ export const IntegrationsSyncLogsReadResponse = zod.object({
  * Usage summary (total calls, sessions, latency).
  */
 export const mcpAnalyticsSummaryListResponseStatusDefault = true;
+export const mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault = 0;
+export const mcpAnalyticsSummaryListResponseResultBucketsItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsSummaryListResponse = zod.object({
   status: zod.boolean().default(mcpAnalyticsSummaryListResponseStatusDefault),
@@ -13804,8 +13926,27 @@ export const McpAnalyticsSummaryListResponse = zod.object({
     total_calls: zod.number(),
     total_sessions: zod.number(),
     avg_latency_ms: zod.number(),
+    p50_latency_ms: zod.number(),
+    p95_latency_ms: zod.number(),
+    error_count: zod.number(),
     error_rate: zod.number(),
     active_sessions: zod.number(),
+    buckets: zod.array(
+      zod.object({
+        timestamp: zod.string().datetime({ offset: true }),
+        call_count: zod.number(),
+        error_count: zod
+          .number()
+          .default(
+            mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault,
+          ),
+        avg_latency_ms: zod
+          .number()
+          .default(
+            mcpAnalyticsSummaryListResponseResultBucketsItemAvgLatencyMsDefault,
+          ),
+      }),
+    ),
   }),
 });
 
@@ -13813,6 +13954,8 @@ export const McpAnalyticsSummaryListResponse = zod.object({
  * Tool calls over time (hourly buckets).
  */
 export const mcpAnalyticsTimelineListResponseStatusDefault = true;
+export const mcpAnalyticsTimelineListResponseResultItemErrorCountDefault = 0;
+export const mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsTimelineListResponse = zod.object({
   status: zod.boolean().default(mcpAnalyticsTimelineListResponseStatusDefault),
@@ -13820,6 +13963,12 @@ export const McpAnalyticsTimelineListResponse = zod.object({
     zod.object({
       timestamp: zod.string().datetime({ offset: true }),
       call_count: zod.number(),
+      error_count: zod
+        .number()
+        .default(mcpAnalyticsTimelineListResponseResultItemErrorCountDefault),
+      avg_latency_ms: zod
+        .number()
+        .default(mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault),
     }),
   ),
 });
@@ -25874,7 +26023,18 @@ export const ModelHubExperimentsV2CreateBody = zod.object({
 
 export const ModelHubExperimentsV2CreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    id: zod.string().uuid(),
+    experiment_id: zod.string().uuid(),
+    run_id: zod.string().optional(),
+    name: zod.string().min(1),
+    status: zod.string().min(1),
+    dataset_id: zod.string().uuid(),
+    snapshot_dataset_id: zod.string().uuid().optional(),
+    experiment_type: zod.string().optional(),
+    workflow_id: zod.string().optional(),
+    message: zod.string().min(1),
+  }),
 });
 
 /**
@@ -96627,6 +96787,32 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
         reason: zod.string(),
       })
       .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
@@ -96980,6 +97166,12 @@ export const simulateApiHarnessJobsCreateBodySourceWebsiteTargetIsTestTenantDefa
 export const simulateApiHarnessJobsCreateBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemMax = 40;
+
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemRegExp =
+  new RegExp("^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$");
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasMax = 8;
+
 export const simulateApiHarnessJobsCreateBodyAgentConfigDefault = {};
 export const simulateApiHarnessJobsCreateBodyAgentSecretRefsKeyMax = 255;
 
@@ -97234,6 +97426,30 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
             .min(1)
             .max(simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne),
         )
+        .optional(),
+      build_options: zod
+        .object({
+          python_version: zod.enum(["3.12", "3.13", "3.11", "3.14"]).optional(),
+          node_lockfile: zod
+            .enum(["use_committed", "ignore_and_resolve"])
+            .optional(),
+          python_extras: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemMax,
+                )
+                .regex(
+                  simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemRegExp,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasMax,
+            )
+            .optional(),
+        })
         .optional(),
     })
     .optional(),
@@ -97560,6 +97776,12 @@ export const simulateApiHarnessJobsPreflightBodySourceWebsiteTargetIsTestTenantD
 export const simulateApiHarnessJobsPreflightBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemMax = 40;
+
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemRegExp =
+  new RegExp("^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$");
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasMax = 8;
+
 export const simulateApiHarnessJobsPreflightBodyAgentConfigDefault = {};
 export const simulateApiHarnessJobsPreflightBodyAgentSecretRefsKeyMax = 255;
 
@@ -97820,6 +98042,30 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
               simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne,
             ),
         )
+        .optional(),
+      build_options: zod
+        .object({
+          python_version: zod.enum(["3.12", "3.13", "3.11", "3.14"]).optional(),
+          node_lockfile: zod
+            .enum(["use_committed", "ignore_and_resolve"])
+            .optional(),
+          python_extras: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemMax,
+                )
+                .regex(
+                  simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemRegExp,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasMax,
+            )
+            .optional(),
+        })
         .optional(),
     })
     .optional(),
@@ -98082,6 +98328,8 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     ),
 });
 
+export const simulateApiHarnessJobsPreflightResponseElapsedMsMin = 0;
+
 export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   ready_to_submit: zod.boolean(),
   state: zod.enum(["connected", "failed"]),
@@ -98089,10 +98337,29 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
     zod.object({
       id: zod.string().min(1),
       label: zod.string().min(1),
-      status: zod.enum(["passed", "failed", "skipped"]),
+      status: zod.enum([
+        "passed",
+        "failed",
+        "skipped",
+        "pass",
+        "warn",
+        "block",
+      ]),
       detail: zod.string(),
       missing: zod.array(zod.string().min(1)),
       fix: zod.string().min(1),
+      reason_code: zod.string().optional(),
+      attribution: zod
+        .enum(["outside_scope", "user_actionable", "platform_internal"])
+        .optional(),
+      evidence: zod
+        .array(
+          zod.object({
+            path: zod.string().min(1),
+            line: zod.number().min(1),
+          }),
+        )
+        .optional(),
     }),
   ),
   credentials: zod.object({
@@ -98109,6 +98376,18 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   rejected: zod.array(zod.string().min(1)),
   credential_files: zod.array(zod.string().min(1)),
   agent_definition_id: zod.string().min(1).optional(),
+  elapsed_ms: zod
+    .number()
+    .min(simulateApiHarnessJobsPreflightResponseElapsedMsMin)
+    .optional(),
+  source: zod
+    .object({
+      languages: zod.array(zod.string().min(1)).optional(),
+      candidates: zod.array(zod.string().min(1)).optional(),
+      entrypoint_candidates: zod.array(zod.string().min(1)).optional(),
+      python_extras: zod.array(zod.string().min(1)).optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -98470,6 +98749,32 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           .number()
           .min(simulateApiHarnessJobsReadResponseStatusCheckpointRoundsMin),
         reason: zod.string(),
+      })
+      .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
       })
       .optional(),
     retry_from: zod
@@ -99055,6 +99360,32 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           .number()
           .min(simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin),
         reason: zod.string(),
+      })
+      .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
       })
       .optional(),
     retry_from: zod
@@ -153750,6 +154081,8 @@ export const TracerSqlQueryCatalogQueryParams = zod.object({
   project_id: zod.string().uuid(),
 });
 
+export const tracerSqlQueryCatalogResponseQueryExecutionAvailableDefault = true;
+
 export const TracerSqlQueryCatalogResponse = zod.object({
   identity_semantics: zod.string().min(1),
   version: zod.number(),
@@ -153779,6 +154112,10 @@ export const TracerSqlQueryCatalogResponse = zod.object({
   max_rows: zod.number(),
   max_window_days: zod.number(),
   can_save: zod.boolean(),
+  query_execution_available: zod
+    .boolean()
+    .default(tracerSqlQueryCatalogResponseQueryExecutionAvailableDefault),
+  query_unavailable_reason: zod.string().min(1).optional(),
 });
 
 /**
@@ -158476,6 +158813,10 @@ export const TracerUserAlertsListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
+export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
+
 export const tracerUserAlertsListResponseResultsItemMetricMax = 2556;
 
 export const tracerUserAlertsListResponseResultsItemThresholdMetricValueMax = 255;
@@ -158490,10 +158831,6 @@ export const tracerUserAlertsListResponseResultsItemAlertFrequencyMax = 21474836
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
-
 export const TracerUserAlertsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().url().optional(),
@@ -158505,6 +158842,16 @@ export const TracerUserAlertsListResponse = zod.object({
       name: zod.string().min(1),
       metric_name: zod.string().optional(),
       notification_emails: zod.array(zod.string().email().min(1)).optional(),
+      slack_webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
+        .optional(),
+      webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
+        .optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       deleted: zod.boolean().optional(),
@@ -158571,17 +158918,7 @@ export const TracerUserAlertsListResponse = zod.object({
         .optional()
         .describe("The last time the monitor was checked for alerts."),
       last_derived_run_id: zod.string().uuid().optional(),
-      slack_webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
-        .optional(),
       slack_notes: zod.string().optional(),
-      webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
-        .optional(),
       is_mute: zod.boolean().optional(),
       filters: zod.object({}).passthrough().optional(),
       logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -158591,6 +158928,10 @@ export const TracerUserAlertsListResponse = zod.object({
     }),
   ),
 });
+
+export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsCreateBodyMetricMax = 2556;
 
@@ -158606,14 +158947,20 @@ export const tracerUserAlertsCreateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsCreateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -158670,17 +159017,7 @@ export const TracerUserAlertsCreateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
@@ -158857,6 +159194,10 @@ export const TracerUserAlertsMetricOptionsResponse = zod.object({
 Accepts monitor configuration in the request body.
  */
 
+export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
+
 export const tracerUserAlertsPreviewGraphBodyMetricMax = 2556;
 
 export const tracerUserAlertsPreviewGraphBodyThresholdMetricValueMax = 255;
@@ -158871,14 +159212,20 @@ export const tracerUserAlertsPreviewGraphBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsPreviewGraphBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -158935,17 +159282,7 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
@@ -158989,6 +159326,10 @@ export const TracerUserAlertsReadParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
+
 export const tracerUserAlertsReadResponseMetricMax = 2556;
 
 export const tracerUserAlertsReadResponseThresholdMetricValueMax = 255;
@@ -159003,16 +159344,22 @@ export const tracerUserAlertsReadResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsReadResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159079,17 +159426,7 @@ export const TracerUserAlertsReadResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -159101,6 +159438,10 @@ export const TracerUserAlertsReadResponse = zod.object({
 export const TracerUserAlertsUpdateParams = zod.object({
   id: zod.string(),
 });
+
+export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateBodyMetricMax = 2556;
 
@@ -159116,14 +159457,20 @@ export const tracerUserAlertsUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -159180,23 +159527,17 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
+
+export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateResponseMetricMax = 2556;
 
@@ -159212,16 +159553,22 @@ export const tracerUserAlertsUpdateResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159288,17 +159635,7 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -159310,6 +159647,10 @@ export const TracerUserAlertsUpdateResponse = zod.object({
 export const TracerUserAlertsPartialUpdateParams = zod.object({
   id: zod.string(),
 });
+
+export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateBodyMetricMax = 2556;
 
@@ -159325,14 +159666,20 @@ export const tracerUserAlertsPartialUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsPartialUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -159389,23 +159736,17 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
+
+export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateResponseMetricMax = 2556;
 
@@ -159421,16 +159762,22 @@ export const tracerUserAlertsPartialUpdateResponseAlertFrequencyMax = 2147483647
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsPartialUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159497,17 +159844,7 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -159524,6 +159861,10 @@ export const TracerUserAlertsMonitorDetailsParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
+
 export const tracerUserAlertsMonitorDetailsResponseMetricMax = 2556;
 
 export const tracerUserAlertsMonitorDetailsResponseThresholdMetricValueMax = 255;
@@ -159538,16 +159879,22 @@ export const tracerUserAlertsMonitorDetailsResponseAlertFrequencyMax = 214748364
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -159614,17 +159961,7 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -162486,3 +162823,29 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
+
+/**
+ * The value is write-only, never stored in message rows or job payloads, and
+triggers a park-and-relaunch with a freshly minted secret_ref.
+ * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
+ */
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
+  zod.object({
+    id: zod.string(),
+    question_id: zod.string(),
+  });
+
+export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
+  zod.object({
+    value: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
+  });
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
+  zod.object({
+    status: zod.enum(["accepted"]),
+  });

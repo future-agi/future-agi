@@ -692,6 +692,48 @@ jobs:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
+  # Release smoke gate: boot the default Standalone Compose stack at this
+  # release ref with `cp .env.example .env && docker compose up -d` and no
+  # version override, and fail the release if /health/ does not return HTTP 200
+  # within a hard deadline.
+  standalone-release-smoke:
+    needs: [guard, approve, standalone]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Boot default Standalone stack with no version override and verify /health/
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
+          deadline=$(( $(date +%s) + 600 ))
+          while true; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
+            if [ "$code" = "200" ]; then
+              echo "Standalone release smoke passed: /health/ returned HTTP 200"
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Standalone release smoke timed out waiting for /health/ HTTP 200 (last status: ${code:-none})"
+              docker compose ps -a || true
+              docker compose logs --no-color --tail 200 app || true
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Tear down smoke stack
+        if: always()
+        shell: bash
+        run: docker compose down -v --remove-orphans || true
+
   resolve-sdk:
     needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"simulation-runner"')
