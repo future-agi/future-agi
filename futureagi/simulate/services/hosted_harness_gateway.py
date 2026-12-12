@@ -10301,8 +10301,6 @@ def _record_harness_spend(
             for name, value in (("cli", cli_snapshot), ("builder", builder_snapshot))
             if value is not None
         }
-        if spend is None:
-            return
         total = float(spend.get("total_usd") or 0.0)
         if not isinstance(held, dict):
             # Recorded before the ledgers were kept apart: only a combined figure to beat.

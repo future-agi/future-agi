@@ -17,6 +17,7 @@ class HarnessAuthoringKey(BaseModel):
     key_hash = models.CharField(max_length=64)
     encrypted_key = models.TextField()
     allowed_models = models.JSONField(default=list)
+    billable = models.BooleanField(default=True)
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
     revocation_confirmed_at = models.DateTimeField(null=True, blank=True)

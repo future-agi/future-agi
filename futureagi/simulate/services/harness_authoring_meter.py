@@ -72,8 +72,14 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
     """
     if not getattr(settings, "CLOUD_DEPLOYMENT", ""):
         return
+    billable = True
     if lease is not None:
+        from simulate.services.harness_versioning.rebuild import nudge_composition
+
         scope = f"lease:{lease.id}:{lease.fence_hash}"
+        # Rebuild nudges have always been unbilled. Their lease is expired both
+        # before and after the turn, so the exemption cannot reach later chat.
+        billable = nudge_composition(job, lease.conversation) is None
     elif attempt is not None:
         scope = f"attempt:{attempt.id}"
     else:
@@ -102,6 +108,7 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
                 "key_hash": hashlib.sha256(raw.encode()).hexdigest(),
                 "encrypted_key": encrypt_token(raw),
                 "allowed_models": sorted(models),
+                "billable": billable,
                 "expires_at": timezone.now() + timedelta(hours=24),
             },
         )
@@ -210,6 +217,10 @@ def _price_request(request):
         return
     from simulate.services.harness_usage import _authoring_stage_record
 
+    if not request.key.billable:
+        request.report = {"records": []}
+        request.save(update_fields=["report", "updated_at"])
+        return
     try:
         record = _authoring_stage_record(
             {
@@ -290,6 +301,7 @@ def audit_guest_spend(attempt):
         for report in requests.exclude(report__isnull=True).values_list(
             "report", flat=True
         )
+        if report is not None
         for record in report["records"]
     )
     metadata = (attempt.job.payload or {}).get("metadata") or {}
@@ -378,6 +390,7 @@ def consumption_for(job_id):
     credits = sum(
         record["credits"]
         for report in requests.values_list("report", flat=True)
+        if report is not None
         for record in report["records"]
     )
     return identities, credits

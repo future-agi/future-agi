@@ -256,6 +256,67 @@ def test_old_runtime_is_checked_before_authoring():
     )
 
 
+def test_rebuild_nudge_is_recorded_without_charging_later_chat_is_billable(
+    bound, django_capture_on_commit_callbacks
+):
+    from simulate.models import HarnessNudge, HostedHarnessConversationMessage
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        issue_conversation_capability,
+    )
+
+    attempt, _, values, events, _ = bound
+    conversation = ensure_conversation(attempt.job)
+    message = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation, sequence=1, role="user", state="queued", kind="nudge"
+    )
+    nudge = HarnessNudge.no_workspace_objects.create(
+        job=attempt.job,
+        organization_id=attempt.job.organization_id,
+        target="environment",
+        state="queued",
+        command_message=message,
+    )
+    first = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="nudge",
+        attempt=None,
+        ttl_seconds=60,
+    )
+    meter.bind_authoring_key(attempt.job, values, lease=first.lease)
+    key = HarnessAuthoringKey.no_workspace_objects.get(
+        scope=f"lease:{first.lease.id}:{first.lease.fence_hash}"
+    )
+    assert not key.billable
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    assert HarnessAuthoringRequest.no_workspace_objects.get().tokens_in == 100_000
+    assert events == []
+    assert harness_usage.harness_consumption(attempt.job)["ai_credits"] == 0
+    nudge.state = "applied"
+    nudge.save()
+    message.state = "completed"
+    message.save()
+    conversation.command_acked_through = 1
+    conversation.save()
+    second = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="later-chat",
+        attempt=None,
+        ttl_seconds=60,
+    )
+    meter.bind_authoring_key(attempt.job, values, lease=second.lease)
+    later = HarnessAuthoringKey.no_workspace_objects.get(
+        scope=f"lease:{second.lease.id}:{second.lease.fence_hash}"
+    )
+    assert later.billable
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(later, request_id="later-chat-request")).status_code == 200
+    assert len(events) == 1 and events[0].amount > 0
+
+
 def test_hosted_launch_delivers_scoped_key_and_preflight(bound, settings, monkeypatch):
     import json
 
