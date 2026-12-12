@@ -282,8 +282,8 @@ the snapshot ships.
     "level": "full",
     "retention_days": 30,
     "allow_bundle_download": true,
-    "max_artifact_bytes": 1073741824,
-    "protected_evidence_bytes": 107374182
+    "max_artifact_bytes": 5368709120,
+    "protected_evidence_bytes": 536870912
   },
   "platform_run_id": "optional",
   "metadata": {}
