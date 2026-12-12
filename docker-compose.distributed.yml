@@ -62,7 +62,9 @@ x-backend-env: &backend-env
   # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+  # x-release-please-start-version
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+  # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
