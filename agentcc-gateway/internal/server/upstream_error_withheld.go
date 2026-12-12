@@ -80,10 +80,16 @@ func relayStreamReadFailure(err error) string {
 
 // relayStreamReadError is the error for err, a failure to read the next
 // event of a relayed stream; what names the stream, such as "anthropic
-// stream". It is common.RelayReadError's error for err, and for an event over
-// streaming.MaxEventBytes the same 502 naming that failure
+// stream". A *models.APIError in err, such as the gateway's own 503 the
+// computer-use gate ends a stream with, is returned as it is, with its status
+// and code. Otherwise it is common.RelayReadError's error for err, and for an
+// event over streaming.MaxEventBytes the same 502 naming that failure
 // (relayStreamReadFailure).
 func relayStreamReadError(err error, what string) *models.APIError {
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
 	if errors.Is(err, streaming.ErrEventTooLarge) {
 		return models.ErrUpstreamProvider(0, what+" could not be read: "+relayStreamReadFailure(err))
 	}

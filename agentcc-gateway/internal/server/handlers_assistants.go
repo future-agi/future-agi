@@ -227,12 +227,23 @@ var withheldErrorBody = []byte(`{"error":{"message":"` + upstreamErrorWithheld +
 // status and body. An error body that quotes a credential (see
 // withholdUpstreamError) is read as withheldErrorBody in its place: the
 // caller gets the failure for the upstream's status, named for its provider,
-// with the fixed message and none of the upstream's text.
+// with the fixed message and none of the upstream's text. A body that quotes
+// a credential with any other status outside 2xx, such as a redirect the
+// provider did not follow, is answered the same way, with that status and the
+// code made from it, rather than passed on; with no such credential it is nil,
+// and the caller passes the answer on as it came.
 func withheldNativeFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
-	if status >= http.StatusBadRequest && withholdUpstreamError(rc, status, body) {
-		body = withheldErrorBody
+	if status >= http.StatusBadRequest {
+		if withholdUpstreamError(rc, status, body) {
+			body = withheldErrorBody
+		}
+		return nativeProviderFailure(rc, status, body)
 	}
-	return nativeProviderFailure(rc, status, body)
+	if status >= http.StatusContinue && (status < http.StatusOK || status >= http.StatusMultipleChoices) &&
+		withholdUpstreamError(rc, status, body) {
+		return nativeStatusFailure(rc, status, withheldErrorBody)
+	}
+	return nil
 }
 
 // forwardAssistantsHeaders copies the upstream headers a client may see onto

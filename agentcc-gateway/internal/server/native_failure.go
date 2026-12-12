@@ -32,6 +32,14 @@ func nativeProviderFailure(rc *models.RequestContext, status int, body []byte) *
 	if status < 400 {
 		return nil
 	}
+	return nativeStatusFailure(rc, status, body)
+}
+
+// nativeStatusFailure is the provider's failure for an upstream answer with
+// status and body, whatever status is: nativeProviderFailure for an error
+// status, and the same status, type and code for any other a caller does not
+// pass on as it came.
+func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
 	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body)}
 	var envelope struct {
 		Error struct {

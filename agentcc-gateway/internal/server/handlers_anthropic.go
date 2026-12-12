@@ -797,12 +797,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// event, it would hide that event from the client's parser.
-			// The upstream's read error can name the URL it read from, so
-			// the log records it the way every request error is recorded,
-			// and the log and the event name the kind of failure only: a
-			// read error's own text names the connection's addresses.
+			// The operator log records the read error the way every request
+			// error is recorded, with its credentials removed. The event the
+			// client gets names the kind of failure only: a read error's own
+			// text names the connection's addresses.
 			relayErr := relayStreamReadError(readErr, "anthropic stream")
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, relayErr))
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
 			nativeReason = capbudget.NativeProviderDisconnected
 			// A stream the request's deadline cut ends with the gateway
 			// timeout's error event, never as a stream that finished; one

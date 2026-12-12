@@ -28,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -48,7 +49,9 @@ import (
 // The error for a call that gets no response, for a request that could not be
 // built, and for an answer or a stream whose body could not be read, names the
 // kind of failure only, not the URL called or the connection's addresses, so
-// nothing a base URL holds reaches the caller or the logs through it.
+// nothing a base URL holds reaches the caller through it, nor the logs, but
+// for a stream's operator log line for a failed read, which records the read
+// error as every request error is recorded, with its credentials removed.
 
 // withheldFixtureValue is registered by the tests in this file and by no other
 // test. encoding/json escapes its '&', so its JSON-escaped spelling differs.
@@ -1688,10 +1691,14 @@ func TestAssistantsTransportFailureLeavesOutTheBaseURL(t *testing.T) {
 // the connection's two addresses, the remote one a base URL's misread
 // userinfo head, a host and a port. A route without a stream answers 502, in
 // its error format; a stream ends with an error event. Either way the error
-// says what could not be read, then exactly one of the fixed texts, and
-// neither the answer nor any line logged during the call holds a piece of
-// the base URL, an address of the connection, or the read error's own text.
-// A call made through the pipeline records the failure as a 502.
+// says what could not be read, then exactly one of the fixed texts, and the
+// answer holds no piece of the base URL, address of the connection, or text
+// of the read error. No line logged during the call holds a piece of the
+// base URL's path; on a route without a stream, none holds an address of the
+// connection or the read error's own text either. A stream's operator log
+// records the read error as every request error is recorded, with its
+// credentials removed, so it keeps the connection's addresses. A call made
+// through the pipeline records the failure as a 502.
 func TestNativeBodyReadFailureNamesTheKindOnly(t *testing.T) {
 	for _, route := range nativeErrorRoutes() {
 		t.Run(route.name, func(t *testing.T) {
@@ -1705,7 +1712,12 @@ func TestNativeBodyReadFailureNamesTheKindOnly(t *testing.T) {
 			})
 
 			assertFailureKind(t, w.Body.String(), " could not be read: ", common.RelayConnectionReset)
-			assertNoPieces(t, w.Body.String(), logs(), cutBodyPieces...)
+			logPieces := cutBodyPieces
+			if rc.IsStream {
+				logPieces = []string{baseURLPathSegment, baseURLPathKey}
+			}
+			assertNoPieces(t, w.Body.String(), "", cutBodyPieces...)
+			assertNoPieces(t, "", logs(), logPieces...)
 			if route.pipelined {
 				var recorded *models.APIError
 				if len(rc.Errors) == 0 || !errors.As(rc.Errors[len(rc.Errors)-1], &recorded) || recorded.Status != http.StatusBadGateway {
@@ -1909,4 +1921,114 @@ func TestRelayStreamReadErrorNamesTheKindOnly(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A stream read that ends with one of the gateway's own errors, a
+// *models.APIError such as the 503 the computer-use gate ends a stream with,
+// bare or wrapped, is reported as that error itself: its status, type, code
+// and message, not a 502 for a failed read.
+func TestRelayStreamReadErrorKeepsTheGatewaysOwnError(t *testing.T) {
+	own := computerUseUnavailable()
+	want := computerUseUnavailable()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"bare", own},
+		{"wrapped", fmt.Errorf("reading: %w", own)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := relayStreamReadError(tc.err, "anthropic stream")
+
+			if got != own {
+				t.Errorf("relayStreamReadError returned %d %q %q, want the gateway's own error itself",
+					got.Status, got.Code, got.Message)
+			}
+			if got.Status != http.StatusServiceUnavailable || got.Type != want.Type ||
+				got.Code != eligibility.CodeComputerUseUnavailable || got.Message != want.Message {
+				t.Errorf("error = %d %q %q %q, want %d %q %q %q",
+					got.Status, got.Type, got.Code, got.Message,
+					http.StatusServiceUnavailable, want.Type, eligibility.CodeComputerUseUnavailable, want.Message)
+			}
+		})
+	}
+}
+
+// A native Anthropic or GenAI answer with a redirect status the provider did
+// not follow, 302 with no Location, whose body quotes a credential: the
+// registered value, or the org provider key the request carries. The caller
+// gets the upstream's 302, coded with it, in the route's own error format,
+// with the fixed message and none of the upstream's text, and the operator
+// log records the 302. /v1/messages without a stream, generateContent,
+// countTokens and embedContent are called directly; /v1/messages/count_tokens
+// goes through the full handler chain and the Anthropic provider.
+func TestNativeRedirectBodyWithCredentialIsWithheld(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	const (
+		status      = http.StatusFound
+		geminiModel = "gemini-3.7-flash"
+		embedBody   = `{"content":{"parts":[{"text":"hi"}]}}`
+	)
+	quotes := func(quoted string) string {
+		return `{"error":{"message":"key ` + quoted + ` was refused; ` + withheldMarker + `"}}`
+	}
+	ctx := context.Background()
+	for _, route := range []struct {
+		name, endpoint string
+		anthropic      bool
+		serve          func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider)
+	}{
+		{"messages", "anthropic_messages", true,
+			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
+				h.handleAnthropicNonStream(ctx, w, rc, p, anthropicView(nonStreaming(nativeRoute).body), nil)
+			}},
+		{"generateContent", "genai_generate", false,
+			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
+				h.handleGenAINonStream(ctx, w, rc, p, geminiModel, genaiView(genaiNativeRoute.body, geminiModel, false), nil)
+			}},
+		{"countTokens", "genai_count_tokens", false,
+			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
+				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+					return p.GenAICountTokens(ctx, geminiModel, []byte(genaiNativeRoute.body), nil)
+				})
+			}},
+		{"embedContent", "genai_embed", false,
+			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
+				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+					return p.EmbedContent(ctx, geminiModel, []byte(embedBody), nil)
+				})
+			}},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			for _, tc := range []struct{ name, quoted string }{
+				{"quotes the registered value", withheldFixtureValue},
+				{"quotes the request's org key", withheldOrgKey},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					logged := captureErrorLogs(t, withheldLogMessage)
+					h := &Handlers{engine: pipeline.NewEngine()}
+					rc := orgKeyRequest(t, route.endpoint, true)
+					w := httptest.NewRecorder()
+
+					route.serve(h, w, rc, upstreamErrorProvider{status: status, body: quotes(tc.quoted)})
+
+					assertWithheldLogged(t, logged(withheldLogMessage), true, rc, status)
+					if route.anthropic {
+						assertAnthropicFailure(t, w.Code, w.Body.String(), status, true)
+						return
+					}
+					assertGenAIFailure(t, w.Code, w.Body.String(), status, true)
+				})
+			}
+		})
+	}
+	t.Run("count_tokens", func(t *testing.T) {
+		gateway := streamingGateway(t, rejectingUpstreamOn(t, status, quotes(withheldFixtureValue), "/count_tokens"))
+		logged := captureErrorLogs(t, withheldLogMessage)
+
+		resp, body := postStream(t, gateway, countTokensRoute, nil)
+
+		assertWithheldLoggedStatus(t, logged(withheldLogMessage), true, status)
+		assertAnthropicFailure(t, resp.StatusCode, body, status, true)
+	})
 }

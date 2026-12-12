@@ -616,12 +616,12 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
-			// The upstream's read error can name the keyed URL it read
-			// from, so the log records it the way every request error is,
-			// and the log and the chunk name the kind of failure only: a
-			// read error's own text names the connection's addresses.
+			// The operator log records the read error the way every request
+			// error is recorded, with its credentials removed. The chunk the
+			// client gets names the kind of failure only: a read error's own
+			// text names the connection's addresses.
 			relayErr := relayStreamReadError(readErr, "genai stream")
-			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, relayErr))
+			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
 			nativeReason = capbudget.NativeProviderDisconnected
 			fail(relayErr)
 			return
@@ -747,7 +747,8 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // canonical form, but still go through the pipeline: without it the key is
 // never authenticated, and the call is neither rate-limited nor logged. An
 // error status gets the provider's failure for it (withheldNativeFailure),
-// with the fixed message in place of an error body that quotes a credential.
+// with the fixed message in place of an error body that quotes a credential;
+// so does any other status outside 2xx whose body quotes one.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
 	op := "genai.embed_content"
 	reason := "embeddings return numeric vectors, not text output"
