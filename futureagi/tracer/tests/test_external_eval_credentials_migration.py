@@ -202,3 +202,53 @@ def test_migration_0154_encrypts_active_and_scrubs_terminal_legacy_plaintext_row
         assert "langfuse_public_key" not in raw_terminal
         assert raw_terminal["langfuse_host"] == "https://legacy.langfuse.example"
         assert raw_terminal["trace_id"] == "t-legacy"
+
+
+@pytest.mark.django_db
+def test_migration_0154_skips_active_encryption_when_key_is_ephemeral(
+    user, workspace, eval_template, settings
+):
+    """Local installs without a persistent key must keep active creds readable while scrubbing terminal rows."""
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+    legacy_creds = {
+        "langfuse_secret_key": "sk-lf-local-ephemeral-test",
+        "langfuse_public_key": "pk-lf-local-ephemeral-test",
+        "langfuse_host": "https://legacy.langfuse.example",
+    }
+    pending = ExternalEvalConfig.objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        eval_template=eval_template,
+        name="ephemeral-pending",
+        mapping={"output": "hi"},
+        platform="langfuse",
+        credentials=dict(legacy_creds),
+        status=StatusChoices.PENDING,
+    )
+    completed = ExternalEvalConfig.objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        eval_template=eval_template,
+        name="ephemeral-completed",
+        mapping={"output": "hi"},
+        platform="langfuse",
+        credentials=dict(legacy_creds),
+        status=StatusChoices.COMPLETED,
+    )
+    with connection.cursor() as cursor:
+        for row_id in (pending.id, completed.id):
+            cursor.execute(
+                "UPDATE tracer_external_eval_config SET credentials = %s WHERE id = %s",
+                [json.dumps(legacy_creds), str(row_id)],
+            )
+
+    with connection.schema_editor() as schema_editor:
+        MIGRATION_0154.encrypt_and_scrub_external_eval_credentials(
+            django_apps, schema_editor
+        )
+
+    raw_pending = _raw_db_credentials(pending.id)
+    assert raw_pending["langfuse_secret_key"] == "sk-lf-local-ephemeral-test"
+    raw_completed = _raw_db_credentials(completed.id)
+    assert "langfuse_secret_key" not in raw_completed
+    assert "langfuse_public_key" not in raw_completed
