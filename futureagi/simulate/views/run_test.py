@@ -7922,8 +7922,9 @@ class CallExecutionRerunView(APIView):
                 try:
                     if rerun_type == "eval_only":
                         with transaction.atomic():
-                            # Under the lock, so a verdict a grader stored since
-                            # the call was loaded is snapshotted and kept.
+                            # Under the lock, so a verdict a grader stored or
+                            # chat metadata written since the call was loaded
+                            # is preserved rather than overwritten.
                             reread_under_lock([call_execution])
                             # Save eval-only snapshot before clearing
                             self._save_eval_snapshot(call_execution)
@@ -7937,21 +7938,30 @@ class CallExecutionRerunView(APIView):
                                 call_execution.eval_outputs
                             )
 
-                            call_execution.call_metadata = (
-                                call_execution.call_metadata or {}
+                            metadata = (
+                                copy.deepcopy(call_execution.call_metadata)
+                                if isinstance(call_execution.call_metadata, dict)
+                                else {}
                             )
-                            call_execution.call_metadata["eval_started"] = False
-                            call_execution.call_metadata["eval_completed"] = False
+                            metadata["eval_started"] = False
+                            metadata["eval_completed"] = False
                             # Its scoring clock starts here, not at the call's old
                             # completion, so the coordinator's wait is not a timeout.
                             stamp_eval_queued(
-                                call_execution.call_metadata,
+                                metadata,
                                 rerun_eval_ids,
                                 now=timezone.now(),
                             )
+                            call_execution.call_metadata = metadata
                             cleared.add(call_execution, slots=cleared_slots)
                             cleared.keep()
-                            call_execution.save()
+                            call_execution.save(
+                                update_fields=[
+                                    "eval_outputs",
+                                    "call_metadata",
+                                    "updated_at",
+                                ]
+                            )
 
                         # Evals will be handled by RerunCoordinatorWorkflow below
                         has_pending_evals = True
