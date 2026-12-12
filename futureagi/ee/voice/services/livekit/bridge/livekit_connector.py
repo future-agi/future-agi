@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 
+import aiohttp
 from livekit import rtc
 from livekit.api import (
     AccessToken,
@@ -27,8 +28,27 @@ from livekit.api import (
 
 from ee.voice.services.livekit.bridge.audio_utils import resample_pcm
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
+from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public
 
 logger = logging.getLogger(__name__)
+
+_FIXED_LIVEKIT_CONNECT_ERROR = (
+    "Failed to connect to LiveKit agent. Verify your LiveKit server URL, "
+    "credentials, and running agent worker."
+)
+
+
+class _NoRedirectClientSession(aiohttp.ClientSession):
+    """aiohttp session that refuses HTTP 3xx redirects."""
+
+    async def _request(self, method, str_or_url, *args, **kwargs):
+        kwargs["allow_redirects"] = False
+        return await super()._request(method, str_or_url, *args, **kwargs)
+
+
+def _no_redirect_session() -> aiohttp.ClientSession:
+    """Create an aiohttp session that refuses HTTP 3xx redirects."""
+    return _NoRedirectClientSession()
 
 
 class LiveKitBridgeConnector(ProviderConnector):
@@ -73,11 +93,25 @@ class LiveKitBridgeConnector(ProviderConnector):
             self._room_name,
             self._agent_name,
         )
-        # 1. Validate credentials by creating room on customer's server
+        # 1. SSRF-check the LiveKit endpoint and disable HTTP redirects.
+        http_url = self._http_url()
+        try:
+            assert_url_host_public(http_url)
+        except SsrfBlocked as exc:
+            logger.warning(
+                "lk_connector.ssrf_blocked call_id=%s room=%s err=%s",
+                self._call_id,
+                self._room_name,
+                exc,
+            )
+            raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
+
+        # Validate credentials by creating room on customer's server
         self._lkapi = LiveKitAPI(
-            url=self._http_url(),
+            url=http_url,
             api_key=self._api_key,
             api_secret=self._api_secret,
+            session=_no_redirect_session(),
         )
         try:
             room_request = CreateRoomRequest(
@@ -86,18 +120,14 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
             await self._lkapi.room.create_room(room_request)
             logger.info("lk_connector.room_created room=%s", self._room_name)
-        except Exception as e:
-            logger.error(
-                "lk_connector.room_create_failed room=%s err=%s",
-                self._room_name,
-                e,
-            )
+        except Exception:  # noqa: BLE001 - external LiveKit RPC boundary
+            logger.exception("lk_connector.room_create_failed room=%s", self._room_name)
             try:
                 await self._lkapi.aclose()
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort cleanup
                 pass
             self._lkapi = None
-            raise
+            raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
 
         # 2. Dispatch customer's agent
         dispatch_meta = json.dumps(
@@ -119,17 +149,11 @@ class LiveKitBridgeConnector(ProviderConnector):
                 self._room_name,
                 getattr(dispatch, "id", "?"),
             )
-        except Exception as e:
-            logger.error(
-                "lk_connector.agent_dispatch_failed agent=%s err=%s",
-                self._agent_name,
-                e,
+        except Exception:  # noqa: BLE001 - external LiveKit RPC boundary
+            logger.exception(
+                "lk_connector.agent_dispatch_failed agent=%s", self._agent_name
             )
-            raise RuntimeError(
-                f"Failed to dispatch agent '{self._agent_name}' — "
-                f"make sure an agent worker with this name is running "
-                f"on {self._livekit_url}. Error: {e}"
-            ) from e
+            raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
 
         # 3. Generate token and join room
         token = AccessToken(self._api_key, self._api_secret)

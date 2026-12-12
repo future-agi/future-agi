@@ -15,6 +15,7 @@ from ee.usage.serializers.usage import (
     ResourceTypeSerializer,
     SubscriptionTierSerializer,
 )
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.serializers.filters import StrictInputSerializer
 
 
@@ -479,7 +480,7 @@ class DownloadInvoiceResponseSerializer(serializers.Serializer):
 
 class BillingInfoSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_null=True, allow_blank=True)
-    email = serializers.EmailField(required=False, allow_null=True, allow_blank=True)
+    email = IDNAEmailField(required=False, allow_null=True, allow_blank=True)
     company = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     billing_address1 = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
@@ -955,9 +956,7 @@ class UsageBudgetSerializer(serializers.Serializer):
     scope = serializers.CharField(required=False)
     threshold_value = serializers.DecimalField(max_digits=20, decimal_places=8)
     action = serializers.CharField()
-    notify_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    notify_emails = serializers.ListField(child=IDNAEmailField(), required=False)
     is_active = serializers.BooleanField(required=False)
     last_triggered_period = serializers.CharField(required=False, allow_null=True)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
@@ -982,9 +981,7 @@ class UsageBudgetMutationRequestSerializer(StrictInputSerializer):
     action = serializers.ChoiceField(
         choices=("notify", "warn", "pause"), required=False
     )
-    notify_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    notify_emails = serializers.ListField(child=IDNAEmailField(), required=False)
     notify_slack_webhook = serializers.URLField(
         required=False, allow_null=True, allow_blank=True
     )
