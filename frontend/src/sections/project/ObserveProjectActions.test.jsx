@@ -38,6 +38,11 @@ vi.mock("src/api/project/project-detail", () => {
 vi.mock("./RightSection/ProjectRightSection", () => ({ default: () => null }));
 vi.mock("./ExperimentListView", () => ({ default: () => null }));
 vi.mock("./ProjectFtux", () => ({ default: () => null }));
+// The OTLP forwarding section reads the signed-in user's role from the auth
+// context, which these tests do not render.
+vi.mock("../project-detail/OtlpForwardingSettings", () => ({
+  default: () => null,
+}));
 vi.mock("../projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
