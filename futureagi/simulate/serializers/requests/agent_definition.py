@@ -42,6 +42,70 @@ _LIVEKIT_LEGACY_SCHEMES = ("wss", "https", "ws", "http")
 _LIVEKIT_STRICT_SCHEMES = ("wss", "https")
 
 
+_BLOCKED_LIVEKIT_HOST_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".localdomain",
+)
+_BLOCKED_LIVEKIT_HOSTS = frozenset(
+    {
+        "localhost",
+        "metadata",
+        "metadata.google.internal",
+        "host.docker.internal",
+        "0.0.0.0",
+    }
+)
+
+
+def _check_livekit_host_ssrf(hostname: str) -> None:
+    """Reject private, loopback, link-local, metadata, or internal LiveKit hosts."""
+    import ipaddress
+    import socket
+
+    from tfc.utils.ssrf_guard import IPClass, classify_ip
+
+    host_clean = hostname.strip().rstrip(".").lower()
+    if (
+        not host_clean
+        or host_clean in _BLOCKED_LIVEKIT_HOSTS
+        or any(host_clean.endswith(sfx) for sfx in _BLOCKED_LIVEKIT_HOST_SUFFIXES)
+    ):
+        raise serializers.ValidationError(
+            "LiveKit URL must point to a public host, not a local or internal address."
+        )
+
+    # Check direct IP literals (including IPv4, IPv6, integer/hex/octal IPv4).
+    ip_candidate = None
+    try:
+        ip_candidate = ipaddress.ip_address(host_clean)
+    except ValueError:
+        try:
+            ip_candidate = ipaddress.IPv4Address(socket.inet_aton(host_clean))
+        except OSError:
+            ip_candidate = None
+
+    if ip_candidate is not None:
+        if classify_ip(ip_candidate) is not IPClass.PUBLIC:
+            raise serializers.ValidationError(
+                "LiveKit URL must point to a public address, not a private or internal IP."
+            )
+        return
+
+    # If the hostname resolves via DNS, ensure every resolved address is public.
+    try:
+        infos = socket.getaddrinfo(host_clean, None)
+    except OSError:
+        return
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        if classify_ip(addr) is not IPClass.PUBLIC:
+            raise serializers.ValidationError(
+                "LiveKit URL host resolves to a private or internal address."
+            )
+
+
 def validate_livekit_url_value(
     value: Any, *, allow_legacy_schemes: bool = False
 ) -> Any:
@@ -61,6 +125,7 @@ def validate_livekit_url_value(
         or parsed.password
     ):
         raise serializers.ValidationError(_LIVEKIT_URL_ERROR)
+    _check_livekit_host_ssrf(parsed.hostname)
     return raw
 
 

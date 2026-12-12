@@ -24,6 +24,7 @@ import {
 } from "../../store/alertFilterState";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import ErrorState from "src/components/error-state";
 import { formatNumberWithCommas } from "../../../UsersView/common";
 import _ from "lodash";
 import {
@@ -109,7 +110,7 @@ export default function AlertsListView() {
   }, [refreshFn, setRefreshFn]);
 
   // Fetch data
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: [
       "alerts-list",
       page,
@@ -145,7 +146,9 @@ export default function AlertsListView() {
     },
     select: (d) => d.data?.result,
     keepPreviousData: true,
-    refetchInterval: 10000,
+    meta: { errorHandled: true },
+    refetchInterval: (query) =>
+      query.state.status === "error" ? false : 10000,
   });
 
   const items = useMemo(
@@ -187,10 +190,7 @@ export default function AlertsListView() {
   const handleRowSelectionChange = useCallback(
     (newSelection) => {
       setRowSelection(newSelection);
-      const newSelected = Object.keys(newSelection)
-        .filter((k) => newSelection[k])
-        .map((k) => items[parseInt(k, 10)])
-        .filter(Boolean);
+      const newSelected = items.filter((item) => Boolean(newSelection[item.id]));
       setSelectedRows(newSelected);
     },
     [items, setSelectedRows],
@@ -376,20 +376,30 @@ export default function AlertsListView() {
       >
         <Actions />
 
-        <DataTable
-          columns={columns}
-          data={items}
-          isLoading={isLoading}
-          rowCount={total}
-          rowSelection={rowSelection}
-          onRowSelectionChange={handleRowSelectionChange}
-          columnVisibility={columnVisibility}
-          onRowClick={handleRowClick}
-          getRowId={(row) => row.id}
-          enableSelection
-          rowHeight={ROW_HEIGHT.default}
-          emptyMessage="No alerts found"
-        />
+        {isError && items.length === 0 ? (
+          <ErrorState
+            role="alert"
+            title="Couldn't load alerts"
+            detail="We couldn't reach the alerts service. Try again in a moment."
+            onRetry={() => refetch()}
+            sx={{ flex: 1 }}
+          />
+        ) : (
+          <DataTable
+            columns={columns}
+            data={items}
+            isLoading={isLoading}
+            rowCount={total}
+            rowSelection={rowSelection}
+            onRowSelectionChange={handleRowSelectionChange}
+            columnVisibility={columnVisibility}
+            onRowClick={handleRowClick}
+            getRowId={(row) => row.id}
+            enableSelection
+            rowHeight={ROW_HEIGHT.default}
+            emptyMessage="No alerts found"
+          />
+        )}
 
         <DataTablePagination
           page={page}
