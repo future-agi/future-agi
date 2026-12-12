@@ -1,3 +1,4 @@
+import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 /* eslint-disable react/prop-types */
 import React, { useState } from "react";
 import {
@@ -5,8 +6,7 @@ import {
   Stack,
   Typography,
   TextField,
-  Switch,
-  FormControlLabel,
+  MenuItem,
   Paper,
   Alert,
   IconButton,
@@ -20,21 +20,53 @@ import {
 import { Icon } from "@iconify/react";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 
+// What each override does on the gateway (modeldb/orgdb, the cost and
+// validation plugins, auto, /v1/models, /v1/capabilities, /v1/count_tokens).
+// Change them together.
+// Each help names managed models only on a deployment that offers them.
+const limitsHelp = (managedOffered) =>
+  `A request asking for more output than Max output tokens is refused (400 max_tokens_exceeds_limit); one that sets no max_tokens is sent with that limit. An estimated input above Max input tokens is refused (413 input_too_large).${managedOffered ? " Limits apply to Future AGI models too." : ""}`;
+const pricingHelp = (managedOffered) =>
+  `Prices calls made with your own provider keys. A Cost Tracking custom price for the same model wins over these; a blank field keeps the model database's price.${managedOffered ? " Future AGI models are always billed at their catalog price." : ""}`;
+const CAPABILITIES_HELP =
+  "Off refuses a request that uses the capability (400 model_capability_error). On allows it even where the model database says the model lacks it. Default keeps the model database's value. Prompt caching only changes what /v1/models and /v1/capabilities report.";
+
+// A capability override is three-state: unset (the model database's value),
+// on or off.
+const CAPABILITY_STATES = [
+  { value: "default", label: "Default" },
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+];
+
+const capabilityState = (v) => {
+  if (v === true) return "on";
+  if (v === false) return "off";
+  return "default";
+};
+
 const CAPABILITY_FIELDS = [
-  { key: "function_calling", label: "Function Calling" },
-  { key: "parallel_tool_calls", label: "Parallel Tool Calls" },
+  { key: "function_calling", label: "Function calling" },
+  { key: "parallel_tool_calls", label: "Parallel tool calls" },
   { key: "vision", label: "Vision" },
-  { key: "audio_input", label: "Audio Input" },
-  { key: "audio_output", label: "Audio Output" },
+  { key: "audio_input", label: "Audio input" },
+  { key: "audio_output", label: "Audio output" },
   { key: "pdf_input", label: "PDF Input" },
   { key: "streaming", label: "Streaming" },
-  { key: "response_schema", label: "Response Schema" },
-  { key: "system_messages", label: "System Messages" },
-  { key: "prompt_caching", label: "Prompt Caching" },
+  { key: "response_schema", label: "Response schema" },
+  { key: "system_messages", label: "System messages" },
+  { key: "prompt_caching", label: "Prompt caching" },
   { key: "reasoning", label: "Reasoning" },
 ];
 
-const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
+// `managedOffered` false: the deployment offers no managed models, so no
+// limit or price is explained for them.
+const ModelDatabaseConfigTab = ({
+  modelDatabase,
+  onChange,
+  managedOffered = true,
+}) => {
+  const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const config = modelDatabase || {};
   const overrides = config.overrides || {};
@@ -52,9 +84,11 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
   };
 
   const removeModel = (modelId) => {
-    const updated = { ...overrides };
-    delete updated[modelId];
-    updateOverrides(updated);
+    requestRemoval(`Model override ${modelId}`, () => {
+      const updated = { ...overrides };
+      delete updated[modelId];
+      updateOverrides(updated);
+    });
   };
 
   const updateModel = (modelId, field, value) => {
@@ -80,15 +114,15 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
     });
   };
 
-  const updateCapability = (modelId, field, value) => {
+  // state is "default" (remove the override), "on" or "off".
+  const updateCapability = (modelId, field, state) => {
     const current = overrides[modelId] || {};
-    const capabilities = current.capabilities || {};
+    const capabilities = { ...(current.capabilities || {}) };
+    if (state === "default") delete capabilities[field];
+    else capabilities[field] = state === "on";
     updateOverrides({
       ...overrides,
-      [modelId]: {
-        ...current,
-        capabilities: { ...capabilities, [field]: value },
-      },
+      [modelId]: { ...current, capabilities },
     });
   };
 
@@ -96,20 +130,25 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
 
   return (
     <Box>
+      {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         <Icon icon="solar:database-linear" width={24} />
-        <Typography variant="h6">Model Database Overrides</Typography>
+        <Typography variant="h6">Model database overrides</Typography>
       </Stack>
 
       <Alert severity="info" sx={{ mb: 2 }}>
         Override model metadata (token limits, pricing, capabilities) for this
-        organization. Overrides are merged on top of the global model database.
+        organization&apos;s requests. Overrides are merged on top of the
+        gateway&apos;s model database: a field you leave blank keeps its value.{" "}
+        {managedOffered
+          ? "Prices: a Cost Tracking custom price wins over these, and Future AGI models stay on their catalog price."
+          : "Prices: a Cost Tracking custom price wins over these."}
       </Alert>
 
       {/* Add model */}
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Typography variant="subtitle2" sx={{ mb: 1 }}>
-          Add Model Override
+          Add model override
         </Typography>
         <Stack direction="row" spacing={1}>
           <Autocomplete
@@ -126,7 +165,7 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Model ID (e.g. gpt-4o, claude-sonnet-4-20250514)"
+                placeholder="Model ID (e.g. gpt-5.2, claude-sonnet-4-6)"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -143,7 +182,7 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
             onClick={addModel}
             disabled={!newModelId.trim() || !!overrides[newModelId.trim()]}
           >
-            Add Override
+            Add override
           </Button>
         </Stack>
       </Paper>
@@ -180,6 +219,7 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
                 <IconButton
                   sx={{ color: "status.danger.fg" }}
                   size="small"
+                  aria-label={`Remove model override ${modelId}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     removeModel(modelId);
@@ -191,15 +231,18 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
             </AccordionSummary>
             <AccordionDetails>
               <Stack spacing={2}>
-                {/* Token Limits */}
+                {/* Token limits */}
                 <Typography variant="body2" fontWeight={500}>
-                  Token Limits
+                  Token limits
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {limitsHelp(managedOffered)}
                 </Typography>
                 <Stack direction="row" spacing={2}>
                   <TextField
                     size="small"
                     type="number"
-                    label="Max Input Tokens"
+                    label="Max input tokens"
                     value={ov.max_input_tokens ?? ""}
                     onChange={(e) =>
                       updateModel(
@@ -215,7 +258,7 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
                   <TextField
                     size="small"
                     type="number"
-                    label="Max Output Tokens"
+                    label="Max output tokens"
                     value={ov.max_output_tokens ?? ""}
                     onChange={(e) =>
                       updateModel(
@@ -235,6 +278,9 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
                 {/* Pricing */}
                 <Typography variant="body2" fontWeight={500}>
                   Pricing (USD per token)
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {pricingHelp(managedOffered)}
                 </Typography>
                 <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
                   <TextField
@@ -262,7 +308,7 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
                   <TextField
                     size="small"
                     type="number"
-                    label="Cached Input per Token"
+                    label="Cached input per token"
                     value={pricing.cached_input_per_token ?? ""}
                     onChange={(e) =>
                       updatePricing(
@@ -274,36 +320,10 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
                     inputProps={{ step: 0.000001 }}
                     sx={{ width: 180 }}
                   />
-                  <TextField
-                    size="small"
-                    type="number"
-                    label="Batch Input per Token"
-                    value={pricing.batch_input_per_token ?? ""}
-                    onChange={(e) =>
-                      updatePricing(
-                        modelId,
-                        "batch_input_per_token",
-                        e.target.value,
-                      )
-                    }
-                    inputProps={{ step: 0.000001 }}
-                    sx={{ width: 180 }}
-                  />
-                  <TextField
-                    size="small"
-                    type="number"
-                    label="Batch Output per Token"
-                    value={pricing.batch_output_per_token ?? ""}
-                    onChange={(e) =>
-                      updatePricing(
-                        modelId,
-                        "batch_output_per_token",
-                        e.target.value,
-                      )
-                    }
-                    inputProps={{ step: 0.000001 }}
-                    sx={{ width: 180 }}
-                  />
+                  {/* No batch price fields: the gateway prices no call at
+                      batch rates (its batch jobs call the provider's regular
+                      API), so a batch price would change nothing. Stored
+                      values are left as they are. */}
                 </Stack>
 
                 <Divider />
@@ -312,22 +332,28 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
                 <Typography variant="body2" fontWeight={500}>
                   Capabilities
                 </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {CAPABILITIES_HELP}
+                </Typography>
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                   {CAPABILITY_FIELDS.map(({ key, label }) => (
-                    <FormControlLabel
+                    <TextField
                       key={key}
-                      control={
-                        <Switch
-                          size="small"
-                          checked={capabilities[key] ?? false}
-                          onChange={(e) =>
-                            updateCapability(modelId, key, e.target.checked)
-                          }
-                        />
+                      select
+                      size="small"
+                      label={label}
+                      value={capabilityState(capabilities[key])}
+                      onChange={(e) =>
+                        updateCapability(modelId, key, e.target.value)
                       }
-                      label={<Typography variant="caption">{label}</Typography>}
-                      sx={{ minWidth: 160 }}
-                    />
+                      sx={{ width: 180 }}
+                    >
+                      {CAPABILITY_STATES.map((st) => (
+                        <MenuItem key={st.value} value={st.value}>
+                          {st.label}
+                        </MenuItem>
+                      ))}
+                    </TextField>
                   ))}
                 </Stack>
               </Stack>

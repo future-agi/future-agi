@@ -119,7 +119,7 @@ func main() {
 		redisPrefix = "agentcc:"
 	}
 	if cfg.Redis.Enabled {
-		rc, err := redisstate.NewClient(redisstate.Config{
+		rc, connected, err := redisstate.NewResilientClient(redisstate.Config{
 			Address:  cfg.Redis.Address,
 			Password: cfg.Redis.Password,
 			DB:       cfg.Redis.DB,
@@ -127,12 +127,16 @@ func main() {
 			Timeout:  cfg.Redis.Timeout,
 		})
 		if err != nil {
-			slog.Warn("redis state unavailable, running in single-instance mode", "error", err)
+			slog.Warn("redis state misconfigured, running in single-instance mode", "error", err)
 		} else {
 			redisClient = rc
 			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
 			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
-			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			if connected {
+				slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			} else {
+				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			}
 		}
 	}
 
@@ -567,8 +571,21 @@ func main() {
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
+		seededPeriod := ""
 		if startupRestore != nil {
-			startupRestore.ConfigChanged(orgID)
+			seededPeriod = startupRestore.ConfigChangedSeededPeriod(orgID)
+		}
+		if budgetPlugin != nil && cfg.ControlPlane.URL != "" {
+			budgetPlugin.ReseedOrg(orgID, seededPeriod, func(period string) *tenant.SpendSummary {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+				if err != nil {
+					slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
+					return nil
+				}
+				return summary
+			})
 		}
 	}
 
@@ -657,8 +674,8 @@ func main() {
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
 	if cfg.ControlPlane.URL != "" {
-		go tenant.RunControlPlaneSync(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
-			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore)
+		go tenant.RunControlPlaneSyncWithReady(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
+			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore, srv.MarkInitialSyncDone)
 	}
 
 	// Handle shutdown signals.

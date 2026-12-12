@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -57,16 +58,19 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 
 	now := time.Now()
 	job := &async.Job{
-		ID:           async.GenerateJobID(),
-		Status:       async.StatusQueued,
-		OrgID:        orgID,
-		Principal:    caller.principal,
-		EndpointType: rc.EndpointType,
-		Request:      rc.Request,
-		Metadata:     copyMetadata(rc.Metadata),
-		CreatedAt:    now,
-		TTL:          ttl,
-		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC
+		ID:             async.GenerateJobID(),
+		Status:         async.StatusQueued,
+		OrgID:          orgID,
+		Principal:      caller.principal,
+		SubmitterKeyID: caller.identity.KeyID,
+		SubmitterOrgID: caller.identity.OrgID,
+		SubmitterHash:  caller.keyHash,
+		EndpointType:   rc.EndpointType,
+		Request:        rc.Request,
+		Metadata:       copyMetadata(rc.Metadata),
+		CreatedAt:      now,
+		TTL:            ttl,
+		ExpiresAt:      now.Add(ttl + 24*time.Hour), // extra buffer before GC
 	}
 
 	// Capture the admission response before a worker can mutate the live job.
@@ -76,7 +80,10 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		"created_at": job.CreatedAt,
 		"expires_at": job.ExpiresAt,
 	}
-	h.asyncWorker.Submit(job)
+	if err := h.asyncWorker.SubmitErr(job); err != nil {
+		writeStoreUnavailable(w, "async job", err)
+		return true
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -112,7 +119,11 @@ func (h *Handlers) GetAsyncJob(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, err)
 		return
 	}
-	job := h.asyncStore.GetForPrincipal(jobID, caller.principal)
+	job, err := h.asyncStore.GetForPrincipalErr(jobID, caller.principal)
+	if err != nil {
+		writeStoreUnavailable(w, "async job", err)
+		return
+	}
 
 	if job == nil {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
@@ -153,7 +164,12 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authorize and cancel atomically; never authorize a snapshot then delete by ID.
-	if !h.asyncStore.CancelForPrincipal(jobID, caller.principal) {
+	deleted, err := h.asyncStore.CancelForPrincipalErr(jobID, caller.principal)
+	if err != nil {
+		writeStoreUnavailable(w, "async job", err)
+		return
+	}
+	if !deleted {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
 	}
@@ -177,6 +193,9 @@ type asyncCallerInfo struct {
 	rawKey string
 	// identity is the non-bearer reference saved for scheduled execution.
 	identity auth.ScheduledIdentity
+	// keyHash is the non-bearer SHA-256 key digest persisted in shared stores
+	// so another replica can bind identity against its own KeyStore.
+	keyHash string
 }
 
 // asyncCaller uses the same credential precedence as KeyAuth. Org-scoped
@@ -201,7 +220,7 @@ func (h *Handlers) asyncCaller(r *http.Request) (asyncCallerInfo, bool) {
 	if key == nil {
 		return asyncCallerInfo{}, false
 	}
-	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity()}
+	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity(), keyHash: key.KeyHash}
 	caller.principal = storedJobPrincipal(key.ID, caller.orgID)
 	return caller, true
 }
@@ -261,6 +280,16 @@ func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestCont
 		model = match
 	}
 	return h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, model)
+}
+
+func writeStoreUnavailable(w http.ResponseWriter, feature string, err error) {
+	slog.Warn(feature+" store unavailable", "error", err)
+	models.WriteError(w, &models.APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    models.ErrTypeServer,
+		Code:    "store_unavailable",
+		Message: feature + " store unavailable, try again",
+	})
 }
 
 func copyMetadata(m map[string]string) map[string]string {

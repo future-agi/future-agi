@@ -83,7 +83,7 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
       { key: 'explicit', shape: 'explicit', total: 0, cost: 0 },
       { key: 'experiment', shape: 'experiment', total: 0, cost: 0 },
     ];
-    for (const [index, item] of inputs.entries()) {
+    const buildTraceSpec = (index: number, item: typeof inputs[number]) => {
       const isOR = ['or', 'explicit', 'experiment'].includes(item.shape);
       const user = isOR ? orUser : plainUser;
       const sessionName = ['or-0', 'or-1', 'or-2'].includes(item.key) ? session : `${prefix}-${item.key}-session`;
@@ -119,8 +119,31 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
           cfg.additionalSpans = [{ spanId: '0000000000000003', parentSpanId: '0000000000000001', name: 'independent LLM', attributes: { ...identity, ...usage(18, 5.85e-6), 'fi.span.kind': 'llm' } }];
         } else cfg.rootAttributes = { ...identity, ...usage(18, 5.85e-6), 'fi.span.kind': 'llm', 'input.value': prompt, 'output.value': output };
       }
-      cases.push({ ...item, user, session: sessionName, start: began, input: prompt, output, seeded: await sendTrace(req, cfg) });
-    }
+      return { ...item, user, session: sessionName, start: began, input: prompt, output, cfg };
+    };
+    const specs = inputs.map((item, index) => buildTraceSpec(index, item));
+    cases.length = specs.length;
+    // Send the first trace alone so the collector auto-creates `projectName`
+    // without racing, then send the remaining 19 traces with bounded concurrency 4.
+    const { cfg: firstCfg, ...firstMeta } = specs[0];
+    cases[0] = { ...firstMeta, seeded: await sendTrace(req, firstCfg) };
+    let nextIndex = 1;
+    let sendFailed = false;
+    const sendSettled = await Promise.allSettled(Array.from({ length: 4 }, async () => {
+      while (!sendFailed) {
+        const idx = nextIndex++;
+        if (idx >= specs.length) return;
+        try {
+          const { cfg, ...meta } = specs[idx];
+          cases[idx] = { ...meta, seeded: await sendTrace(req, cfg) };
+        } catch (err) {
+          sendFailed = true;
+          throw err;
+        }
+      }
+    }));
+    const sendRejected = sendSettled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (sendRejected) throw sendRejected.reason;
     await testInfo.attach('seeded-or-shaped-fixtures', { body: JSON.stringify(cases, (_, v) => typeof v === 'bigint' ? String(v) : v), contentType: 'application/json' });
     const projects = await probe.pg<{ id: string; name: string; trace_type: string }>(
       'SELECT id, name, trace_type FROM tracer_project WHERE name = ANY($1) AND organization_id = $2 AND workspace_id = $3',

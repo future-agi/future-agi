@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any, get_args
@@ -9,9 +10,26 @@ from django.conf import settings
 from drf_yasg import openapi
 from rest_framework import serializers
 
+from simulate.constants.url_gym import (
+    MAX_URL_GYM_EXTRA_ORIGINS,
+    MAX_URL_GYM_MAX_STATES,
+    MAX_URL_GYM_OPENAPI_BYTES,
+    MIN_URL_GYM_MAX_STATES,
+    URL_GYM_DEFAULT_MAX_STATES,
+    URL_GYM_MAX_URL_LENGTH,
+    CaptureWritePolicy,
+    UrlGymMode,
+    UrlGymTrack,
+)
 from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
+    MAX_CHOICE_NAMES,
+    MAX_ENV_CHOICES,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
+    is_runner_reserved_environment,
+    usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
@@ -31,7 +49,18 @@ from simulate.services.connected_agent_config import (
     ConnectionFieldError,
     validate_connection,
 )
-from simulate.services.harness_credentials import agent_version_secret_ref
+from simulate.services.harness_build_overrides import (
+    NATIVE_PYTHONS,
+    NODE_LOCKFILE,
+)
+from simulate.services.harness_credentials import (
+    agent_version_secret_ref,
+    infer_credential_purpose,
+)
+from simulate.services.url_gym import (
+    validate_website_auth_secret_ref,
+    validate_website_source,
+)
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
@@ -108,13 +137,184 @@ class SecretReferenceSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=255)
     version = serializers.CharField(max_length=255, required=False, allow_null=True)
     purpose = serializers.ChoiceField(
-        choices=("target_provider", "simulator_provider", "source_checkout")
+        choices=(
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login",
+        )
+    )
+
+
+class WebsiteSourceSerializer(StrictInputSerializer):
+    """Typed website-capture source payload for URL-to-Gym builds."""
+
+    url = serializers.URLField(max_length=URL_GYM_MAX_URL_LENGTH)
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices,
+        default=UrlGymMode.AUTO,
+        required=False,
+    )
+    auth_secret_alias = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+    )
+    openapi_spec = serializers.CharField(
+        max_length=MAX_URL_GYM_OPENAPI_BYTES,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+    )
+    extra_origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=MAX_URL_GYM_EXTRA_ORIGINS,
+        required=False,
+        default=list,
+    )
+    max_states = serializers.IntegerField(
+        min_value=MIN_URL_GYM_MAX_STATES,
+        max_value=MAX_URL_GYM_MAX_STATES,
+        default=URL_GYM_DEFAULT_MAX_STATES,
+        required=False,
+    )
+    capture_write_policy = serializers.ChoiceField(
+        choices=CaptureWritePolicy.choices,
+        default=CaptureWritePolicy.BLOCK,
+        required=False,
+    )
+    authorization_attested = serializers.BooleanField()
+    target_is_test_tenant = serializers.BooleanField(default=False, required=False)
+
+
+class _FiniteFloatField(serializers.FloatField):
+    """FloatField that rejects ``NaN`` and infinite values."""
+
+    def to_internal_value(self, data: Any) -> float:
+        value = float(super().to_internal_value(data))
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Value must be a finite number.")
+        return value
+
+
+class UrlGymProvenanceSerializer(serializers.Serializer):
+    """Typed schema validator for ``url-gym-provenance.json`` written by ALK authoring."""
+
+    schema_version = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    track = serializers.ChoiceField(choices=UrlGymTrack.choices)
+    reasons = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        required=False,
+        default=list,
+    )
+    target_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH, required=False, allow_null=True
+    )
+    final_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    redirect_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    requested_mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    capture_epoch_ms = serializers.IntegerField(
+        min_value=0,
+        max_value=9_223_372_036_854_775_807,
+        required=False,
+        allow_null=True,
+    )
+    origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        default=list,
+    )
+    origins_count = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    states = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    exchanges = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    miss_rate = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    critic_iterations = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    structural_score = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    structural_scores = serializers.DictField(
+        child=_FiniteFloatField(min_value=0.0, max_value=1.0),
+        required=False,
+        default=dict,
+    )
+    archive_digest = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise serializers.ValidationError(
+                "provenance payload must be a JSON object"
+            )
+        normalized = dict(data)
+        raw_origins = normalized.get("origins")
+        if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
+            normalized.setdefault("origins_count", raw_origins)
+            normalized["origins"] = []
+        elif isinstance(raw_origins, list):
+            coerced_origins: list[Any] = []
+            for item in raw_origins:
+                if isinstance(item, Mapping) and isinstance(item.get("host"), str):
+                    coerced_origins.append(item["host"])
+                else:
+                    coerced_origins.append(item)
+            normalized["origins"] = coerced_origins
+        raw_scores = normalized.get("structural_scores")
+        if raw_scores == [] or raw_scores is None:
+            normalized["structural_scores"] = {}
+        return dict(super().to_internal_value(normalized))
+
+
+class HarnessBuildOptionsSerializer(serializers.Serializer):
+    """Allowlisted pre-build overrides persisted to ``payload.metadata.build_overrides``."""
+
+    python_version = serializers.ChoiceField(
+        choices=NATIVE_PYTHONS,
+        required=False,
+        allow_null=True,
+    )
+    node_lockfile = serializers.ChoiceField(
+        choices=NODE_LOCKFILE,
+        required=False,
+        allow_null=True,
+    )
+    python_extras = serializers.ListField(
+        child=serializers.RegexField(
+            r"^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$", max_length=40
+        ),
+        max_length=8,
+        required=False,
     )
 
 
 class HarnessSourceSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
-        choices=("github", "archive", "bundle", "remote", "provider")
+        choices=("github", "archive", "bundle", "remote", "provider", "website")
     )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
@@ -139,6 +339,7 @@ class HarnessSourceSerializer(serializers.Serializer):
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
+    website = WebsiteSourceSerializer(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
     )
@@ -149,6 +350,13 @@ class HarnessSourceSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
     )
+    build_options = HarnessBuildOptionsSerializer(required=False, allow_null=True)
+
+    def validate_environment_values(self, values):
+        problems = check_variable_values(values)
+        if problems:
+            raise serializers.ValidationError(problems[0])
+        return values
 
     def validate(self, attrs):
         kind = attrs["kind"]
@@ -161,6 +369,10 @@ class HarnessSourceSerializer(serializers.Serializer):
         ):
             raise serializers.ValidationError(
                 {"subfolder": "not supported yet; builds use the repository root"}
+            )
+        if attrs.get("website") is not None and kind != "website":
+            raise serializers.ValidationError(
+                {"website": "only a website source accepts website configuration"}
             )
         if kind == "github":
             if not attrs.get("repository"):
@@ -187,6 +399,23 @@ class HarnessSourceSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"endpoint": "required for remote sources"}
             )
+        elif kind == "website":
+            website = attrs.get("website")
+            if not website:
+                raise serializers.ValidationError(
+                    {"website": "required for website sources"}
+                )
+            # When nested under HarnessJobCreateSerializer, secret_refs live on the
+            # sibling ``agent`` object and are cross-checked in its validate().
+            is_standalone = self.parent is None
+            try:
+                validate_website_source(
+                    website,
+                    secret_refs=self.context.get("secret_refs") or (),
+                    validate_secret_refs=is_standalone,
+                )
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"website": exc.detail}) from exc
         return attrs
 
 
@@ -356,17 +585,26 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"invalid environment-variable alias: {alias!r}"
                 )
-            if alias.startswith("SIMULATOR_"):
+            if alias.upper().startswith("SIMULATOR_"):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
+                )
+            if is_runner_reserved_environment(alias):
+                raise serializers.ValidationError(
+                    f"runner-reserved environment-variable alias: {alias!r}"
                 )
             if reference["manager"] != "platform-vault":
                 raise serializers.ValidationError(
                     "agent secret_refs only accept manager platform-vault"
                 )
-            if reference["purpose"] != "target_provider":
+            if reference["purpose"] not in (
+                "target_provider",
+                "browser_provider",
+                "target_site_login",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept purpose target_provider"
+                    "agent secret_refs only accept purpose target_provider, "
+                    "browser_provider, or target_site_login"
                 )
         return value
 
@@ -700,6 +938,39 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             " agent version, never echoed."
         ),
     )
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        write_only=True,
+        max_length=MAX_AGENT_ENV_NAMES,
+        help_text=(
+            "Names the build form marked required; kept on the environment's first"
+            " agent version with the ones its check finds."
+        ),
+    )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.CharField(max_length=255), max_length=MAX_CHOICE_NAMES
+        ),
+        required=False,
+        write_only=True,
+        max_length=MAX_ENV_CHOICES,
+        help_text=(
+            "Groups of names the build form needs one of; kept on the environment's"
+            " first agent version."
+        ),
+    )
+
+    def validate_required_env_names(self, value):
+        usable = [
+            name
+            for name in filter_user_environment_names(value)
+            if not check_credential_values({name: ""})
+        ]
+        return list(dict.fromkeys(usable))
+
+    def validate_required_env_choices(self, value):
+        return usable_env_choices(value)
 
     def to_internal_value(self, data):
         # Names are checked, then seeded as names-only refs, before the fields
@@ -718,7 +989,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 for name in sorted(secret_values):
                     if secret_values[name]:
                         # A given value wins over a ref under the same name.
-                        refs[name] = agent_version_secret_ref(name)
+                        refs[name] = agent_version_secret_ref(
+                            name, purpose=infer_credential_purpose(name, data)
+                        )
                 data = {**data, "agent": {**agent, "secret_refs": refs}}
         return super().to_internal_value(data)
 
@@ -764,6 +1037,15 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "suggested_evals",
             # Written only by the build; they name stored archives and its seed.
             "authoring_object_key",
+            "authoring_uncertified",
+            "resume_point",
+            "pending_agent_version_id",
+            "build_inputs",
+            "build_overrides",
+            "build_questions",
+            "build_parked",
+            "input_requests",
+            "rejected_input_requests",
             "sealed_bundle_object_key",
             "authoring_revision",
             "authoring_frozen_evidence",
@@ -944,6 +1226,18 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                         raise serializers.ValidationError(
                             {"metadata": exc.errors}
                         ) from exc
+
+        # Cross-check website auth_secret_alias against agent.secret_refs (both operands live here).
+        if attrs["source"]["kind"] == "website":
+            try:
+                validate_website_auth_secret_ref(
+                    attrs["source"]["website"],
+                    secret_refs=attrs["agent"].get("secret_refs") or {},
+                )
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError(
+                    {"source": {"website": exc.detail}}
+                ) from exc
 
         # An alias may not appear in BOTH the inline plaintext
         # source.environment_values (Channel 1) and agent.secret_refs — only
@@ -1474,13 +1768,40 @@ class HarnessPreflightSerializer(HarnessJobCreateSerializer):
     )
 
 
+class HarnessPreflightEvidenceSerializer(serializers.Serializer):
+    path = serializers.CharField()
+    line = serializers.IntegerField(min_value=1)
+
+
+class HarnessPreflightSourceSerializer(serializers.Serializer):
+    languages = serializers.ListField(child=serializers.CharField(), required=False)
+    candidates = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    entrypoint_candidates = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    python_extras = serializers.ListField(child=serializers.CharField(), required=False)
+
+
 class HarnessPreflightCheckSerializer(serializers.Serializer):
     id = serializers.CharField()
     label = serializers.CharField()
-    status = serializers.ChoiceField(choices=("passed", "failed", "skipped"))
+    status = serializers.ChoiceField(
+        choices=("passed", "failed", "skipped", "pass", "warn", "block")
+    )
     detail = serializers.CharField(allow_blank=True)
     missing = serializers.ListField(child=serializers.CharField())
     fix = serializers.CharField(allow_null=True)
+    reason_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    attribution = serializers.ChoiceField(
+        choices=("outside_scope", "user_actionable", "platform_internal"),
+        required=False,
+        allow_null=True,
+    )
+    evidence = HarnessPreflightEvidenceSerializer(many=True, required=False)
 
 
 class HarnessPreflightCredentialsSerializer(serializers.Serializer):
@@ -1503,6 +1824,10 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     rejected = serializers.ListField(child=serializers.CharField())
     credential_files = serializers.ListField(child=serializers.CharField())
     agent_definition_id = serializers.CharField(required=False)
+    elapsed_ms = serializers.IntegerField(required=False, min_value=0)
+    source = HarnessPreflightSourceSerializer(  # type: ignore[assignment]
+        required=False, allow_null=True
+    )
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):
@@ -1616,6 +1941,156 @@ class HarnessJobInfoSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField(allow_null=True)
 
 
+class HarnessBuildFailureSummarySerializer(serializers.Serializer):
+    """Actionable, secret-safe diagnosis of a failed environment build."""
+
+    owner = serializers.ChoiceField(
+        choices=("agent_code", "agent_config", "infrastructure", "environment")
+    )
+    title = serializers.CharField()
+    message = serializers.CharField()
+    action_hint = serializers.CharField()
+    evidence_excerpt = serializers.CharField(allow_null=True, allow_blank=True)
+    cause = serializers.CharField(allow_null=True, allow_blank=True)
+    code = serializers.CharField()
+
+
+class HarnessBuildInputOptionSerializer(serializers.Serializer):
+    """One selectable choice for a paused build's input field."""
+
+    value = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, required=False, default="")
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        return {**super().get_fields(), "label": serializers.CharField()}
+
+
+class HarnessBuildInputValidationSerializer(serializers.Serializer):
+    """Safe client-side validation hints for a paused build's input field."""
+
+    min_length = serializers.IntegerField(min_value=0, max_value=65536, required=False)
+    max_length = serializers.IntegerField(min_value=0, max_value=65536, required=False)
+    accept = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class HarnessBuildInputFieldSerializer(serializers.Serializer):
+    """One requested input field for a paused environment build."""
+
+    key = serializers.CharField()
+    kind = serializers.ChoiceField(
+        choices=("secret", "env_var", "file", "agent_config", "choice", "text")
+    )
+    description = serializers.CharField(allow_blank=True, required=False, default="")
+    sensitive = serializers.BooleanField(default=False)
+    process = serializers.CharField(allow_null=True, required=False)
+    source_location = serializers.CharField(allow_null=True, required=False)
+    options = HarnessBuildInputOptionSerializer(many=True, required=False, default=list)
+    validation = HarnessBuildInputValidationSerializer(required=False)
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        fields = super().get_fields()
+        fields["label"] = serializers.CharField()
+        fields["required"] = serializers.BooleanField(default=True)
+        return fields
+
+
+class HarnessBuildInputRequestSerializer(serializers.Serializer):
+    """Structured request for missing customer inputs on a parked build."""
+
+    schema_version = serializers.CharField()
+    reason_code = serializers.CharField()
+    failed_stage = serializers.CharField()
+    resume_stage = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks")
+    )
+    summary = serializers.CharField()
+    allow_start_over = serializers.BooleanField(default=True)
+    allow_cancel = serializers.BooleanField(default=True)
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        fields = super().get_fields()
+        fields["fields"] = HarnessBuildInputFieldSerializer(many=True)
+        return fields
+
+
+class HarnessBuildCheckpointSerializer(serializers.Serializer):
+    """Public summary of a saved partial build checkpoint (never exposes storage keys)."""
+
+    resume_stage = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks"),
+        allow_null=True,
+    )
+    failed_stage = serializers.CharField(allow_null=True, allow_blank=True)
+    completed_stages = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("understand", "world", "scenarios", "validation")
+        )
+    )
+    saved_at = serializers.CharField(allow_null=True)
+    rounds = serializers.IntegerField(min_value=0)
+    reason = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class HarnessCredentialProbeResultSerializer(serializers.Serializer):
+    """Result of one live read-only provider or target probe."""
+
+    provider = serializers.CharField()
+    aliases = serializers.ListField(child=serializers.CharField())
+    ok = serializers.BooleanField()
+    message = serializers.CharField(allow_blank=True)
+    target_name = serializers.CharField(required=False, allow_blank=True)
+    retryable = serializers.BooleanField(required=False)
+    rejected = serializers.BooleanField(required=False)
+    unverified = serializers.BooleanField(required=False)
+    reason_code = serializers.CharField(required=False, allow_blank=True)
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        return {**super().get_fields(), "label": serializers.CharField()}
+
+
+class HarnessBuildSecretFileRefSerializer(serializers.Serializer):
+    """Reference to an uploaded credential file staged via secret-files/ or stored in the workspace."""
+
+    manager = serializers.CharField(max_length=255, required=False)
+    key = serializers.CharField(max_length=255, required=False)
+    version = serializers.CharField(max_length=255, required=False, allow_null=True)
+    purpose = serializers.CharField(max_length=255, required=False)
+    credential_file_id = serializers.UUIDField(required=False)
+    id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if not (attrs.get("key") or attrs.get("credential_file_id") or attrs.get("id")):
+            raise serializers.ValidationError(
+                "Provide either a staged secret reference (key) or credential_file_id."
+            )
+        return attrs
+
+
+class HarnessPublicFailureFieldsSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False)
+    path = serializers.CharField(required=False)
+    line = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class HarnessPublicFailureSerializer(serializers.Serializer):
+    attribution = serializers.ChoiceField(
+        choices=("outside_scope", "user_actionable", "platform_internal")
+    )
+    code = serializers.CharField()
+    title = serializers.CharField()
+    message = serializers.CharField()
+    fields = HarnessPublicFailureFieldsSerializer(required=False)  # type: ignore[assignment]
+    actions = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("retry", "answer", "edit_source", "contact_support")
+        )
+    )
+    incident_ref = serializers.CharField(allow_null=True)
+    charge_waived = serializers.BooleanField()
+    retryable = serializers.BooleanField()
+
+
 class HarnessJobStatusSerializer(serializers.Serializer):
     state = serializers.CharField()
     stage = serializers.CharField()
@@ -1645,11 +2120,17 @@ class HarnessJobStatusSerializer(serializers.Serializer):
         required=False,
     )
     failure = serializers.JSONField(allow_null=True)
+    failure_summary = HarnessBuildFailureSummarySerializer(
+        allow_null=True, required=False
+    )
+    input_request = HarnessBuildInputRequestSerializer(allow_null=True, required=False)
+    checkpoint = HarnessBuildCheckpointSerializer(allow_null=True, required=False)
+    public_failure = HarnessPublicFailureSerializer(allow_null=True, required=False)
     retry_from = serializers.ChoiceField(
-        choices=("start", "checks"),
+        choices=("start", "world", "scenarios", "validation", "checks"),
         allow_null=True,
         required=False,
-        help_text="Where trying a stopped build again starts; null when it cannot be tried again.",
+        help_text="Where trying or resuming a stopped build starts; null when it cannot be resumed.",
     )
 
 
@@ -1949,3 +2430,17 @@ class HarnessSecretFileUploadSerializer(serializers.Serializer):
     environment_name = serializers.CharField(
         help_text="Environment variable that will point to the mounted file.",
     )
+
+
+class BuildSecretAnswerSerializer(serializers.Serializer):
+    """Write-only secret submission for an open secret build question (PLAT-3 §6.6)."""
+
+    value = serializers.CharField(
+        max_length=4096,
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+
+class BuildSecretAnswerResponseSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=("accepted",))
