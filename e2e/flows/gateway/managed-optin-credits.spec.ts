@@ -78,7 +78,7 @@ interface GatewayError {
 test.describe.configure({ timeout: FLOW_TIMEOUT });
 
 test(
-  'GW-E2E-007: an org admin distinguishes credits OFF from an enabled organization with no credit',
+  'GW-E2E-045: an org admin distinguishes credits OFF from an enabled organization with no credit',
   {
     // Starts OFF. Explicit API fixture setup enables it; there is no UI opt-in.
     tag: ['@flow', NEW_ORG_DEFAULT_OFF_TAG],

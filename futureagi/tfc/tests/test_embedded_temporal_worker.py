@@ -117,9 +117,8 @@ def test_plans_poll_generic_queues_and_a_single_slot_exact_queue(fake_registry):
     assert exact.activities == ["exact_aggregation-activity"]
     assert (exact.max_activities, exact.max_workflow_tasks) == (1, 1)
     sql = next(plan for plan in plans if plan.queue == "sql_workbench")
-    assert sql.workflows == ["sql_workbench-workflow"] and sql.activities == [
-        "sql_workbench-activity"
-    ]
+    assert sql.workflows == ["sql_workbench-workflow"]
+    assert sql.activities == ["sql_workbench-activity"]
     assert (sql.max_activities, sql.max_workflow_tasks) == (2, 2)
 
 
@@ -196,13 +195,17 @@ def test_zero_activity_threads_names_its_variable(monkeypatch):
 def test_worker_kwargs_size_each_worker_to_its_own_slots():
     client = object()
     interceptor = object()
-    pool = object()
     generic = embedded._QueuePlan("tasks_xl", [], [], 8, 8)
     exact = embedded._QueuePlan("exact_aggregation", [], [], 1, 1)
+    generic_pool = object()
+    exact_pool = object()
 
-    generic_kwargs = embedded._worker_kwargs(client, generic, interceptor, pool)
-    exact_kwargs = embedded._worker_kwargs(client, exact, interceptor, pool)
+    generic_kwargs = embedded._worker_kwargs(client, generic, interceptor, generic_pool)
+    exact_kwargs = embedded._worker_kwargs(client, exact, interceptor, exact_pool)
 
+    # Each worker runs its activities on the pool made for its own queue.
+    assert generic_kwargs["activity_executor"] is generic_pool
+    assert exact_kwargs["activity_executor"] is exact_pool
     # temporalio builds a per-Worker workflow pool sized to the slots when no
     # shared executor is passed.
     assert "workflow_task_executor" not in generic_kwargs

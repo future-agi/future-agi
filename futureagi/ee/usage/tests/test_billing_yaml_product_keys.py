@@ -29,6 +29,7 @@ from django.conf import settings
 from ee.agenthub.insights import billing as insights_billing
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig
+from ee.usage.tests.test_billing_config import OPTIONAL_GATEWAY_DIMENSIONS
 from tfc.capabilities.registry import (
     FEATURE_INSIGHTS,
     FEATURE_INSTANT_EVAL,
@@ -62,10 +63,6 @@ CLOUD_GATED = sorted(f.id for f in FEATURE_REGISTRY.values() if not f.oss_baseli
 
 # The keys this change adds to billing.yaml.
 NEW_CALL_TYPES = set(CREDIT_EVENTS)
-NEW_GATEWAY_CALL_TYPES = {
-    BillingEventType.GATEWAY_LOG_BYTES.value,
-    BillingEventType.GATEWAY_MANAGED_SPEND.value,
-}
 NEW_ENTITLEMENT_FEATURES = {
     FEATURE_JEV_MODELS.id,
     FEATURE_INSTANT_EVAL.id,
@@ -101,21 +98,15 @@ def _skip_if_overlay_predates_new_keys(billing, key_is_new):
         )
 
 
-def _skip_if_overlay_predates_gateway_keys(billing, key_is_new):
-    if (
-        key_is_new
-        and not _testing_main()
-        and not (NEW_GATEWAY_CALL_TYPES & set(billing.get_all_call_types()))
-    ):
-        pytest.skip("the cloud overlay checked out predates the gateway billing keys")
-
-
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
 def test_every_event_type_is_an_api_call_type(billing, event_type):
     _skip_if_overlay_predates_new_keys(billing, event_type.value in NEW_CALL_TYPES)
-    _skip_if_overlay_predates_gateway_keys(
-        billing, event_type.value in NEW_GATEWAY_CALL_TYPES
-    )
+    # The optional gateway call types may be absent, as in test_billing_config.py.
+    if (
+        event_type.value in OPTIONAL_GATEWAY_DIMENSIONS
+        and event_type.value not in billing.get_all_call_types()
+    ):
+        pytest.skip("billing.yaml leaves this optional gateway call type out")
     assert event_type.value in billing.get_all_call_types()
 
 

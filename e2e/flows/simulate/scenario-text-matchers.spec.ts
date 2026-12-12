@@ -50,7 +50,7 @@ interface ScenarioPage {
 
 // A finished environment is not needed to list scenarios: the list reads HostedHarnessScenario rows.
 // So, as lib/simulate-seed.ts does for call executions, the rows are created through the real Django
-// ORM inside the running backend: an environment HostedHarnessJob (as SIM-E2E-003 makes one), then
+// ORM inside the running backend: an environment HostedHarnessJob (as SIM-E2E-102 makes one), then
 // harness_scenarios.index_scenarios(environment, documents, prune=True), the call the backend test
 // futureagi/simulate/tests/test_harness_scenario_text_matchers.py makes. It writes database rows only
 // (no object storage), and HARNESS_VERSIONING_ENABLED stays off, so the list is the plain suite
@@ -84,14 +84,14 @@ def main():
         agent_name=f"e2e-sim4-agent-{suffix}",
         agent_type=AgentDefinition.AgentTypeChoices.VOICE,
         inbound=True,
-        description="e2e SIM-E2E-004 seed",
+        description="e2e SIM-E2E-103 seed",
         organization=organization,
         workspace=workspace,
         languages=["en"],
     )
     run_test = RunTest.objects.create(
         name=f"e2e-sim4-run-test-{suffix}",
-        description="e2e SIM-E2E-004 seed",
+        description="e2e SIM-E2E-103 seed",
         agent_definition=agent_definition,
         organization=organization,
         workspace=workspace,
@@ -170,7 +170,7 @@ function seedScenarios(organizationId: string, workspaceId: string): Seeded {
   return JSON.parse(stdout.trim().split('\n').pop() ?? '') as Seeded;
 }
 
-test('SIM-E2E-004: a scenario\'s text filters match part of the text', {
+test('SIM-E2E-103: a scenario\'s text filters match part of the text', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-103', area: 'simulate',

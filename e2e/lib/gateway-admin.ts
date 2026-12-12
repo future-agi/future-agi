@@ -1,7 +1,7 @@
 // H6: the gateway's admin API (`/-/...`, agentcc-gateway/internal/server/server.go
 // routes) in one place, so flows stop copying the token default and the 404
 // handling (GW-E2E-002, -005, -007, -008 call it inline). Reads only, plus the
-// PUT the bc3 fallback proof needs and the credits-granted push GW-E2E-020
+// PUT the bc3 fallback proof needs and the credits-granted push GW-E2E-046
 // seeds Future AGI credit with. Local stacks only: the token is the compose
 // files' published dev token, which e2e/stack/*.env run with
 // AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN=1.

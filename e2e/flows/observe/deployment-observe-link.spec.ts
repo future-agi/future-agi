@@ -61,7 +61,7 @@ async function expectTraceOn(probe: StateProbe, traceId: string, spanCount: numb
   return projects[0].id;
 }
 
-test('OBS-E2E-064: a deployment\'s Observe project is the one its traces land in, with two default alerts', {
+test('OBS-E2E-076: a deployment\'s Observe project is the one its traces land in, with two default alerts', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'OBS-E2E-076', area: 'observe',

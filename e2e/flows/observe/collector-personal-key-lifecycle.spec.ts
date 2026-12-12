@@ -26,7 +26,7 @@ const HTTP_REQUEST = 5_000;
 test.use({ trace: 'off', video: 'off' });
 test.skip(process.env.E2E_STACK === 'standalone', 'Retained credentials need an opted-in disposable Distributed stack (lib/retained-credentials.ts)');
 
-test('OBS-E2E-063: personal traces remain visible while retired and revoked credentials are refused', {
+test('OBS-E2E-075: personal traces remain visible while retired and revoked credentials are refused', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'OBS-E2E-075', area: 'observe',

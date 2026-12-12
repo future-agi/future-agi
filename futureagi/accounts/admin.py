@@ -1,24 +1,16 @@
-import structlog
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.core.cache import caches
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q
-from django.http import (
-    HttpResponseBadRequest,
-    HttpResponseForbidden,
-    HttpResponseNotAllowed,
-    HttpResponseRedirect,
-    JsonResponse,
-)
+from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
-from django.utils.decorators import method_decorator
 from django.utils.html import format_html, format_html_join
-from django.views.decorators.csrf import csrf_protect
 
-from accounts.api_key_revocation import publish_key_revocation
 from accounts.models.auth_token import AuthToken
 from accounts.models.gcp_marketplace import (
     GCPMarketplaceEntitlement,
@@ -28,7 +20,6 @@ from accounts.models.gcp_marketplace import (
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.sos_service import build_sos_handoff_url
 
 from .models import (
@@ -37,11 +28,9 @@ from .models import (
     User,
 )
 
-logger = structlog.get_logger(__name__)
-
 
 @admin.register(Organization)
-class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
+class OrganizationAdmin(admin.ModelAdmin):
     list_display = [
         "name",
         "display_name",
@@ -69,7 +58,7 @@ class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(HardEraseAdminMixin, UserAdmin):
+class CustomUserAdmin(UserAdmin):
     list_display = [
         "email",
         "name",
@@ -233,6 +222,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         )
 
 
+DELETED_WHILE_OPEN = (
+    "This API key was deleted while the form was open; the changes were not saved."
+)
+
+
+class OrgApiKeyAdminForm(forms.ModelForm):
+    """Refuses to submit an edit of a key deleted since the form was opened."""
+
+    class Meta:
+        model = OrgApiKey
+        fields = "__all__"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
+        if self.instance.pk and deleted.exists():
+            raise forms.ValidationError(DELETED_WHILE_OPEN)
+        return cleaned_data
+
+
 @admin.register(OrgApiKey)
 class OrgApiKeyAdmin(admin.ModelAdmin):
     list_display = [
@@ -247,44 +256,14 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     ]
     list_filter = ["type", "enabled", "created_at", "organization"]
     search_fields = ["name", "organization__name", "user__email"]
-    # The secret is stored as a keyed hash (L03); the admin shows only its hint.
-    readonly_fields = [
-        "id",
-        "name",
-        "masked_api_key",
-        "secret_key_hint",
-        "created_at",
-        "type",
-        "user",
-        "organization",
-        "workspace",
-    ]
-
-    @admin.display(description="API key")
-    def masked_api_key(self, obj):
-        from model_hub.models.api_key import mask_key
-
-        return mask_key(obj.api_key)
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-    def get_readonly_fields(self, request, obj=None):
-        fields = list(self.readonly_fields)
-        if obj is not None and not obj.enabled:
-            fields.append("enabled")
-        return fields
-
+    readonly_fields = ["id", "api_key", "secret_key", "created_at"]
     ordering = ["-created_at"]
 
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
         ("Status", {"fields": ("enabled", "expires_at")}),
-        ("Keys", {"fields": ("masked_api_key", "secret_key_hint")}),
+        ("Keys", {"fields": ("api_key", "secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
 
@@ -295,30 +274,48 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             .select_related("organization", "user", "workspace")
         )
 
-    # A key disabled or deleted here must leave fi-collector's cache too.
+    form = OrgApiKeyAdminForm
+
     def save_model(self, request, obj, form, change):
-        from django.core.exceptions import PermissionDenied
-
-        from accounts.api_key_policy import is_retired_key
-
         if not change:
-            raise PermissionDenied("Create personal keys from your account session.")
-        old = OrgApiKey._base_manager.get(pk=obj.pk)
-        if obj.enabled and (not old.enabled or is_retired_key(old)):
-            raise PermissionDenied("The admin may disable keys, not re-enable them.")
-        super().save_model(request, obj, form, change)
-        if form is not None and "enabled" in form.changed_data and not obj.enabled:
-            publish_key_revocation(obj)
+            super().save_model(request, obj, form, change)
+            return
+        # The form loaded the row earlier, so a plain save would write its
+        # stale ``deleted`` flag over a delete made in the meantime. Re-read the
+        # row under a lock and write only the fields the form changed. The
+        # manager reads by key alone (no workspace scope, whose outer join
+        # Postgres cannot lock) and skips deleted rows.
+        with transaction.atomic():
+            current = (
+                OrgApiKey.no_workspace_objects.select_for_update()
+                .filter(pk=obj.pk)
+                .first()
+            )
+            if current is None:
+                request._org_api_key_save_refused = True
+                self.message_user(request, DELETED_WHILE_OPEN, messages.ERROR)
+                return
+            if form is None:
+                obj.save()
+                return
+            changed = [
+                name
+                for name in form.changed_data
+                if name in {field.name for field in OrgApiKey._meta.concrete_fields}
+            ]
+            if changed:
+                obj.save(update_fields=[*changed, "updated_at"])
 
-    def delete_model(self, request, obj):
-        super().delete_model(request, obj)
-        publish_key_revocation(obj)
-
-    def delete_queryset(self, request, queryset):
-        keys = list(queryset)
-        super().delete_queryset(request, queryset)
-        for key in keys:
-            publish_key_revocation(key)
+    def response_change(self, request, obj):
+        # A save refused above leaves only its error message: no "changed
+        # successfully" after it, and back to the list, as the key is gone.
+        if getattr(request, "_org_api_key_save_refused", False):
+            return HttpResponseRedirect(
+                reverse(
+                    f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"
+                )
+            )
+        return super().response_change(request, obj)
 
 
 @admin.register(AuthToken)
@@ -346,6 +343,43 @@ class AuthTokenAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related("user")
 
 
+# Prefixes of keys named by keyed digests rather than by an email or address,
+# with what the first digest of the key stands for. The blocked keys list shows
+# these identifiers as short labels; its delete form carries the whole key.
+_DIGEST_KEY_NAMES = {
+    "login_block_v2:": "address + email",
+    "login_attempts_v2:": "address + email",
+    "account_block_v2:": "email",
+    "account_attempts_v2:": "email",
+    "auth-admission:": "address",
+}
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _short_digest(part):
+    """A digest as "digest" and its first twelve characters; any other part of
+    an identifier (an admission route group) as it is."""
+    bare = part.strip("{}")
+    if len(bare) == 64 and set(bare) <= _HEX_DIGITS:
+        return f"digest {bare[:12]}..."
+    return part
+
+
+def _readable_identifier(identifier, prefix):
+    """The identifier of a listed key as the blocked keys list shows it.
+
+    An email or address shows as it is. A digest identifier shows what its
+    first digest stands for and the start of each digest, for example
+    "email: digest 3f9a1c2e4b5d..."; an admission window's route group
+    follows its address digest.
+    """
+    name = _DIGEST_KEY_NAMES.get(prefix)
+    if name is None:
+        return identifier
+    parts = " / ".join(_short_digest(part) for part in identifier.split(":"))
+    return f"{name}: {parts}"
+
+
 class BlockedKeysAdmin(admin.ModelAdmin):
     """Custom admin view to manage blocked IPs and users in Redis.
 
@@ -361,7 +395,17 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
-        # User account blocking (views/user.py - failed login)
+        # Sign-in counts and blocks (views/user.py - failed login), keyed on
+        # digests. Listed before "login_attempts_", which also matches
+        # "login_attempts_v2:" keys, so each key gets its own label.
+        ("login_block_v2:", "Blocked Sign-in (Address + Email)"),
+        ("login_attempts_v2:", "Failed Sign-ins (Address + Email)"),
+        ("account_block_v2:", "Blocked Account (All Addresses)"),
+        ("account_attempts_v2:", "Account Sign-in Attempts (All Addresses)"),
+        # Admission windows of the account routes (AuthMonitoringMiddleware in
+        # authentication.py), per address and per address and identity.
+        ("auth-admission:", "Account Route Admission Window"),
+        # User account blocks and counts written before the digest keys above
         ("user_blocked_", "Blocked User Account"),
         ("login_attempts_", "Failed Login Attempts"),
         # Auth monitoring middleware (tfc/middleware/auth_monitoring.py)
@@ -418,7 +462,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                         {
                             "raw_key": key_str,
                             "type": label,
-                            "identifier": identifier,
+                            "identifier": _readable_identifier(identifier, prefix),
                             "ttl": ttl if ttl > 0 else "No expiry",
                         }
                     )
@@ -456,6 +500,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
             "IP Request Log (Login/Signup)": "badge-rate",
             "Rate Limited IP (Password Reset)": "badge-rate",
             "Rate Limit Request Log (Password Reset)": "badge-rate",
+            "Blocked Sign-in (Address + Email)": "badge-user",
+            "Failed Sign-ins (Address + Email)": "badge-attempts",
+            "Blocked Account (All Addresses)": "badge-user",
+            "Account Sign-in Attempts (All Addresses)": "badge-attempts",
+            "Account Route Admission Window": "badge-rate",
             "Blocked User Account": "badge-user",
             "Failed Login Attempts": "badge-attempts",
             "Failed Auth Attempts (Middleware)": "badge-attempts",
@@ -518,7 +567,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                 <thead>
                     <tr>
                         <th>Type</th>
-                        <th>Identifier (IP / Email)</th>
+                        <th>Identifier (IP / Email / Digest)</th>
                         <th>TTL</th>
                         <th>Action</th>
                     </tr>
@@ -592,25 +641,26 @@ class BlockedKeyProxy(User):
 admin.site.register(BlockedKeyProxy, BlockedKeysAdmin)
 
 
-MIN_SOS_REASON_LENGTH = 5
-
-
 def has_sos_access(user):
     """Whether `user` may start an SOS session.
 
-    Strictly restricted to active superusers (never plain `is_staff`).
+    The admin exists for SOS support work, so staff status is the grant: any
+    non-superuser staff account sees the SOS page and nothing else. Superusers
+    keep the full admin.
     """
-    return bool(user.is_authenticated and user.is_active and user.is_superuser)
+    return bool(user.is_authenticated and user.is_active and user.is_staff)
 
 
 class SOSLoginAdmin(admin.ModelAdmin):
     """Custom admin view to start an SOS (support impersonation) session.
 
-    Search for an active non-superuser account and mint a one-time handoff code
-    to the frontend's /sos route. Strictly gated to active superusers, forbids
-    impersonating another superuser, requires an explicit reason, writes an
-    audit log entry on every attempt, and enforces CSRF + POST-only on minting
-    endpoints.
+    Search for an active user and mint them a token pair, then hand off to the
+    frontend's /sos route which stores the tokens and flips on SOS Mode. It is
+    gated on the operator's own admin session, so the operator is identifiable
+    and the handoff is audit-logged.
+
+    Access requires an active staff account (`is_staff`) — see `has_sos_access`.
+    Superusers qualify, since Django's admin already grants them staff status.
     """
 
     RESULT_LIMIT = 50
@@ -624,19 +674,19 @@ class SOSLoginAdmin(admin.ModelAdmin):
             ),
             path(
                 "login/",
-                csrf_protect(self.admin_site.admin_view(self.start_sos_session_view)),
+                self.admin_site.admin_view(self.start_sos_session_view),
                 name="accounts_sosloginproxy_login",
             ),
             path(
                 "copy-link/",
-                csrf_protect(self.admin_site.admin_view(self.copy_sos_link_view)),
+                self.admin_site.admin_view(self.copy_sos_link_view),
                 name="accounts_sosloginproxy_copy_link",
             ),
         ]
 
     def sos_login_view(self, request):
         if not has_sos_access(request.user):
-            raise PermissionDenied("SOS login requires superuser access.")
+            raise PermissionDenied("SOS login requires staff access.")
 
         query = request.GET.get("q", "").strip()
         users, total_count = [], 0
@@ -671,134 +721,46 @@ class SOSLoginAdmin(admin.ModelAdmin):
         }
         return TemplateResponse(request, "admin/sos_login.html", context)
 
-    def _record_admin_audit_entry(self, request, target, reason: str, source: str):
-        """Emit structured audit log and best-effort Django Admin LogEntry."""
-        logger.warning(
-            "sos_impersonation_audit",
-            operator_id=str(getattr(request.user, "id", None)),
-            operator_email=getattr(request.user, "email", None),
-            target_user_id=str(target.id),
-            target_email=target.email,
-            target_organization=getattr(target.organization, "name", None),
-            reason=reason,
-            source=source,
-            remote_addr=request.META.get("REMOTE_ADDR"),
-        )
-        try:
-            from django.contrib.admin.models import CHANGE, LogEntry
-            from django.contrib.contenttypes.models import ContentType
-
-            LogEntry.objects.create(
-                user_id=request.user.pk,
-                content_type_id=ContentType.objects.get_for_model(User).pk,
-                object_id=str(target.pk),
-                object_repr=str(target.email)[:200],
-                action_flag=CHANGE,
-                change_message=f"SOS impersonation ({source}): {reason}"[:500],
-            )
-        except Exception:
-            # Structured audit log above is authoritative; do not fail if
-            # django_admin_log is unavailable in unit/non-DB contexts.
-            pass
-
-    def _authorize_and_build_sos_url(
-        self, request, user_id: str, reason: str, source: str
-    ):
-        """Validate superuser gate, non-superuser target, reason, and audit log.
-
-        Returns ``(url, error_message, error_status)``.
-        """
-        if not has_sos_access(request.user):
-            logger.warning(
-                "sos_impersonation_denied",
-                denial_reason="superuser_required",
-                operator_id=str(getattr(request.user, "id", None)),
-                operator_email=getattr(request.user, "email", None),
-                target_user_id=str(user_id or ""),
-                source=source,
-            )
-            return None, "SOS login requires superuser access.", 403
-
-        cleaned_reason = (reason or "").strip()
-        if len(cleaned_reason) < MIN_SOS_REASON_LENGTH:
-            logger.warning(
-                "sos_impersonation_denied",
-                denial_reason="missing_reason",
-                operator_id=str(getattr(request.user, "id", None)),
-                operator_email=getattr(request.user, "email", None),
-                target_user_id=str(user_id or ""),
-                source=source,
-            )
-            return (
-                None,
-                f"An explicit reason (at least {MIN_SOS_REASON_LENGTH} characters) is required for SOS impersonation.",
-                400,
-            )
-
-        try:
-            target = User.objects.select_related("organization").get(
-                id=user_id, is_active=True
-            )
-        except (User.DoesNotExist, ValidationError, ValueError):
-            return None, "Active user not found.", 400
-
-        if target.is_superuser:
-            logger.warning(
-                "sos_impersonation_denied",
-                denial_reason="target_is_superuser",
-                operator_id=str(getattr(request.user, "id", None)),
-                operator_email=getattr(request.user, "email", None),
-                target_user_id=str(target.id),
-                target_email=target.email,
-                reason=cleaned_reason,
-                source=source,
-            )
-            return None, "Superuser accounts cannot be impersonated via SOS.", 403
-
-        url, error = build_sos_handoff_url(
-            str(target.id), source=source, operator=request.user
-        )
-        if error:
-            return None, error, 400
-
-        self._record_admin_audit_entry(request, target, cleaned_reason, source)
-        return url, None, 200
-
     def _build_sos_url(self, request, user_id, source):
         """Delegate to the SOS service; returns (url, error_message)."""
         return build_sos_handoff_url(user_id, source=source, operator=request.user)
 
-    @method_decorator(csrf_protect)
     def start_sos_session_view(self, request):
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
 
-        url, error, status_code = self._authorize_and_build_sos_url(
-            request,
-            request.POST.get("user_id", ""),
-            request.POST.get("reason", ""),
-            "django_admin",
+        if not has_sos_access(request.user):
+            self.message_user(
+                request,
+                "SOS login requires staff access.",
+                messages.ERROR,
+            )
+            return HttpResponseRedirect("../")
+
+        url, error = self._build_sos_url(
+            request, request.POST.get("user_id", ""), "django_admin"
         )
         if error:
-            if status_code == 403:
-                return HttpResponseForbidden(error)
-            return HttpResponseBadRequest(error)
+            self.message_user(request, error, messages.ERROR)
+            return HttpResponseRedirect("../")
 
         return HttpResponseRedirect(url)
 
-    @method_decorator(csrf_protect)
     def copy_sos_link_view(self, request):
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
 
-        url, error, status_code = self._authorize_and_build_sos_url(
-            request,
-            request.POST.get("user_id", ""),
-            request.POST.get("reason", ""),
-            "django_admin_copy_link",
+        if not has_sos_access(request.user):
+            return JsonResponse(
+                {"error": "SOS login requires staff access."},
+                status=403,
+            )
+
+        url, error = self._build_sos_url(
+            request, request.POST.get("user_id", ""), "django_admin_copy_link"
         )
         if error:
-            return JsonResponse({"error": error}, status=status_code)
+            return JsonResponse({"error": error}, status=400)
 
         return JsonResponse({"url": url})
 
@@ -832,14 +794,24 @@ _original_get_app_list = admin.AdminSite.get_app_list
 
 
 def _sos_only_app_list(self, request, app_label=None):
-    """Restrict admin index visibility strictly to superusers.
+    """Restrict non-superusers to the SOS page.
 
-    Non-superuser staff accounts have no SOS access and receive no admin index
-    entries. Direct URLs are also refused by each admin's own permission checks.
+    Without this, "staff sees only SOS" holds only because such accounts happen
+    to carry no other model permissions. Filtering the index makes it a rule
+    rather than an accident. Direct URLs are already refused by each admin's own
+    permission checks.
     """
-    if not getattr(request.user, "is_superuser", False):
-        return []
-    return _original_get_app_list(self, request, app_label)
+    app_list = _original_get_app_list(self, request, app_label)
+    if request.user.is_superuser:
+        return app_list
+
+    for app in app_list:
+        app["models"] = [
+            model
+            for model in app["models"]
+            if model["object_name"] == SOSLoginProxy.__name__
+        ]
+    return [app for app in app_list if app["models"]]
 
 
 admin.AdminSite.get_app_list = _sos_only_app_list

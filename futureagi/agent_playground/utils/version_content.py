@@ -3,7 +3,6 @@ from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import (
@@ -26,13 +25,13 @@ from agent_playground.services.node_crud import (
     _create_input_ports_from_prompt,
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
+    _resolve_ref_port,
 )
 from agent_playground.utils.reference_locks import reference_versions
 
 logger = structlog.get_logger(__name__)
 
 
-@transaction.atomic
 def update_version_content(
     graph,
     version: GraphVersion,
@@ -75,17 +74,8 @@ def update_version_content(
     Raises:
         ValidationError: If temp_ids cannot be resolved or validation fails.
     """
-    from agent_playground.services.engine.output_sinks.scope import validate_node_sinks
-
-    # Authorize the complete snapshot before deleting or creating any content.
-    for node_data in nodes_data:
-        validate_node_sinks(node_data.get("config", {}), graph)
-
     if node_connections_data is None:
         node_connections_data = []
-    # Referenced versions and ports must come from graphs the caller can use.
-    if organization is None:
-        organization = getattr(graph, "organization", None)
 
     now = timezone.now()
     Edge.no_workspace_objects.filter(graph_version=version).update(
@@ -107,13 +97,7 @@ def update_version_content(
 
     node_id_to_node: dict[UUID, Node] = {}
     for node_data in nodes_data:
-        node = create_node(
-            version,
-            node_data,
-            skip_validation=skip_validation,
-            organization=organization,
-            workspace=workspace,
-        )
+        node = create_node(version, node_data, skip_validation=skip_validation)
         node_id_to_node[node.id] = node
 
         prompt_data = node_data.get("prompt_template")
@@ -132,13 +116,7 @@ def update_version_content(
             # Use FE-supplied output ports if provided, otherwise create default output
             if fe_ports:
                 for port_data in fe_ports:
-                    create_port(
-                        node,
-                        port_data,
-                        skip_validation=skip_validation,
-                        organization=organization,
-                        workspace=workspace,
-                    )
+                    create_port(node, port_data, skip_validation=skip_validation)
             else:
                 effective_prompt = prompt_data or _default_prompt_data()
                 _create_default_output_port_from_prompt(node, effective_prompt)
@@ -157,24 +135,12 @@ def update_version_content(
 
             # Create output ports from FE data
             for port_data in fe_ports:
-                create_port(
-                    node,
-                    port_data,
-                    skip_validation=skip_validation,
-                    organization=organization,
-                    workspace=workspace,
-                )
+                create_port(node, port_data, skip_validation=skip_validation)
 
         # 3. Use FE ports if provided (fixes the bug - FE ports were being ignored)
         elif fe_ports:
             for port_data in fe_ports:
-                create_port(
-                    node,
-                    port_data,
-                    skip_validation=skip_validation,
-                    organization=organization,
-                    workspace=workspace,
-                )
+                create_port(node, port_data, skip_validation=skip_validation)
 
         # 4. Fallback: template-based auto-creation (preserves backward compatibility)
         elif node.node_template:
@@ -369,28 +335,10 @@ def _resolve_ref_graph_version(
         ) from None
 
 
-def _reference_scope(
-    version: GraphVersion, organization: Any, workspace: Any
-) -> tuple[Any, Any]:
-    """Default omitted reference scope to the destination graph, not the reference.
-
-    An omitted workspace inherits the destination workspace even when the caller
-    supplies an organization. Only a destination without a workspace defaults to
-    organization-wide references. Explicit scope and template access are unchanged.
-    """
-    if organization is None:
-        organization = version.graph.organization_id
-    if workspace is None:
-        workspace = version.graph.workspace_id
-    return organization, workspace
-
-
 def create_node(
     version: GraphVersion,
     node_data: dict[str, Any],
     skip_validation: bool = False,
-    organization: Any = None,
-    workspace: Any = None,
 ) -> Node:
     """
     Create a node from node_data dictionary.
@@ -398,6 +346,8 @@ def create_node(
     Args:
         version: The GraphVersion this node belongs to.
         node_data: Dictionary containing node fields (must include 'id' field).
+            ref_graph_version_id resolves only within the reference scope of
+            the version's own graph.
 
     Returns:
         The created Node instance.
@@ -405,13 +355,7 @@ def create_node(
     Raises:
         ValidationError: If referenced node_template or graph_version not found.
     """
-    if organization is None:
-        organization = version.graph.organization
-    if workspace is None:
-        workspace = version.graph.workspace
     node_template = _resolve_node_template(node_data.get("node_template_id"))
-    if node_data.get("ref_graph_version_id"):
-        organization, workspace = _reference_scope(version, organization, workspace)
     ref_graph_version = _resolve_ref_graph_version(
         version.graph, node_data.get("ref_graph_version_id")
     )
@@ -431,39 +375,26 @@ def create_node(
     return node
 
 
-def _resolve_ref_port(node: Node, ref_port_id: str | None) -> Port | None:
-    """Fetch a Port by ID for ref_port, raising ValidationError if not found."""
-    if not ref_port_id:
-        return None
-    try:
-        return Port.no_workspace_objects.using("default").get(
-            pk=ref_port_id,
-            node__graph_version_id=node.ref_graph_version_id,
-            node__deleted=False,
-        )
-    except Port.DoesNotExist:
-        raise ValidationError(f"Referenced port '{ref_port_id}' not found") from None
-
-
 def create_port(
     node: Node,
     port_data: dict[str, Any],
     skip_validation: bool = False,
-    organization: Any = None,
-    workspace: Any = None,
 ) -> Port:
     """
     Create a port from port_data dictionary.
 
     Args:
         node: The Node this port belongs to.
-        port_data: Dictionary containing port fields.
+        port_data: Dictionary containing port fields. ref_port_id resolves
+            only to a same-direction port of the node's referenced version.
         skip_validation: If True, skip model-level validation (for drafts).
 
     Returns:
         The created Port instance.
     """
-    ref_port = _resolve_ref_port(node, port_data.get("ref_port_id"))
+    ref_port = _resolve_ref_port(
+        node, port_data.get("ref_port_id"), port_data["direction"]
+    )
 
     port = Port(
         node=node,

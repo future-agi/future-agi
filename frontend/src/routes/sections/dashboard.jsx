@@ -18,7 +18,6 @@ import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
 import GatewayGuard from "src/sections/gateway/components/GatewayGuard";
 import lazyWithRetry from "src/utils/lazyWithRetry";
-import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
@@ -648,7 +647,11 @@ const DashboardRoutes = () => {
   );
 };
 
-export const dashboardRoutes = (user, workspaceRole, {isCloud = false, omega } = {}) => {
+export const dashboardRoutes = (
+  user,
+  workspaceRole,
+  { isCloud = false } = {},
+) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = user === null ? true : userOrgRole === "Owner";
@@ -925,8 +928,6 @@ export const dashboardRoutes = (user, workspaceRole, {isCloud = false, omega } =
       ),
     });
   }
-
-  settingsRoute.push(...omegaSettingsRoutes(omega));
 
   if (user === null || user?.ws_enabled) {
     settingsRoute.push({
@@ -1969,8 +1970,6 @@ export const dashboardRoutes = (user, workspaceRole, {isCloud = false, omega } =
       element: <DevKeysPage />,
     });
   }
-
-  dashboardChildren.push(...omegaDashboardRoutes(omega));
 
   return [
     {

@@ -22,10 +22,10 @@ import { GatewayGridReader, GRID_VIEWPORT } from '../../../lib/gateway-grid';
 // fails the flow; it is never a skip.
 //
 // Pinned off the code it drives:
-// - The seed is GW-E2E-023's save, through the same wire bodies:
+// - The seed is GW-E2E-047's save, through the same wire bodies:
 //   update-mcp-server as AddMCPServerDialog.jsx handleSave sends it, and
 //   update-config {mcp: {enabled: true}} as useMCPConfigPatch.js sends "Turn
-//   on MCP". GW-E2E-023 drives those two in the browser.
+//   on MCP". GW-E2E-047 drives those two in the browser.
 // - The page: MCP_PATH ?tab=virtual (mcp/tabs.js); the empty state's "New
 //   virtual server"; the drawer, a dialog named by its title
 //   (GatewayDetailDrawer.jsx), with Title, Slug, the Servers checkboxes named
@@ -97,7 +97,7 @@ async function agentTools(req: APIRequestContext, path: string, key: string, exp
 test.describe.configure({ timeout: FLOW_TIMEOUT });
 
 test(
-  'GW-E2E-024: an org admin publishes a virtual MCP server, and an agent there gets exactly the tools it picked',
+  'GW-E2E-048: an org admin publishes a virtual MCP server, and an agent there gets exactly the tools it picked',
   {
     tag: ['@flow', profileTag('mcp')],
     annotation: flowAnnotation({

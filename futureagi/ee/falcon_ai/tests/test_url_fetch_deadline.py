@@ -405,14 +405,13 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
 @pytest.mark.asyncio
 async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
     fetch_thread_id = None
-    started = threading.Event()
-    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    fetch_started = asyncio.Event()
 
     def fetch(message):
         nonlocal fetch_thread_id
         fetch_thread_id = threading.get_ident()
-        started.set()
-        assert release.wait(3)
+        loop.call_soon_threadsafe(fetch_started.set)
         return "Fetched context"
 
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
@@ -423,7 +422,6 @@ async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
     # The chat turn's workspace and conversation checks pass for this user.
     consumer._chat_access_allowed = AsyncMock(return_value=True)
     consumer._owns_conversation = AsyncMock(return_value=True)
-    consumer._start_agent_run = lambda coro: coro.close()
     _chat = asyncio.create_task(
         consumer._handle_chat(
             {
@@ -432,11 +430,8 @@ async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
             }
         )
     )
-    try:
-        assert await asyncio.to_thread(started.wait, 2)
-        database_thread_id = await database_sync_to_async(threading.get_ident)()
-    finally:
-        release.set()
-        await _chat
+    database_thread_id = await database_sync_to_async(threading.get_ident)()
+    # The turn makes its own database checks before it fetches.
+    await asyncio.wait_for(fetch_started.wait(), timeout=5)
     assert fetch_thread_id is not None
     assert fetch_thread_id != database_thread_id

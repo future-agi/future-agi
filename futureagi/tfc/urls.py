@@ -115,7 +115,6 @@ urlpatterns = [
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
     path("omega-hub/", include("omega_hub.urls")),
-    path("omega-rollout/", include("omega_rollout.urls")),
     path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",

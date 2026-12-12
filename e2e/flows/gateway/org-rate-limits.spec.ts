@@ -52,10 +52,10 @@ import { MockUpstream, syntheticProviderKey } from '../../lib/upstream';
 //   started_at allowed, views/request_log.py) and the Request Logs page
 //   (/dashboard/gateway/logs, the gateway grid of logs/RequestTable.jsx read in display
 //   order through lib/gateway-grid.ts, newest first: the page asks for
-//   -started_at, logs/hooks/useRequestLogs.js), column "Status" (GW-E2E-007's pins).
+//   -started_at, logs/hooks/useRequestLogs.js), column "Status" (GW-E2E-045's pins).
 // - wire bodies: AgentccProviderCredentialCreateSerializer (GW-E2E-002, the H2 live
 //   spec), POST /agentcc/api-keys/ { name } -> result.key, result.gateway_key_id
-//   (GW-E2E-007).
+//   (GW-E2E-045).
 // Settings tabs live in ?tab= (settings/GatewaySettingsSection.jsx tabPath; an old
 // /settings/<tab> link is moved there).
 const ORG_CONFIG_PATH = '/dashboard/gateway/settings?tab=org-config';

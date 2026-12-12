@@ -73,7 +73,7 @@ const totals = (series: VolumePoint[]) => ({
 test.describe.configure({ timeout: FLOW_TIMEOUT });
 
 test(
-  'GW-E2E-020: an engineer reconciles filtered Logs counts and Models Cache hits for the same requests',
+  'GW-E2E-046: an engineer reconciles filtered Logs counts and Models Cache hits for the same requests',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({

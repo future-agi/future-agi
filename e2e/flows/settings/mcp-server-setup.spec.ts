@@ -38,7 +38,7 @@ interface ConfigEnvelope {
   result: { id: string; mcp_url: string | null };
 }
 
-test("SET-E2E-006: a user finds this deployment's MCP server URL and its setup guide", {
+test("SET-E2E-014: a user finds this deployment's MCP server URL and its setup guide", {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SET-E2E-014', area: 'settings',

@@ -148,7 +148,9 @@ def test_persistent_key_roundtrip_and_shared_helpers_unchanged(settings, monkeyp
     check(
         decrypt_falcon_token(encrypt_falcon_token(value)) == value, "roundtrip failed"
     )
+    # The shared helper accepts an ephemeral key in explicit test mode only.
     monkeypatch.setenv("ENV_TYPE", "test")
+    settings.ENV_TYPE = "test"
     settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
     # Other applications' existing policy is not changed by Falcon's preflight.
     check(

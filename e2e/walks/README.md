@@ -248,7 +248,7 @@ acceptance.
   including the attempt's compose project. No signing file is read and the CLI
   refuses activation until acceptance is announced. W01/W02 purchases remain
   owed; fixture grants are never purchase proof.
-- AUTH-E2E-018 is not present on INT-2. `landing-fixtures.ts` provides deterministic
+- AUTH-E2E-022 is not present on INT-2. `landing-fixtures.ts` provides deterministic
   reversed UUID/default/preference/role cases and a SAML org-scope handoff; its
   fixture self-test is not a substitute for the eventual browser sign-in flow.
 - Missing W00 UI pages remain owed: virtual servers, connectors catalogue and

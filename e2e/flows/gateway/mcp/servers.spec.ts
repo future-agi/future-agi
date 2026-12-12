@@ -112,7 +112,7 @@ const toolsOf = async (actor: ScopeActor, serverId: string) =>
 test.describe.configure({ timeout: FLOW_TIMEOUT });
 
 test(
-  'GW-E2E-023: an org admin connects and configures an MCP server, with write-only credentials and storage-only guardrails',
+  'GW-E2E-047: an org admin connects and configures an MCP server, with write-only credentials and storage-only guardrails',
   {
     tag: ['@flow', profileTag('mcp')],
     annotation: flowAnnotation({

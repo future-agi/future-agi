@@ -78,7 +78,7 @@ def main():
         agent_name=f"e2e-sim3-agent-{suffix}",
         agent_type=AgentDefinition.AgentTypeChoices.VOICE,
         inbound=True,
-        description="e2e SIM-E2E-003 seed",
+        description="e2e SIM-E2E-102 seed",
         organization=organization,
         workspace=workspace,
         languages=["en"],
@@ -87,13 +87,13 @@ def main():
         agent_definition=agent_definition,
         organization=organization,
         workspace=workspace,
-        description=f"e2e SIM-E2E-003 seed version {suffix}",
-        commit_message="e2e SIM-E2E-003 seed",
+        description=f"e2e SIM-E2E-102 seed version {suffix}",
+        commit_message="e2e SIM-E2E-102 seed",
         status=AgentVersion.StatusChoices.ACTIVE,
     )
     scenario = Scenarios.objects.create(
         name=f"e2e-sim3-scenario-{suffix}",
-        description="e2e SIM-E2E-003 seed scenario",
+        description="e2e SIM-E2E-102 seed scenario",
         source="test",
         scenario_type=Scenarios.ScenarioTypes.DATASET,
         organization=organization,
@@ -103,7 +103,7 @@ def main():
     )
     run_test = RunTest.objects.create(
         name=f"e2e-sim3-run-test-{suffix}",
-        description="e2e SIM-E2E-003 seed",
+        description="e2e SIM-E2E-102 seed",
         agent_definition=agent_definition,
         organization=organization,
         workspace=workspace,
@@ -201,7 +201,7 @@ function seedFinishedRuns(organizationId: string, workspaceId: string): Seeded {
   return JSON.parse(stdout.trim().split('\n').pop() ?? '') as Seeded;
 }
 
-test('SIM-E2E-003: two finished runs of an environment are compared from the Runs tab', {
+test('SIM-E2E-102: two finished runs of an environment are compared from the Runs tab', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-102', area: 'simulate',
