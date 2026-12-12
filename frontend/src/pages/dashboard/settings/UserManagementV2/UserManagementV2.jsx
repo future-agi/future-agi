@@ -75,6 +75,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         headerName: "User name",
         field: "name",
         flex: 1,
+        minWidth: 180,
         // Show expand chevron for master/detail rows in org-level view
         ...(!workspaceScope ? { cellRenderer: "agGroupCellRenderer" } : {}),
       },
@@ -83,6 +84,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         field: "org_role",
         colId: "org_level",
         flex: 1,
+        minWidth: 140,
         cellRenderer: OrgRoleCell,
         // The workspace member endpoint cannot sort by organisation role.
         ...(workspaceScope ? { sortable: false } : {}),
@@ -95,6 +97,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
               field: "ws_role",
               colId: "ws_level",
               flex: 1,
+              minWidth: 140,
               cellRenderer: WorkspaceRoleCell,
             },
           ]
@@ -103,6 +106,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
               headerName: "Workspaces",
               field: "workspaces",
               flex: 1.5,
+              minWidth: 180,
               cellRenderer: WorkspaceChipsCell,
               sortable: false,
             },
@@ -111,17 +115,20 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         headerName: "Email",
         field: "email",
         flex: 1,
+        minWidth: 200,
       },
       {
         headerName: "Status",
         field: "status",
         flex: 1,
+        minWidth: 110,
         cellRenderer: ProcessingStatusCell,
       },
       {
         headerName: "Start date",
         field: "created_at",
         flex: 1,
+        minWidth: 140,
         valueFormatter: (params) => fDateLocal(params.value),
         cellRenderer: (params) => (
           <LocalDateTime
@@ -136,6 +143,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
               headerName: "Invite link",
               field: "invite_link",
               flex: 1.8,
+              minWidth: 180,
               sortable: false,
               cellRenderer: InviteLinkCell,
             },
@@ -146,7 +154,8 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             {
               headerName: " ",
               field: "action",
-              width: 50,
+              width: 56,
+              minWidth: 56,
               cellRenderer: ActionRender,
               cellRendererParams: { workspaceScope, workspaceId },
               sortable: false,
@@ -291,6 +300,8 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             paddingX: 0,
             paddingY: 2,
             display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
             gap: 2,
             width: "100%",
             justifyContent: "space-between",

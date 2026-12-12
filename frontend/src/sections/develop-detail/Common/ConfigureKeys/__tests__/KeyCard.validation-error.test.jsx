@@ -1,107 +1,129 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { enqueueSnackbarMock, axiosPostMock } = vi.hoisted(() => ({
-  enqueueSnackbarMock: vi.fn(),
-  axiosPostMock: vi.fn(),
+const mocks = vi.hoisted(() => ({
+  post: vi.fn(),
+  enqueueSnackbar: vi.fn(),
 }));
 
-vi.mock("notistack", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    enqueueSnackbar: enqueueSnackbarMock,
-  };
-});
-
 vi.mock("src/utils/axios", () => ({
-  default: {
-    post: axiosPostMock,
-  },
+  default: { post: mocks.post },
   endpoints: {
     develop: {
       apiKey: {
         create: "/model-hub/api-keys/",
-        update: "/model-hub/api-keys/update/",
+        update: "/model-hub/api-keys/",
+        delete: (id) => `/model-hub/api-keys/${id}/`,
       },
     },
   },
 }));
 
-vi.mock("src/sections/evals/hooks/useDecisionModels", () => ({
+vi.mock("src/components/snackbar", () => ({
+  enqueueSnackbar: mocks.enqueueSnackbar,
+}));
+
+vi.mock("@iconify/react", () => ({
+  // eslint-disable-next-line react/prop-types
+  Icon: ({ icon }) => <span data-testid={`icon-${icon}`} />,
+  addIcon: vi.fn(),
+}));
+
+vi.mock("src/components/image", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ alt }) => <img alt={alt || ""} />,
+}));
+
+vi.mock("src/api/evaluations/decision-models", () => ({
   decisionModelsQueryKey: ["decision-models"],
 }));
 
-import { palette } from "src/theme/palette";
 import KeyCard from "../KeyCard";
 
-const renderKeyCard = (props) => {
+const theme = createTheme({
+  palette: {
+    status: {
+      success: { fg: "#16a34a" },
+      error: { fg: "#dc2626", bg: "#fee2e2", border: "#fca5a5" },
+      warning: { fg: "#d97706", bg: "#fef3c7", border: "#fcd34d" },
+    },
+  },
+});
+
+const renderCard = (props) => {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
       mutations: { retry: false },
     },
   });
-  const theme = createTheme({
-    palette: palette("light"),
-  });
   return render(
-    <ThemeProvider theme={theme}>
-      <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={theme}>
         <KeyCard {...props} />
-      </QueryClientProvider>
-    </ThemeProvider>,
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 };
 
-describe("KeyCard validation error surfacing", () => {
+describe("KeyCard provider validation error surfacing", () => {
   beforeEach(() => {
-    enqueueSnackbarMock.mockReset();
-    axiosPostMock.mockReset();
+    mocks.post.mockReset();
+    mocks.enqueueSnackbar.mockReset();
   });
 
-  it("shows provider rejection message and does not call onKeySaved when save returns 400", async () => {
-    const serverMessage =
+  it("surfaces backend key rejection message inline and via error snackbar without marking saved", async () => {
+    const rejectionMessage =
       "The provider rejected this API key. Check that the key is valid and active, then try again.";
-    axiosPostMock.mockRejectedValueOnce({
+    mocks.post.mockRejectedValueOnce({
       response: {
         status: 400,
-        data: { result: serverMessage },
+        data: {
+          status: false,
+          result: rejectionMessage,
+        },
       },
     });
     const onKeySaved = vi.fn();
 
-    renderKeyCard({
+    renderCard({
       data: {
         provider: "openai",
         display_name: "OpenAI",
+        type: "text",
         hasKey: false,
         maskedKey: "",
-        type: "string",
       },
       onDeleteClick: vi.fn(),
       onKeySaved,
     });
 
     const input = screen.getByRole("textbox");
-    fireEvent.change(input, { target: { value: "not-a-valid-provider-key" } });
+    fireEvent.focus(input);
+    fireEvent.change(input, {
+      target: { value: "invalid-openai-key-sample" },
+    });
 
-    const saveBtn = screen.getByRole("button", { name: /save/i });
-    fireEvent.click(saveBtn);
+    const addButton = screen.getByRole("button", { name: "save" });
+    fireEvent.click(addButton);
 
     await waitFor(() => {
-      expect(enqueueSnackbarMock).toHaveBeenCalledWith(serverMessage, {
+      expect(mocks.post).toHaveBeenCalledTimes(1);
+      expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(rejectionMessage, {
         variant: "error",
       });
     });
+
+    expect(await screen.findByText(rejectionMessage)).toBeTruthy();
     expect(onKeySaved).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("icon-gg-check-o")).toBeNull();
   });
 
-  it("renders 'Not verified' without a green checkmark when verification_status is not_verified (OME-1798)", () => {
-    renderKeyCard({
+  it("renders 'Not verified' without a green checkmark when verification_status is not_verified", () => {
+    renderCard({
       data: {
         provider: "openai",
         display_name: "OpenAI",

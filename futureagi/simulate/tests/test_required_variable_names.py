@@ -19,6 +19,7 @@ from simulate.services import agent_reading_sandbox, harness_provider
 from simulate.services import harness_agent_versions as service
 from simulate.services.agent_reading_sandbox import _store_reading
 from simulate.services.agent_setup import AgentStoreError, store_agent
+from simulate.services.agent_versions import build_preflight
 from simulate.services.harness_agent_versions import (
     REQUIRED_NAMES_FROM_PARENT,
     CreationCheck,
@@ -26,6 +27,7 @@ from simulate.services.harness_agent_versions import (
     SubmittedCredentials,
     ensure_environment_agent,
     merge_required_names,
+    missing_required_names,
     reading_required_names,
 )
 from simulate.services.harness_versioning.run_warnings import _credential_warnings
@@ -404,6 +406,67 @@ def test_a_child_with_its_parents_prompt_and_names_keeps_neither_flag(agent):
         AgentVersion.no_workspace_objects.get(id=child.id).description
         == (source_agent()["behaviour"][0]["instructions"])
     )
+
+
+def test_a_connect_seeds_the_names_the_scan_found_and_marks_them_own(agent):
+    version = _connect(agent, required_names=["B_KEY", "A_KEY"])
+
+    assert _names(version) == ["A_KEY", "B_KEY"]
+    assert _payload(version)[REQUIRED_NAMES_FROM_PARENT] is False
+
+
+def test_a_connect_with_no_scanned_names_leaves_them_unknown(agent):
+    version = _connect(agent, required_names=[])
+
+    assert _names(version) is None
+    assert REQUIRED_NAMES_FROM_PARENT not in _payload(version)
+
+
+@pytest.mark.usefixtures("storage")
+def test_scanned_names_are_ignored_for_a_child_whose_parent_holds_a_copy(agent):
+    parent, child = _child_with_parents_names(agent, required_names=["SCANNED"])
+
+    assert _names(child) == ["PARENT_ONLY"]
+    assert _payload(child)[REQUIRED_NAMES_FROM_PARENT] is True
+
+
+def test_a_reading_adds_to_the_seeded_names(agent):
+    version = _connect(agent, required_names=["A_KEY", "B_KEY"])
+
+    names, marked = merge_required_names(
+        _names(version), _payload(version), ["C_KEY"], pending=True
+    )
+
+    assert names == ["A_KEY", "B_KEY", "C_KEY"]
+    assert marked is None
+
+
+def test_a_seeded_name_with_no_value_is_missing_until_the_version_holds_one(agent):
+    version = _connect(agent, required_names=["A_KEY"])
+
+    assert missing_required_names(_runtime(version)) == ["A_KEY"]
+    values = [
+        check
+        for check in build_preflight(agent, version)["checks"]
+        if check["name"] == "values"
+    ]
+    assert len(values) == 1
+    assert "A_KEY" in values[0]["message"]
+
+    held = _connect(
+        agent,
+        parent=version,
+        trigger=Trigger.CREDENTIALS,
+        secret_values={"A_KEY": "val-a"},
+    )
+
+    assert held.id != version.id
+    assert missing_required_names(_runtime(held)) == []
+    assert not [
+        check
+        for check in build_preflight(agent, held)["checks"]
+        if check["name"] == "values"
+    ]
 
 
 def _create_environment(user, workspace, check, key):

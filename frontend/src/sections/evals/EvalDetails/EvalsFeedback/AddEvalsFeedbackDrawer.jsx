@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from "react";
-import { Box, Divider, Drawer, IconButton, Skeleton } from "@mui/material";
+import { Box, Divider, IconButton, Skeleton } from "@mui/material";
 import PropTypes from "prop-types";
 import { ACTION_TYPES, OUTPUT_TYPES } from "./feedbackConstant";
 import { useForm } from "react-hook-form";
@@ -12,7 +12,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const createValidationSchema = z.object({
   actionType: z.enum([ACTION_TYPES.RETUNE, ACTION_TYPES.RECALCULATE]),
@@ -279,22 +279,17 @@ AddEvalsFeedbackDrawerChild.propTypes = {
 };
 
 const AddEvalsFeedbackDrawer = ({ open, onClose, ...rest }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
+      size="md"
       PaperProps={{
         sx: {
           height: "100vh",
-          width: "640px",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -304,7 +299,7 @@ const AddEvalsFeedbackDrawer = ({ open, onClose, ...rest }) => {
       }}
     >
       <AddEvalsFeedbackDrawerChild onClose={onClose} {...rest} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

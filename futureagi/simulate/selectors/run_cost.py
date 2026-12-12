@@ -107,8 +107,13 @@ def estimate_run(
 
     max_allowed = workspace_max_run_credits(environment.workspace_id)
     dimension = "voice_sim_minutes" if voice else "text_sim_tokens"
+    env_org_id = (
+        str(environment.organization_id)
+        if getattr(environment, "organization_id", None)
+        else None
+    )
     try:
-        unit_usd = dimension_unit_usd(dimension)
+        unit_usd = dimension_unit_usd(dimension, org_id=env_org_id)
     except Exception:
         logger.exception(
             "run_estimate_price_lookup_failed environment_id=%s dimension=%s",
@@ -391,9 +396,12 @@ def _hosted_job_cost(
             if is_voice
             else quantities["text_sim_tokens"]
         )
+        job_org_id = (
+            str(job.organization_id) if getattr(job, "organization_id", None) else None
+        )
         try:
             rate_credits: float | None = float(
-                dimension_unit_usd(dimension) * Decimal("100")
+                dimension_unit_usd(dimension, org_id=job_org_id) * Decimal("100")
             )
         except Exception:
             logger.exception(
@@ -493,8 +501,19 @@ def _native_execution_cost(
             Decimal("0.0001")
         )
     else:
+        exec_org_id = None
+        if getattr(execution, "run_test_id", None) and getattr(
+            execution, "run_test", None
+        ):
+            raw_org = getattr(execution.run_test, "organization_id", None)
+            if raw_org:
+                exec_org_id = str(raw_org)
+        if exec_org_id is None and getattr(execution, "agent_definition_id", None):
+            raw_org = getattr(execution.agent_definition, "organization_id", None)
+            if raw_org:
+                exec_org_id = str(raw_org)
         try:
-            sim_usd, _ = native_sim_usd(execution.id)
+            sim_usd, _ = native_sim_usd(execution.id, org_id=exec_org_id)
         except Exception:
             logger.exception(
                 "native_run_cost_read_pricing_failed test_execution_id=%s",

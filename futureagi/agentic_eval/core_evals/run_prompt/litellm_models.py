@@ -279,6 +279,17 @@ class LiteLLMModelManager:
             organization_id, workspace_id, provider
         )
         if api_key_entry is None:
+            from model_hub.services.gateway_provider_keys import (
+                lookup_gateway_provider_credential,
+            )
+
+            gw_plain_key, gw_config_json = lookup_gateway_provider_credential(
+                organization_id, provider, workspace_id=workspace_id
+            )
+            if gw_plain_key:
+                return gw_plain_key
+            if gw_config_json:
+                return gw_config_json
             raise MissingProviderKeyError(provider)
         self.api_key_entry = api_key_entry
 
@@ -373,6 +384,13 @@ class LiteLLMModelManager:
             if model_name == model.get("model_name"):
                 provider = model.get("providers")
                 return provider
+
+        if (
+            isinstance(model_name, str)
+            and model_name.startswith("openrouter/")
+            and "/" in model_name[len("openrouter/") :]
+        ):
+            return "openrouter"
 
         try:
             custom_models = CustomAIModel.objects.get(

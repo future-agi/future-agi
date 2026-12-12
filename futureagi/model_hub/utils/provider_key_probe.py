@@ -120,22 +120,22 @@ def _google_key_rejected(response: Any) -> bool:
 def should_validate_provider_keys_on_save() -> bool:
     """Whether save-time upstream key probing is enabled in this environment.
 
-    Checks ``settings.VALIDATE_PROVIDER_KEYS_ON_SAVE`` when explicitly set,
-    then ``os.environ["VALIDATE_PROVIDER_KEYS_ON_SAVE"]`` (supporting
-    ``false``/``0``/``off`` for air-gapped installs), defaulting to ``True``
-    outside tests.
+    Checks ``os.environ["VALIDATE_PROVIDER_KEYS_ON_SAVE"]`` when explicitly set
+    (supporting ``false``/``0``/``no``/``off`` for air-gapped installs), then
+    ``settings.VALIDATE_PROVIDER_KEYS_ON_SAVE``, defaulting to ``True`` outside
+    tests.
     """
-    explicit_setting = getattr(settings, "VALIDATE_PROVIDER_KEYS_ON_SAVE", None)
-    if explicit_setting is not None:
-        return bool(explicit_setting)
-
     raw_env = os.getenv("VALIDATE_PROVIDER_KEYS_ON_SAVE")
-    if raw_env is not None:
+    if raw_env is not None and raw_env.strip() != "":
         normalized = raw_env.strip().lower()
         if normalized in _FALSY_ENV_VALUES:
             return False
         if normalized in _TRUTHY_ENV_VALUES:
             return True
+
+    explicit_setting = getattr(settings, "VALIDATE_PROVIDER_KEYS_ON_SAVE", None)
+    if explicit_setting is not None:
+        return bool(explicit_setting)
 
     return not bool(getattr(settings, "TESTING", False))
 
@@ -175,7 +175,7 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
         headers["x-api-key"] = secret
         headers["anthropic-version"] = "2023-06-01"
     elif auth_mode == "google":
-        params = {"key": secret}
+        headers["x-goog-api-key"] = secret
     elif auth_mode == "deepgram":
         headers["Authorization"] = f"Token {secret}"
 
