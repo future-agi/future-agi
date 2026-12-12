@@ -893,6 +893,49 @@ class TestGuardrailPolicyAPIKeyScope:
         assert valid, errors
 
     @patch("agentcc.services.config_push.get_gateway_client")
+    def test_apply_projects_preserves_key_policy_across_workspaces(
+        self, mock_gateway_client, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, _ = two_workspaces
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        client = _jwt_client(member, organization, workspace_a)
+        keys = [str(scoped_keys[name].id) for name in ("key_a", "key_b")]
+        policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+            organization=organization,
+            name="project-assignment",
+            scope=AgentccGuardrailPolicy.SCOPE_KEY,
+            mode="monitor",
+            applied_keys=keys,
+            applied_projects=[],
+            checks=[],
+        )
+        url = f"{GUARDRAIL_POLICIES_URL}{policy.id}/apply/"
+        payload = {"project_ids": [str(scoped_keys["project_a_key"].project_id)]}
+
+        mock_gateway_client.reset_mock()
+        response = client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        assert "applied_keys" in response.json()["result"]
+        policy.refresh_from_db()
+        assert policy.scope == AgentccGuardrailPolicy.SCOPE_KEY
+        assert policy.applied_keys == keys
+        assert policy.applied_projects == []
+        mock_gateway_client.assert_not_called()
+
+        # A key list entirely in this workspace can be replaced by projects.
+        policy.applied_keys = keys[:1]
+        policy.save(update_fields=["applied_keys"])
+        accepted = client.post(url, payload, format="json")
+        assert accepted.status_code == status.HTTP_200_OK, accepted.json()
+        policy.refresh_from_db()
+        assert policy.scope == AgentccGuardrailPolicy.SCOPE_PROJECT
+        assert policy.applied_keys == []
+        assert policy.applied_projects == payload["project_ids"]
+
+    @patch("agentcc.services.config_push.get_gateway_client")
     def test_guardrail_policy_update_and_apply_preserve_out_of_scope_keys(
         self, mock_gateway_client, organization, two_workspaces, scoped_keys
     ):
