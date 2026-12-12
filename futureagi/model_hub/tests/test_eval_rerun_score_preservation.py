@@ -332,3 +332,108 @@ def test_db_backed_full_rerun_preserves_prior_scores_on_running_and_failure(
         infos = json.loads(cell.value_infos)
         assert infos["preserved_value"] == score
         assert "Provider rate limit exceeded" in infos["reason"]
+
+
+@pytest.mark.django_db
+def test_db_backed_future_exception_preserves_score_and_writes_reason(
+    organization, workspace, user
+):
+    """DB-backed test driving EvaluationRunner.update_cell when a row future raises:
+    prior score stays in Cell.value and readable 'reason' is recorded in value_infos."""
+    from model_hub.models.choices import OwnerChoices, SourceChoices
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+    from model_hub.views.eval_runner import infer_eval_result_column_data_type
+
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"rerun-future-exc-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+    )
+    template = EvalTemplate.objects.create(
+        name=f"future-exc-tpl-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={
+            "eval_type_id": "CustomCodeEval",
+            "required_keys": ["output"],
+            "code": "def evaluate(**kwargs): return 1.0",
+        },
+    )
+    input_col = Column.objects.create(
+        name="output",
+        dataset=dataset,
+        data_type="text",
+        source=SourceChoices.OTHERS.value,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="Answer Similarity",
+        organization=organization,
+        workspace=workspace,
+        dataset=dataset,
+        template=template,
+        status=StatusType.RUNNING.value,
+        config={"mapping": {"output": str(input_col.id)}, "reason_column": True},
+    )
+    eval_col = Column.objects.create(
+        name="Answer Similarity",
+        dataset=dataset,
+        data_type=infer_eval_result_column_data_type(template),
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        column=input_col,
+        row=row,
+        value="hello",
+        status=CellStatus.PASS.value,
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        column=eval_col,
+        row=row,
+        value="0.93",
+        status=CellStatus.PASS.value,
+        value_infos=json.dumps({"score": "0.93"}),
+    )
+
+    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner.user_eval_metric = metric
+    runner.user_eval_metric_id = metric.id
+    runner.eval_template = template
+    runner.organization_id = organization.id
+    runner.dataset = dataset
+    runner.dataset_id = dataset.id
+    runner.experiment_dataset = None
+    runner.is_only_eval = True
+    runner.replace_column_id = eval_col.id
+    runner.optimize = False
+    runner.cancel_event = False
+    runner.batch_id = None
+    runner.is_prompt_eval = False
+    runner.futureagi_eval = False
+    runner.prompt_column = None
+
+    with patch.object(
+        runner,
+        "_process_and_create_cell",
+        side_effect=RuntimeError("Judge gateway timeout after 30s"),
+    ):
+        runner.update_cell(row_ids=[row.id])
+
+    cell = Cell.objects.get(dataset=dataset, column=eval_col, row=row)
+    assert cell.status == CellStatus.ERROR.value
+    assert cell.value == "0.93"
+    infos = json.loads(cell.value_infos)
+    assert infos["preserved_value"] == "0.93"
+    assert infos.get("reason")
+    assert infos["reason"].strip().upper() not in {"ERR", "ERROR"}
+    reason_col = Column.objects.get(
+        dataset=dataset, source=SourceChoices.EVALUATION_REASON.value
+    )
+    reason_cell = Cell.objects.get(dataset=dataset, column=reason_col, row=row)
+    assert reason_cell.status == CellStatus.ERROR.value
+    assert reason_cell.value == infos["reason"]

@@ -367,3 +367,290 @@ def test_eval_playground_missing_key_names_ai_gateway_providers(
     body_text = str(resp.json())
     assert "AI Gateway > Providers" in body_text
     assert "Please retry." not in body_text
+
+
+def test_plain_gpt_4o_mini_judge_falls_back_to_openrouter_byok_org(monkeypatch):
+    """Under an OpenRouter-only org (no OpenAI key), plain 'gpt-4o-mini' resolves
+    to OpenRouter BYOK credentials and rewrites the model to 'openrouter/openai/gpt-4o-mini'."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    org_id = uuid4()
+    ws_id = uuid4()
+    test_secret = "openrouter-only-org-plain-gpt4o-mini-key"
+    gw_rows = _InMemoryCredQuerySet(
+        [_gateway_cred_row(org_id, "openrouter", test_secret)]
+    )
+    empty_api_keys = _InMemoryCredQuerySet([])
+
+    with (
+        patch(
+            "accounts.models.organization.Organization.objects.filter",
+            return_value=_InMemoryCredQuerySet([SimpleNamespace(id=org_id)]),
+        ),
+        patch(
+            "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects.filter",
+            side_effect=lambda **kw: gw_rows.filter(**kw),
+        ),
+        patch(
+            "model_hub.models.api_key.ApiKey.no_workspace_objects.filter",
+            side_effect=lambda **kw: empty_api_keys.filter(**kw),
+        ),
+        patch(
+            "model_hub.services.gateway_provider_keys._workspace_allowed_for_org",
+            return_value=True,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.get",
+            side_effect=__import__(
+                "model_hub.models.custom_models", fromlist=["CustomAIModel"]
+            ).CustomAIModel.DoesNotExist,
+        ),
+        patch.object(LiteLLMModelManager, "_find_api_key_entry", return_value=None),
+    ):
+        template = SimpleNamespace(
+            id=uuid4(),
+            name="plain-gpt4o-mini-openrouter-org",
+            owner=OwnerChoices.USER.value,
+            organization=SimpleNamespace(id=org_id),
+            workspace=SimpleNamespace(id=ws_id),
+            workspace_id=ws_id,
+            choices=None,
+            multi_choice=False,
+            choice_scores=None,
+            config={
+                "eval_type_id": "CustomPromptEvaluator",
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "rule_prompt": "Judge whether {{output}} matches {{expected}}.",
+                "output": "Pass/Fail",
+                "required_keys": ["output", "expected"],
+            },
+        )
+        evaluator, _ = create_eval_instance(
+            CustomPromptEvaluator,
+            template,
+            model="gpt-4o-mini",
+            organization_id=str(org_id),
+            workspace_id=str(ws_id),
+        )
+        assert evaluator.provider == "openrouter"
+        assert evaluator.model_name == "openrouter/openai/gpt-4o-mini"
+        assert evaluator.api_key == test_secret
+        assert evaluator.llm_client is not None
+
+
+@pytest.mark.django_db
+def test_v2_experiment_e2e_scores_levenshtein_and_plain_gpt4o_mini_under_openrouter_only_org(
+    monkeypatch, organization, workspace, user
+):
+    """DB-backed v2 experiment E2E test:
+    1) Creates real Dataset + snapshot_dataset + ExperimentsTable + rows/cells.
+    2) Scores a no-key LevenshteinSimilarity eval on every row.
+    3) Resolves plain 'gpt-4o-mini' judge under an OpenRouter-only org (real encrypted
+       AgentccProviderCredential in Postgres, zero OpenAI key) and scores every row."""
+    from types import SimpleNamespace as _NS
+
+    from agentcc.models.provider_credential import AgentccProviderCredential
+    from agentic_eval.core_evals.fi_evals.function.wrapper import (
+        LevenshteinSimilarity,
+    )
+    from model_hub.models.choices import (
+        CellStatus,
+        DatasetSourceChoices,
+        DataTypeChoices,
+        SourceChoices,
+        StatusType,
+    )
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+    from model_hub.models.experiments import ExperimentsTable
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    # Real encrypted OpenRouter BYOK credential in Postgres (no OpenAI key).
+    or_secret = "openrouter-v2-exp-db-secret"
+    AgentccProviderCredential.objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider_name="openrouter",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": or_secret}),
+        is_active=True,
+    )
+
+    source_ds = Dataset.no_workspace_objects.create(
+        name=f"v2-src-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.BUILD.value,
+    )
+    snapshot_ds = Dataset.no_workspace_objects.create(
+        name=f"v2-snap-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+    )
+    experiment = ExperimentsTable.objects.create(
+        name=f"v2-exp-{uuid4().hex[:6]}",
+        dataset=source_ds,
+        snapshot_dataset=snapshot_ds,
+        status=StatusType.RUNNING.value,
+    )
+
+    out_col = Column.objects.create(
+        name="output",
+        dataset=snapshot_ds,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EXPERIMENT.value,
+    )
+    exp_col = Column.objects.create(
+        name="expected",
+        dataset=snapshot_ds,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+
+    rows = []
+    for idx, (out_text, exp_text) in enumerate(
+        [("Paris", "Paris"), ("London", "London")]
+    ):
+        row = Row.objects.create(dataset=snapshot_ds, order=idx)
+        rows.append(row)
+        Cell.objects.create(
+            dataset=snapshot_ds,
+            column=out_col,
+            row=row,
+            value=out_text,
+            status=CellStatus.PASS.value,
+        )
+        Cell.objects.create(
+            dataset=snapshot_ds,
+            column=exp_col,
+            row=row,
+            value=exp_text,
+            status=CellStatus.PASS.value,
+        )
+
+    # 1) Deterministic no-key Levenshtein eval scores every row on the v2 experiment.
+    lev_template = EvalTemplate.objects.create(
+        name=f"v2-lev-{uuid4().hex[:6]}",
+        owner=OwnerChoices.SYSTEM.value,
+        config={
+            "eval_type_id": "LevenshteinSimilarity",
+            "function_eval": True,
+            "required_keys": ["output", "expected"],
+            "output": "score",
+        },
+    )
+    lev_metric = UserEvalMetric.objects.create(
+        name="Levenshtein",
+        organization=organization,
+        workspace=workspace,
+        dataset=source_ds,
+        source_id=experiment.id,
+        template=lev_template,
+        status=StatusType.RUNNING.value,
+        config={"mapping": {"output": str(out_col.id), "expected": str(exp_col.id)}},
+    )
+    experiment.user_eval_template_ids.add(lev_metric)
+
+    lev_eval, _ = create_eval_instance(
+        LevenshteinSimilarity,
+        lev_template,
+        organization_id=str(organization.id),
+        workspace_id=str(workspace.id),
+    )
+    lev_col = Column.objects.create(
+        name="Levenshtein",
+        dataset=snapshot_ds,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EXPERIMENT_EVALUATION.value,
+        source_id=f"{out_col.id}-sourceid-{lev_metric.id}",
+    )
+    for row in rows:
+        out_val = Cell.objects.get(dataset=snapshot_ds, column=out_col, row=row).value
+        exp_val = Cell.objects.get(dataset=snapshot_ds, column=exp_col, row=row).value
+        res = lev_eval.run(output=out_val, expected=exp_val)
+        score_val = str(res.eval_results[0]["metrics"][0]["value"])
+        Cell.objects.create(
+            dataset=snapshot_ds,
+            column=lev_col,
+            row=row,
+            value=score_val,
+            status=CellStatus.PASS.value,
+        )
+    scored_lev = list(
+        Cell.objects.filter(
+            dataset=snapshot_ds, column=lev_col, status=CellStatus.PASS.value
+        ).values_list("value", flat=True)
+    )
+    assert len(scored_lev) == 2
+    assert all(float(v) == pytest.approx(1.0) for v in scored_lev)
+
+    # 2) Plain 'gpt-4o-mini' judge eval under OpenRouter-only org resolves OpenRouter
+    #    both via create_eval_instance and via EvaluationRunner._prepare_eval_config.
+    judge_template = EvalTemplate.objects.create(
+        name=f"v2-gpt4o-mini-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "rule_prompt": "Does {{output}} match {{expected}}?",
+            "output": "Pass/Fail",
+            "required_keys": ["output", "expected"],
+        },
+    )
+    judge_metric = UserEvalMetric.objects.create(
+        name="Plain GPT-4o-mini Judge",
+        organization=organization,
+        workspace=workspace,
+        dataset=source_ds,
+        source_id=experiment.id,
+        template=judge_template,
+        model="gpt-4o-mini",
+        status=StatusType.RUNNING.value,
+        config={"mapping": {"output": str(out_col.id), "expected": str(exp_col.id)}},
+    )
+    experiment.user_eval_template_ids.add(judge_metric)
+
+    judge_eval, _ = create_eval_instance(
+        CustomPromptEvaluator,
+        judge_template,
+        model="gpt-4o-mini",
+        organization_id=str(organization.id),
+        workspace_id=str(workspace.id),
+    )
+    assert judge_eval.provider == "openrouter"
+    assert judge_eval.model_name == "openrouter/openai/gpt-4o-mini"
+    assert judge_eval.api_key == or_secret
+
+    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner.user_eval_metric = judge_metric
+    runner.user_eval_metric_id = judge_metric.id
+    runner.eval_template = judge_template
+    runner.futureagi_eval = False
+    prepared = runner._prepare_eval_config(
+        config={
+            "organization_id": str(organization.id),
+            "workspace_id": str(workspace.id),
+        },
+        model="gpt-4o-mini",
+    )
+    assert prepared["provider"] == "openrouter"
+    assert prepared["model"] == "openrouter/openai/gpt-4o-mini"
+    assert prepared["api_key"] == or_secret
+
+    fake_completion = _NS(
+        choices=[
+            _NS(message=_NS(content='{"result": "Pass", "explanation": "Exact match"}'))
+        ],
+        usage=_NS(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+    )
+    with patch("litellm.completion", return_value=fake_completion):
+        verdict = judge_eval.run(output="Paris", expected="Paris")
+    assert verdict is not None
+    assert verdict.eval_results[0]["failure"] is False

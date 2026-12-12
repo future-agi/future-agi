@@ -58,6 +58,23 @@ def test_file_processor_and_detect_input_type_block_ssrf_before_network(blocked_
         mock_pool.assert_not_called()
 
 
+@pytest.mark.parametrize("blocked_url", _BLOCKED_URLS)
+def test_detect_and_build_media_blocks_propagates_media_not_accessible_for_untyped_field(
+    blocked_url,
+):
+    """Stage-2 detection in llm_payloads must not swallow MediaNotAccessibleError."""
+    from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
+
+    with patch("tfc.utils.ssrf_guard._open_pinned_pool") as mock_pool:
+        with pytest.raises(MediaNotAccessibleError):
+            detect_and_build_media_blocks(
+                inputs={"input": blocked_url},
+                required_keys=["input"],
+                input_data_types={},
+            )
+        mock_pool.assert_not_called()
+
+
 def test_clip_preprocess_never_forwards_ssrf_refused_url_to_serving():
     mock_serving_client = MagicMock()
     with (

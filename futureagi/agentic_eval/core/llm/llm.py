@@ -279,6 +279,8 @@ class LLM:
             # The platform env var comes first, as before; the caller's key is
             # the fallback, and only for self.provider's own slot.
             supplied = api_key if self.provider == name else None
+            if isinstance(supplied, dict):
+                supplied = supplied.get("api_key")
             return optional_provider_key(supplied, env_var)
 
         self.provider_api_keys = {
@@ -356,6 +358,8 @@ class LLM:
                 )
         elif self.provider == "anthropic":
             anthropic_key = self.provider_api_keys.get("anthropic")
+            if isinstance(anthropic_key, dict):
+                anthropic_key = anthropic_key.get("api_key")
             self.llm_client = anthropic.Client(
                 api_key=anthropic_key if isinstance(anthropic_key, str) else None
             )  # type: ignore

@@ -222,6 +222,82 @@ def refuse_decision_model(model):
     )
 
 
+_OPENROUTER_VENDOR_MAP: dict[str, str] = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "gemini": "google",
+    "mistral": "mistralai",
+    "deepseek": "deepseek",
+    "xai": "x-ai",
+    "cohere": "cohere",
+    "cohere_chat": "cohere",
+    "perplexity": "perplexity",
+    "groq": "groq",
+}
+
+
+def _to_openrouter_model_slug(model: str, provider: str) -> str | None:
+    """Convert a direct provider model id (e.g. ``gpt-4o-mini``) to an OpenRouter slug."""
+    if not isinstance(model, str) or not model.strip():
+        return None
+    cleaned = model.strip()
+    if cleaned.startswith("openrouter/"):
+        return cleaned
+    vendor = _OPENROUTER_VENDOR_MAP.get((provider or "").strip().lower())
+    if not vendor:
+        return None
+    if "/" in cleaned:
+        return f"openrouter/{cleaned}"
+    return f"openrouter/{vendor}/{cleaned}"
+
+
+def _get_credentials_and_model(model, organization_id, workspace_id=None):
+    """Resolve ``(api_key, credential_provider, resolved_model)`` for an eval judge.
+
+    First resolves the direct provider's saved credential (custom model,
+    ``model_hub.ApiKey``, or AI Gateway BYOK). When the direct provider has no
+    key configured (``MissingProviderKeyError``) and the org/workspace has an
+    active ``openrouter`` credential, transparently routes the judge through
+    OpenRouter with the matching ``openrouter/<vendor>/<model>`` slug.
+    """
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidCustomModelKeyError,
+        LiteLLMModelManager,
+        MissingProviderKeyError,
+    )
+    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+
+    model_manager = LiteLLMModelManager(model, exclude_providers="custom")
+    try:
+        api_key = model_manager.get_api_key(
+            organization_id=organization_id, workspace_id=workspace_id
+        )
+        resolved_model = model
+        credential_provider = model_manager.credential_provider
+    except MissingProviderKeyError as missing_exc:
+        if type(missing_exc) is not MissingProviderKeyError:
+            raise
+        openrouter_model = _to_openrouter_model_slug(model, missing_exc.provider)
+        if not openrouter_model or not organization_id:
+            raise
+        try:
+            api_key = model_manager.get_provider_api_key(
+                organization_id, "openrouter", workspace_id
+            )
+        except MissingProviderKeyError:
+            raise missing_exc from None
+        resolved_model = openrouter_model
+        credential_provider = "openrouter"
+
+    if not api_key:
+        raise ValueError(f"No API key found for organization {organization_id}")
+    if not credential_provider:
+        # Saved credentials with no provider can't be sent to a known provider.
+        raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
+
+    return api_key, credential_provider, resolved_model
+
+
 def _get_credentials(model, organization_id, workspace_id=None):
     """
     The saved credentials for the model and the provider they belong to.
@@ -230,24 +306,10 @@ def _get_credentials(model, organization_id, workspace_id=None):
     provider comes from the saved credentials (custom model or provider key),
     not from the template, so the call goes to the provider they are for.
     """
-    from agentic_eval.core_evals.run_prompt.litellm_models import (
-        InvalidCustomModelKeyError,
-        LiteLLMModelManager,
+    api_key, credential_provider, _resolved_model = _get_credentials_and_model(
+        model, organization_id, workspace_id
     )
-    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
-
-    model_manager = LiteLLMModelManager(model, exclude_providers="custom")
-    api_key = model_manager.get_api_key(
-        organization_id=organization_id, workspace_id=workspace_id
-    )
-
-    if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
-    if not model_manager.credential_provider:
-        # Saved credentials with no provider can't be sent to a known provider.
-        raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
-
-    return api_key, model_manager.credential_provider
+    return api_key, credential_provider
 
 
 def _get_futureagi_model_config(model="turing_large"):
@@ -456,9 +518,12 @@ def prepare_eval_config(
             )
             config["organization_id"] = str(org_id) if org_id is not None else None
             config["workspace_id"] = str(ws_id) if ws_id is not None else None
-            config["api_key"], credential_provider = _get_credentials(
-                raw_model, org_id, ws_id
-            )
+            (
+                config["api_key"],
+                credential_provider,
+                resolved_model,
+            ) = _get_credentials_and_model(raw_model, org_id, ws_id)
+            config["model"] = resolved_model
             if config.get("provider") and config["provider"] != credential_provider:
                 logger.warning(
                     "eval_provider_overridden_by_credentials",
