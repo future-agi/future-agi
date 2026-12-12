@@ -785,8 +785,9 @@ Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a bu
 hosted.
 
 Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
-code never receives paid runners): the registered Skills journeys worker keeps its existing
-`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+code never receives paid runners): the registered Skills journeys worker runs on hosted `ubuntu-24.04`
+by default; only a `SKILLS_JOURNEY_RUNNER` variable equal to `blacksmith` (any case) moves it to
+`blacksmith-8vcpu-ubuntu-2404`, in every merge group, whatever `BACKEND_QUEUE_RUNNER` says.
 
 These stay on their hosted labels:
 
