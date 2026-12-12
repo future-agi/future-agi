@@ -712,6 +712,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "metadata_schema": {"$ref": "#/$defs/MetadataSchema"},
         "providers": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/ProviderConfig" }
@@ -741,6 +742,7 @@
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
+        "metadata_enforcement": {"type": "string", "enum": ["off", "log_only", "reject"]},
         "name": { "type": "string" },
         "owner": { "type": "string" },
         "models": { "type": "array", "items": { "type": "string" } },
@@ -755,6 +757,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "metadata_enforcement": {"type": "string", "enum": ["off", "log_only", "reject"]},
         "name": { "type": "string" },
         "owner": { "type": "string" },
         "models": { "type": "array", "items": { "type": "string" } },
@@ -803,6 +806,7 @@
       "additionalProperties": false,
       "required": ["id", "key_hash"],
       "properties": {
+        "metadata_enforcement": {"type": "string", "enum": ["off", "log_only", "reject"]},
         "id": { "type": "string" },
         "name": { "type": "string" },
         "owner": { "type": "string" },
@@ -853,6 +857,51 @@
         "data": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/OrgConfig" }
+        }
+      }
+    },
+    "MetadataPropertySchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "property_type",
+        "required"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "property_type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "enum"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "allowed_values": {
+          "type": "array",
+          "items": {}
+        }
+      }
+    },
+    "MetadataSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "properties"
+      ],
+      "properties": {
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataPropertySchema"
+          }
         }
       }
     }

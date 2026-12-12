@@ -14,7 +14,7 @@ local limit = tonumber(ARGV[1])
 local amount = tonumber(ARGV[2]) or 1
 local current = tonumber(redis.call('GET', key) or '0')
 
--- Unlimited (-1): always allow; 0 is a strict zero allowance (never unlimited)
+-- Unlimited (< 0): always allow. A configured 0 limit is a strict zero cap.
 if limit < 0 then
     return current
 end

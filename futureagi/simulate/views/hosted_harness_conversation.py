@@ -120,9 +120,13 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["post"])
     def adjust(self, request, pk=None):
         from simulate.services.evidence_drafts import refuse_for_drafting_job
+        from simulate.services.harness_build_questions import (
+            enforce_build_free_text_gate,
+        )
         from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
         refuse_for_drafting_job(self._conversation.job)
+        enforce_build_free_text_gate(self._conversation.job, is_adjust=True)
         body = request.validated_data
         job = HostedHarnessGateway().adjust(self._conversation.job, body)
         adjustments = ((job.payload or {}).get("metadata") or {}).get(
