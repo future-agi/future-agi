@@ -1834,6 +1834,8 @@ def _apply_payload(
         merged.update(incoming)
         call_execution.call_metadata = merged
 
+    _reconcile_template_row_attribution(call_execution, payload, sdk_caller=sdk_caller)
+
     segments = payload.get("transcript") or []
     _apply_harness_evaluation_outputs(call_execution, transcript_segments=segments)
     is_text = (
@@ -1909,6 +1911,156 @@ def _apply_payload(
             _refuse_unbillable_duration(call_execution)
         call_execution.save()
     _deduct_alk_sim_cost_once(call_execution)
+
+
+def _extract_persona_name(value: Any) -> str:
+    import json
+
+    if isinstance(value, dict):
+        return str(value.get("name") or value.get("persona_name") or "").strip()
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return str(
+                        parsed.get("name") or parsed.get("persona_name") or ""
+                    ).strip()
+            except ValueError:
+                pass
+        return raw
+    return ""
+
+
+def _is_alk_provisioned_call(call_execution: CallExecution) -> bool:
+    execution = getattr(call_execution, "test_execution", None)
+    exec_meta = getattr(execution, "execution_metadata", None) or {}
+    if exec_meta.get("harness_executions"):
+        return True
+    scenario = getattr(call_execution, "scenario", None)
+    scenario_meta = getattr(scenario, "metadata", None) or {}
+    if scenario_meta.get("origin") in ("alk_sdk_ingestion", GROUPED_SCENARIOS_ORIGIN):
+        return True
+    return False
+
+
+def _reconcile_template_row_attribution(
+    call_execution: CallExecution,
+    payload: dict[str, Any],
+    *,
+    sdk_caller: bool = False,
+) -> None:
+    """Prevent external ALK results imported into a template run test from
+    silently inheriting an unrelated template row's persona, scenario, or
+    ideal outcome (which would score the conversation against the wrong
+    expected outcome)."""
+    merged = dict(call_execution.call_metadata or {})
+    existing_row = merged.get("row_data")
+    row_data = dict(existing_row) if isinstance(existing_row, dict) else {}
+    incoming_meta = (
+        payload.get("call_metadata")
+        if isinstance(payload.get("call_metadata"), dict)
+        else {}
+    )
+
+    submitted_persona = (
+        payload.get("persona")
+        if payload.get("persona") not in (None, "")
+        else incoming_meta.get("persona") or incoming_meta.get("persona_name")
+    )
+    submitted_scenario = (
+        payload.get("scenario")
+        or incoming_meta.get("scenario")
+        or incoming_meta.get("scenario_name")
+        or incoming_meta.get("situation")
+    )
+    submitted_outcome = (
+        payload.get("ideal_outcome")
+        or incoming_meta.get("ideal_outcome")
+        or incoming_meta.get("expected_outcome")
+        or incoming_meta.get("outcome")
+    )
+    allow_positional = bool(
+        payload.get("allow_positional_mapping")
+        or incoming_meta.get("allow_positional_mapping")
+    )
+    has_submitted_identity = any(
+        v not in (None, "", {})
+        for v in (submitted_persona, submitted_scenario, submitted_outcome)
+    )
+
+    row_persona_name = _extract_persona_name(
+        row_data.get("persona") or row_data.get("persona_name")
+    )
+    row_has_template_identity = bool(
+        row_persona_name
+        or row_data.get("ideal_outcome")
+        or row_data.get("expected_outcome")
+        or row_data.get("outcome")
+    )
+    is_template_row = row_has_template_identity and not _is_alk_provisioned_call(
+        call_execution
+    )
+
+    if has_submitted_identity:
+        submitted_name = _extract_persona_name(submitted_persona)
+        names_match = (
+            bool(submitted_name)
+            and bool(row_persona_name)
+            and submitted_name.lower() == row_persona_name.lower()
+        )
+        if not is_template_row or names_match:
+            if submitted_persona not in (None, ""):
+                row_data["persona"] = submitted_persona
+            if submitted_scenario:
+                row_data["situation"] = str(submitted_scenario).strip()
+            if submitted_outcome:
+                row_data["outcome"] = str(submitted_outcome).strip()
+                row_data["ideal_outcome"] = str(submitted_outcome).strip()
+            merged["row_data"] = row_data
+            if submitted_name:
+                merged["persona_name"] = submitted_name
+            merged["persona_attribution"] = "matched" if names_match else "submitted"
+            call_execution.call_metadata = merged
+            return
+
+        # Submitted case differs from the template row: never retain the
+        # unrelated template row's persona, situation, or ideal outcome.
+        if "template_row_data_replaced" not in merged and row_data:
+            merged["template_row_data_replaced"] = dict(row_data)
+        replaced: dict[str, Any] = {}
+        if submitted_persona not in (None, ""):
+            replaced["persona"] = submitted_persona
+        else:
+            replaced["persona"] = "Unknown persona"
+        if submitted_scenario:
+            replaced["situation"] = str(submitted_scenario).strip()
+        if submitted_outcome:
+            replaced["outcome"] = str(submitted_outcome).strip()
+            replaced["ideal_outcome"] = str(submitted_outcome).strip()
+        merged["row_data"] = replaced
+        merged["persona_name"] = submitted_name or "Unknown persona"
+        merged["persona_attribution"] = "mapped"
+        call_execution.call_metadata = merged
+        return
+
+    if sdk_caller and is_template_row:
+        if not allow_positional:
+            raise ALKSimulateIngestionError(
+                "Target run test uses template scenario rows whose persona, "
+                "scenario, and ideal outcome do not match external ALK results "
+                "submitted without case identity. Provision a matching run test "
+                "via POST /simulate/api/alk-simulate/run-tests/provision/, "
+                "include persona/scenario/ideal_outcome in the result payload, "
+                "or set allow_positional_mapping=true."
+            )
+        if "template_row_data_replaced" not in merged and row_data:
+            merged["template_row_data_replaced"] = dict(row_data)
+        merged["row_data"] = {"persona": "Unknown persona"}
+        merged["persona_name"] = "Unknown persona"
+        merged["persona_attribution"] = "unknown"
+        call_execution.call_metadata = merged
 
 
 def _refuse_unbillable_duration(call_execution: CallExecution) -> None:

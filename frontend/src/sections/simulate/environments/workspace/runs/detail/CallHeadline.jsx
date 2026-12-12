@@ -10,7 +10,17 @@ import { runOutcome } from "./trace/traceTable.constants";
  */
 export default function CallHeadline({ task }) {
   const outcome = runOutcome(task.status);
-  const rest = [task.sourceScenario, task.persona].filter(Boolean);
+  const attributionTag =
+    task.personaAttribution === "mapped"
+      ? "Mapped"
+      : task.personaAttribution === "unknown"
+        ? "Unknown persona"
+        : null;
+  const personaLabel =
+    task.persona && attributionTag && task.persona !== attributionTag
+      ? `${task.persona} (${attributionTag})`
+      : task.persona || attributionTag;
+  const rest = [task.sourceScenario, personaLabel].filter(Boolean);
   const full = [outcome.label, ...rest].join(" · ");
   return (
     <Typography
@@ -37,5 +47,6 @@ CallHeadline.propTypes = {
     status: PropTypes.string,
     sourceScenario: PropTypes.string,
     persona: PropTypes.string,
+    personaAttribution: PropTypes.string,
   }).isRequired,
 };
