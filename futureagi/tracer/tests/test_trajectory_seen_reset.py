@@ -101,6 +101,7 @@ def test_reset_acts_on_the_seen_stores_own_redis(reset_redis_url, monkeypatch):
     client.set(STORE_ID_KEY, "store-a")
     shared = FakeRedis()
     _collectors_name(shared, "store-a")
+    shared.calls.clear()  # only the reset's own calls on the collectors' Redis
     monkeypatch.setattr(reset_command, "open_seen_redis", lambda: shared)
     out = io.StringIO()
     with override_settings(FI_TRAJECTORY_SEEN_REDIS_URL=url):
