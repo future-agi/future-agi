@@ -1091,7 +1091,7 @@ class SyntheticDataAgent:
                 requested=batch_size,
             )
             rows.extend(
-                {var: _PROMPT_VARIABLE_FALLBACK for var in variable_names}
+                dict.fromkeys(variable_names, _PROMPT_VARIABLE_FALLBACK)
                 for _ in range(shortage)
             )
         elif len(rows) > batch_size:
@@ -1175,7 +1175,7 @@ class SyntheticDataAgent:
             except json.JSONDecodeError:
                 try:
                     parsed = json_repair.loads(cleaned)
-                except Exception:
+                except (ValueError, TypeError, IndexError, RecursionError):
                     return []
 
         raw_rows: list[dict[str, Any]] = []
