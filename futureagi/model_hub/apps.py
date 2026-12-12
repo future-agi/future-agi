@@ -100,6 +100,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
 LOCAL_DEVELOPER_COMMANDS = frozenset({"makemigrations", "shell"})
 OPERATOR_STARTUP_MUTATION_MODE = "operator"
 OPERATOR_STARTUP_SERVICE_TYPE = "bootstrap"
+OPERATOR_SHELL_ENV_VAR = "ALLOW_OPERATOR_SHELL"
 
 # Temporal schedules are not database state, so every deploy may sync them
 # without the operator's database authority. The registrar may run only the
@@ -207,6 +208,28 @@ def search_attribute_registration_authorized(argv: list[str]) -> bool:
     )
 
 
+def operator_shell_authorized(argv: list[str]) -> bool:
+    """Authorize an explicit self-hosted operator recovery ``manage.py shell``.
+
+    Standalone installs default to ``ENV_TYPE=production``, which treats the
+    process as hosted and denies ``LOCAL_DEVELOPER_COMMANDS``. Self-hosted
+    operators still need a break-glass recovery shell without weakening
+    ordinary pods, the bootstrap job, or Future AGI Cloud:
+
+    - Never authorized on Future AGI Cloud (``is_cloud_env()``).
+    - Only authorizes ``shell`` (never ``makemigrations`` or arbitrary commands).
+    - Requires both ``NO_STARTUP_DB_MUTATIONS=false`` and
+      ``ALLOW_OPERATOR_SHELL=true``.
+    """
+    if is_cloud_env():
+        return False
+    return (
+        _management_command(argv) == "shell"
+        and os.getenv("NO_STARTUP_DB_MUTATIONS") == "false"
+        and os.getenv(OPERATOR_SHELL_ENV_VAR) == "true"
+    )
+
+
 def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     """Authorize one allowlisted explicit command, never an AppConfig hook.
 
@@ -214,7 +237,10 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     each Temporal registrar's bare registration. Local and self-hosted
     entrypoints preserve their documented migration workflow only when they
     explicitly export ``NO_STARTUP_DB_MUTATIONS=false``; that explicit local
-    mode also runs the ``LOCAL_DEVELOPER_COMMANDS``.
+    mode also runs the ``LOCAL_DEVELOPER_COMMANDS``. On self-hosted installs
+    running under ``ENV_TYPE=production``, ``manage.py shell`` may additionally
+    be opened for operator recovery with ``NO_STARTUP_DB_MUTATIONS=false`` and
+    ``ALLOW_OPERATOR_SHELL=true`` (never on Cloud).
     """
 
     if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
@@ -226,6 +252,8 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
         and not hosted_startup_environment()
     )
     if command in LOCAL_DEVELOPER_COMMANDS:
+        if command == "shell" and operator_shell_authorized(argv):
+            return True
         return explicit_local_mode
     if command not in OPERATOR_STARTUP_MUTATION_COMMANDS:
         return False

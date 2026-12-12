@@ -1129,7 +1129,7 @@ def scan_source(scan_id: UUID | str) -> None:
         inspection = inspect_source(source_archive, subfolder=source.get("subfolder"))
         blocker = inspection.first_blocker
         if blocker is not None:
-            exc = HostedHarnessError(
+            blocker_exc = HostedHarnessError(
                 blocker.reason_code or "source_folder_unusable",
                 blocker_error_message(blocker),
                 status_code=422,
@@ -1141,7 +1141,9 @@ def scan_source(scan_id: UUID | str) -> None:
                     ],
                 },
             )
-            _finish_scan(scan, AgentScan.Status.FAILED, failure=_platform_failure(exc))
+            _finish_scan(
+                scan, AgentScan.Status.FAILED, failure=_platform_failure(blocker_exc)
+            )
             return
 
     captured_diagnostics: list[dict[str, Any] | None] = [None]

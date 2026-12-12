@@ -244,6 +244,40 @@ FEATURE_FLAGS = {
     "enable_monitoring": False,
 }
 
+# Harness Track 1 & Track 2 flags default to True in settings.py for dev/staging/prod,
+# but stay opt-in under tfc.settings.test so legacy test suites keep their isolated baseline
+# while dedicated Track 1/2 suites enable each flag explicitly.
+HARNESS_SOURCE_SUBFOLDER_ENABLED = os.getenv(
+    "HARNESS_SOURCE_SUBFOLDER_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = os.getenv(
+    "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED = os.getenv(
+    "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_FAILURE_ATTRIBUTION_ENABLED = os.getenv(
+    "HARNESS_FAILURE_ATTRIBUTION_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_TYPED_QUESTIONS_ENABLED = os.getenv(
+    "HARNESS_TYPED_QUESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_BUILD_FREE_TEXT_BLOCKED = os.getenv(
+    "HARNESS_BUILD_FREE_TEXT_BLOCKED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_LIVE_SCHEMA_ENABLED = os.getenv(
+    "HARNESS_ALK_LIVE_SCHEMA_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_INSTALL_LADDER_ENABLED = os.getenv(
+    "HARNESS_ALK_INSTALL_LADDER_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_OBSERVE_LAUNCH_ENABLED = os.getenv(
+    "HARNESS_ALK_OBSERVE_LAUNCH_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED = os.getenv(
+    "HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED", ""
+).lower() in ("1", "true", "yes")
+
 # Exercise the post-backfill reader in unit/API tests. Production defaults to
 # the bounded legacy reader until operators explicitly pass the readiness gate.
 

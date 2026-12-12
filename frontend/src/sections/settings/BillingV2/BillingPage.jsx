@@ -436,14 +436,19 @@ const REFUSES_UNTIL_CREDIT_RE =
  * Suppress contradicting "$0 / gateway refuses requests" credit warnings when
  * the gateway currently serves no Future AGI models ("no credit is being spent").
  */
-export function filterContradictingCreditBanners(banners) {
+export function filterContradictingCreditBanners(
+  banners,
+  { gatewayWarning = null } = {},
+) {
   if (!Array.isArray(banners) || banners.length === 0) return [];
-  const hasNoManagedModelsNotice = banners.some(
-    (b) =>
-      b?.code === "managed_models_disabled" ||
-      b?.id === "managed_models_disabled" ||
-      MANAGED_MODELS_DISABLED_RE.test(String(b?.message || "")),
-  );
+  const hasNoManagedModelsNotice =
+    gatewayWarning === "managed_models_disabled" ||
+    banners.some(
+      (b) =>
+        b?.code === "managed_models_disabled" ||
+        b?.id === "managed_models_disabled" ||
+        MANAGED_MODELS_DISABLED_RE.test(String(b?.message || "")),
+    );
   if (!hasNoManagedModelsNotice) return banners;
   return banners.filter(
     (b) =>
@@ -519,9 +524,9 @@ export default function BillingPageV2() {
       (Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0),
   );
 
-  const visibleBanners = filterContradictingCreditBanners(notifications).filter(
-    (b) => !dismissedBanners.has(b.id),
-  );
+  const visibleBanners = filterContradictingCreditBanners(notifications, {
+    gatewayWarning: billingData?.gateway_warning ?? null,
+  }).filter((b) => !dismissedBanners.has(b.id));
 
   return (
     <Box>

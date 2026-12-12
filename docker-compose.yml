@@ -134,6 +134,7 @@ services:
       # in the shell rather than in .env.
       FRONTEND_PORT: ${FRONTEND_PORT:-3000}
       BACKEND_PORT: ${BACKEND_PORT:-8000}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
       # List pages publish the rows found within this wall plus a cursor
       # ("degraded" when the walk stopped early). Standalone's ClickHouse runs
       # two threads a query (clickhouse/users.d/zz-small-host.xml), so it gets
@@ -201,6 +202,7 @@ services:
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
       FI_AUTH_REDIS_ADDR: 127.0.0.1:6379
+      FI_AUTH_REDIS_DB: "0"
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
@@ -212,6 +214,9 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: 127.0.0.1:9464
       FI_DEAD_LETTER_FILE: /data/collector/dead_letter.jsonl
+      FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
+      FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
+      FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
@@ -249,6 +254,7 @@ services:
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
       AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
       MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -264,6 +270,10 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+      # Optional Future AGI credentials forwarded for agentcc-gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
 
       TEMPORAL_TEST_EXECUTION_ENABLED: ${TEMPORAL_TEST_EXECUTION_ENABLED:-true}
       # Error localization. The default claude_agent_sdk backend needs the
@@ -334,6 +344,16 @@ services:
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"

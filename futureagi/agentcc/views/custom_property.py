@@ -5,6 +5,8 @@ from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.serializers.custom_property import AgentccCustomPropertySchemaSerializer
+from agentcc.services.metadata_validation import validate_metadata
+from agentcc.services.org_config_service import get_or_create_org_config
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -55,6 +57,7 @@ class AgentccCustomPropertySchemaViewSet(
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
+            get_or_create_org_config(org)
             schema = serializer.save(organization=org)
             return self._gm.success_response(
                 AgentccCustomPropertySchemaSerializer(schema).data
@@ -100,34 +103,12 @@ class AgentccCustomPropertySchemaViewSet(
             if not isinstance(properties, dict):
                 return self._gm.bad_request("properties must be a JSON object")
 
-            schemas = self.get_queryset()
-            errors = []
-            schema_map = {s.name: s for s in schemas}
-
-            # Check required
-            for schema in schemas:
-                if schema.required and schema.name not in properties:
-                    errors.append(f"Missing required property: {schema.name}")
-
-            # Check types and values
-            for key, value in properties.items():
-                schema = schema_map.get(key)
-                if not schema:
-                    continue  # Unknown properties are allowed
-
-                if schema.property_type == "string" and not isinstance(value, str):
-                    errors.append(f"Property '{key}' must be a string")
-                elif schema.property_type == "number" and (
-                    isinstance(value, bool) or not isinstance(value, (int, float))
-                ):
-                    errors.append(f"Property '{key}' must be a number")
-                elif schema.property_type == "boolean" and not isinstance(value, bool):
-                    errors.append(f"Property '{key}' must be a boolean")
-                elif schema.property_type == "enum" and schema.allowed_values:
-                    if value not in schema.allowed_values:
-                        errors.append(
-                            f"Property '{key}' must be one of: {', '.join(str(v) for v in schema.allowed_values)}"
-                        )
+            errors = validate_metadata(
+                properties,
+                self.get_queryset().values(
+                    "name", "property_type", "required", "allowed_values"
+                ),
+            )
 
             return self._gm.success_response(
                 {

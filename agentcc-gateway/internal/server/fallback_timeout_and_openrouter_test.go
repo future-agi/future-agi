@@ -87,7 +87,7 @@ func TestModelFallback_FiresOnPrimaryModelTimeout(t *testing.T) {
 	})
 
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	k, rawKey := keyStore.Create("key-timeout", "owner", nil, nil, map[string]string{"org_id": "org-timeout"})
+	k, rawKey := keyStore.Create("key-timeout", "owner", nil, nil, map[string]string{"org_id": "org-timeout"}, "off")
 	k.KeyType = "internal"
 
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true))
@@ -178,7 +178,7 @@ func TestModelFallback_FiresOnUnreachableOrgProvider(t *testing.T) {
 		},
 	}, false)
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	k, rawKey := keyStore.Create("key-unreach", "owner", nil, nil, map[string]string{"org_id": "org-unreach"})
+	k, rawKey := keyStore.Create("key-unreach", "owner", nil, nil, map[string]string{"org_id": "org-unreach"}, "off")
 	k.KeyType = "byok"
 
 	reg, err := providers.NewRegistry(config.DefaultConfig())
@@ -241,9 +241,9 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 	reg.RegisterProvider(healthy.ID(), healthy, []string{"openai/gpt-4o-mini", "meta-llama/llama-3.3-70b-instruct"})
 
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	kOpen, rawKey := keyStore.Create("key-or-opts", "owner", nil, nil, map[string]string{"org_id": "org-or"})
+	kOpen, rawKey := keyStore.Create("key-or-opts", "owner", nil, nil, map[string]string{"org_id": "org-or"}, "off")
 	kOpen.KeyType = "internal"
-	kScoped, scopedKey := keyStore.Create("key-or-scoped", "owner", []string{"blocked-model"}, nil, map[string]string{"org_id": "org-or"})
+	kScoped, scopedKey := keyStore.Create("key-or-scoped", "owner", []string{"blocked-model"}, nil, map[string]string{"org_id": "org-or"}, "off")
 	kScoped.KeyType = "internal"
 
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true))
