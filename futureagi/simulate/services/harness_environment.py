@@ -54,6 +54,7 @@ from simulate.constants.harness_environment import (
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_FAILED,
+    STATUS_NEEDS_INPUT,
     STATUS_READING,
     STATUS_RUNNING,
     ActorsTab,
@@ -72,6 +73,11 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.harness_versioning import VersionStatus
+from simulate.selectors.agent_environments import (
+    AUTO_FAILED,
+    UNSTARTED_AUTO,
+    deduplicate_environment_rows,
+)
 from simulate.selectors.environment_documents import (
     RUN_CONTRACT_VERSION,
     contract_data,
@@ -364,29 +370,49 @@ def _blank_as_null(expression: Any) -> NullIf:
 
 
 def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
-    """Count environments by list status without scanning JSONB/subqueries on terminal rows."""
+    """Count list statuses, including automatic jobs waiting for dispatch."""
+    from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
+
+    queryset = deduplicate_environment_rows(queryset)
     parked = HostedHarnessJob.State.PARKED
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
-    by_state = dict(
+    state_rows = list(
         queryset.order_by()
         .values("state")
-        .annotate(total=Count("id"))
-        .values_list("state", "total")
+        .annotate(
+            total=Count("id"),
+            automatic=Count("id", filter=UNSTARTED_AUTO),
+            automatic_failed=Count("id", filter=AUTO_FAILED),
+        )
+    )
+    by_state = {row["state"]: row["total"] - row["automatic"] for row in state_rows}
+    automatic_failed = sum(row["automatic_failed"] for row in state_rows)
+    automatic_building = sum(
+        row["automatic"] - row["automatic_failed"] for row in state_rows
     )
     completed = by_state.get(HostedHarnessJob.State.COMPLETED, 0)
-    failed = sum(by_state.get(state, 0) for state in _TERMINAL_FAILED)
+    failed = (
+        sum(by_state.get(state, 0) for state in _TERMINAL_FAILED) + automatic_failed
+    )
     running = sum(by_state.get(state, 0) for state in _RUN_STATES)
     parked_count = by_state.get(parked, 0)
+    needs_input_count = (
+        queryset.filter(state=parked, current_stage=AWAITING_USER_INPUT_STAGE).count()
+        if parked_count
+        else 0
+    )
+    parked_approval_count = max(0, parked_count - needs_input_count)
     in_flight = sum(count for state, count in by_state.items() if state not in known)
 
     if in_flight == 0:
         return {
             STATUS_READING: 0,
-            STATUS_AWAITING_APPROVAL: parked_count,
+            STATUS_AWAITING_APPROVAL: parked_approval_count,
+            STATUS_NEEDS_INPUT: needs_input_count,
             STATUS_RUNNING: running,
             STATUS_COMPLETED: completed,
             STATUS_FAILED: failed,
-            STATUS_BUILDING: 0,
+            STATUS_BUILDING: automatic_building,
         }
 
     in_flight_counts = (
@@ -401,11 +427,12 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     awaiting_in_flight = in_flight_counts["awaiting_approval"]
     return {
         STATUS_READING: reading,
-        STATUS_AWAITING_APPROVAL: parked_count + awaiting_in_flight,
+        STATUS_AWAITING_APPROVAL: parked_approval_count + awaiting_in_flight,
+        STATUS_NEEDS_INPUT: needs_input_count,
         STATUS_RUNNING: running,
         STATUS_COMPLETED: completed,
         STATUS_FAILED: failed,
-        STATUS_BUILDING: in_flight - reading - awaiting_in_flight,
+        STATUS_BUILDING: in_flight - reading - awaiting_in_flight + automatic_building,
     }
 
 
@@ -441,6 +468,17 @@ def _reads_sources(job: HostedHarnessJob, reading: bool | None = None) -> bool:
 
 
 def _status_q(status: str) -> Q:
+    automatic = Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
+    failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
+    normal = ~automatic & _normal_status_q(status)
+    if status == STATUS_BUILDING:
+        return normal | (automatic & ~failed)
+    if status == STATUS_FAILED:
+        return normal | failed
+    return normal
+
+
+def _normal_status_q(status: str) -> Q:
     parked = HostedHarnessJob.State.PARKED
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     awaiting = Q(
@@ -467,8 +505,14 @@ def _status_q(status: str) -> Q:
     # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
     design_asks = Q(Case(When(design_waits, then=True), default=False))
     waits = (Q(current_stage=AWAITING_STAGE) & ~sources_reading) | design_asks
+    from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
+
+    if status == STATUS_NEEDS_INPUT:
+        return Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
     if status == STATUS_AWAITING_APPROVAL:
-        return Q(state=parked) | (~Q(state__in=known) & (awaiting | waits))
+        return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | (
+            ~Q(state__in=known) & (awaiting | waits)
+        )
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
@@ -776,7 +820,9 @@ def environment_row(
         "scenario_count": scenario_count(job, registered_scenarios),
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
-        "runs_count": runs_count,
+        "runs_count": max(runs_count, 1)
+        if _source_kind(job) == "adaptation_run"
+        else runs_count,
         "agent_version": version_ref(
             agent_versions[job.id],
             source=agent_source or (job.payload or {}).get("source"),
@@ -1277,6 +1323,18 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
     environment is not ready yet. An unfinished design says instead whether it is
     still being drafted or waiting on the person (`design_phase`).
     """
+    metadata = (job.payload or {}).get("metadata") or {}
+    result = metadata.get("adaptation_result") or {}
+    if (metadata.get("adaptation") or {}).get("mode") == "run" and not result.get(
+        "run"
+    ):
+        if (
+            job.state in _TERMINAL_FAILED
+            or result.get("run_failure")
+            or result.get("compose")
+        ):
+            return STATUS_FAILED
+        return STATUS_BUILDING
     if job.state == HostedHarnessJob.State.COMPLETED:
         return STATUS_COMPLETED
     if job.state in _TERMINAL_FAILED:
@@ -1284,6 +1342,13 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
     if job.state == HostedHarnessJob.State.PARKED:
+        from simulate.services.harness_build_checkpoint import (
+            AWAITING_USER_INPUT_STAGE,
+            build_parked,
+        )
+
+        if build_parked(job) or job.current_stage == AWAITING_USER_INPUT_STAGE:
+            return STATUS_NEEDS_INPUT
         # A copy paused on a question: it waits for the person, as an approval does. A copy
         # carries `metadata.design`, so this comes before the design's own phase.
         return STATUS_AWAITING_APPROVAL
@@ -1385,6 +1450,10 @@ def _source_kind(job: HostedHarnessJob) -> str:
     # A design has no source; its row opens the design's own page.
     from simulate.services.harness_designs import is_design
 
+    if (((job.payload or {}).get("metadata") or {}).get("adaptation") or {}).get(
+        "mode"
+    ) == "run":
+        return "adaptation_run"
     if is_design((job.payload or {}).get("metadata") or {}):
         return "design"
     source = (job.payload or {}).get("source") or {}
@@ -1504,7 +1573,7 @@ _PERSONA_COLUMNS = ("persona", "situation", "outcome")
 
 
 def environment_detail(
-    job: HostedHarnessJob, *, contract_version: int = 1
+    job: HostedHarnessJob, *, contract_version: int = 1, audience: str = "customer"
 ) -> dict[str, Any]:
     """The whole environment, section by section, from what the job already holds.
 
@@ -1567,7 +1636,7 @@ def environment_detail(
             "run": _run_link(job),
             "agent": _agent(job),
             "container_image": _container_image_provenance(job),
-            "connect": connect_status(job),
+            "connect": connect_status(job, audience=audience),
         }
     )
     contract_section = _contract_section(

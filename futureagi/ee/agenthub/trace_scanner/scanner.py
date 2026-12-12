@@ -9,13 +9,18 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
 
+from agentic_eval.core.utils.model_config import (
+    LiteLlmProvider,
+    ModelConfig,
+    ModelConfigs,
+)
 from ee.agenthub.trace_scanner.compress import (
-    SCANNER_TRUNCATION_MARK,
     _OK_STATUS,
+    SCANNER_TRUNCATION_MARK,
     _get_span_kind,
     _tool_names_from_definitions,
     attribute_key_moments,
@@ -37,15 +42,12 @@ from ee.agenthub.trace_scanner.prompt import (
     tools_available_text,
 )
 from ee.agenthub.untrusted_content import neutralize
-from agentic_eval.core.utils.model_config import (
-    LiteLlmProvider,
-    ModelConfig,
-    ModelConfigs,
-)
 
 try:
     from ee.usage.services.gateway_llm_client import (
         call_llm as gateway_call_llm,
+    )
+    from ee.usage.services.gateway_llm_client import (
         call_llm_raw,
         get_gateway_client,
     )
@@ -97,7 +99,7 @@ def _trace_has_captured_content(trace) -> bool:
     return False
 
 
-def _named_spans(trace, span_id) -> List[Dict[str, Any]]:
+def _named_spans(trace, span_id) -> list[dict[str, Any]]:
     """Every span carrying this id. Plural because ids are not always unique —
     some producers emit a subtree twice, and picking whichever copy a walk
     reached first would decide an absence claim by traversal order."""
@@ -613,11 +615,13 @@ def _bind(verdict: dict[str, Any], trace, shown) -> tuple[str | None, list[str]]
                 return "not_in_cited_field", []
             checked.append(passage if passage is not None else lines[0][0])
             continue
+        if passage is None:
+            return "not_in_cited_field", []
         if name == _TOOLS_FIELD:
             names = _shown_tool_names(shown)
             if not names:
                 return "cited_field_missing", []
-            if passage is None or not _passage_names_tools(passage, names, trace):
+            if not _passage_names_tools(passage, names, trace):
                 return "not_in_cited_field", []
             checked.append(passage)
             continue
@@ -626,10 +630,10 @@ def _bind(verdict: dict[str, Any], trace, shown) -> tuple[str | None, list[str]]
         values = _field_values(trace, span_id, name)
         if not values:
             return "cited_field_missing", []
-        if passage is not None and _passage_in_field(passage, values):
+        if _passage_in_field(passage, values):
             checked.append(passage)
             continue
-        head = _leading_quote(passage, values) if lone and passage is not None else None
+        head = _leading_quote(passage, values) if lone else None
         if head is None:
             return "not_in_cited_field", []
         checked.append(head)
@@ -765,8 +769,8 @@ class KeyMoment:
 class ScanMeta:
     """Programmatic metadata extracted from trace (no LLM needed)."""
 
-    tools_called: List[Dict[str, str]] = field(default_factory=list)
-    tools_available: List[str] = field(default_factory=list)
+    tools_called: list[dict[str, str]] = field(default_factory=list)
+    tools_available: list[str] = field(default_factory=list)
     turn_count: int = 0
 
 
@@ -776,10 +780,10 @@ class ScanResult:
 
     trace_id: str
     has_issues: bool
-    issues: List[ScanIssue] = field(default_factory=list)
-    key_moments: List[KeyMoment] = field(default_factory=list)
+    issues: list[ScanIssue] = field(default_factory=list)
+    key_moments: list[KeyMoment] = field(default_factory=list)
     meta: ScanMeta = field(default_factory=ScanMeta)
-    error: Optional[str] = None
+    error: str | None = None
     # Set when the scan could not be completed for a reason that may not recur,
     # so no row is persisted at all. A FAILED row would not help: the
     # already-scanned anti-join treats any row as terminal, so writing one
@@ -802,7 +806,7 @@ class TraceScanner:
     TEMPERATURE = 0.2
     MAX_TOKENS = 6144
 
-    def __init__(self, model_config: Optional[ModelConfig] = None):
+    def __init__(self, model_config: ModelConfig | None = None):
         self.model_config = model_config or _DEFAULT_SCANNER_MODEL
         self.total_cost_usd: float = 0.0
         self.token_usage = {
@@ -811,7 +815,7 @@ class TraceScanner:
             "total_tokens": 0,
         }
 
-    def scan_batch(self, traces: List[Dict[str, Any]]) -> List[ScanResult]:
+    def scan_batch(self, traces: list[dict[str, Any]]) -> list[ScanResult]:
         """
         Scan a batch of traces (up to BATCH_SIZE per LLM call).
 
@@ -829,7 +833,7 @@ class TraceScanner:
             results.extend(batch_results)
         return results
 
-    def _scan_single_batch(self, traces: List[Dict[str, Any]]) -> List[ScanResult]:
+    def _scan_single_batch(self, traces: list[dict[str, Any]]) -> list[ScanResult]:
         """Scan a single batch (1-3 traces) with one LLM call."""
         # Assign short labels for token efficiency
         payloads = []
@@ -973,7 +977,7 @@ class TraceScanner:
 
         return results
 
-    def _invoke_llm(self, messages: List[Dict[str, Any]]) -> Optional[str]:
+    def _invoke_llm(self, messages: list[dict[str, Any]]) -> str | None:
         """Run one gateway LLM call and accumulate the per-request cost.
 
         Prefers the raw OpenAI-compatible client so the agentcc gateway's
@@ -1013,7 +1017,7 @@ class TraceScanner:
         except (AttributeError, IndexError):
             return None
 
-    def _parse_response(self, raw: str) -> Dict[str, Any]:
+    def _parse_response(self, raw: str) -> dict[str, Any]:
         """Extract JSON from LLM response, handling markdown fences."""
         # Strip markdown code fences if present
         cleaned = raw.strip()
@@ -1035,12 +1039,12 @@ class TraceScanner:
 
     @staticmethod
     def _v8_to_trace_output(
-        parsed: Dict[str, Any],
+        parsed: dict[str, Any],
         seen_text: str = "",
-        trace: Optional[Dict[str, Any]] = None,
+        trace: dict[str, Any] | None = None,
         trace_has_content: bool = True,
         shown: dict[str, Any] | None = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Translate V8's per-dimension verdicts into the shipped issue shape.
 
         A dimension is only turned into an issue when it FAILED, so a hallucinated
@@ -1210,7 +1214,7 @@ class TraceScanner:
             )
         return {"issues": issues, "key_moments": parsed.get("key_moments") or []}
 
-    def _parse_issues(self, raw_issues: List[Dict]) -> List[ScanIssue]:
+    def _parse_issues(self, raw_issues: list[dict]) -> list[ScanIssue]:
         """Validate and normalize issues from LLM output."""
         issues = []
         for item in raw_issues:
@@ -1252,10 +1256,10 @@ class TraceScanner:
 
     def _parse_key_moments(
         self,
-        raw_moments: List[str],
-        raw_spans_text: Dict[str, str],
-        trace_data: Optional[Dict] = None,
-    ) -> List[KeyMoment]:
+        raw_moments: list[str],
+        raw_spans_text: dict[str, str],
+        trace_data: dict | None = None,
+    ) -> list[KeyMoment]:
         """Parse key_moments — recover verbatim text from kevinified excerpts
         and attribute each to its source span (role/span/status/is_failure)
         deterministically."""

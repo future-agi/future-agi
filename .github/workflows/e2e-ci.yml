@@ -1717,12 +1717,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: astral-sh/setup-uv@v5
+        if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
+        with:
+          version: ${{ env.SKILL_PAIR_UV_VERSION }}
+          enable-cache: false
+
       - name: Install the Python SDK and sign up an account on the stack
         if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
         working-directory: futureagi-sdk
         run: |
-          python -m pip install --quiet --upgrade pip
-          python -m pip install --quiet -e ./python pytest pyyaml
+          uv pip install --system --python "$(which python)" --quiet -e ./python pytest pytest-xdist pyyaml
           # Writes futureagi-sdk/.env.local, which both suites read. :8100 is
           # BACKEND_PORT in both e2e/stack/e2e.env and standalone-e2e.env.
           # Skills resources refuse an org system key; SDK checkouts whose helper can
@@ -1758,7 +1763,21 @@ jobs:
           FI_E2E_REQUIRED: "1"
           FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
           FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
-        run: PYTHONPATH=python pytest -q python/tests/platform
+        run: |
+          calls_dir="$RUNNER_TEMP/sdk-called"
+          rm -rf -- "$calls_dir"
+          mkdir -p "$calls_dir"
+          export PYTHONPATH="python:${GITHUB_WORKSPACE}/e2e/scripts"
+          export FI_SDK_CALLS_DIR="$calls_dir"
+          # Run live and unit platform tests in parallel across 4 xdist workers
+          # (grouping shared skills-library mutating tests onto one worker), then
+          # verify catalog completeness in a single process over the merged calls.
+          FI_SDK_CALLS_MODE=record pytest -q -n 4 --dist=loadgroup -p pytest_sdk_xdist_calls \
+            -k "not test_every_operation_was_called and not test_context_catalog_operations_succeeded" \
+            python/tests/platform
+          FI_SDK_CALLS_MODE=verify pytest -q -p pytest_sdk_xdist_calls \
+            -k "test_every_operation_was_called or test_context_catalog_operations_succeeded" \
+            python/tests/platform
 
       - name: TypeScript SDK live suite
         id: sdk-typescript
@@ -1784,7 +1803,7 @@ jobs:
         # catalog entry.
         if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
         run: |
-          python3 -m pip install --quiet pyyaml
+          python3 -c 'import yaml' 2>/dev/null || uv pip install --system --python "$(which python3)" --quiet pyyaml
           python3 - <<'EOF'
           import json, yaml
           tools = {t["name"] for t in json.load(open("futureagi/mcp_server/catalog/tools.generated.json"))["tools"]}

@@ -1,25 +1,22 @@
-import { Box, Divider, Drawer } from "@mui/material";
+import { Box, Divider } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import CustomEvalsForm from "src/sections/common/EvaluationDrawer/CustomEvalsForm";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const CustomEvalsFormDrawer = ({ open, onClose, ...rest }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="persistent"
       onClose={onClose}
+      size="md"
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
           borderRadius: "0px !important",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -37,7 +34,7 @@ const CustomEvalsFormDrawer = ({ open, onClose, ...rest }) => {
           <CustomEvalsForm onClose={onClose} showTest {...rest} />
         </Box>
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

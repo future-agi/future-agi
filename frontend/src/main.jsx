@@ -23,6 +23,16 @@ import {
   SENTRY_DSN,
 } from "./config-global";
 import * as Sentry from "@sentry/react";
+import { guardSentryTransport } from "./sections/omega/embed/telemetry/sentry-replay-transport";
+import {
+  redactEmbedSecrets,
+  scrubEmbedSecrets,
+} from "./sections/omega/embed/telemetry/guard";
+import {
+  sentryBeforeBreadcrumb,
+  sentryScrubEvent,
+  sentryShouldTraceRequest,
+} from "./sections/omega/embed/telemetry/sdk-guards";
 import {
   noteSentryReplayPath,
   samlUrlPrivacyIntegration,
@@ -104,6 +114,8 @@ const SENTRY_IGNORE_ERRORS = [
 
 Sentry.init({
   dsn: SENTRY_DSN,
+  transport: (options) =>
+    guardSentryTransport(Sentry.makeFetchTransport(options)),
   // Do not attach IP/user PII automatically; user context is set explicitly
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
@@ -111,13 +123,19 @@ Sentry.init({
   release: import.meta.env.VITE_APP_VERSION || undefined,
   integrations: [
     Sentry.browserTracingIntegration({
+      enableInp: false,
+      beforeStartSpan: (options) => ({
+        ...options,
+        name: redactEmbedSecrets(options.name),
+      }),
       // Don't instrument third-party marketing/analytics beacons (Google Ads,
       // GTM, GA, Reddit/Twitter pixels) — their repeated conversion pings get
       // flagged as N+1 API-call perf issues even though they aren't app fetches.
+      // Nor requests to a local Studio/Console server on loopback.
       shouldCreateSpanForRequest: (url) =>
         !/(?:googleadservices|googletagmanager|google-analytics|doubleclick|googlesyndication|redditstatic|reddit\.com|ads-twitter|t\.co|analytics\.twitter)\.com/i.test(
           url,
-        ),
+        ) && sentryShouldTraceRequest(url),
     }),
     samlUrlPrivacyIntegration(),
     insightsUrlPrivacyIntegration(),
@@ -132,13 +150,16 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  // Each hook runs the SAML projection first, then the Insights one.
+  // Each hook runs the SAML projection first, then Insights, then the embed scrubber.
   beforeBreadcrumb: (breadcrumb, hint) =>
-    scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+    sentryBeforeBreadcrumb(
+      scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+    ),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
-  beforeSendSpan: (span) => scrubInsightsSpan(scrubSamlSpan(span)),
+  beforeSendSpan: (span) =>
+    scrubEmbedSecrets(scrubInsightsSpan(scrubSamlSpan(span))),
   beforeSendTransaction: (event) =>
-    scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    sentryScrubEvent(scrubInsightsEvent(scrubSamlTelemetryEvent(event))),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -163,7 +184,7 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return scrubInsightsEvent(scrubSamlTelemetryEvent(event));
+    return sentryScrubEvent(scrubInsightsEvent(scrubSamlTelemetryEvent(event)));
   },
 });
 

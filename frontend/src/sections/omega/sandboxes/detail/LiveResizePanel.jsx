@@ -1,0 +1,425 @@
+import React, { useMemo, useState } from "react";
+import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+
+import { useSandboxesApi } from "../api/SandboxesApiContext";
+import Section from "../components/Section";
+import {
+  HOSTED_SANDBOX_RATES,
+  SANDBOX_GPU_TIERS,
+} from "../lib/pricing";
+
+const CPU_OPTIONS = [1, 2, 4, 8, 16];
+const RAM_GIB_OPTIONS = [1, 2, 4, 8, 16, 32];
+
+const BILLING_ID_TO_API_GPU_ID = Object.freeze({
+  t4: "T4",
+  l4: "L4",
+  a10g: "A10G",
+  l40s: "L40S",
+  a100_40gb: "A100-40GB",
+  a100_80gb: "A100-80GB",
+  h100: "H100",
+  h200: "H200",
+  b200: "B200",
+});
+
+const GPU_TIERS = [
+  { id: "none", billingId: "none", label: "None (CPU only)", hourlyUsd: 0 },
+  ...SANDBOX_GPU_TIERS.map((tier) => ({
+    id:
+      BILLING_ID_TO_API_GPU_ID[tier.id] ||
+      tier.id.toUpperCase().replace(/_/g, "-"),
+    billingId: tier.id,
+    label: tier.displayName.includes("GB")
+      ? tier.displayName
+      : `${tier.displayName} (${tier.vramGb} GB)`,
+    hourlyUsd: tier.usdPerGpuHour,
+  })),
+];
+
+const RATE_VCPU = HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour;
+const RATE_GIB = HOSTED_SANDBOX_RATES.ramUsdPerGibHour;
+
+function resolveOfferedGpuTiers(caps, currentGpu) {
+  const noneOption = GPU_TIERS[0];
+  const allAccelerators = GPU_TIERS.slice(1);
+
+  if (caps && typeof caps === "object") {
+    if (caps.gpu === false || caps.gpuSupported === false) {
+      if (currentGpu && currentGpu !== "none") {
+        const attached = allAccelerators.find((t) => t.id === currentGpu);
+        return attached ? [noneOption, attached] : [noneOption];
+      }
+      return [];
+    }
+
+    const advertised = Array.isArray(caps.gpuTiers)
+      ? caps.gpuTiers
+      : Array.isArray(caps.gpus)
+        ? caps.gpus
+        : null;
+    if (advertised) {
+      const allowed = new Set(
+        advertised.map((item) =>
+          String(typeof item === "string" ? item : item?.id || "")
+            .trim()
+            .toUpperCase(),
+        ),
+      );
+      const matched = allAccelerators.filter(
+        (tier) =>
+          allowed.has(tier.id.toUpperCase()) ||
+          allowed.has(tier.billingId.toUpperCase()),
+      );
+      if (matched.length > 0) {
+        return [noneOption, ...matched];
+      }
+      if (currentGpu && currentGpu !== "none") {
+        const attached = allAccelerators.find((t) => t.id === currentGpu);
+        return attached ? [noneOption, attached] : [noneOption];
+      }
+      return [];
+    }
+
+    if (caps.gpu === true || caps.gpuSupported === true) {
+      return GPU_TIERS;
+    }
+
+    // Host capabilities provided with no GPU runtime advertised: do not offer GPUs.
+    if (currentGpu && currentGpu !== "none") {
+      const attached = allAccelerators.find((t) => t.id === currentGpu);
+      return attached ? [noneOption, attached] : [noneOption];
+    }
+    return [];
+  }
+
+  return GPU_TIERS;
+}
+
+function formatAppliedMemory(memoryMb) {
+  if (memoryMb >= 1024 && memoryMb % 1024 === 0) {
+    return `${memoryMb / 1024} GiB`;
+  }
+  if (memoryMb >= 1024) {
+    return `${Number((memoryMb / 1024).toFixed(1))} GiB`;
+  }
+  return `${Math.round(memoryMb)} MiB`;
+}
+
+function formatResizeError(err) {
+  const status = err?.status;
+  const code = String(err?.code || err?.error?.code || "").toLowerCase();
+  const message = err?.message || "";
+  if (
+    status === 422 ||
+    code === "quota_exceeded" ||
+    /quota[_\s-]*exceeded/i.test(message)
+  ) {
+    return message
+      ? `Plan quota exceeded: ${message}`
+      : "Plan quota exceeded for the requested CPU, memory, or GPU resources.";
+  }
+  if (status === 501) {
+    return message || "Live GPU attach/detach is not supported on this host.";
+  }
+  return message || "Failed to apply live resize.";
+}
+
+/**
+ * Live vertical resize control for CPU, memory, and host-supported GPU tiers.
+ */
+export default function LiveResizePanel({ sandbox, caps, onResize }) {
+  const api = useSandboxesApi();
+  const initialCpu = Number(sandbox?.limits?.cpus ?? 2);
+  const initialGib = Math.max(
+    1,
+    Math.round(Number(sandbox?.limits?.memoryMb ?? 4096) / 1024),
+  );
+  const initialGpu = sandbox?.gpu || "none";
+  const [cpu, setCpu] = useState(
+    CPU_OPTIONS.includes(initialCpu) ? initialCpu : 2,
+  );
+  const [ramGib, setRamGib] = useState(
+    RAM_GIB_OPTIONS.includes(initialGib) ? initialGib : 4,
+  );
+  const [gpu, setGpu] = useState(initialGpu);
+  const [receipt, setReceipt] = useState(null);
+  const [resizeError, setResizeError] = useState(null);
+  const [applying, setApplying] = useState(false);
+
+  const offeredGpuTiers = useMemo(
+    () => resolveOfferedGpuTiers(caps, initialGpu),
+    [caps, initialGpu],
+  );
+  const canSelectGpu = offeredGpuTiers.length > 0;
+  const effectiveGpu = canSelectGpu ? gpu : "none";
+
+  const initialGpuRate = useMemo(
+    () => GPU_TIERS.find((g) => g.id === initialGpu)?.hourlyUsd ?? 0,
+    [initialGpu],
+  );
+  const gpuRate = useMemo(
+    () => GPU_TIERS.find((g) => g.id === effectiveGpu)?.hourlyUsd ?? 0,
+    [effectiveGpu],
+  );
+  const nextHourly = cpu * RATE_VCPU + ramGib * RATE_GIB + gpuRate;
+  const currentHourly =
+    initialCpu * RATE_VCPU + initialGib * RATE_GIB + initialGpuRate;
+  const delta = nextHourly - currentHourly;
+  const direction =
+    delta > 0.0001 ? "Upscale" : delta < -0.0001 ? "Downscale" : "Unchanged";
+
+  const handleApply = async () => {
+    setApplying(true);
+    setResizeError(null);
+    const nextGpu = effectiveGpu === "none" ? null : effectiveGpu;
+    const currentGpu = initialGpu === "none" ? null : initialGpu;
+    const gpuChanged = nextGpu !== currentGpu;
+    const detachingGpu = gpuChanged && currentGpu !== null && nextGpu === null;
+    const payload = {
+      cpu,
+      memoryMb: ramGib * 1024,
+      ...(gpuChanged ? { gpu: nextGpu } : {}),
+    };
+    try {
+      let response = null;
+      if (typeof onResize === "function") {
+        response = await onResize(payload);
+      } else if (typeof api?.resize === "function") {
+        response = detachingGpu
+          ? await api.resize(sandbox.id, payload, { allowGpuDetach: true })
+          : await api.resize(sandbox.id, payload);
+      } else {
+        throw new Error(
+          "Live resize API is not available on this deployment.",
+        );
+      }
+      if (response && typeof response === "object" && response.error) {
+        const err = new Error(
+          typeof response.error === "string"
+            ? response.error
+            : response.error.message || "Resize request was rejected.",
+        );
+        if (typeof response.error === "object" && response.error.code) {
+          err.code = response.error.code;
+        }
+        throw err;
+      }
+
+      const serverLimits =
+        response?.sandbox?.limits || response?.limits || null;
+      const serverCpuRaw = serverLimits?.cpus ?? serverLimits?.cpu;
+      const serverCpu =
+        serverCpuRaw !== undefined &&
+        serverCpuRaw !== null &&
+        Number.isFinite(Number(serverCpuRaw))
+          ? Number(serverCpuRaw)
+          : null;
+      const serverMemRaw = serverLimits?.memoryMb;
+      const serverMemMb =
+        serverMemRaw !== undefined &&
+        serverMemRaw !== null &&
+        Number.isFinite(Number(serverMemRaw))
+          ? Number(serverMemRaw)
+          : null;
+      const serverGpu =
+        response?.sandbox?.gpu !== undefined
+          ? response.sandbox.gpu
+          : response?.gpu !== undefined
+            ? response.gpu
+            : undefined;
+      const serverHourlyUsd =
+        typeof response?.receipt?.hourlyRateUsd === "number"
+          ? response.receipt.hourlyRateUsd
+          : typeof response?.hourlyRateUsd === "number"
+            ? response.hourlyRateUsd
+            : null;
+
+      setReceipt({
+        direction,
+        hasServerLimits: serverCpu !== null || serverMemMb !== null,
+        cpu: serverCpu,
+        memoryMb: serverMemMb,
+        gpu: serverGpu,
+        serverHourlyUsd,
+        at: new Date().toLocaleTimeString(),
+      });
+    } catch (err) {
+      setReceipt(null);
+      setResizeError(formatResizeError(err));
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  if (sandbox?.state === "destroyed" || sandbox?.readOnly) return null;
+
+  return (
+    <Section
+      title="Elastic vertical resize"
+      caption="Adjust CPU, memory, and supported GPU resources for this sandbox. Billing reflects the applied limits ($0.00 while paused)."
+      testId="sandbox-live-resize"
+    >
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "1fr",
+              sm: canSelectGpu ? "1fr 1fr 1.5fr" : "1fr 1fr",
+            },
+            gap: 1.25,
+          }}
+        >
+          <TextField
+            select
+            size="small"
+            label="vCPU"
+            value={cpu}
+            onChange={(e) => setCpu(Number(e.target.value))}
+            inputProps={{ "data-testid": "resize-cpu-select" }}
+          >
+            {CPU_OPTIONS.map((v) => (
+              <MenuItem key={v} value={v}>
+                {v} vCPU
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            select
+            size="small"
+            label="Memory"
+            value={ramGib}
+            onChange={(e) => setRamGib(Number(e.target.value))}
+            inputProps={{ "data-testid": "resize-ram-select" }}
+          >
+            {RAM_GIB_OPTIONS.map((v) => (
+              <MenuItem key={v} value={v}>
+                {v} GiB
+              </MenuItem>
+            ))}
+          </TextField>
+          {canSelectGpu && (
+            <TextField
+              select
+              size="small"
+              label="GPU accelerator"
+              value={gpu}
+              onChange={(e) => setGpu(e.target.value)}
+              inputProps={{ "data-testid": "resize-gpu-select" }}
+            >
+              {offeredGpuTiers.map((tier) => (
+                <MenuItem key={tier.id} value={tier.id}>
+                  {tier.label}
+                  {tier.hourlyUsd > 0 ? ` · $${tier.hourlyUsd.toFixed(2)}/h` : ""}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        </Box>
+
+        {!canSelectGpu && (
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            data-testid="resize-gpu-unavailable"
+          >
+            CPU-only host: GPU accelerators are not advertised on this deployment.
+          </Typography>
+        )}
+
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            bgcolor: "background.default",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 1,
+          }}
+        >
+          <Box>
+            <Typography
+              typography="s2"
+              fontWeight={600}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              Estimated rate: ${nextHourly.toFixed(3)}/h ({direction})
+            </Typography>
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              sx={{ fontFamily: "monospace" }}
+            >
+              omega sandbox resize {sandbox.id} --cpu {cpu} --memory{" "}
+              {ramGib * 1024}
+              {effectiveGpu !== "none" ? ` --gpu ${effectiveGpu}` : ""}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={handleApply}
+            disabled={applying}
+            data-testid="resize-apply-button"
+          >
+            {applying ? "Applying..." : "Apply live resize"}
+          </Button>
+        </Box>
+
+        {resizeError && (
+          <Alert severity="error" data-testid="resize-error">
+            {resizeError}
+          </Alert>
+        )}
+
+        {receipt && (
+          <Alert severity="success" data-testid="resize-receipt">
+            {receipt.hasServerLimits ? (
+              <>
+                {receipt.direction} applied at {receipt.at}:{" "}
+                {receipt.cpu !== null ? `${receipt.cpu} vCPU` : "vCPU unchanged"}
+                {" / "}
+                {receipt.memoryMb !== null
+                  ? formatAppliedMemory(receipt.memoryMb)
+                  : "memory unchanged"}
+                {receipt.gpu !== undefined
+                  ? receipt.gpu
+                    ? ` / ${receipt.gpu}`
+                    : " / CPU-only"
+                  : ""}
+                {receipt.serverHourlyUsd !== null
+                  ? ` ($${receipt.serverHourlyUsd.toFixed(3)}/h)`
+                  : ""}
+                .
+              </>
+            ) : (
+              <>
+                {receipt.direction} acknowledged at {receipt.at}. Refresh to
+                confirm applied server limits.
+              </>
+            )}
+          </Alert>
+        )}
+      </Box>
+    </Section>
+  );
+}
+
+LiveResizePanel.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
+  onResize: PropTypes.func,
+};

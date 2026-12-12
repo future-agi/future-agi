@@ -65,6 +65,9 @@ describe("SimulationRunLimitCard", () => {
     const input = screen.getByTestId("run-policy-max-credits-input");
     const saveBtn = screen.getByTestId("run-policy-save-btn");
     expect(input).toHaveValue("5000");
+    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
+      "$50.00 ($0.01 per credit)",
+    );
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
@@ -75,7 +78,16 @@ describe("SimulationRunLimitCard", () => {
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
+    await user.type(input, "1");
+    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
+      "$0.01 ($0.01 per credit)",
+    );
+
+    await user.clear(input);
     await user.type(input, "2500");
+    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
+      "$25.00 ($0.01 per credit)",
+    );
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
 
