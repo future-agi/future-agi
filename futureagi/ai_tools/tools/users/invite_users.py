@@ -341,6 +341,13 @@ class InviteUsersTool(BaseTool):
                     # yet, and some conflicts last, so that retry can fail in
                     # turn; then the address is reported as conflicting.
                     found_user = _locked_account_for_address(address, org)
+                    # As on the Members page, a deactivated account gets no
+                    # invite: it is refused under its account lock, before
+                    # anything is written for the address.
+                    if found_user is not None and found_user.is_deactivated:
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;

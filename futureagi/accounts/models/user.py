@@ -78,8 +78,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         max_length=64, null=True, blank=True, editable=False
     )
     is_staff = models.BooleanField(default=False)
+    # Removing the inviter keeps the accounts they invited; only the link goes.
     invited_by = models.ForeignKey(
-        "self", on_delete=models.CASCADE, null=True, default=None
+        "self", on_delete=models.SET_NULL, null=True, default=None
     )
 
     organization_role = models.CharField(
@@ -90,9 +91,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
+    # The legacy primary organization. Removing it leaves the account, which
+    # may belong to other organizations through OrganizationMembership.
     organization = models.ForeignKey(
         Organization,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="members",
