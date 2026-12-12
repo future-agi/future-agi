@@ -30,9 +30,13 @@ import {
   checkableRuleIds,
   readableField,
   reviewItems,
-  SOURCE_DIAGNOSTIC_MESSAGES,
   sourceAcceptanceErrorMessage,
+  sourceDiagnosticMessage,
 } from "./importSourceReview";
+import {
+  failureDiagnosticKey,
+  isFailureDiagnostic,
+} from "../designReview/designReview.utils";
 import PersonalDataChoice from "./PersonalDataChoice";
 import { PERSONAL_CHOICES } from "./personalData";
 import ProposalItem from "./ProposalItem";
@@ -123,6 +127,8 @@ function SourceReviewEditor({
   inlineActions,
   onShown,
   onAcceptable,
+  onApprovalStateChange,
+  suppressedFailureDiagnostics = [],
 }) {
   const { id, state, revision, draft_digest: digest, preview, scope } = review;
   // A page with its own header shows Cancel and Approve there, not at the foot.
@@ -212,18 +218,18 @@ function SourceReviewEditor({
       mapping.is_stable_id ? [index] : [],
     ),
   );
+  // A repair remounts the review, so ticks before it are only decided once it's ready.
+  const rulesHidden = ["reading", "needs_repair"].includes(state);
   // An accepted review shows what was accepted; an open one starts with every
   // checkable rule ticked; a cancelled or expired one adds nothing.
   const [ruleIds, setRuleIds] = useSessionState(
-    state === "accepted" ? null : draftKey("rules"),
+    state === "accepted" || rulesHidden ? null : draftKey("rules"),
     () => {
       if (state === "accepted")
         return sources.flatMap((source) => source.accepted_rule_ids || []);
       return unfinished.includes(state) ? checkableRuleIds(preview) : [];
     },
   );
-  // A repair remounts the review, so ticks before it are only decided once it's ready.
-  const rulesHidden = ["reading", "needs_repair"].includes(state);
   const [joinIndexes, setJoinIndexes] = useState([]);
   // A text choice is one-way, so a pick is only applied on Apply.
   const [textChoices, setTextChoices] = useSessionState(draftKey("text"), () =>
@@ -409,11 +415,13 @@ function SourceReviewEditor({
     onAcceptable && canAccept ? JSON.stringify(acceptBody()) : "";
   const acceptKey = acceptable ? keyFor(JSON.parse(acceptable)) : "";
   const acceptableReady = Boolean(acceptable) && !pending && !stale;
+  const policyRuleCount = rulesHidden ? 0 : ruleIds.length;
   useEffect(() => {
     if (!onAcceptable) return;
     onAcceptable({
       state,
       ready: acceptableReady,
+      policyRuleCount,
       body: acceptable
         ? {
             review_id: id,
@@ -430,8 +438,29 @@ function SourceReviewEditor({
     acceptable,
     acceptKey,
     acceptableReady,
+    policyRuleCount,
     id,
     revision,
+  ]);
+  useEffect(() => {
+    if (!onApprovalStateChange) return undefined;
+    onApprovalStateChange({
+      reviewId: id,
+      state,
+      canAccept,
+      accepting,
+      pending,
+      stale: Boolean(stale),
+    });
+    return () => onApprovalStateChange(null);
+  }, [
+    onApprovalStateChange,
+    id,
+    state,
+    canAccept,
+    accepting,
+    pending,
+    stale,
   ]);
   const changeRepair = (sourceId, field, value) =>
     setRepairs((current) => ({
@@ -804,42 +833,50 @@ function SourceReviewEditor({
           </>
         )}
       </Stack>
-      {Array.from(
-        new Set(
-          diagnostics
-            .filter((item) => {
-              if (item.code === "source_schema_ambiguous" && tables.length)
-                return false;
-              if (
-                item.code === "source_schema_needs_repair" &&
-                preview?.destination_schema?.repair_choices?.some(
-                  (c) => c.source_id === item.span?.source_id,
+      {(() => {
+        const suppressedFailureKeys = new Set(
+          (suppressedFailureDiagnostics || []).map(failureDiagnosticKey),
+        );
+        return Array.from(
+          new Set(
+            diagnostics
+              .filter((item) => {
+                if (item.code === "source_schema_ambiguous" && tables.length)
+                  return false;
+                if (
+                  item.code === "source_schema_needs_repair" &&
+                  preview?.destination_schema?.repair_choices?.some(
+                    (c) => c.source_id === item.span?.source_id,
+                  )
                 )
-              )
-                return false;
-              if (
-                item.code === "source_privacy_unresolved" &&
-                sources.some(
-                  (s) =>
-                    s.pin.source_id === item.span?.source_id &&
-                    s.pin.role !== "seed_records",
+                  return false;
+                if (
+                  item.code === "source_privacy_unresolved" &&
+                  sources.some(
+                    (s) =>
+                      s.pin.source_id === item.span?.source_id &&
+                      s.pin.role !== "seed_records",
+                  )
                 )
-              )
-                return false;
-              return true;
-            })
-            .map((item) => {
-              const name = sources.find(
-                (s) => s.pin.source_id === item.span?.source_id,
-              )?.filename;
-              const message =
-                SOURCE_DIAGNOSTIC_MESSAGES[item.code] ||
-                item.message ||
-                "Review the file and prepare it again.";
-              return name ? `${name} · ${message}` : message;
-            }),
-        ),
-      ).map((message) => (
+                  return false;
+                if (
+                  suppressedFailureKeys.size > 0 &&
+                  isFailureDiagnostic(item) &&
+                  suppressedFailureKeys.has(failureDiagnosticKey(item))
+                )
+                  return false;
+                return true;
+              })
+              .map((item) => {
+                const name = sources.find(
+                  (s) => s.pin.source_id === item.span?.source_id,
+                )?.filename;
+                const message = sourceDiagnosticMessage(item);
+                return name ? `${name} · ${message}` : message;
+              }),
+          ),
+        );
+      })().map((message) => (
         <Alert
           key={message}
           severity={state === "needs_repair" ? "warning" : "info"}
@@ -960,6 +997,10 @@ SourceReviewEditor.propTypes = {
   defaultPersonalDataMode: PropTypes.oneOf(Object.values(RECORD_MODES)),
   // Another page's button accepts: reports { state, ready, body } and hides Cancel and Approve.
   onAcceptable: PropTypes.func,
+  // Reports readiness of this panel's own Approve button without hiding it.
+  onApprovalStateChange: PropTypes.func,
+  // Failure diagnostics already shown on an outer source list (avoid duplicates without hiding unmatched alerts).
+  suppressedFailureDiagnostics: PropTypes.arrayOf(PropTypes.object),
 };
 
 export default function SourceReviewPanel({
@@ -1066,5 +1107,7 @@ SourceReviewPanel.propTypes = {
   inlineActions: PropTypes.bool,
   onShown: PropTypes.func,
   onAcceptable: PropTypes.func,
+  onApprovalStateChange: PropTypes.func,
+  suppressedFailureDiagnostics: PropTypes.arrayOf(PropTypes.object),
   onApplying: PropTypes.func,
 };

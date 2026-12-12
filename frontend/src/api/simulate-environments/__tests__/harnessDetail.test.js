@@ -645,4 +645,42 @@ describe("harnessDetailToEnvironment", () => {
     expect(env.baseEnvironment).toBeNull();
     expect(env.refusalSignature).toBeNull();
   });
+
+  it("maps source-reading and source-failed stages without flagging awaitingApproval or needs_input buildStatus", () => {
+    const reading = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "reading",
+        stage: "reading_sources",
+      },
+    }).env;
+    expect(reading.status).toBe(ENV_STATUS.READING_SOURCES);
+    expect(reading.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(reading.awaitingApproval).toBe(false);
+
+    const failed = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "needs_input",
+        stage: "source_read_failed",
+      },
+    }).env;
+    expect(failed.status).toBe(ENV_STATUS.SOURCE_FAILED);
+    expect(failed.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(failed.awaitingApproval).toBe(false);
+
+    const needsRepair = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "needs_input",
+        stage: "source_needs_repair",
+      },
+    }).env;
+    expect(needsRepair.status).toBe(ENV_STATUS.NEEDS_REVIEW);
+    expect(needsRepair.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(needsRepair.awaitingApproval).toBe(false);
+  });
 });

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -18,16 +18,20 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
 import { cancelHarnessJob } from "src/api/harness/harness";
 import { continueHarnessCustomization } from "src/api/harness/releases";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import {
   errorMessage,
   terminalStages,
 } from "src/pages/dashboard/harness/harnessShared";
+import { SOURCE_REVIEW_STAGES } from "../../myEnvironments.constants";
 import ChatSplitPane from "../../components/ChatSplitPane";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { designApproved } from "../../design/designQuestion";
 import { designValidationProgress } from "src/api/simulate-environments/conversationProjection";
+import { resolveSourceReviewState } from "../designReview/designReview.utils";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import SourceReviewDesign from "../../design/SourceReviewDesign";
 import SourceReviewPanel from "../sources/SourceReviewPanel";
@@ -93,24 +97,59 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
     validation?.total > 0
       ? Math.min(validation.total, Math.max(0, validation.completed || 0))
       : 0;
+  const sourceTitle = titleOf(source.environment_name);
+  const sourceReviewId =
+    metadata.source_review?.id || metadata.source_review_id;
+  const reviewingSources =
+    Boolean(sourceReviewId) && SOURCE_REVIEW_STAGES.includes(status.stage);
+  const sourceReviewQuery = useEnvironmentSourceReview(
+    reviewingSources ? sourceReviewId : null,
+  );
+  const [sourcePanelState, setSourcePanelState] = useState(null);
+  const onSourcePanelState = useCallback(
+    (next) => setSourcePanelState(next),
+    [],
+  );
+  const prevSourceState = useRef(sourceReviewQuery.data?.state);
+  useEffect(() => {
+    const next = sourceReviewQuery.data?.state;
+    const prev = prevSourceState.current;
+    prevSourceState.current = next;
+    if (
+      reviewingSources &&
+      prev &&
+      ["reading", "accepting"].includes(prev) &&
+      next &&
+      next !== prev
+    ) {
+      queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    }
+  }, [reviewingSources, sourceReviewQuery.data?.state, queryClient, jobId]);
+  const sourceReviewState = reviewingSources
+    ? resolveSourceReviewState({
+        sourceReview: sourceReviewQuery.data,
+        sourceLoadFailed: sourceReviewQuery.isError,
+        jobSourceReview: metadata.source_review,
+        jobStage: status.stage,
+        panelState:
+          sourcePanelState?.reviewId === sourceReviewId
+            ? sourcePanelState
+            : null,
+      })
+    : null;
   // The job stays "provisioning" while the builder designs, which reads as nothing
   // happening: show the conversation's state until the job ends.
   const shownState =
     finished || parked
       ? state
-      : chat?.waiting
-        ? "needs_input"
-        : chat?.running || chat?.inFlight
-          ? "in_progress"
-          : state;
-  const sourceTitle = titleOf(source.environment_name);
-  const sourceReviewId =
-    metadata.source_review?.id || metadata.source_review_id;
-  const reviewingSources =
-    sourceReviewId &&
-    ["awaiting_source_review", "source_review_dispatch_pending"].includes(
-      status.stage,
-    );
+      : sourceReviewState
+        ? sourceReviewState.headerStatus
+        : chat?.waiting
+          ? "needs_input"
+          : chat?.running || chat?.inFlight
+            ? "in_progress"
+            : state;
   const cancel = useMutation({
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
@@ -204,6 +243,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 ownerId={jobId}
                 canEdit={canEdit && !finished}
                 acceptLabel="Approve sources and customize copy"
+                onApprovalStateChange={onSourcePanelState}
                 onAccepted={() =>
                   queryClient.invalidateQueries({
                     queryKey: ["harness-job", jobId],

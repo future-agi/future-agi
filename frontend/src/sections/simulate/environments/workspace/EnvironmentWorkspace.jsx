@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
 import {
@@ -64,6 +64,8 @@ import {
 import {
   BUILD_STATUS,
   DESIGN_STATE,
+  ENV_STATUS,
+  SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
@@ -79,7 +81,11 @@ import WorkspaceHeader from "./WorkspaceHeader";
 import DesignReviewStage from "./designReview/DesignReviewStage";
 import ReviewSources from "./designReview/ReviewSources";
 import BuildStrip from "./designReview/BuildStrip";
-import { REVIEW_COPY } from "./designReview/designReview.constants";
+import useDesignReviewController from "./designReview/useDesignReviewController";
+import {
+  resolveSourceReviewState,
+  withReviewHeaderStatus,
+} from "./designReview/designReview.utils";
 import AgentMoveBanner from "./AgentMoveBanner";
 import ContinueFixingBanner from "./ContinueFixingBanner";
 import VersionBar from "./VersionBar";
@@ -118,11 +124,6 @@ import {
 } from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
-
-const SOURCE_REVIEW_STAGES = [
-  "awaiting_source_review",
-  "source_review_dispatch_pending",
-];
 
 const EXECUTION_PATTERN = {
   path: `${paths.dashboard.simulate.environments.root}/:envId/runs/:testId/:executionId`,
@@ -269,6 +270,69 @@ export default function EnvironmentWorkspace() {
     !sourcedReview &&
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
       (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
+  const queryClient = useQueryClient();
+  const refreshAfterSourceSettle = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  }, [queryClient, envId]);
+  const designReviewVisible =
+    Boolean(env) &&
+    !metadata.customization &&
+    metadata.adaptation?.mode !== "run" &&
+    !(
+      metadata.adaptation?.mode === "review" &&
+      !metadata.adaptation_result?.composition_id
+    ) &&
+    ((env.awaitingApproval && !design && !reviewStage && !addingSources) ||
+      sourcedReady);
+  const designReviewSources = sourcedReady
+    ? { reviewId, items: reviewSources }
+    : null;
+  const designReview = useDesignReviewController({
+    envId,
+    sources: designReviewSources,
+    enabled: designReviewVisible,
+    onSourceSettled: refreshAfterSourceSettle,
+  });
+  const standaloneReviewActive = Boolean(reviewStage && reviewId);
+  const standaloneSourceQuery = useEnvironmentSourceReview(
+    standaloneReviewActive ? reviewId : null,
+  );
+  const standaloneSourceStateRef = useRef(standaloneSourceQuery.data?.state);
+  useEffect(() => {
+    const nextState = standaloneSourceQuery.data?.state;
+    const prevState = standaloneSourceStateRef.current;
+    standaloneSourceStateRef.current = nextState;
+    if (
+      standaloneReviewActive &&
+      prevState &&
+      ["reading", "accepting"].includes(prevState) &&
+      nextState &&
+      nextState !== prevState
+    ) {
+      refreshAfterSourceSettle();
+    }
+  }, [
+    standaloneReviewActive,
+    standaloneSourceQuery.data?.state,
+    refreshAfterSourceSettle,
+  ]);
+  const [standalonePanelState, setStandalonePanelState] = useState(null);
+  const onStandalonePanelState = useCallback(
+    (next) => setStandalonePanelState(next),
+    [],
+  );
+  const standalonePanel =
+    standalonePanelState?.reviewId === reviewId ? standalonePanelState : null;
+  const standaloneSourceState = standaloneReviewActive
+    ? resolveSourceReviewState({
+        sourceReview: standaloneSourceQuery.data,
+        sourceLoadFailed: standaloneSourceQuery.isError,
+        jobSourceReview: metadata.source_review,
+        jobStage,
+        panelState: standalonePanel,
+      })
+    : null;
   const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
   // Carry any typed draft across the awaiting-approval -> live workspace transition
   // (two separate return branches mount different BuilderConsole instances).
@@ -282,7 +346,6 @@ export default function EnvironmentWorkspace() {
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
   const selection = useScenarioSelection();
-  const queryClient = useQueryClient();
   const pendingSubmission = useRef(null);
   // { ids, trials, initialPicks, seed, request, collapsed } of the run awaiting version picks.
   const [runDialog, setRunDialog] = useState(null);
@@ -911,10 +974,10 @@ export default function EnvironmentWorkspace() {
         }}
       >
         <WorkspaceHeader
-          env={env}
+          env={withReviewHeaderStatus(env, designReview.state)}
           envState={envState}
           canRun={false}
-          runBlockedReason={REVIEW_COPY.runBlocked}
+          runBlockedReason={designReview.state.runBlockedReason}
           locked
         />
         {creditBanner}
@@ -928,10 +991,10 @@ export default function EnvironmentWorkspace() {
                 onStop={chat.stop}
                 canStop={false}
                 frozen
-                frozenReason={REVIEW_COPY.chatBlocked}
+                frozenReason={designReview.state.chatBlockedMessage}
                 initialDraft={consoleDraftRef.current.value}
                 onDraftChange={onConsoleDraftChange}
-                emptyMessage={REVIEW_COPY.chatBlocked}
+                emptyMessage={designReview.state.chatBlockedMessage}
                 answerWithOptions={chat.answerWithOptions}
                 onCollapse={collapse}
                 collapseRef={collapseRef}
@@ -942,7 +1005,8 @@ export default function EnvironmentWorkspace() {
             <DesignReviewStage
               key={env.id}
               envId={env.id}
-              sources={sourcedReady ? { reviewId, items: reviewSources } : null}
+              sources={designReviewSources}
+              controller={designReview}
             />
           </ChatSplitPane>
         </Box>
@@ -959,7 +1023,7 @@ export default function EnvironmentWorkspace() {
   const typeAsk = design && typeQuestion(designJob?.conversation);
   const awaiting = designState
     ? designState === DESIGN_STATE.AWAITING_APPROVAL
-    : stage === "awaiting_source_review" || question;
+    : Boolean(question);
   // The builder drafts the design before it asks for approval; nothing is
   // built until the person approves it, so this is not a build yet. A resumed
   // design may already be approved in its checkpoint, so it keeps the build view.
@@ -1005,28 +1069,60 @@ export default function EnvironmentWorkspace() {
       >
         <WorkspaceHeader
           env={
-            awaiting
-              ? {
-                  ...buildingEnv,
-                  buildingLabel: "Awaiting approval",
-                  buildingTooltip: "Review and approve to continue.",
-                  awaitingApproval: true,
-                }
-              : // The pill says Designing only when the backend says so; until then it reads Building.
-                designState === DESIGN_STATE.DESIGNING
+            standaloneSourceState
+              ? withReviewHeaderStatus(buildingEnv, standaloneSourceState)
+              : addingSources
                 ? {
                     ...buildingEnv,
-                    buildingLabel: STATUS_META.designing.label,
-                    buildingTooltip: WORKSPACE_COPY.designingTooltip,
+                    status:
+                      approvedSourceReview?.state === "accepted"
+                        ? ENV_STATUS.BUILDING
+                        : ENV_STATUS.ADDING_SOURCES,
+                    awaitingApproval: false,
+                    buildingLabel:
+                      approvedSourceReview?.state === "accepted"
+                        ? WORKSPACE_COPY.buildingLabel
+                        : WORKSPACE_COPY.addingSourcesLabel,
+                    buildingTooltip:
+                      approvedSourceReview?.state === "accepted"
+                        ? WORKSPACE_COPY.buildingTooltip
+                        : WORKSPACE_COPY.addingSourcesTooltip,
                   }
-                : buildingEnv
+                : awaiting
+                  ? {
+                      ...buildingEnv,
+                      buildingLabel: "Awaiting approval",
+                      buildingTooltip: "Review and approve to continue.",
+                      awaitingApproval: true,
+                    }
+                  : reviewStage &&
+                      !reviewId &&
+                      (buildingEnv.status === ENV_STATUS.AWAITING_APPROVAL ||
+                        buildingEnv.awaitingApproval)
+                    ? {
+                        ...buildingEnv,
+                        status: ENV_STATUS.BUILDING,
+                        awaitingApproval: false,
+                        buildingLabel: WORKSPACE_COPY.buildingLabel,
+                        buildingTooltip: WORKSPACE_COPY.buildingTooltip,
+                      }
+                    : // The pill says Designing only when the backend says so; until then it reads Building.
+                      designState === DESIGN_STATE.DESIGNING
+                      ? {
+                          ...buildingEnv,
+                          buildingLabel: STATUS_META.designing.label,
+                          buildingTooltip: WORKSPACE_COPY.designingTooltip,
+                        }
+                      : buildingEnv
           }
           envState={envState}
           canRun={false}
           runBlockedReason={
-            buildFailed
-              ? WORKSPACE_COPY.failedTooltip
-              : WORKSPACE_COPY.buildingTooltip
+            standaloneSourceState
+              ? standaloneSourceState.runBlockedReason
+              : buildFailed
+                ? WORKSPACE_COPY.failedTooltip
+                : WORKSPACE_COPY.buildingTooltip
           }
           locked
           backed={backed}
@@ -1050,6 +1146,8 @@ export default function EnvironmentWorkspace() {
             modality={design?.modality}
             sourceReviewId={reviewId}
             designBuild={Boolean(design)}
+            reviewChatEmpty={standaloneSourceState?.chatEmptyMessage}
+            reviewChatFrozenReason={standaloneSourceState?.chatFrozenReason}
             agent={
               metadata.agent_definition_id && metadata.agent_version_id
                 ? {
@@ -1071,6 +1169,7 @@ export default function EnvironmentWorkspace() {
                       ? "Approve sources and design environment"
                       : "Approve sources and start build"
                   }
+                  onApprovalStateChange={onStandalonePanelState}
                   onAccepted={() => jobQuery.refetch()}
                   onDismiss={() =>
                     navigate(paths.dashboard.simulate.environments.root)

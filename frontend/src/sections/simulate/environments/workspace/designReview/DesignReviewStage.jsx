@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -27,13 +27,10 @@ import {
   isDesignClosed,
   useAddDesignEdit,
   useApproveDesign,
-  useDesignReview,
   useDiscardDesign,
   useUndoDesignEdit,
 } from "src/api/simulate-environments/designReview";
-import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import ViewerLock from "../../components/ViewerLock";
-import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ReviewSection from "./ReviewSection";
 import ReviewLine, { SwapFade } from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
@@ -43,18 +40,16 @@ import ToolChip from "./ToolChip";
 import RuleEditor from "./RuleEditor";
 import UndoButton from "./UndoButton";
 import RemoveImpactDialog from "./RemoveImpactDialog";
+import useDesignReviewController from "./useDesignReviewController";
 import {
   AGENT_TOOL_SOURCES,
-  PARK_AFTER_MS,
   REVIEW_COPY,
   REVIEW_STATUS,
   sourceWords,
   undoActionSx as actionSx,
 } from "./designReview.constants";
 import {
-  approveBlockedBy,
   commonSource,
-  isParked,
   kept,
   tableUsage,
   plannedScenarios,
@@ -64,15 +59,6 @@ import {
 
 const showError = (error) =>
   enqueueSnackbar(errorMessage(error), { variant: "error" });
-
-function useMinuteClock() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30 * 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 function ApproveButton({ disabled, tip, onClick }) {
   return (
@@ -99,25 +85,38 @@ ApproveButton.propTypes = {
   onClick: PropTypes.func,
 };
 
-export default function DesignReviewStage({ envId, sources = null }) {
-  const { canEdit } = useSimulationAccess();
-  const { data: review, isLoading, isError, refetch } = useDesignReview(envId);
-  const { data: sourceReview, isError: sourceLoadFailed } =
-    useEnvironmentSourceReview(sources?.reviewId);
-  const [reported, setAcceptable] = useState(null);
-  const onAcceptable = useCallback((next) => setAcceptable(next), []);
-  const acceptable =
-    reported?.body && reported.body.review_id !== sources?.reviewId
-      ? null
-      : reported;
+export default function DesignReviewStage({
+  envId,
+  sources = null,
+  controller = null,
+}) {
+  const localController = useDesignReviewController({
+    envId,
+    sources,
+    enabled: !controller,
+  });
+  const {
+    canEdit,
+    review,
+    isLoading,
+    isError,
+    refetch,
+    sourceReview,
+    acceptable,
+    onAcceptable,
+    editingRule,
+    setEditingRule,
+    editingOpen,
+    continuedAt,
+    onContinue,
+    parked,
+    state,
+  } = controller || localController;
   const addEdit = useAddDesignEdit(envId);
   const undoEdit = useUndoDesignEdit(envId);
   const approve = useApproveDesign(envId);
   const discard = useDiscardDesign(envId);
   const navigate = useNavigate();
-  const now = useMinuteClock();
-  const [editingRule, setEditingRule] = useState(null);
-  const [continuedAt, setContinuedAt] = useState(null);
   const [checking, setChecking] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -148,23 +147,8 @@ export default function DesignReviewStage({ envId, sources = null }) {
     );
   }
 
-  const waiting = review.status === REVIEW_STATUS.AWAITING;
-  const retryAccept =
-    Boolean(sources) &&
-    review.status === REVIEW_STATUS.APPROVED &&
-    sourceReview?.state === "ready" &&
-    Boolean(sourceReview?.acceptance_error);
-  const addingSources =
-    Boolean(sources) &&
-    review.status === REVIEW_STATUS.APPROVED &&
-    sourceReview?.state !== "accepted";
-  const sourcesBlock = sources
-    ? approveBlockedBy({
-        sourceReview,
-        acceptable,
-        loadFailed: sourceLoadFailed,
-      })
-    : null;
+  const { waiting, retryAccept, addingSources, emptyWorld, sourceSummary } =
+    state;
   const busy =
     addEdit.isPending ||
     undoEdit.isPending ||
@@ -193,10 +177,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
   const allUseCases = review.use_cases || [];
   const mapTools = kept(allMapTools);
   const scenarioTotal = plannedScenarios(useCases);
-  const emptyWorld =
-    !tables.length && !tools.length && !rules.length && !useCases.length;
-  const parked =
-    waiting && isParked(review.created_at, now, continuedAt, PARK_AFTER_MS);
 
   const toolSource = (tool) => sourceLabel(tool.source);
   const tableSource = (table) => sourceLabel(table.source);
@@ -308,7 +288,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
       },
     });
   };
-  const onContinue = () => setContinuedAt(Date.now());
   const onDiscard = () =>
     discard.mutate(undefined, {
       onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
@@ -337,17 +316,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
           ? { text: REVIEW_COPY.emptyWorld, ...discardCta }
           : null;
 
-  const editingOpen = editable && rules.some((rule) => rule.id === editingRule);
-  const approveTip = review.agent_changed
-    ? REVIEW_COPY.agentChanged
-    : emptyWorld
-      ? REVIEW_COPY.emptyWorldTip
-      : editingOpen
-        ? REVIEW_COPY.finishEditing
-        : sourcesBlock
-          ? REVIEW_COPY.approveBlocked[sourcesBlock]
-          : "";
-
   const approveControl = parked ? (
     <Button
       size="small"
@@ -361,15 +329,8 @@ export default function DesignReviewStage({ envId, sources = null }) {
     (waiting || retryAccept) && (
       <ViewerLock locked={!canEdit} title={REVIEW_COPY.viewerLocked}>
         <ApproveButton
-          tip={approveTip}
-          disabled={
-            !canEdit ||
-            busy ||
-            editingOpen ||
-            emptyWorld ||
-            Boolean(review.agent_changed) ||
-            Boolean(sourcesBlock)
-          }
+          tip={state.approveTip}
+          disabled={state.approveDisabled || busy}
           onClick={onApprove}
         />
       </ViewerLock>
@@ -640,6 +601,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
                   tools: tools.length,
                   rules: rules.length,
                   useCases: useCases.length,
+                  sourceSummary,
                 })
               : review.status === REVIEW_STATUS.DISCARDED
                 ? REVIEW_COPY.discarded
@@ -778,7 +740,20 @@ export default function DesignReviewStage({ envId, sources = null }) {
           <ReviewSection
             label={REVIEW_COPY.rules}
             count={rules.length}
-            source={ruleCommon ? sourceWords(ruleCommon) : null}
+            source={
+              [
+                ruleCommon ? sourceWords(ruleCommon) : null,
+                sourceSummary?.hasPolicy && sourceSummary.state === "reading"
+                  ? REVIEW_COPY.rulesPendingNote
+                  : sourceSummary?.hasPolicy &&
+                      (sourceSummary.state === "failed" ||
+                        sourceSummary.state === "unavailable")
+                    ? REVIEW_COPY.rulesFailedNote
+                    : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || null
+            }
             onCollapse={() => setEditingRule(null)}
           >
             {allRules.map((rule, at) =>
@@ -913,8 +888,10 @@ DesignReviewStage.propTypes = {
       PropTypes.shape({
         key: PropTypes.string.isRequired,
         kind: PropTypes.string,
+        purpose: PropTypes.string,
         name: PropTypes.string.isRequired,
       }),
     ).isRequired,
   }),
+  controller: PropTypes.object,
 };

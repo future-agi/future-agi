@@ -112,9 +112,27 @@ export const WORKSPACE_COPY = {
   needsInputLabel: "Needs input",
   needsInputTooltip:
     "The build paused because required credentials or inputs are missing. Provide them to resume from the paused step.",
+  needsReviewLabel: "Needs review",
+  needsReviewTooltip:
+    "Finish the choices under Sources before approving the design.",
+  needsChangesLabel: "Can't approve",
+  needsChangesTooltip:
+    "This design can't be approved as it is. Discard it and create the environment again.",
+  parkedLabel: "Paused",
+  parkedTooltip:
+    "This review paused while waiting. Select Continue to resume.",
   readingLabel: "Reading the agent",
   readingTooltip:
     "Reading the agent to plan its environment. Nothing is built yet.",
+  readingSourcesLabel: "Reading sources",
+  readingSourcesTooltip:
+    "Reading the uploaded sources before you can approve the design. Nothing is built yet.",
+  addingSourcesLabel: "Adding sources",
+  addingSourcesTooltip:
+    "Adding the approved sources before starting the build.",
+  sourceFailedLabel: "Source failed",
+  sourceFailedTooltip:
+    "A source couldn't be read. Try again or remove it to continue.",
   buildingLabel: "Building",
   finalizingLabel: "Finalizing",
   failedLabel: "Build stopped",

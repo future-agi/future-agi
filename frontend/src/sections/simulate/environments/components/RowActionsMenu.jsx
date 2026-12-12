@@ -7,6 +7,9 @@ import {
   ROW_ACTION_LABEL,
   AWAITING_APPROVAL_TOOLTIP,
   BUILDING_TOOLTIP,
+  READING_SOURCES_TOOLTIP,
+  SOURCE_FAILED_TOOLTIP,
+  NEEDS_REVIEW_TOOLTIP,
 } from "../myEnvironments.constants";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
 import useSimulationAccess from "../hooks/useSimulationAccess";
@@ -25,14 +28,29 @@ export default function RowActionsMenu({
 }) {
   const active = menuFor?.row;
   const { canEdit, canRun } = useSimulationAccess();
-  // Nothing to run yet: it's being built, or its design waits to be approved.
+  // Nothing to run yet: it's being built, reading sources, or waiting on review.
   const unbuilt = [
     ENV_STATUS.AWAITING_APPROVAL,
+    ENV_STATUS.NEEDS_INPUT,
+    ENV_STATUS.NEEDS_REVIEW,
     ENV_STATUS.READING,
+    ENV_STATUS.READING_SOURCES,
+    ENV_STATUS.ADDING_SOURCES,
+    ENV_STATUS.SOURCE_FAILED,
     ENV_STATUS.BUILDING,
     ENV_STATUS.FINALIZING,
     ENV_STATUS.CANCELLING,
   ].includes(active?.status);
+  const unbuiltTooltip =
+    active?.status === ENV_STATUS.AWAITING_APPROVAL
+      ? AWAITING_APPROVAL_TOOLTIP
+      : active?.status === ENV_STATUS.READING_SOURCES
+        ? READING_SOURCES_TOOLTIP
+        : active?.status === ENV_STATUS.SOURCE_FAILED
+          ? SOURCE_FAILED_TOOLTIP
+          : active?.status === ENV_STATUS.NEEDS_REVIEW
+            ? NEEDS_REVIEW_TOOLTIP
+            : BUILDING_TOOLTIP;
   const runLabel =
     active?.runsTotal > 0 && !unbuilt
       ? ROW_ACTION_LABEL.rerun
@@ -87,13 +105,7 @@ export default function RowActionsMenu({
           arrow
           placement="left"
           size="small"
-          title={
-            !unbuilt
-              ? WORKSPACE_COPY.viewer.run
-              : active.status === ENV_STATUS.AWAITING_APPROVAL
-                ? AWAITING_APPROVAL_TOOLTIP
-                : BUILDING_TOOLTIP
-          }
+          title={!unbuilt ? WORKSPACE_COPY.viewer.run : unbuiltTooltip}
         >
           <span>{runItem}</span>
         </CustomTooltip>

@@ -45,6 +45,8 @@ export const RUN_STATUS = {
   pending: { role: "neutral", label: "Pending", shape: "hollow" },
   booting: { role: "info", label: "Provisioning", shape: "live" },
   reading: { role: "info", label: "Reading the agent", shape: "live" },
+  reading_sources: { role: "info", label: "Reading sources", shape: "live" },
+  adding_sources: { role: "info", label: "Adding sources", shape: "live" },
   building: { role: "info", label: "Building", shape: "live" },
   running: { role: "info", label: "Running", shape: "live" },
   in_progress: { role: "info", label: "In progress", shape: "live" },
@@ -59,6 +61,7 @@ export const RUN_STATUS = {
   failed: { role: "danger", label: "Failed" },
   fail: { role: "danger", label: "Failed" },
   build_failed: { role: "danger", label: "Build failed" },
+  source_failed: { role: "danger", label: "Source failed" },
   error: { role: "danger", label: "Error" },
   // FA declined on purpose (policy, setup, trust, limit, auth or input): its
   // own outcome, never a red failed status.

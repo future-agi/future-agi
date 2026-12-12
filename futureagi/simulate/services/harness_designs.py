@@ -36,6 +36,8 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
+    STATUS_NEEDS_INPUT,
+    STATUS_READING,
 )
 from simulate.models import (
     HarnessDesignDocument,
@@ -440,11 +442,15 @@ def annotate_design_phase(
     )
 
 
-def design_phase(job: HostedHarnessJob) -> str | None:
+_UNSET = object()
+
+
+def design_phase(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str | None:
     """Whether an unfinished design is waiting on the person or still being drafted, else None.
 
-    Waiting: its sources are in review, or its design proposal is open. Drafting: the person has
-    not yet chosen "Build this", so nothing is built. After that it is building like any job.
+    Waiting: its sources are ready for review, or its design proposal is open. Reading or
+    failed/needs-repair sources block awaiting_approval. Drafting: the person has not yet
+    chosen "Build this", so nothing is built. After that it is building like any job.
     shortcut: an approval ALK refuses (the proposal still has open dependencies) reads as
     building until the builder proposes again; ALK records no approval the platform can read.
     """
@@ -452,6 +458,19 @@ def design_phase(job: HostedHarnessJob) -> str | None:
     if job.state in _ENDED or design is None:
         return None
     if job.current_stage == AWAITING_REVIEW:
+        from simulate.services.harness_environment import (
+            _reads_sources,
+            _sources_are_accepting,
+            _sources_need_repair,
+        )
+
+        kw = {} if source_review is _UNSET else {"source_review": source_review}
+        if _reads_sources(job, **kw):
+            return STATUS_READING
+        if _sources_need_repair(job, **kw):
+            return STATUS_NEEDS_INPUT
+        if _sources_are_accepting(job, **kw):
+            return None
         return STATUS_AWAITING_APPROVAL
     if job.current_stage == PENDING_DISPATCH:
         # Accepted sources, launch not started yet: the stage the chat is held back on.

@@ -11,6 +11,10 @@ import {
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
+  READING_SOURCES_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
+  SOURCE_REVIEW_STAGES,
   ENV_STATUS,
   BUILD_STATUS,
   DESIGN_READING,
@@ -34,6 +38,12 @@ const FINALIZING_STAGES = new Set([
   HARNESS_STAGE.CLEANING_UP,
 ]);
 
+export const SOURCE_LED_STAGES = new Set([
+  READING_SOURCES_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
+]);
+
 const STAGE_LED_STAGES = new Set([
   ...FINALIZING_STAGES,
   HARNESS_STAGE.CANCELED,
@@ -47,6 +57,9 @@ const STAGE_LED_STAGES = new Set([
 // terminal ones is still assembling the environment. A finished build is Ready,
 // never Completed: more simulations can always run in it (PRD §7.1).
 export const stageToStatus = (stage) => {
+  if (stage === READING_SOURCES_STAGE) return ENV_STATUS.READING_SOURCES;
+  if (stage === SOURCE_READ_FAILED_STAGE) return ENV_STATUS.SOURCE_FAILED;
+  if (stage === SOURCE_NEEDS_REPAIR_STAGE) return ENV_STATUS.NEEDS_REVIEW;
   if (stage === AWAITING_APPROVAL_STAGE) return ENV_STATUS.AWAITING_APPROVAL;
   if (stage === AWAITING_USER_INPUT_STAGE) return ENV_STATUS.NEEDS_INPUT;
   if (stage === HARNESS_STAGE.COMPLETED) return ENV_STATUS.READY;
@@ -61,7 +74,21 @@ export const stageToStatus = (stage) => {
 // as Ready here for the same reason stageToStatus says so.
 const LIST_STATUS_COMPLETED = "completed";
 
+const TERMINAL_OR_RUNNING_STATUSES = new Set([
+  LIST_STATUS_COMPLETED,
+  ENV_STATUS.READY,
+  ENV_STATUS.FAILED,
+  ENV_STATUS.CANCELLED,
+  ENV_STATUS.RUNNING,
+]);
+
 export const envStatusFor = (stage, status) => {
+  if (
+    SOURCE_LED_STAGES.has(stage) &&
+    !TERMINAL_OR_RUNNING_STATUSES.has(status)
+  ) {
+    return stageToStatus(stage);
+  }
   // Nothing is built until the design is approved, whatever the job is doing meanwhile.
   if (status === ENV_STATUS.AWAITING_APPROVAL) return status;
   if (status === ENV_STATUS.NEEDS_INPUT) return status;
@@ -75,13 +102,40 @@ export const envStatusFor = (stage, status) => {
 const readsDesign = (job) =>
   job?.metadata?.design_review?.status === DESIGN_READING;
 
+const sourceReviewStatusFor = (sourceReview) => {
+  if (!sourceReview?.state) return null;
+  if (sourceReview.state === "reading") return ENV_STATUS.READING_SOURCES;
+  if (sourceReview.state === "accepting") return ENV_STATUS.ADDING_SOURCES;
+  if (sourceReview.state === "needs_repair") {
+    return sourceReview.failed
+      ? ENV_STATUS.SOURCE_FAILED
+      : ENV_STATUS.NEEDS_REVIEW;
+  }
+  return null;
+};
+
 export const jobStatusFor = (status, job) => {
   if (status?.cancel_requested_at && !terminalStages.has(status?.stage))
     return ENV_STATUS.CANCELLING;
   const byStage = stageToStatus(status?.stage);
-  return byStage === ENV_STATUS.BUILDING && readsDesign(job)
-    ? ENV_STATUS.READING
-    : byStage;
+  if (
+    byStage === ENV_STATUS.READING_SOURCES ||
+    byStage === ENV_STATUS.SOURCE_FAILED ||
+    byStage === ENV_STATUS.NEEDS_REVIEW
+  ) {
+    return byStage;
+  }
+  if (byStage === ENV_STATUS.BUILDING && readsDesign(job)) {
+    return ENV_STATUS.READING;
+  }
+  const sourceStage =
+    status?.stage === AWAITING_APPROVAL_STAGE ||
+    SOURCE_REVIEW_STAGES.includes(status?.stage);
+  if (sourceStage && !readsDesign(job)) {
+    const bySource = sourceReviewStatusFor(job?.metadata?.source_review);
+    if (bySource) return bySource;
+  }
+  return byStage;
 };
 
 // The environment's build lifecycle from a job stage. Three-way, unlike the old
@@ -160,6 +214,10 @@ const versionLabelOf = (version) =>
 // the four-state pill value.
 export function harnessEnvToRow(item) {
   const adapting = item?.source_kind === "adaptation_run";
+  const status =
+    adapting && item?.stage !== HARNESS_STAGE.CANCELED
+      ? item?.status
+      : envStatusFor(item?.stage, item?.status);
   return {
     id: item?.id,
     name: item?.name,
@@ -169,15 +227,10 @@ export function harnessEnvToRow(item) {
     // §1 always reports status and agent_type, so these are passed through
     // rather than defaulted — inventing "building"/"chat" for a missing value
     // would hide a real data gap. `agent_type` is voice, chat or browser.
-    status:
-      adapting && item?.stage !== HARNESS_STAGE.CANCELED
-        ? item?.status
-        : envStatusFor(item?.stage, item?.status),
-    // Still building, but waiting on the person to approve its sources or design.
-    awaitingApproval:
-      !adapting &&
-      (item?.stage === "awaiting_source_review" ||
-        item?.status === DESIGN_STATE.AWAITING_APPROVAL),
+    status,
+    // Waiting on the person to approve its sources or design; never true while
+    // sources are still reading, failed, or being accepted.
+    awaitingApproval: !adapting && status === ENV_STATUS.AWAITING_APPROVAL,
     designing: item?.status === DESIGN_STATE.DESIGNING,
     agentType: ENV_AGENT_TYPE[item?.agent_type],
     updatedAt: item?.last_updated ?? item?.created_at ?? null,

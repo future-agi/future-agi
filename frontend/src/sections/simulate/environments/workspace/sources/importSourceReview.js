@@ -2,18 +2,59 @@ import { paths } from "src/routes/paths";
 
 export const SOURCE_DIAGNOSTIC_MESSAGES = {
   source_parse_failed:
-    "Some data could not be read. Check the file format and the rows shown above.",
+    "This file couldn't be read. Check that it isn't damaged, password-protected, or in an unsupported format.",
   source_no_extractable_text:
-    "This document has no readable text. Upload a text-based copy.",
-  source_parser_dependency_missing: "The document reader is unavailable.",
-  source_too_large: "This file exceeds the supported size.",
-  source_unsupported_type: "This file format is unsupported.",
+    "This document has no readable text. Upload a text-based copy instead of a scanned image.",
+  source_parser_dependency_missing:
+    "The document reader is temporarily unavailable. Try again in a moment.",
+  source_processor_unavailable:
+    "The source reader is temporarily unavailable. Try again in a moment.",
+  source_prepare_dispatch_failed:
+    "Couldn't start reading this source. Try again in a moment.",
+  source_processor_invalid:
+    "The source reader returned an unexpected error. Try again, or remove this source.",
+  source_request_invalid:
+    "This source couldn't be prepared with the current build settings. Try again, or remove it.",
+  source_snapshot_invalid:
+    "The prepared source couldn't be verified. Try again in a moment.",
+  source_content_unavailable:
+    "The uploaded file could not be found. Upload it again, or remove it from this build.",
+  source_too_large:
+    "This file exceeds the maximum supported size. Upload a smaller file.",
+  source_limit_exceeded:
+    "This source exceeds the size or page limit. Split or shorten the file and upload it again.",
+  source_unsupported_type:
+    "This file format isn't supported. Upload a supported file type such as PDF, CSV, JSON, or text.",
   source_content_flagged:
     "Content review blocked this file. Check its contents before uploading again.",
   source_privacy_unresolved:
     "Personal data needs review before this file can be used.",
   source_schema_ambiguous: "Choose the table to use for these records.",
   source_schema_needs_repair: "Review the column types and row identifier.",
+  source_workbook_invalid:
+    "This spreadsheet couldn't be read. Save it again as a valid .xlsx or .csv file.",
+  source_workbook_multiple_sheets:
+    "This workbook has multiple sheets. Export the sheet you want as its own file and upload it.",
+  source_workbook_needs_repair:
+    "Review the spreadsheet sheets and columns before preparing it again.",
+  source_selection_empty: "No sources were selected to read.",
+  source_duplicate:
+    "This file was already attached. Remove the duplicate source.",
+};
+
+export const FALLBACK_SOURCE_DIAGNOSTIC_MESSAGE =
+  "This source couldn't be read. Check the file and try again, or remove it.";
+
+// Prefer the server's sanitized per-diagnostic reason (e.g. password-protected
+// PDF, page limit, no extractable text) before falling back to the code map.
+export const sourceDiagnosticMessage = (diagnostic) => {
+  const serverMessage =
+    typeof diagnostic?.message === "string" ? diagnostic.message.trim() : "";
+  if (serverMessage) return serverMessage;
+  if (diagnostic?.code && SOURCE_DIAGNOSTIC_MESSAGES[diagnostic.code]) {
+    return SOURCE_DIAGNOSTIC_MESSAGES[diagnostic.code];
+  }
+  return FALLBACK_SOURCE_DIAGNOSTIC_MESSAGE;
 };
 
 export const sourceAcceptanceErrorMessage = (code) =>

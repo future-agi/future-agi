@@ -7,6 +7,10 @@ from typing import Literal
 
 # The list's status-pill states; the pipeline's finer stage travels alongside as ``stage``.
 STATUS_READING = "reading"
+# Fine-grained stages when an open source review gates approval.
+STAGE_READING_SOURCES = "reading_sources"
+STAGE_SOURCE_READ_FAILED = "source_read_failed"
+STAGE_SOURCE_NEEDS_REPAIR = "source_needs_repair"
 # A design waits for a person: the design review's, or an adaptation's in review, until it is approved.
 STATUS_AWAITING_APPROVAL = "awaiting_approval"
 # How agent-learning-kit's adaptation workbench opens its approval question (`approval_question`).

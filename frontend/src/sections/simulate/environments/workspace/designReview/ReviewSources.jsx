@@ -24,7 +24,7 @@ import useSessionState from "../sources/useSessionState";
 import { ROLES, plural } from "../sources/sources.constants";
 import { REVIEW_COPY } from "./designReview.constants";
 import { Spinner } from "./BuildStrip";
-import { nothingPrepared, sourceRows } from "./designReview.utils";
+import { canRetrySources, sourceRows } from "./designReview.utils";
 
 const COPY = REVIEW_COPY.sources;
 
@@ -151,9 +151,12 @@ function foundWords(found) {
   return [role, rows].filter(Boolean).join(" · ");
 }
 
-function SourceRow({ row, applying, editable, busy, onRemove }) {
+function SourceRow({ row, applying, editable, busy, onRetry, onRemove }) {
   const badge = BADGE[badgeKey(row.status, applying)];
   const detail = row.status === "failed" ? "" : foundWords(row.found);
+  const kindLabel = COPY.kind[row.kind] || COPY.kind.document;
+  const purposeLabel = row.purpose ? COPY.purpose?.[row.purpose] : null;
+  const subtitle = [kindLabel, purposeLabel].filter(Boolean).join(" · ");
   return (
     <Stack
       direction="row"
@@ -166,8 +169,15 @@ function SourceRow({ row, applying, editable, busy, onRemove }) {
           {row.name}
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {COPY.kind[row.kind] || COPY.kind.document}
+          {subtitle}
         </Typography>
+        {row.status === "failed" && row.failureReason && (
+          <Typography
+            sx={{ typography: "s3", color: "status.danger.fg", mt: 0.25 }}
+          >
+            {row.failureReason}
+          </Typography>
+        )}
       </Box>
       <Stack
         direction="row"
@@ -191,16 +201,29 @@ function SourceRow({ row, applying, editable, busy, onRemove }) {
         )}
       </Stack>
       {editable && (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={busy}
-          onClick={() => onRemove(row)}
-          aria-label={COPY.removeNamed(row.name)}
-          sx={actionSx}
-        >
-          {COPY.remove}
-        </Button>
+        <Stack direction="row" alignItems="center" spacing={0.75}>
+          {row.status === "failed" && onRetry && (
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={busy}
+              onClick={onRetry}
+              sx={actionSx}
+            >
+              {COPY.tryAgain}
+            </Button>
+          )}
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={busy}
+            onClick={() => onRemove(row)}
+            aria-label={COPY.removeNamed(row.name)}
+            sx={actionSx}
+          >
+            {COPY.remove}
+          </Button>
+        </Stack>
       )}
     </Stack>
   );
@@ -210,13 +233,16 @@ SourceRow.propTypes = {
   row: PropTypes.shape({
     key: PropTypes.string.isRequired,
     kind: PropTypes.string,
+    purpose: PropTypes.string,
     name: PropTypes.string.isRequired,
     status: PropTypes.string.isRequired,
     found: PropTypes.array.isRequired,
+    failureReason: PropTypes.string,
   }).isRequired,
   applying: PropTypes.bool,
   editable: PropTypes.bool,
   busy: PropTypes.bool,
+  onRetry: PropTypes.func,
   onRemove: PropTypes.func.isRequired,
 };
 
@@ -264,17 +290,26 @@ export default function ReviewSources({
     (isError ||
       (Boolean(review) && !["reading", "cancelled"].includes(review.state)));
 
-  const retryButton = editable && nothingPrepared(review) && (
-    <Button
-      size="small"
-      variant="outlined"
-      disabled={busy}
-      onClick={() => retry.mutate(undefined, { onError: showError })}
-      sx={actionSx}
-    >
-      {COPY.tryAgain}
-    </Button>
-  );
+  const retryable = editable && canRetrySources(review);
+  const onRetry = retryable
+    ? () => retry.mutate(undefined, { onError: showError })
+    : undefined;
+  const hasFailedRow = rows.some((row) => row.status === "failed");
+  const shownFailureDiagnostics = rows
+    .filter((row) => row.status === "failed" && row.failureReason && row.failure)
+    .map((row) => row.failure);
+  const headerRetryButton = retryable &&
+    (listOnly ? !open || !hasFailedRow : !hasFailedRow) && (
+      <Button
+        size="small"
+        variant="outlined"
+        disabled={busy}
+        onClick={onRetry}
+        sx={actionSx}
+      >
+        {COPY.tryAgain}
+      </Button>
+    );
   const list = rows.map((row) => (
     <SourceRow
       key={row.key}
@@ -282,6 +317,7 @@ export default function ReviewSources({
       applying={applyingFrom != null}
       editable={editable}
       busy={busy}
+      onRetry={onRetry}
       onRemove={setConfirmRemove}
     />
   ));
@@ -304,7 +340,7 @@ export default function ReviewSources({
               open={open}
               onToggle={() => setOpen((value) => !value)}
             />
-            {retryButton && <Box sx={{ pr: 1.5 }}>{retryButton}</Box>}
+            {headerRetryButton && <Box sx={{ pr: 1.5 }}>{headerRetryButton}</Box>}
           </Stack>
           <Collapse in={open} unmountOnExit>
             <Box
@@ -325,7 +361,7 @@ export default function ReviewSources({
             <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
               {COPY.label}
             </Typography>
-            {retryButton}
+            {headerRetryButton}
           </Stack>
           {rows.length > 0 && (
             <Box
@@ -346,6 +382,7 @@ export default function ReviewSources({
           <SourceReviewPanel
             compact
             inlineActions
+            suppressedFailureDiagnostics={shownFailureDiagnostics}
             reviewId={reviewId}
             ownerId={envId}
             canEdit={Boolean(choosable)}
@@ -386,6 +423,7 @@ ReviewSources.propTypes = {
     PropTypes.shape({
       key: PropTypes.string.isRequired,
       kind: PropTypes.string,
+      purpose: PropTypes.string,
       name: PropTypes.string.isRequired,
     }),
   ).isRequired,

@@ -1,12 +1,28 @@
 export const AWAITING_APPROVAL_STAGE = "awaiting_approval";
 export const AWAITING_USER_INPUT_STAGE = "awaiting_user_input";
+export const READING_SOURCES_STAGE = "reading_sources";
+export const SOURCE_READ_FAILED_STAGE = "source_read_failed";
+export const SOURCE_NEEDS_REPAIR_STAGE = "source_needs_repair";
+export const SOURCE_REVIEW_STAGES = [
+  "awaiting_source_review",
+  "source_review_dispatch_pending",
+  READING_SOURCES_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
+];
 export const DESIGN_READING = "reading";
 
 export const ENV_STATUS = {
   // A design, waiting for the person to approve it.
   AWAITING_APPROVAL: "awaiting_approval",
   NEEDS_INPUT: "needs_input",
+  NEEDS_REVIEW: "needs_review",
+  NEEDS_CHANGES: "needs_changes",
+  PARKED: "parked",
   READING: "reading",
+  READING_SOURCES: "reading_sources",
+  ADDING_SOURCES: "adding_sources",
+  SOURCE_FAILED: "source_failed",
   BUILDING: "building",
   NOT_RUN: "not_run",
   RUNNING: "running",
@@ -33,7 +49,11 @@ export const PARKED_REFETCH_MS = 30000;
 export const LIVE_ENV_STATUSES = new Set([
   ENV_STATUS.AWAITING_APPROVAL,
   ENV_STATUS.NEEDS_INPUT,
+  ENV_STATUS.NEEDS_REVIEW,
   ENV_STATUS.READING,
+  ENV_STATUS.READING_SOURCES,
+  ENV_STATUS.ADDING_SOURCES,
+  ENV_STATUS.SOURCE_FAILED,
   ...Object.values(DESIGN_STATE),
   ENV_STATUS.BUILDING,
   ENV_STATUS.RUNNING,
@@ -56,7 +76,13 @@ export const BUILD_STATUS = {
 export const STATUS_META = {
   awaiting_approval: { label: "Awaiting approval", role: "warning" },
   needs_input: { label: "Needs input", role: "warning" },
+  needs_review: { label: "Needs review", role: "warning" },
+  needs_changes: { label: "Needs changes", role: "warning" },
+  parked: { label: "Paused", role: "warning" },
   reading: { label: "Reading the agent", role: "info" },
+  reading_sources: { label: "Reading sources", role: "info" },
+  adding_sources: { label: "Adding sources", role: "info" },
+  source_failed: { label: "Source failed", role: "danger" },
   building: { label: "Building", role: "info" },
   // A design job drafting its proposal; the list still treats it as building.
   designing: { label: "Designing", role: "info" },
@@ -85,6 +111,9 @@ export const ROW_ACTION_LABEL = {
 
 export const BUILDING_TOOLTIP = "Wait for setup to finish";
 export const AWAITING_APPROVAL_TOOLTIP = "Approve its design first";
+export const READING_SOURCES_TOOLTIP = "Wait for sources to finish reading";
+export const SOURCE_FAILED_TOOLTIP = "Fix or remove the failed source first";
+export const NEEDS_REVIEW_TOOLTIP = "Finish reviewing sources first";
 
 export const DELETE_DIALOG_COPY = {
   title: "Delete environment?",

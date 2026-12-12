@@ -198,6 +198,49 @@ describe("MyEnvironmentsTable", () => {
     );
   });
 
+  it("shows Reading sources, Source failed, and Needs review in the status column (never Awaiting approval)", async () => {
+    const [base] = HARNESS_ENVS.results;
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 3,
+      results: [
+        {
+          ...base,
+          id: "s1",
+          name: "Reading Policy Env",
+          status: "reading",
+          stage: "reading_sources",
+        },
+        {
+          ...base,
+          id: "s2",
+          name: "Failed Policy Env",
+          status: "needs_input",
+          stage: "source_read_failed",
+        },
+        {
+          ...base,
+          id: "s3",
+          name: "Repair Policy Env",
+          status: "needs_input",
+          stage: "source_needs_repair",
+        },
+      ],
+    });
+    renderTab();
+    await screen.findByText("Reading Policy Env");
+    expect(
+      within(rowFor("Reading Policy Env")).getByText("Reading sources"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Failed Policy Env")).getByText("Source failed"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Repair Policy Env")).getByText("Needs review"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+  });
+
   it("maps connectors to voice / chat agent-type cells", async () => {
     renderTab();
     await screen.findByText("Customer Support Line");
