@@ -24,6 +24,7 @@ class RlUiCompareQuerySerializer(serializers.Serializer):
 
 class RlUiHeldOutSummarySerializer(serializers.Serializer):
     evaluation_id = serializers.UUIDField()
+    lock = serializers.UUIDField(allow_null=True)
     state = serializers.CharField()
     checkpoint = serializers.CharField()
     pass_rate = serializers.FloatField(allow_null=True)
@@ -118,6 +119,7 @@ class RlUiByRoundSerializer(serializers.Serializer):
 
 class RlUiRunHeldOutItemSerializer(serializers.Serializer):
     evaluation_id = serializers.UUIDField()
+    lock = serializers.UUIDField(allow_null=True)
     checkpoint = serializers.CharField()
     state = serializers.CharField()
     pass_rate = serializers.FloatField(allow_null=True)
@@ -150,6 +152,7 @@ class RlUiHeldOutStartRequestSerializer(serializers.Serializer):
 
 class RlUiHeldOutSerializer(serializers.Serializer):
     evaluation_id = serializers.UUIDField()
+    lock = serializers.UUIDField(allow_null=True)
     checkpoint = serializers.CharField()
     trains = serializers.CharField()
     run_ref = serializers.CharField(allow_null=True)

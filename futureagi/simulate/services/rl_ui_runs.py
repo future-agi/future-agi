@@ -360,10 +360,17 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     return points
 
 
+def _eval_lock_id(ev: RlEvaluation) -> str | None:
+    """The lock a held-out result was measured on, so a run's results from several locks
+    say which is which."""
+    return str(ev.locked_version_id) if ev.locked_version_id else None
+
+
 def _eval_summary(ev: RlEvaluation) -> dict[str, Any]:
     view = rl_evaluations.evaluation_view(ev)
     return {
         "evaluation_id": str(ev.id),
+        "lock": _eval_lock_id(ev),
         "state": _eval_ui_state(ev.state),
         "checkpoint": ev.checkpoint_id,
         "pass_rate": view["pass_rate"],
@@ -419,6 +426,7 @@ def held_out_view(ev: RlEvaluation, *, run_ref: str | None = None) -> dict[str, 
     trains = "agent" if ev.mode == RlEvaluation.Mode.HOSTED_AGENT else "model"
     return {
         "evaluation_id": str(ev.id),
+        "lock": _eval_lock_id(ev),
         "checkpoint": ev.checkpoint_id,
         "trains": trains,
         "run_ref": resolved_ref,
@@ -484,9 +492,12 @@ def _build_run_entries(
     target: UiTarget,
     *,
     lock: HarnessLockedVersion | None = None,
+    all_locks: bool = False,
 ) -> list[dict[str, Any]]:
     """The target's runs, newest first. ``lock`` keeps only the attempts played on that
-    lock, the runs that have any, and that lock's held-out evaluations."""
+    lock, the runs that have any, and that lock's held-out evaluations. ``all_locks`` (pages
+    that show a run's history) keeps each run's held-out results from every lock the
+    environment has had; otherwise only the target's own lock counts, as comparisons need."""
     sessions_qs = _target_sessions_qs(target).select_related(
         "training_run", "locked_version"
     )
@@ -502,9 +513,9 @@ def _build_run_entries(
     )
     if lock is not None:
         eval_keys = [f"lock:{lock.id}"]
-    elif target.environment is not None:
-        # Held-out results are stored per lock. With no lock filter a run keeps its results
-        # after an unlock or a newer lock, so match every lock the environment has had.
+    elif all_locks and target.environment is not None:
+        # Held-out results are stored per lock. A run's page keeps its results after an
+        # unlock or a newer lock, so match every lock the environment has had.
         eval_keys = [f"env:{target.environment.id}"] + [
             f"lock:{lock_id}"
             for lock_id in HarnessLockedVersion.no_workspace_objects.filter(
@@ -740,7 +751,9 @@ def list_runs(
             ).first()
         if lock is None:
             raise _refuse("lock_not_found", "No such lock on this environment.", 404)
-    paged = paginate_items(_build_run_entries(target, lock=lock), page, page_size)
+    paged = paginate_items(
+        _build_run_entries(target, lock=lock, all_locks=lock is None), page, page_size
+    )
     paged["results"] = [_run_row(e) for e in paged["results"]]
     return paged
 
@@ -794,7 +807,8 @@ def list_workspace_runs(
             "environment_name": target.env_name,
             "active_lock": lock_ref(active),
         }
-        entries = _build_run_entries(target)
+        # The same rows as the environment's own runs list.
+        entries = _build_run_entries(target, all_locks=True)
         for e in entries:
             dated_rows.append((e["started_at"], {**shown, "run": _run_row(e)}))
         if not entries:
@@ -831,7 +845,7 @@ def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
 
 
 def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
-    entries = _build_run_entries(target)
+    entries = _build_run_entries(target, all_locks=True)
     e = _find_entry(entries, run_ref)
     return {
         "run_ref": e["run_ref"],
@@ -851,6 +865,7 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
         "held_out": [
             {
                 "evaluation_id": str(ev.id),
+                "lock": _eval_lock_id(ev),
                 "checkpoint": ev.checkpoint_id,
                 "state": _eval_ui_state(ev.state),
                 "pass_rate": view["pass_rate"],

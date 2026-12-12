@@ -842,6 +842,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     assert "change_vs_previous" not in row
     assert set(row["held_out"].keys()) == {
         "evaluation_id",
+        "lock",
         "state",
         "checkpoint",
         "pass_rate",
@@ -886,6 +887,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     }
     assert set(detail["held_out"][0].keys()) == {
         "evaluation_id",
+        "lock",
         "checkpoint",
         "state",
         "pass_rate",
@@ -904,6 +906,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     assert ho_body["results"][0]["evaluation_id"] == str(ev2.id)
     expected_ho_keys = {
         "evaluation_id",
+        "lock",
         "checkpoint",
         "trains",
         "run_ref",
@@ -2405,6 +2408,63 @@ def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
     ] == str(first_eval.id)
     # Held-out pages themselves still need a lock.
     assert signed_in_client.get(_ui_url(env.id, "held-out/")).status_code == 409
+
+
+def test_a_run_evaluated_on_two_locks_compares_on_the_active_one_and_shows_both(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    run = _training_run(env, key, "evaluated-twice")
+    _make_session(lock, api_key=key, training_run=run, round_num=1)
+    other = _training_run(env, key, "other")
+    _make_session(lock, api_key=key, training_run=other, round_num=1)
+
+    def evaluate(on_lock, passed, digest):
+        return RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=on_lock,
+            target_key=f"lock:{on_lock.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=5,
+            total=5,
+            graded=5,
+            passed=passed,
+            failed=5 - passed,
+            training_run=run,
+            request_digest=digest,
+        )
+
+    on_old = evaluate(lock, 4, "old-lock")
+    active = _relock(lock, user)
+    on_active = evaluate(active, 1, "active-lock")
+
+    # Compare scores the run on the active lock only.
+    compared = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{run.id},tr_{other.id}")
+    )
+    assert compared.status_code == 200
+    by_ref = {row["run_ref"]: row for row in compared.json()["runs"]}
+    assert by_ref[f"tr_{run.id}"]["held_out"]["pass_rate"] == 0.2
+
+    # The run's page lists both results, each with the lock it was measured on.
+    detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{run.id}/")).json()
+    assert [(one["evaluation_id"], one["lock"]) for one in detail["held_out"]] == [
+        (str(on_active.id), str(active.id)),
+        (str(on_old.id), str(lock.id)),
+    ]
+    # Held-out pages stay on the active lock and name it too.
+    listed = signed_in_client.get(_ui_url(env.id, "held-out/")).json()["results"]
+    assert [(one["evaluation_id"], one["lock"]) for one in listed] == [
+        (str(on_active.id), str(active.id))
+    ]
 
 
 def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
