@@ -2459,9 +2459,9 @@ def test_out_of_credits_refuses_environment_accept_and_retry_without_dispatching
     _http_hidden, hidden_prepared, hidden_accept_args = _prepare_reference(
         storage, source_processor, environment, user, workspace, "rubric.txt"
     )
-    hidden_accept_args["review"]["reference_reviews"][0]["audience"][
-        "tested_agent"
-    ] = False
+    hidden_accept_args["review"]["reference_reviews"][0]["audience"]["tested_agent"] = (
+        False
+    )
     with django_capture_on_commit_callbacks(execute=True):
         hidden_response = auth_client.post(
             f"/simulate/api/harness-environments/{environment.id}/sources/imports/accept/",
@@ -2790,9 +2790,9 @@ def test_manual_retry_cap_and_per_environment_generation_cap(
     )
 
     # Evaluator-only imports remain allowed even at the per-environment generation cap.
-    third_accept_args["review"]["reference_reviews"][0]["audience"][
-        "tested_agent"
-    ] = False
+    third_accept_args["review"]["reference_reviews"][0]["audience"]["tested_agent"] = (
+        False
+    )
     allowed = auth_client.post(accept_url, third_accept_args, format="json")
     assert allowed.status_code == 200, allowed.json()
     third_review.refresh_from_db()
