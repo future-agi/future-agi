@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.services.credential_manager import encrypt_token
+from agentcc.services.org_config_secrets import mask_url
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
 from ee.falcon_ai.serializers_connectors import (
@@ -318,6 +319,9 @@ class MCPConnectorDetailView(APIView):
                 if field not in data:
                     continue
                 value = data[field]
+                if field == "server_url" and value == mask_url(connector.server_url):
+                    # A settings form can echo the displayed URL on a rename.
+                    continue
                 unchanged = value == getattr(connector, field)
                 if field in ("server_url", "transport") and unchanged:
                     # Repeating the stored server writes nothing.

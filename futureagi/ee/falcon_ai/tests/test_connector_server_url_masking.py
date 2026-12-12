@@ -166,6 +166,21 @@ class TestMCPConnectorServerUrlMasking:
         assert rename_resp.data["result"]["server_url"] == expected_create_masked
         assert "sk_create_42" not in rename_resp.content.decode()
 
+        detail = client.get(_detail_url(connector_id))
+        assert detail.status_code == status.HTTP_200_OK
+        displayed_url = detail.data["result"]["server_url"]
+        assert displayed_url == expected_create_masked
+        echoed = client.patch(
+            _detail_url(connector_id),
+            {"name": "Updated display name", "server_url": displayed_url},
+            format="json",
+        )
+        assert echoed.status_code == status.HTTP_200_OK, echoed.data
+        assert echoed.data["result"]["server_url"] == displayed_url
+        connector.refresh_from_db()
+        assert connector.name == "Updated display name"
+        assert connector.server_url == create_url
+
         updated_url = "https://mcp.example.net/mcp?token=tok_patch_77"
         masked_updated = f"https://mcp.example.net/mcp?token={ENCRYPTED_SENTINEL}"
         update_resp = client.patch(
