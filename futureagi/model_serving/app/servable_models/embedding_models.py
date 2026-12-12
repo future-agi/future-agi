@@ -10,6 +10,8 @@ import torch
 import urllib3
 from app.servable_models import ModelServing
 from app.utils.outbound_guard import (
+    IMAGE_FETCH_TIMEOUT_SECONDS,
+    IMAGE_FETCH_TOTAL_TIMEOUT_SECONDS,
     MAX_IMAGE_FILE_SIZE,
     BodyTooLarge,
     SsrfBlocked,
@@ -42,7 +44,8 @@ def _fetch_image_from_url(url: str) -> Image.Image:
         response = safe_fetch(
             url,
             method="GET",
-            timeout=10,
+            timeout=IMAGE_FETCH_TIMEOUT_SECONDS,
+            total_timeout=IMAGE_FETCH_TOTAL_TIMEOUT_SECONDS,
             max_bytes=MAX_IMAGE_FILE_SIZE,
             headers=_IMAGE_FETCH_HEADERS,
             refuse_address=storage_endpoint_address,
@@ -58,7 +61,7 @@ def _fetch_image_from_url(url: str) -> Image.Image:
         Image.DecompressionBombError,
     ) as e:
         logger.error("image_url_fetch_failed", error=str(e))
-        raise ValueError(f"Failed to fetch image from URL: {e}") from e
+        raise ValueError("Failed to fetch image from URL.") from e
 
 
 class TextEmbeddingModel(ModelServing):

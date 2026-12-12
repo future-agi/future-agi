@@ -1,9 +1,13 @@
+import math
 import time
 from io import BytesIO
 
 import av
 import structlog
+from app.utils import outbound_guard
 from app.utils.outbound_guard import (
+    AUDIO_FETCH_TIMEOUT_SECONDS,
+    AUDIO_FETCH_TOTAL_TIMEOUT_SECONDS,
     MAX_AUDIO_FILE_SIZE,
     BodyTooLarge,
     FetchError,
@@ -15,12 +19,36 @@ from app.utils.outbound_guard import (
 logger = structlog.get_logger(__name__)
 
 
-def download_audio_from_url(audio_url, max_retries=5, timeout=200):
+def _remaining_budget(deadline: float) -> float:
+    remaining = deadline - outbound_guard._monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Audio download time budget exceeded.")
+    return remaining
+
+
+def _sleep_within_budget(delay: float, deadline: float) -> None:
+    remaining = _remaining_budget(deadline)
+    if delay >= remaining:
+        raise TimeoutError("Audio download time budget exceeded.")
+    time.sleep(delay)
+
+
+def download_audio_from_url(
+    audio_url: str,
+    max_retries: int = 5,
+    timeout: float = AUDIO_FETCH_TIMEOUT_SECONDS,
+    total_timeout: float = AUDIO_FETCH_TOTAL_TIMEOUT_SECONDS,
+) -> bytes:
     # PYTHONWARNINGS="error::AssertionError"
     """
     Downloads an audio file from the provided URL with retries and error handling.
     Processes audio data in memory and converts to MP3 format if needed.
     """
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be finite and positive.")
+    if not math.isfinite(total_timeout) or total_timeout <= 0:
+        raise ValueError("total_timeout must be finite and positive.")
+
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -29,12 +57,16 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
         )
     }
 
+    deadline = outbound_guard._monotonic() + total_timeout
+
     for attempt in range(max_retries):
+        remaining = _remaining_budget(deadline)
         try:
             response = safe_fetch(
                 audio_url,
                 method="GET",
-                timeout=timeout,
+                timeout=min(timeout, remaining),
+                deadline=deadline,
                 max_bytes=MAX_AUDIO_FILE_SIZE,
                 headers=headers,
                 refuse_address=storage_endpoint_address,
@@ -133,9 +165,12 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
 
             elif 500 <= response.status_code < 600:
                 logger.error(
-                    f"Server error (status {response.status_code}). Retrying in {2**attempt} seconds..."
+                    f"Server error (status {response.status_code}). "
+                    f"Attempt {attempt + 1}/{max_retries}."
                 )
-                time.sleep(2**attempt)
+                _remaining_budget(deadline)
+                if attempt + 1 < max_retries:
+                    _sleep_within_budget(2**attempt, deadline)
             else:
                 raise ValueError(
                     f"Failed to download audio. Status Code: {response.status_code}"
@@ -149,6 +184,8 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
                 attempt=attempt + 1,
                 error=str(e),
             )
-            time.sleep(2**attempt)
+            _remaining_budget(deadline)
+            if attempt + 1 < max_retries:
+                _sleep_within_budget(2**attempt, deadline)
 
     raise ValueError("ERROR_DOWNLOADING_AUDIO: Max retries exceeded")

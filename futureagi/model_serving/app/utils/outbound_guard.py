@@ -8,23 +8,48 @@ each connection to the validated address without environment proxies.
 """
 
 import enum
+import io
 import ipaddress
+import math
 import os
 import socket
-from collections.abc import Callable, Iterable, Iterator, Mapping
+import threading
+import time
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any, Self
+from typing import Any, Self, TypeVar
 from urllib.parse import SplitResult, urljoin, urlparse, urlsplit
 
 import certifi
 import idna
+import structlog
 import urllib3
+
+logger = structlog.get_logger(__name__)
 
 _MAX_REDIRECTS = 5
 _DEFAULT_TIMEOUT_SECONDS = 10.0
+_DEFAULT_TOTAL_TIMEOUT_SECONDS = 30.0
 _DEFAULT_MAX_BODY_BYTES = 50 * 1024 * 1024
 MAX_IMAGE_FILE_SIZE = 50 * 1024 * 1024
 MAX_AUDIO_FILE_SIZE = 50 * 1024 * 1024
+IMAGE_FETCH_TIMEOUT_SECONDS = 10.0
+IMAGE_FETCH_TOTAL_TIMEOUT_SECONDS = 30.0
+AUDIO_FETCH_TIMEOUT_SECONDS = 30.0
+AUDIO_FETCH_TOTAL_TIMEOUT_SECONDS = 60.0
+
+_BLOCKED_URL_MESSAGE = "Outbound URL is not allowed."
+_FETCH_FAILED_MESSAGE = "Failed to fetch outbound URL."
+_DEADLINE_EXCEEDED_MESSAGE = "URL fetch time budget exceeded."
+
+_monotonic: Callable[[], float] = time.monotonic
+_T = TypeVar("_T")
+
+# getaddrinfo has no timeout API. Bound the caller's wait and the number of
+# outstanding resolver threads; an expired lookup can finish but never connect.
+_RESOLVERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="url-resolver")
+_RESOLVER_SLOTS = threading.BoundedSemaphore(4)
 
 _MINIO_URL_DEFAULT = "http://localhost:9005"
 _DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
@@ -339,7 +364,8 @@ def _refusing(
 def _reject_unsafe_ip(ip_str: str, host: str) -> None:
     if classify_ip(ip_str) is IPClass.PUBLIC:
         return
-    raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
+    logger.warning("outbound_fetch_blocked", reason="private_or_internal_ip", host=host)
+    raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
 
 
 def _validated_ips(
@@ -350,11 +376,17 @@ def _validated_ips(
     """Return all resolved addresses only if every address is allowed."""
     resolved_ips = sorted(set(ips))
     if not resolved_ips:
-        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
+        logger.warning(
+            "outbound_fetch_blocked", reason="no_resolved_addresses", host=host
+        )
+        raise HostNotResolved(_BLOCKED_URL_MESSAGE)
     for ip_str in resolved_ips:
         _reject_unsafe_ip(ip_str, host)
         if refused is not None and refused(ip_str):
-            raise SsrfBlocked(f"URL host '{host}' resolves to a refused address.")
+            logger.warning(
+                "outbound_fetch_blocked", reason="refused_address", host=host
+            )
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
     return resolved_ips
 
 
@@ -366,10 +398,157 @@ def _resolve_pinned_ip(
     try:
         infos = socket.getaddrinfo(host, None)
     except UnicodeError:
-        raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
+        logger.warning(
+            "outbound_fetch_blocked", reason="invalid_host_encoding", host=host
+        )
+        raise SsrfBlocked(_BLOCKED_URL_MESSAGE) from None
     except socket.gaierror as e:
-        raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
+        logger.warning(
+            "outbound_fetch_blocked",
+            reason="host_not_resolved",
+            host=host,
+            error=str(e),
+        )
+        raise HostNotResolved(_BLOCKED_URL_MESSAGE) from None
     return _validated_ips(host, (str(info[4][0]) for info in infos), refused)[0]
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - _monotonic()
+    if remaining <= 0:
+        raise TimeoutError(_DEADLINE_EXCEEDED_MESSAGE)
+    return remaining
+
+
+def _effective_timeout(per_op: object, remaining: float) -> float:
+    if isinstance(per_op, int | float) and not isinstance(per_op, bool):
+        return min(float(per_op), remaining)
+    return remaining
+
+
+def run_before_deadline(
+    function: Callable[..., _T],
+    args: tuple[Any, ...],
+    deadline: float,
+    pool: ThreadPoolExecutor | None = None,
+    slots: threading.BoundedSemaphore | None = None,
+) -> _T:
+    """Return ``function(*args)`` run on ``pool``, or raise TimeoutError at
+    ``deadline`` (a monotonic clock value).
+
+    Each call holds one of ``slots`` until ``function`` actually returns, so
+    lookups that outlive their caller's deadline cannot pile up unboundedly.
+    """
+    active_pool = _RESOLVERS if pool is None else pool
+    active_slots = _RESOLVER_SLOTS if slots is None else slots
+    if not active_slots.acquire(timeout=_remaining(deadline)):
+        raise TimeoutError(_DEADLINE_EXCEEDED_MESSAGE)
+    try:
+        _remaining(deadline)
+        future = active_pool.submit(function, *args)
+    except BaseException:
+        active_slots.release()
+        raise
+    future.add_done_callback(lambda _: active_slots.release())
+    try:
+        result = future.result(timeout=_remaining(deadline))
+    except TimeoutError:
+        future.cancel()
+        raise TimeoutError(_DEADLINE_EXCEEDED_MESSAGE) from None
+    _remaining(deadline)
+    return result
+
+
+def _resolve_before_deadline(
+    host: str,
+    deadline: float,
+    refused: Callable[[str], bool] | None = None,
+) -> str:
+    return run_before_deadline(_resolve_pinned_ip, (host, refused), deadline)
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Budget every raw receive, including reads hidden inside HTTP buffering."""
+
+    def __init__(self, sock: Any, deadline: float) -> None:
+        self._sock: Any = sock
+        self._deadline = deadline
+        self._raw: io.RawIOBase = sock.makefile("rb", buffering=0)
+        self._timeout: object = sock.gettimeout()
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int | None:
+        remaining = _remaining(self._deadline)
+        self._sock.settimeout(_effective_timeout(self._timeout, remaining))
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        try:
+            self._raw.close()
+        finally:
+            super().close()
+
+
+class _DeadlineSocket:
+    def __init__(self, sock: Any, deadline: float) -> None:
+        self._sock: Any = sock
+        self._deadline = deadline
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sock, name)
+
+    def makefile(self, mode: str, buffering: int | None = None) -> io.BufferedReader:
+        if mode != "rb":
+            raise ValueError(f"Unsupported socket makefile mode: {mode!r}")
+        return io.BufferedReader(_DeadlineReader(self._sock, self._deadline))
+
+
+class _DeadlineHTTPConnection(urllib3.connection.HTTPConnection):
+    def __init__(self, *args: Any, deadline: float, **kwargs: Any) -> None:
+        self._deadline = deadline
+        super().__init__(*args, **kwargs)
+
+    def connect(self) -> None:
+        self.timeout = _effective_timeout(self.timeout, _remaining(self._deadline))
+        super().connect()
+
+    def _new_conn(self) -> socket.socket:
+        sock: socket.socket = super()._new_conn()
+        # TCP establishment and TLS negotiation share the same budget.
+        try:
+            sock.settimeout(
+                _effective_timeout(self.timeout, _remaining(self._deadline))
+            )
+            return sock
+        except BaseException:
+            sock.close()
+            raise
+
+    def send(self, data: Any) -> None:
+        sock: Any = self.sock
+        if sock is None:
+            self.connect()
+            sock = self.sock
+        # Connection setup (including TLS) has already spent part of the budget.
+        if sock is not None:
+            sock.settimeout(
+                _effective_timeout(self.timeout, _remaining(self._deadline))
+            )
+        super().send(data)
+
+    def getresponse(self) -> Any:
+        _remaining(self._deadline)
+        wrapped_sock: Any = _DeadlineSocket(self.sock, self._deadline)
+        self.sock = wrapped_sock
+        return super().getresponse()
+
+
+class _DeadlineHTTPSConnection(
+    _DeadlineHTTPConnection, urllib3.connection.HTTPSConnection
+):
+    """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
 
 
 def configured_ca_locations() -> tuple[str | None, str | None]:
@@ -406,17 +585,55 @@ def _open_pinned_pool(
     )
 
 
+def _content_encoding_header(headers: Any) -> str:
+    if headers is None:
+        return ""
+    if isinstance(headers, urllib3.HTTPHeaderDict):
+        return str(headers.get("Content-Encoding", "") or "")
+    if isinstance(headers, Mapping):
+        parts = [
+            str(value)
+            for key, value in headers.items()
+            if str(key).lower() == "content-encoding" and value
+        ]
+        return ", ".join(parts)
+    return str(headers.get("Content-Encoding", "") or "")
+
+
+def _reject_disallowed_encoding(response: Any, host: str) -> None:
+    raw_encoding = _content_encoding_header(response.headers)
+    codings = [part.strip().lower() for part in raw_encoding.split(",") if part.strip()]
+    if any(coding != "identity" for coding in codings):
+        logger.warning(
+            "outbound_fetch_blocked",
+            reason="disallowed_content_encoding",
+            host=host,
+            content_encoding=raw_encoding,
+        )
+        raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
+
+
 def _exchange(
     open_pool: Callable[[], Any],
+    scheme: str,
+    host: str,
     url: str,
     method: str,
     path: str,
     headers: dict[str, str],
     max_bytes: int,
+    deadline: float,
 ) -> SsrfResponse:
+    _remaining(deadline)
     pool = open_pool()
     response: Any = None
     try:
+        _remaining(deadline)
+        pool.ConnectionCls = (
+            _DeadlineHTTPSConnection if scheme == "https" else _DeadlineHTTPConnection
+        )
+        if isinstance(getattr(pool, "conn_kw", None), dict):
+            pool.conn_kw["deadline"] = deadline
         response = pool.request(
             method,
             path,
@@ -424,17 +641,23 @@ def _exchange(
             redirect=False,
             preload_content=False,
         )
+        _remaining(deadline)
         content = b""
         if method != "HEAD" and 200 <= response.status < 300:
+            _reject_disallowed_encoding(response, host)
             buffer = bytearray()
-            for chunk in response.stream(64 * 1024):
+            for chunk in response.stream(64 * 1024, decode_content=False):
+                _remaining(deadline)
                 buffer.extend(chunk)
                 if len(buffer) > max_bytes:
                     raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
             content = bytes(buffer)
+        _remaining(deadline)
         return SsrfResponse(response.status, response.headers, content, url)
     except urllib3.exceptions.HTTPError as e:
-        raise FetchError(f"Cannot access URL: {e}") from None
+        _remaining(deadline)
+        logger.warning("outbound_fetch_transport_error", host=host, error=str(e))
+        raise FetchError(_FETCH_FAILED_MESSAGE) from None
     finally:
         if response is not None:
             response.close()
@@ -447,56 +670,113 @@ def safe_fetch(
     *,
     method: str = "GET",
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
+    total_timeout: float | None = None,
+    deadline: float | None = None,
     max_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     headers: Mapping[str, str] | None = None,
+    allowed_ports: Collection[int] | None = None,
     follow_redirects: bool = True,
     refuse_address: Callable[[str, int], bool] | None = storage_endpoint_address,
 ) -> SsrfResponse:
-    """Fetch ``url`` with outbound address checks and IP pinning.
+    """Fetch ``url`` with outbound address checks, IP pinning, and a time budget.
 
     Validates every hop against ``classify_ip`` (public addresses only) and
     ``refuse_address(address, port)`` (configured storage endpoints by
     default), connects directly to the validated IP without environment
-    proxies, re-validates every redirect hop, and caps the response body at
-    ``max_bytes``.
+    proxies, re-validates every redirect hop, declines responses with any
+    ``Content-Encoding`` other than ``identity`` without decoding, caps the
+    response body at ``max_bytes``, and bounds DNS lookups, connection setup,
+    headers, body reads, and redirect hops under one monotonic deadline.
+
+    Port policy: ``allowed_ports`` defaults to ``None``, permitting any valid
+    port (1-65535) on a public address other than configured storage-endpoint
+    listeners; callers may pass an explicit ``allowed_ports`` collection
+    (for example ``{80, 443}``) to restrict ports further.
     """
     if method not in ("GET", "HEAD"):
         raise ValueError("Method must be GET or HEAD.")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be finite and positive.")
+    if deadline is not None and not math.isfinite(deadline):
+        raise ValueError("deadline must be finite.")
+    if total_timeout is not None:
+        if not math.isfinite(total_timeout) or total_timeout <= 0:
+            raise ValueError("total_timeout must be finite and positive.")
+        relative_deadline = _monotonic() + total_timeout
+        effective_deadline = (
+            relative_deadline if deadline is None else min(deadline, relative_deadline)
+        )
+    elif deadline is not None:
+        effective_deadline = deadline
+    else:
+        effective_deadline = _monotonic() + max(
+            float(timeout), _DEFAULT_TOTAL_TIMEOUT_SECONDS
+        )
+
     current_url = url
     caller_headers = dict(headers) if headers is not None else {}
     try:
         origin_host = urlparse(url).hostname
     except ValueError:
-        raise SsrfBlocked("Invalid URL.") from None
+        logger.warning("outbound_fetch_blocked", reason="invalid_url")
+        raise SsrfBlocked(_BLOCKED_URL_MESSAGE) from None
 
     for _ in range(_MAX_REDIRECTS):
+        _remaining(effective_deadline)
         if (
             any(ord(char) < 32 or ord(char) == 127 for char in current_url)
             or "\\" in current_url
         ):
-            raise SsrfBlocked("Invalid URL characters.")
+            logger.warning("outbound_fetch_blocked", reason="invalid_url_characters")
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         try:
             parsed = urlparse(current_url)
         except ValueError:
-            raise SsrfBlocked("Invalid URL.") from None
+            logger.warning("outbound_fetch_blocked", reason="invalid_url")
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE) from None
         if parsed.username is not None or parsed.password is not None:
-            raise SsrfBlocked("URL credentials are not allowed.")
+            logger.warning("outbound_fetch_blocked", reason="credentials_not_allowed")
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         if parsed.scheme not in ("http", "https"):
-            raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
+            logger.warning(
+                "outbound_fetch_blocked",
+                reason="unsupported_scheme",
+                scheme=parsed.scheme,
+            )
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         host = parsed.hostname
         if not host:
-            raise SsrfBlocked("Invalid URL: missing host.")
+            logger.warning("outbound_fetch_blocked", reason="missing_host")
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         if host.rstrip(".").lower() in METADATA_HOSTNAMES:
-            raise SsrfBlocked(f"URL host '{host}' resolves to a metadata address.")
+            logger.warning(
+                "outbound_fetch_blocked", reason="metadata_hostname", host=host
+            )
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         try:
             named_port = parsed.port
         except ValueError:
-            raise SsrfBlocked("URL port is not valid.") from None
+            logger.warning("outbound_fetch_blocked", reason="invalid_port", host=host)
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE) from None
         if named_port == 0:
-            raise SsrfBlocked("URL port is not valid.")
+            logger.warning("outbound_fetch_blocked", reason="invalid_port", host=host)
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         port = named_port or (443 if parsed.scheme == "https" else 80)
+        if allowed_ports is not None and port not in allowed_ports:
+            logger.warning(
+                "outbound_fetch_blocked",
+                reason="disallowed_port",
+                host=host,
+                port=port,
+            )
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
 
-        pinned_ip = _resolve_pinned_ip(host, _refusing(refuse_address, port))
+        pinned_ip = _resolve_before_deadline(
+            host,
+            effective_deadline,
+            _refusing(refuse_address, port),
+        )
+        hop_timeout = _effective_timeout(timeout, _remaining(effective_deadline))
 
         split = urlsplit(current_url)
         path = split.path or "/"
@@ -512,19 +792,29 @@ def safe_fetch(
         hop_headers: dict[str, str] = {}
         for key, value in caller_headers.items():
             lower_key = key.lower()
-            if lower_key == "host":
+            if lower_key in ("host", "accept-encoding"):
                 continue
             if host != origin_host and lower_key in _SENSITIVE_HEADERS:
                 continue
             hop_headers[key] = value
 
         answer = _exchange(
-            partial(_open_pinned_pool, parsed.scheme, pinned_ip, host, port, timeout),
+            partial(
+                _open_pinned_pool,
+                parsed.scheme,
+                pinned_ip,
+                host,
+                port,
+                hop_timeout,
+            ),
+            parsed.scheme,
+            host,
             current_url,
             method,
             path,
-            {**hop_headers, "Host": host_header},
+            {**hop_headers, "Host": host_header, "Accept-Encoding": "identity"},
             max_bytes,
+            effective_deadline,
         )
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = (answer.headers.get("Location") or "").strip()
@@ -532,7 +822,10 @@ def safe_fetch(
                 raise ValueError("Redirect with no Location header.")
             current_url = urljoin(current_url, location)
             if not is_valid_url(current_url):
-                raise SsrfBlocked("Redirect target is not a valid URL.")
+                logger.warning(
+                    "outbound_fetch_blocked", reason="invalid_redirect_target"
+                )
+                raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
             continue
         return answer
 
