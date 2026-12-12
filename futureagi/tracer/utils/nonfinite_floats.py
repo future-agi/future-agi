@@ -12,14 +12,40 @@ def sanitize_nonfinite_floats(value: Any) -> Any:
     rejects during COPY (``invalid input syntax for type json``), as does a
     strict JSON decoder. User-supplied span attributes can carry these values,
     so scrub them before serialization. Mirrors
-    ``tracer.views.trace._sanitize_nonfinite_floats`` on the read path.
+    ``tracer.views.trace._sanitize_nonfinite_floats`` on the read path, except
+    that a non-finite value on the simulation origin mark
+    (``fi.simulation.origin`` or nested ``fi.simulation.origin``) is stored as
+    its canonical OTLP text (``"NaN"``, ``"Infinity"``, or ``"-Infinity"``) so
+    the span keeps its simulation mark.
     """
+    return _sanitize_value(value, ())
+
+
+_SIMULATION_ORIGIN_PATHS: frozenset[tuple[str, ...]] = frozenset(
+    {("fi.simulation.origin",), ("fi", "simulation", "origin")}
+)
+
+
+def _nonfinite_float_text(value: float) -> str:
+    """Canonical OTLP/JSON text for a float that is not finite."""
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
+def _sanitize_value(value: Any, path: tuple[Any, ...] | None) -> Any:
     if isinstance(value, float):
-        return value if math.isfinite(value) else None
+        if math.isfinite(value):
+            return value
+        if path is not None and path in _SIMULATION_ORIGIN_PATHS:
+            return _nonfinite_float_text(value)
+        return None
     if isinstance(value, dict):
-        return {k: sanitize_nonfinite_floats(v) for k, v in value.items()}
+        if path is not None and len(path) < 3:
+            return {k: _sanitize_value(v, (*path, k)) for k, v in value.items()}
+        return {k: _sanitize_value(v, None) for k, v in value.items()}
     if isinstance(value, list):
-        return [sanitize_nonfinite_floats(v) for v in value]
+        return [_sanitize_value(v, None) for v in value]
     if isinstance(value, tuple):
-        return tuple(sanitize_nonfinite_floats(v) for v in value)
+        return tuple(_sanitize_value(v, None) for v in value)
     return value
