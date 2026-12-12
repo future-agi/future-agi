@@ -32,7 +32,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "gpt-6.2-sol", Provider: "openai",
 		Aliases:           []string{"gpt-6.2-sol-pro"},
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		MaxInputTokens:    1048576, MaxOutputTokens: 128000,
 		InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerM: 0.10,
 		SourceURL: "https://openai.com/api/pricing/",
 		Capabilities: CapabilityFlags{
@@ -44,8 +44,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "gpt-6.2-astra", Provider: "openai",
 		Aliases:           []string{"gpt-6.2-astra-pro"},
 		FallbackProviders: []string{"azure", "openrouter"},
-		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
-		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.40,
+		MaxInputTokens:    1048576, MaxOutputTokens: 128000,
+		InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerM: 0.40,
 		SourceURL: "https://openai.com/api/pricing/",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
@@ -250,7 +250,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		Aliases:           []string{"claude-mythos-5.2"},
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    1000000, MaxOutputTokens: 128000,
-		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.20,
+		InputPerMTok: 15.00, OutputPerMTok: 75.00, CachedInputPerM: 0.20,
 		SourceURL: "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
@@ -327,7 +327,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "gemini-4-carbon", Provider: "google",
 		FallbackProviders: []string{"vertex", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 943718,
-		InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerM: 0.20,
+		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.20,
 		SourceURL: "https://ai.google.dev/gemini-api/docs/pricing",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,
@@ -360,7 +360,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		ID: "gemini-4-hydrogen", Provider: "google",
 		FallbackProviders: []string{"vertex", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 943718,
-		InputPerMTok: 1.50, OutputPerMTok: 7.50, CachedInputPerM: 0.075,
+		InputPerMTok: 0.50, OutputPerMTok: 3.00, CachedInputPerM: 0.075,
 		SourceURL: "https://ai.google.dev/gemini-api/docs/pricing",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, AudioInput: true, PDFInput: true,

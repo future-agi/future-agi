@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
+func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 	db := New(BundledModels, nil)
 
 	required := []string{
@@ -86,16 +86,16 @@ func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
 		inPerM, outPerM float64
 		minCtx          int
 	}{
-		{"gpt-6.2-sol", 2.00, 10.00, 1050000},
-		{"gpt-6.2-astra", 8.00, 40.00, 1050000},
+		{"gpt-6.2-sol", 2.00, 10.00, 1048576},
+		{"gpt-6.2-astra", 4.00, 20.00, 1048576},
 		{"gpt-5.6-sol", 5.00, 30.00, 922000},
 		{"claude-opus-5-5", 4.00, 20.00, 1000000},
 		{"claude-opus-5.5", 4.00, 20.00, 1000000},
 		{"claude-fable-5-2", 8.00, 40.00, 1000000},
 		{"gemini/gemini-4-argon", 4.00, 20.00, 1048576},
 		{"gemini/gemini-4-neon", 3.00, 15.00, 1048576},
-		{"gemini/gemini-4-hydrogen", 1.50, 7.50, 1048576},
-		{"gemini/gemini-4-carbon", 4.00, 20.00, 1048576},
+		{"gemini/gemini-4-hydrogen", 0.50, 3.00, 1048576},
+		{"gemini/gemini-4-carbon", 1.25, 10.00, 1048576},
 		{"dashscope/qwen3.8-flash", 0.113, 0.382, 991808},
 		{"dashscope/qwen4-max", 1.425, 4.275, 1000000},
 		{"mistral/mistral-large-4-0", 0.70, 2.10, 1048576},
