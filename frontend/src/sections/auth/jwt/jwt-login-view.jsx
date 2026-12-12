@@ -116,10 +116,12 @@ export default function JwtLoginView() {
   const {
     isOSS,
     accountExists,
+    publicSignupOpen,
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
-  const selfHostedSignupClosed = modeConfirmed && isOSS && accountExists;
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.

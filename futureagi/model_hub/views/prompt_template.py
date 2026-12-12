@@ -1863,8 +1863,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 or getattr(execution, "templateVersion", None)
             )
 
+            stored_metadata = (
+                execution.metadata if isinstance(execution.metadata, list) else []
+            )
             error_message = None
             still_streaming = False
+            failed_count = 0
             for i in range(max_len):
                 cache_key = (
                     f"prompt_template_{template.id}_{version_to_use}_run_prompt_{i}"
@@ -1877,24 +1881,35 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                     data["output"].append(output)
                     data["last_chunk_pos"] = last_chunk_pos
-                    error_message = cached_data.get("error")
+                    if cached_data.get("error"):
+                        error_message = cached_data.get("error")
+                        failed_count += 1
 
                     # Any cache entry means that iteration is still streaming
                     still_streaming = True
 
-                else:
-                    error_message = (
-                        template.error_message
-                        if hasattr(template, "error_message")
-                        else None
-                    )
+                elif i < len(stored_metadata) and isinstance(stored_metadata[i], dict):
+                    stored_err = stored_metadata[i].get("error")
+                    if stored_err:
+                        error_message = stored_err
+                        failed_count += 1
+
+            run_error_key = f"prompt_template_{template.id}_{version_to_use}_run_error"
+            cached_run_error = cache.get(run_error_key)
+            if cached_run_error and not error_message:
+                error_message = cached_run_error
 
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
             )
-            if run_status is None:
-                finished = not still_streaming and len(data["output"]) == max_len
-                run_status = "completed" if finished else "running"
+            if not still_streaming and failed_count > 0:
+                run_status = "failed" if failed_count >= max_len else "partial"
+            elif run_status is None:
+                if error_message and not still_streaming:
+                    run_status = "failed"
+                else:
+                    finished = not still_streaming and len(data["output"]) == max_len
+                    run_status = "completed" if finished else "running"
 
             return self._gm.success_response(
                 {
@@ -1929,6 +1944,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         if not ws_manager:
             ws_manager = get_websocket_manager(organization_id)
+
+        if is_run is True:
+            is_run = "prompt"
 
         # Notify UI that process has started and all inputs will be associated with this session UUID
         if not is_sdk:
@@ -2022,6 +2040,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             else:
                 responses = []
                 value_infos = []
+
+            effective_version = (
+                version_to_run if version_to_run else execution.template_version
+            )
+            run_error_key = (
+                f"prompt_template_{template.id}_{effective_version}_run_error"
+            )
+            cache.delete(run_error_key)
+
             for i in indices_to_process:
                 # Map the current index to the variable values
                 variable_combination = {
@@ -2156,6 +2183,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except UnavailableModelError as exc:
                     logger.warning("prompt_model_unavailable", result_index=i)
                     message = unavailable_model_message(exc.model_name)
+                    cache.set(run_error_key, message, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
@@ -2166,28 +2194,40 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         )
                     if run_index is not None:
                         responses[i] = message
+                        value_infos[i] = {"error": message}
                     else:
                         responses.append(message)
+                        value_infos.append({"error": message})
                     execution.output = responses
+                    execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
+                    from model_hub.utils.run_prompt_errors import (
+                        classify_safe_provider_error,
+                    )
+
+                    safe_error = classify_safe_provider_error(e) or str(e)
+                    cache.set(run_error_key, safe_error, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
                             version=execution.template_version,
-                            error=str(e),
+                            error=safe_error,
                             result_index=i,
                             num_results=max_len,
                         )
                     if run_index is not None:
                         # Update specific index with error
-                        responses[i] = str(e)
+                        responses[i] = safe_error
+                        value_infos[i] = {"error": safe_error}
                     else:
                         # Append error for all indices
-                        responses.append(str(e))
+                        responses.append(safe_error)
+                        value_infos.append({"error": safe_error})
                     execution.output = responses
+                    execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
 
@@ -3143,25 +3183,40 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 template,
             )
 
+            raw_metadata = eval_responses.get("metadata")
+            parsed_metadata = {}
+            if isinstance(raw_metadata, str):
+                try:
+                    loaded_metadata = json.loads(raw_metadata)
+                    if isinstance(loaded_metadata, dict):
+                        parsed_metadata = loaded_metadata
+                except ValueError:
+                    parsed_metadata = {}
+            elif isinstance(raw_metadata, dict):
+                parsed_metadata = raw_metadata
+
+            usage_meta = parsed_metadata.get("usage")
+            if isinstance(usage_meta, dict) and "total_tokens" in usage_meta:
+                token_count = usage_meta["total_tokens"]
+            else:
+                token_count = parsed_metadata.get("token_count", 0)
+
+            cost_meta = parsed_metadata.get("cost")
+            result_meta = {
+                "response_time_ms": eval_responses.get("runtime", 0),
+                "reason": eval_responses.get("reason", ""),
+                "failure": False,  # Default to False if no error
+                "token_count": token_count,
+            }
+            if cost_meta is not None:
+                result_meta["cost"] = cost_meta
+
             # Prepare result data
             result_data = {
                 "output": eval_responses.get("output", None),
                 "value": value,
                 "status": StatusType.COMPLETED.value,
-                "meta": {
-                    "response_time_ms": eval_responses.get("runtime", 0),
-                    "reason": eval_responses.get("reason", ""),
-                    "failure": False,  # Default to False if no error
-                    "token_count": (
-                        json.loads(eval_responses.get("metadata"))["usage"][
-                            "total_tokens"
-                        ]
-                        if isinstance(eval_responses.get("metadata"), str)
-                        else (eval_responses.get("metadata") or {}).get(
-                            "token_count", 0
-                        )
-                    ),
-                },
+                "meta": result_meta,
             }
 
             # Use atomic update to prevent race conditions

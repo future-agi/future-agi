@@ -33,10 +33,14 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         try:
             from ee.cloud.billing.stripe_service import StripeService
-        except ImportError as exc:
+        except ModuleNotFoundError as exc:
+            if not exc.name or not (
+                exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+            ):
+                raise
             raise CommandError(
-                "analyze_billing_liability is only available on Future AGI Cloud "
-                "deployments (the optional ee.cloud Stripe billing package is not installed)."
+                "analyze_billing_liability is a Cloud-only billing command and "
+                "requires the ee.cloud package."
             ) from exc
         from ee.usage.models.usage import OrganizationSubscription
         from ee.usage.services.billing_engine import BillingEngine

@@ -1,17 +1,15 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 
 const actionBtnBaseSx = {
   minWidth: "90px",
@@ -36,7 +34,7 @@ export default function PromptModalWrapper({
 }) {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       disableEscapeKeyDown={isLoading}
       onClose={() => {
@@ -63,18 +61,6 @@ export default function PromptModalWrapper({
           >
             {title}
           </Typography>
-          <IconButton
-            disabled={isLoading}
-            onClick={onClose}
-            sx={{
-              position: "absolute",
-              top: "12px",
-              right: "12px",
-              color: "text.primary",
-            }}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Stack>
         {subTitle && (
           <Typography
@@ -142,7 +128,7 @@ export default function PromptModalWrapper({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -323,6 +323,19 @@ describe("BillingPageV2", () => {
         },
       ]),
     ).toHaveLength(1);
+    expect(
+      filterContradictingCreditBanners(
+        [
+          {
+            id: "b2",
+            code: "out_of_credit",
+            message:
+              "Your Future AGI credit balance is empty. The gateway refuses requests until credit is added.",
+          },
+        ],
+        { gatewayWarning: "managed_models_disabled" },
+      ),
+    ).toHaveLength(0);
 
     renderWithQuery(<BillingPageV2 />);
 
@@ -382,5 +395,22 @@ describe("BillingPageV2", () => {
     } finally {
       window.history.replaceState({}, "", "/");
     }
+  });
+
+
+  it("formats raw snake_case meter keys into human-readable invoice descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
+      formatInvoiceLineDescription({ description: "observe_ingest_gb" }),
+    ).toBe("Observe Trace Ingest");
+    expect(
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({ description: "Business Plan" }),
+    ).toBe("Business Plan");
   });
 });
