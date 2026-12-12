@@ -1360,9 +1360,14 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   no subcharts, and pins the Future AGI images and the bundled PostgreSQL,
   Redis and MinIO images by digest (the datastores on their default tags
   only).
-- Deployment telemetry (`config.telemetry`, off by default) sends, when
-  turned on, an instance id, the version, admin emails and usage counts every
-  6 hours; never traces, prompts or other content. HubSpot, Slack, PostHog
+- Deployment telemetry (`config.telemetry`, off by default), when turned on,
+  sends the instance id, the version, the deployment type and the email
+  addresses and domains of the owner, admin and staff accounts once, in a
+  registration. After that it sends usage counts every 6 hours, which carry
+  no emails, and usage events (first start, registration, new accounts,
+  sign-ins, new API keys, and each API request by a user, API key or agent,
+  with its method, route, status code and duration) with pseudonymized ids;
+  never traces, prompts or other content. HubSpot, Slack, PostHog
   and Sentry stay off unless you set their keys. `global.airgap` turns off the calls the platform makes on
   its own (telemetry, the license heartbeat, price-list and model downloads);
   with telemetry off, nothing is sent, not even a registration.
@@ -1469,7 +1474,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: the API host once the API has a public URL (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`), else `*`. |
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
-| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content. |
+| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send one registration with the instance id, version, deployment type and the email addresses and domains of owner, admin and staff accounts, then usage counts every 6 hours and usage events with pseudonymized ids, never traces, prompts or other content. |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |

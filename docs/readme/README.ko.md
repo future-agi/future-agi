@@ -351,7 +351,7 @@ Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워�
 
 ### 텔레메트리
 
-자체 호스팅 인스턴스에서는 배포 텔레메트리 전송이 <b>기본적으로 켜져 있습니다</b>. 처음 한 번은 <b>인스턴스 소유자, 관리자, 스태프 계정의 이메일 주소와 이메일 도메인</b>을 포함한 등록 정보를 보내고, 이후에는 정해진 주기로 사용 횟수를 보냅니다. <b>트레이스, 프롬프트, 모델 응답, 데이터셋, API 키는 절대 보내지 않습니다.</b> 전송을 끄려면 `./bin/install --no-telemetry`로 설치하거나 `.env`에 `FUTURE_AGI_TELEMETRY_DISABLED=true`를 설정하세요(Helm에서는 `config.telemetry=false`). 전송을 꺼도 이메일 주소를 제외한 등록 정보는 한 번 보냅니다. 아무것도 보내지 않으려면 `api.futureagi.com`을 차단하세요. 정확한 전송 내용과 모든 아웃바운드 연결은 [텔레메트리와 아웃바운드 연결](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)에 나와 있습니다.
+배포 텔레메트리는 <b>기본적으로 꺼져 있습니다</b>. 자체 호스팅 인스턴스는 아무것도 보내지 않으며 등록 정보도 보내지 않습니다. 옵트인하면(`.env`에 `FUTURE_AGI_ANALYTICS=true`와 `FUTURE_AGI_TELEMETRY_DISABLED=false`를 설정하거나 Helm에서 `config.telemetry=true`를 설정) <b>인스턴스 소유자, 관리자, 스태프 계정의 이메일 주소와 이메일 도메인</b>을 포함한 등록 정보를 한 번 보내고, 이후에는 정해진 주기로 사용 횟수를 보내며, 사용 이벤트(첫 시작, 등록, 새 계정, 로그인, 새 API 키, 사용자·API 키·에이전트의 각 API 요청과 그 메서드, 경로, 상태 코드, 처리 시간)를 가명 처리된 ID와 함께 보냅니다. <b>트레이스, 프롬프트, 모델 응답, 데이터셋, API 키는 절대 보내지 않습니다.</b> `.env`에 `FUTURE_AGI_TELEMETRY_DISABLED=true` 또는 `DO_NOT_TRACK=1`을 설정하거나 `./bin/install --no-telemetry`로 설치하면 꺼진 상태가 유지됩니다. 정확한 전송 내용과 모든 아웃바운드 연결은 [텔레메트리와 아웃바운드 연결](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)에 나와 있습니다.
 
 ## 지원
 

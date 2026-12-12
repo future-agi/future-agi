@@ -1213,9 +1213,13 @@ Distributed's `backend` read them too.
   heading = "Deployment telemetry"
   body = '''
 Deployment telemetry is **off** by default (opt-in via `FUTURE_AGI_ANALYTICS=true`).
-When enabled, it sends only version and usage counts, never traces, prompts,
-completions, datasets or any other content, and org/workspace identifiers are
-pseudonymized. What it sends and how to control it:
+When enabled, it sends one registration with the instance id, version,
+deployment type and the email addresses and email domains of the install's
+owner, admin and staff accounts, then usage counts every
+`FUTURE_AGI_TELEMETRY_INTERVAL_HOURS` hours and customer journey events. It
+never sends traces, prompts, completions, datasets or any other content, and
+the identifiers of users, API keys, agents, organizations and workspaces in
+events are pseudonymized. What it sends and how to control it:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
 

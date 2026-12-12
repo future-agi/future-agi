@@ -219,7 +219,7 @@
         },
         "telemetry": {
           "type": "boolean",
-          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content."
+          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send one registration with the instance id, version, deployment type and the email addresses and domains of owner, admin and staff accounts, then usage counts every 6 hours and usage events with pseudonymized ids, never traces, prompts or other content."
         },
         "recaptcha": {
           "type": "boolean",

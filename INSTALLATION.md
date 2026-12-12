@@ -984,12 +984,15 @@ must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 ## Telemetry and outbound connections
 
 **Deployment telemetry** to Future AGI is off by default: a self-hosted
-install sends nothing, not even a registration. To opt in, set
+install sends no deployment telemetry, not even a registration. To opt in, set
 `FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false` in
 `.env` and run `docker compose up -d` (Helm: `config.telemetry=true`). Then it
-registers once, with the email addresses of its owner and administrator
-accounts, and then sends usage counts on a schedule. It never sends traces,
-prompts, completions, datasets or any other content.
+registers once, with the email addresses and email domains of its owner, admin
+and staff accounts, and then sends usage counts on a schedule and usage events
+(first start, registration, new accounts, sign-ins, new API keys, and each API
+request by a user, API key or agent, with its method, route, status code and
+duration) with pseudonymized ids. It never sends traces, prompts, completions,
+datasets or any other content.
 `FUTURE_AGI_TELEMETRY_DISABLED=true` or `DO_NOT_TRACK=1` in `.env`, or
 installing with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`),
 keeps it off. The installer shows whether telemetry is on, and what it sends,
