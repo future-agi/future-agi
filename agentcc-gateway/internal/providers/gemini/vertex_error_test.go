@@ -559,6 +559,33 @@ func TestVertexPartialTokenEchoOmitted(t *testing.T) {
 	const token = "ya29.a0AbPartialEchoVertexOAuthToken998877"
 	prefix := token[:20]
 
+	for _, tc := range []struct {
+		name       string
+		httpStatus int
+		bodyStatus string
+		wantStatus int
+	}{
+		{"HTTP 401 with validation status", http.StatusUnauthorized, "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"HTTP 403 with unknown status", http.StatusForbidden, "UNKNOWN", http.StatusBadGateway},
+		{"HTTP 400 with refusal status", http.StatusBadRequest, "PERMISSION_DENIED", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureGeminiLogs(t)
+			p := &Provider{vertexAI: true}
+			body := fmt.Sprintf(`{"error":{"message":"upstream detail %s...","status":%q}}`, prefix, tc.bodyStatus)
+			err := p.parseError(tc.httpStatus, []byte(body), token)
+			assertWithheldRejection(t, err, tc.wantStatus, logs(), "upstream detail", prefix, token)
+		})
+	}
+
+	t.Run("large diagnostic keeps HTTP fallback", func(t *testing.T) {
+		logs := captureGeminiLogs(t)
+		p := &Provider{vertexAI: true}
+		body := fmt.Sprintf(`{"error":{"message":"%s","status":"NOT_FOUND"}}`, strings.Repeat("x", maxVertexErrorInspectionBytes))
+		err := p.parseError(http.StatusBadRequest, []byte(body), token)
+		assertWithheldRejection(t, err, http.StatusBadRequest, logs(), prefix, token)
+	})
+
 	t.Run("401 json ending in ellipsis", func(t *testing.T) {
 		logs := captureGeminiLogs(t)
 		newVertexMetadataServer(t, func(int32) string { return token })

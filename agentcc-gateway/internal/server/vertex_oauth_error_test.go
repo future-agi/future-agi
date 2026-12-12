@@ -511,6 +511,21 @@ func TestGatewayHTTP_VertexPartialTokenEchoOmitted(t *testing.T) {
 	const token = "ya29.a0AbGatewayPartialEchoVertexToken4411"
 	prefix := token[:20]
 
+	t.Run("HTTP 401 with validation status", func(t *testing.T) {
+		env := newVertexTestGateway(t, token, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":400,"message":"upstream detail %s...","status":"INVALID_ARGUMENT"}}`, prefix)
+		})
+		status, body := postVertexGateway(t, env, "/v1/chat/completions", `{"model":"vertex-gemini","messages":[{"role":"user","content":"hi"}]}`)
+		slogText, auditText := env.drainLogsAndAudit()
+		want := models.UpstreamRejection(http.StatusBadRequest)
+		if status != want.Status || !strings.Contains(body, want.Message) {
+			t.Fatalf("expected a gateway-owned validation error, got status %d", status)
+		}
+		assertNoSecretInResponseOrLogs(t, body, slogText, auditText, "upstream detail", prefix, token)
+	})
+
 	t.Run("401 json ending in ellipsis", func(t *testing.T) {
 		env := newVertexTestGateway(t, token, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

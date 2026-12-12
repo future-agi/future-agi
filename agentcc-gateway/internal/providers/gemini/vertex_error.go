@@ -16,19 +16,30 @@ import (
 // not cause unrelated upstream errors to be withheld.
 const minVertexSecretLen = 8
 
+// Media routes can return multi-megabyte errors. Only inspect a bounded
+// envelope and never present a partially inspected diagnostic.
+const maxVertexErrorInspectionBytes = 64 * 1024
+
+func vertexRefusalStatus(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
+}
+
 // parseError turns an upstream error response into an *models.APIError. When
 // the request carried a Vertex bearer credential (such as a per-request OAuth
-// access token or a configured Authorization header), any 401/403 upstream
-// error — determined from effectiveGeminiErrorStatus so mid-stream
-// UNAUTHENTICATED/PERMISSION_DENIED events are included — and any other error
-// whose body echoes the sent credential is withheld and replaced with a
-// gateway-owned rejection carrying only the mapped status, type, code and fixed
-// message. Nothing from the body reaches the caller or any log sink.
+// access token or a configured Authorization header), either an HTTP or a
+// mapped 401/403 calls for a gateway-owned message. The mapped status still
+// determines the public error code, including for mid-stream events.
 func (p *Provider) parseError(status int, body []byte, sentSecret string) *models.APIError {
+	if strings.TrimSpace(sentSecret) == "" {
+		return parseGeminiError(status, body)
+	}
+	oversized := p.vertexAI && len(body) > maxVertexErrorInspectionBytes
+	if oversized {
+		body = body[:maxVertexErrorInspectionBytes]
+	}
 	effectiveStatus := effectiveGeminiErrorStatus(status, body)
-	withholdAuthStatus := p.vertexAI && strings.TrimSpace(sentSecret) != "" &&
-		(effectiveStatus == http.StatusUnauthorized || effectiveStatus == http.StatusForbidden)
-	if withholdAuthStatus || errorBodyEchoesSecret(body, sentSecret) {
+	withholdAuthStatus := p.vertexAI && (vertexRefusalStatus(status) || vertexRefusalStatus(effectiveStatus))
+	if oversized || withholdAuthStatus || errorBodyEchoesSecret(body, sentSecret) {
 		slog.Warn("gemini: upstream error body withheld",
 			"provider", p.id,
 			"upstream_status", status,
@@ -39,16 +50,26 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 }
 
 // effectiveGeminiErrorStatus maps a Gemini/Vertex error status when present in
-// either an error object or a single-element error array, falling back to the
-// HTTP status otherwise.
+// either an error object or the first error in an array. Unavailable or
+// incomplete envelopes retain the HTTP status for a withheld rejection.
 func effectiveGeminiErrorStatus(status int, body []byte) int {
-	var errResp geminiErrorResponse
+	// Only decode the status. Other fields may be large or provider-specific.
+	type statusEnvelope struct {
+		Error struct {
+			Status string `json:"status"`
+		} `json:"error"`
+	}
+	body = bytes.TrimSpace(body)
+	if len(body) > 0 && body[0] == '[' {
+		var first [1]statusEnvelope
+		if json.Unmarshal(body, &first) == nil && first[0].Error.Status != "" {
+			return mapGeminiStatus(first[0].Error.Status)
+		}
+		return status
+	}
+	var errResp statusEnvelope
 	if json.Unmarshal(body, &errResp) == nil && errResp.Error.Status != "" {
 		return mapGeminiStatus(errResp.Error.Status)
-	}
-	var errList []geminiErrorResponse
-	if json.Unmarshal(body, &errList) == nil && len(errList) > 0 && errList[0].Error.Status != "" {
-		return mapGeminiStatus(errList[0].Error.Status)
 	}
 	return status
 }
