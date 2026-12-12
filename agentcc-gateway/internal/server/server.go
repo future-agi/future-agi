@@ -1380,15 +1380,19 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"not_ready"}`))
 		return
 	}
+	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
+	// (and the GKE Gateway health check when that is on), and every replica shares
+	// the same Redis, so answering 503 here would take every gateway pod out of
+	// service at once during a Redis blip, including requests that do not need
+	// Redis. The Redis-backed stores already answer 503 on their own routes while
+	// Redis is down. The Ping still goes through the circuit breaker so the probe
+	// keeps driving its half-open recovery; a failed Ping adds "redis":"degraded"
+	// to a ready answer and does not skip the not-ready checks below.
+	redisDegraded := false
 	if s.redisClient != nil && !s.hosted && !s.hasCapBudgetPlugin() {
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
-		err := s.redisClient.Ping(ctx)
+		redisDegraded = s.redisClient.Ping(ctx) != nil
 		cancel()
-		if err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
-			return
-		}
 	}
 	switch {
 	case s.accountPoolInitErr != nil:
@@ -1408,12 +1412,16 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]any{
+		body := map[string]any{
 			"status":               "ready",
 			"control_plane":        "pre-733",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
-		})
+		}
+		if redisDegraded {
+			body["redis"] = "degraded"
+		}
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
 		// unready: its other entries still serve, and every replica would
@@ -1435,6 +1443,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if hold := s.budgetHoldSummary(); hold != "" {
 			body["budgets"] = hold
+		}
+		if redisDegraded {
+			body["redis"] = "degraded"
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
