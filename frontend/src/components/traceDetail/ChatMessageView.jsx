@@ -7,6 +7,7 @@ import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
+import { nativePartText } from "src/components/traceDetailDrawer/DrawerRightRenderer/nativeGenAIMessages";
 
 // Role badge colors — keyed into palette.accent so each mode gets its own hue;
 // bg/border derive from the resolved accent via alpha for transparency
@@ -115,11 +116,28 @@ function normalizeMessage(msg) {
       const call = p?.functionCall || p?.function_call;
       if (call)
         return `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``;
-      return messageBlockText(p);
+      // Native OTel GenAI text parts are {type: "text", content}.
+      return nativePartText(p);
     });
     return { role, content: texts };
   }
   return { role, content: [serializeMessageValue(msg)] };
+}
+
+/** Output alone can select the chat view; keep a non-message input visible. */
+function scalarInputMessages(input) {
+  if (input == null || input === "") return [];
+  let data = input;
+  if (typeof input === "string") {
+    try {
+      data = JSON.parse(input);
+    } catch {
+      return [{ role: "user", content: [input] }];
+    }
+  }
+  if (data == null || Array.isArray(data)) return [];
+  const text = typeof input === "string" ? input : serializeMessageValue(input);
+  return [{ role: "user", content: [text] }];
 }
 
 // ── Single Message Card ──
@@ -257,8 +275,10 @@ const ChatMessageView = ({
   // Prefer attribute-extracted messages (from span_attributes like llm.inputMessages)
   // Fall back to parsing raw input as OpenAI messages format
   const messages = useMemo(() => {
-    if (attrInputMessages?.length > 0) return attrInputMessages;
-    return parseMessages(input);
+    if (attrInputMessages?.length > 0)
+      return attrInputMessages.map(normalizeMessage);
+    const parsed = parseMessages(input);
+    return parsed.length > 0 ? parsed : scalarInputMessages(input);
   }, [input, attrInputMessages]);
 
   // Parse output — prefer attribute-extracted, fall back to raw output

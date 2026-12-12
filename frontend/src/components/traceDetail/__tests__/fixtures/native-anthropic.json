@@ -1,0 +1,66 @@
+[
+  {
+    "variant": "single-part prompt",
+    "input": [
+      {
+        "role": "system",
+        "parts": [{ "type": "text", "content": "OSPREY_SYSTEM" }]
+      },
+      {
+        "role": "user",
+        "parts": [{ "type": "text", "content": "OSPREY_PROMPT" }]
+      }
+    ],
+    "output": [
+      {
+        "role": "assistant",
+        "parts": [{ "type": "text", "content": "OSPREY_REPLY" }],
+        "finish_reason": "stop"
+      }
+    ],
+    "attributes": {
+      "gen_ai.provider.name": "anthropic",
+      "gen_ai.operation.name": "chat",
+      "gen_ai.request.model": "claude-sonnet-4-5",
+      "gen_ai.usage.input_tokens": 21,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.system_instructions": "[{\"type\":\"text\",\"content\":\"OSPREY_SYSTEM\"}]",
+      "gen_ai.input.messages": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"OSPREY_PROMPT\"}]}]",
+      "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"OSPREY_REPLY\"}],\"finish_reason\":\"stop\"}]"
+    }
+  },
+  {
+    "variant": "multi-part prompt",
+    "input": [
+      {
+        "role": "system",
+        "parts": [{ "type": "text", "content": "OSPREY_SYSTEM" }]
+      },
+      {
+        "role": "user",
+        "parts": [
+          { "type": "text", "content": "OSPREY_PROMPT" },
+          { "type": "text", "content": "Answer in one word." }
+        ]
+      }
+    ],
+    "output": [
+      {
+        "role": "assistant",
+        "parts": [{ "type": "text", "content": "OSPREY_REPLY" }],
+        "finish_reason": "length"
+      }
+    ],
+    "attributes": {
+      "gen_ai.provider.name": "anthropic",
+      "gen_ai.operation.name": "chat",
+      "gen_ai.request.model": "claude-sonnet-4-5",
+      "gen_ai.request.max_tokens": 4,
+      "gen_ai.usage.input_tokens": 27,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.system_instructions": "[{\"type\":\"text\",\"content\":\"OSPREY_SYSTEM\"}]",
+      "gen_ai.input.messages": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"OSPREY_PROMPT\"},{\"type\":\"text\",\"content\":\"Answer in one word.\"}]}]",
+      "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"OSPREY_REPLY\"}],\"finish_reason\":\"length\"}]"
+    }
+  }
+]
