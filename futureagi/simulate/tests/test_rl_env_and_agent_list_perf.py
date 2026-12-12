@@ -392,6 +392,7 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
     assert terminal_counts == {
         "reading": 0,
         "awaiting_approval": 0,
+        "needs_input": 0,
         "building": 0,
         "running": 0,
         "completed": 2,
@@ -424,6 +425,7 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
     assert mixed_counts == {
         "reading": 1,
         "awaiting_approval": 1,
+        "needs_input": 0,
         "building": 1,
         "running": 1,
         "completed": 2,

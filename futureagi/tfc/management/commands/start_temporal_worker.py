@@ -9,6 +9,7 @@ import asyncio
 import os
 import signal
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from django.core.management.base import BaseCommand
 
@@ -18,17 +19,37 @@ from tfc.temporal.common.media_tool_interceptor import MediaToolActivityIntercep
 # Queues in this set have their own workload-level concurrency boundary. A
 # generic local ``--all-queues`` worker must not also poll them, otherwise its
 # much higher concurrency silently defeats that admission control.
-_DEDICATED_TASK_QUEUES = frozenset({"exact_aggregation", "sql_workbench"})
+_DEDICATED_TASK_QUEUES = frozenset(
+    {
+        "exact_aggregation",
+        "sql_workbench",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+    }
+)
 
+# On hosted, these run only on their own deployment (webhooks: egress policy and NAT).
+_HOSTED_DEDICATED_TASK_QUEUES = frozenset({"webhooks"})
 
 # Blocking provider calls share these queues with the short polls that must keep running.
-_OWN_THREAD_ACTIVITY_QUEUES = frozenset({"simulation_runner"})
+_OWN_THREAD_ACTIVITY_QUEUES = frozenset(
+    {
+        "simulation_runner",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+    }
+)
 
 
-def _generic_all_queues(registered_queues: list[str]) -> list[str]:
+def _generic_all_queues(
+    registered_queues: list[str], *, hosted: bool = False
+) -> list[str]:
     """Return queues safe for the generic all-queues worker to poll."""
 
-    return [queue for queue in registered_queues if queue not in _DEDICATED_TASK_QUEUES]
+    dedicated = _DEDICATED_TASK_QUEUES | (
+        _HOSTED_DEDICATED_TASK_QUEUES if hosted else set()
+    )
+    return [queue for queue in registered_queues if queue not in dedicated]
 
 
 def _activity_thread_kwargs(queue_name: str) -> dict[str, list]:
@@ -262,6 +283,12 @@ class Command(BaseCommand):
             help="Send reload signal to CallDispatcherWorkflow on startup to pick up new code. "
             "Useful for development. (default: true, set TEMPORAL_RELOAD_DISPATCHER_ON_START=false to disable)",
         )
+        parser.add_argument(
+            "--metrics-prometheus-bind-address",
+            type=str,
+            default=os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+            help="Host:port for Temporal SDK Prometheus metrics exporter (disabled when empty).",
+        )
 
     def handle(self, *args, **options):
         # Initialize OpenTelemetry FIRST (before other imports)
@@ -286,6 +313,10 @@ class Command(BaseCommand):
             get_all_queues,
             get_all_workflows,
         )
+        from webhooks.temporal.boot import (
+            is_hosted_install,
+            start_dispatchers_if_polled,
+        )
 
         # Configure structured logging for Temporal workers
         configure_temporal_logging()
@@ -302,6 +333,10 @@ class Command(BaseCommand):
         target_memory_usage = options["target_memory_usage"]
         target_cpu_usage = options["target_cpu_usage"]
         reload_dispatcher = options["reload_dispatcher"]
+        metrics_bind_address = options.get(
+            "metrics_prometheus_bind_address",
+            os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+        )
 
         # Clean up stale DB connections
         close_old_connections()
@@ -317,7 +352,9 @@ class Command(BaseCommand):
             }
             queues_to_poll = [
                 queue
-                for queue in _generic_all_queues(get_all_queues())
+                for queue in _generic_all_queues(
+                    get_all_queues(), hosted=is_hosted_install()
+                )
                 if queue not in excluded_queues
             ]
             # Get all unique workflows and activities across all queues
@@ -391,13 +428,16 @@ class Command(BaseCommand):
 
             # Get OpenTelemetry tracing interceptors (handles logging internally)
             from tfc.telemetry.temporal import get_interceptors_for_client
+            from tfc.temporal.common.metrics import build_temporal_runtime
 
             interceptors = get_interceptors_for_client()
+            runtime = build_temporal_runtime(metrics_bind_address)
 
             client = await Client.connect(
                 temporal_host,
                 namespace=namespace,
                 interceptors=interceptors,
+                runtime=runtime,
             )
 
             if not await _wait_for_namespace(client, shutdown_event, log):
@@ -463,6 +503,8 @@ class Command(BaseCommand):
                         hint="Dispatcher may not be running yet, will pick up new code on next start",
                     )
 
+            await start_dispatchers_if_polled(client, queues_to_poll)
+
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""
                 kwargs = {
@@ -470,6 +512,10 @@ class Command(BaseCommand):
                     "task_queue": queue_name,
                     "workflows": workflows,
                     "activities": activities,
+                    "activity_executor": ThreadPoolExecutor(
+                        max_workers=max_concurrent_activities,
+                        thread_name_prefix=f"temporal-{queue_name}",
+                    ),
                     "workflow_runner": UnsandboxedWorkflowRunner(),
                     "graceful_shutdown_timeout": timedelta(seconds=graceful_timeout),
                     "max_heartbeat_throttle_interval": timedelta(seconds=5),

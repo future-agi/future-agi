@@ -364,10 +364,16 @@ function CallDrawerStub({
   onNext,
   onClose,
   onOpenTrial,
+  runLive,
+  runCompletedAt,
 }) {
   if (!task) return null;
   return (
-    <div>
+    <div
+      data-testid="call-drawer-stub"
+      data-run-live={String(Boolean(runLive))}
+      data-run-completed-at={runCompletedAt ?? ""}
+    >
       {`drawer:${task.id}`}
       <span>
         {`task:${task.simulationCallType}|${task.status}|${task.scenario}|${task.persona}`}
@@ -395,6 +401,8 @@ CallDrawerStub.propTypes = {
   onNext: PropTypes.func,
   onClose: PropTypes.func,
   onOpenTrial: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };
 vi.mock("../CallDrawer", () => ({ default: CallDrawerStub }));
 
@@ -2200,6 +2208,30 @@ describe("RunDetail", () => {
     renderDetail();
     await user.click(screen.getByRole("button", { name: "open c1" }));
     expect(navArgs().live).toBe(true);
+    expect(screen.getByTestId("call-drawer-stub")).toHaveAttribute(
+      "data-run-live",
+      "true",
+    );
+  });
+
+  it("forwards runCompletedAt and runLive=false from identity to CallDrawer", async () => {
+    const user = userEvent.setup();
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        completedAt: "2026-11-09T10:05:00Z",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    await user.click(screen.getByRole("button", { name: "open c1" }));
+    const stub = screen.getByTestId("call-drawer-stub");
+    expect(stub).toHaveAttribute("data-run-live", "false");
+    expect(stub).toHaveAttribute(
+      "data-run-completed-at",
+      "2026-11-09T10:05:00Z",
+    );
   });
 
   it("keeps the open tab in the URL, so a reload lands on it", async () => {
