@@ -49,8 +49,8 @@ RESERVED_KEY_METADATA = frozenset(
         "workspace_id",
         "mcp_personal",
         # A platform-minted key's scope and spend budget (CN22c): only the
-        # control plane sets them, from the provisioning records
-        # (services/ee_agent_key_policy.py), never from a tenant's metadata.
+        # control plane may set them, from its own records, never from a
+        # tenant's metadata. No mint in this build sets them.
         "scopes",
         "budget_limit_usd",
         "budget_period",

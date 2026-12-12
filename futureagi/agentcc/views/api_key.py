@@ -52,7 +52,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "revoke",
         ):
             # A session support started for the user may not mint, change,
-            # revoke or delete a gateway key. Sync only re-sends stored keys.
+            # revoke or delete a gateway key. Sync takes no input: it may
+            # retire, move, create or load keys, only to match stored state.
             permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
