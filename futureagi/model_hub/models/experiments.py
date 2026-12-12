@@ -119,9 +119,9 @@ class ExperimentsTable(BaseModel):
         default=None,
     )
 
-    run_scope = models.JSONField(default=dict, blank=True)
-    run_metadata = models.JSONField(default=dict, blank=True)
-    run_policy = models.JSONField(default=dict, blank=True)
+    run_scope = models.JSONField(default=dict, db_default={}, blank=True)
+    run_metadata = models.JSONField(default=dict, db_default={}, blank=True)
+    run_policy = models.JSONField(default=dict, db_default={}, blank=True)
 
     # New fields for V2
     snapshot_dataset = models.ForeignKey(

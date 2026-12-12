@@ -10,6 +10,28 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["constraint", "volatile_default"],
+    "tables": [
+        "postgres:model_hub_queueitem",
+        "postgres:model_hub_row",
+        "postgres:model_hub_score",
+    ],
+    "mitigation": (
+        "All 18 new NOT NULL columns on pre-existing tables carry constant db_default "
+        "values (metadata-only instant ADD COLUMN in PostgreSQL 11+, zero table rewrite). "
+        "model_hub_score.value_updated_at is nullable (null=True). Foreign-key constraints "
+        "from newly created empty tables briefly acquire SHARE ROW EXCLUSIVE on the parent "
+        "tables without rewriting existing rows. Pre-existing score indexes are split into "
+        "0137_datasets_experiments_v2_indexes (atomic = False, AddIndexConcurrently)."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/9711#discussion_r1",
+    "large_volume_rehearsal": True,
+}
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0041_alter_user_email"),
@@ -1401,13 +1423,14 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="annotationqueue",
             name="metadata",
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, db_default={}, default=dict),
         ),
         migrations.AddField(
             model_name="annotationqueue",
             name="mode",
             field=models.CharField(
                 choices=[("standard", "Standard"), ("pairwise", "Pairwise")],
+                db_default="standard",
                 default="standard",
                 max_length=20,
             ),
@@ -1415,12 +1438,12 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="automationrule",
             name="action_config",
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, db_default={}, default=dict),
         ),
         migrations.AddField(
             model_name="automationrule",
             name="column_span_mapping",
-            field=models.JSONField(blank=True, default=list),
+            field=models.JSONField(blank=True, db_default=[], default=list),
         ),
         migrations.AddField(
             model_name="automationrule",
@@ -1443,6 +1466,7 @@ class Migration(migrations.Migration):
                     ("webhook", "Webhook"),
                     ("add_tags", "Add tags"),
                 ],
+                db_default="queue",
                 default="queue",
                 max_length=20,
             ),
@@ -1461,28 +1485,31 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="automationrule",
             name="routed_count",
-            field=models.PositiveBigIntegerField(default=0),
+            field=models.PositiveBigIntegerField(db_default=0, default=0),
         ),
         migrations.AddField(
             model_name="automationrule",
             name="sampling_rate",
-            field=models.FloatField(default=100),
+            field=models.FloatField(db_default=100, default=100),
         ),
         migrations.AddField(
             model_name="automationrule",
             name="webhook_secret",
-            field=models.TextField(blank=True, default=""),
+            field=models.TextField(blank=True, db_default="", default=""),
         ),
         migrations.AddField(
             model_name="automationrule",
             name="webhook_url",
-            field=models.URLField(blank=True, default="", max_length=2048),
+            field=models.URLField(
+                blank=True, db_default="", default="", max_length=2048
+            ),
         ),
         migrations.AddField(
             model_name="customaimodel",
             name="match_pattern",
             field=models.CharField(
                 blank=True,
+                db_default="",
                 default="",
                 max_length=200,
                 validators=[
@@ -1496,22 +1523,24 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="customaimodel",
             name="match_priority",
-            field=models.IntegerField(default=0),
+            field=models.IntegerField(db_default=0, default=0),
         ),
         migrations.AddField(
             model_name="dataset",
             name="description",
-            field=models.TextField(blank=True, default="", max_length=500),
+            field=models.TextField(
+                blank=True, db_default="", default="", max_length=500
+            ),
         ),
         migrations.AddField(
             model_name="dataset",
             name="metadata",
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, db_default={}, default=dict),
         ),
         migrations.AddField(
             model_name="dataset",
             name="tags",
-            field=models.JSONField(blank=True, default=list),
+            field=models.JSONField(blank=True, db_default=[], default=list),
         ),
         migrations.AddField(
             model_name="experimentstable",
@@ -1523,17 +1552,17 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="experimentstable",
             name="run_metadata",
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, db_default={}, default=dict),
         ),
         migrations.AddField(
             model_name="experimentstable",
             name="run_policy",
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, db_default={}, default=dict),
         ),
         migrations.AddField(
             model_name="experimentstable",
             name="run_scope",
-            field=models.JSONField(blank=True, default=dict),
+            field=models.JSONField(blank=True, db_default={}, default=dict),
         ),
         migrations.AddField(
             model_name="queueitem",
@@ -1556,6 +1585,7 @@ class Migration(migrations.Migration):
             model_name="userevalmetric",
             name="is_experiment_default",
             field=models.BooleanField(
+                db_default=False,
                 default=False,
                 help_text="Preselect this dataset eval in the dataset's new experiments.",
             ),
@@ -1640,22 +1670,6 @@ class Migration(migrations.Migration):
             model_name="secretmodel",
             name="key",
             field=models.TextField(blank=True, null=True),
-        ),
-        migrations.AddIndex(
-            model_name="score",
-            index=models.Index(
-                condition=models.Q(("deleted", False)),
-                fields=["tracer_project_id", "created_at", "id"],
-                name="score_proj_created_live_idx",
-            ),
-        ),
-        migrations.AddIndex(
-            model_name="score",
-            index=models.Index(
-                condition=models.Q(("tracer_project_id__isnull", False)),
-                fields=["tracer_project_id", "updated_at", "id"],
-                name="score_proj_updated_idx",
-            ),
         ),
         migrations.AddConstraint(
             model_name="automationrule",

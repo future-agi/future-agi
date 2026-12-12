@@ -92,11 +92,12 @@ class AnnotationQueue(BaseModel):
     description = models.TextField(null=True, blank=True)
     instructions = models.TextField(null=True, blank=True)
     # Written only by the scoped result-review endpoint, never generic queue CRUD.
-    metadata = models.JSONField(default=dict, blank=True)
+    metadata = models.JSONField(default=dict, db_default={}, blank=True)
     mode = models.CharField(
         max_length=20,
         choices=[("standard", "Standard"), ("pairwise", "Pairwise")],
         default="standard",
+        db_default="standard",
     )
     status = models.CharField(
         max_length=20,
@@ -1158,14 +1159,17 @@ class AutomationRule(BaseModel):
             ("add_tags", "Add tags"),
         ],
         default="queue",
+        db_default="queue",
     )
     # Webhook action: public https URL and an HMAC signing secret stored only
     # in key_at_rest form. action_config holds per-action options (webhook
     # include_io/rate_limit_per_hour, add_tags tags).
-    webhook_url = models.URLField(max_length=2048, blank=True, default="")
-    webhook_secret = models.TextField(blank=True, default="")
-    action_config = models.JSONField(default=dict, blank=True)
-    sampling_rate = models.FloatField(default=100)
+    webhook_url = models.URLField(
+        max_length=2048, blank=True, default="", db_default=""
+    )
+    webhook_secret = models.TextField(blank=True, default="", db_default="")
+    action_config = models.JSONField(default=dict, db_default={}, blank=True)
+    sampling_rate = models.FloatField(default=100, db_default=100)
     project = models.ForeignKey(
         "tracer.Project",
         on_delete=models.CASCADE,
@@ -1180,7 +1184,7 @@ class AutomationRule(BaseModel):
         blank=True,
         related_name="destination_automation_rules",
     )
-    column_span_mapping = models.JSONField(default=list, blank=True)
+    column_span_mapping = models.JSONField(default=list, db_default=[], blank=True)
     source_type = models.CharField(
         max_length=50,
         choices=QueueItemSourceType.get_choices(),
@@ -1208,7 +1212,7 @@ class AutomationRule(BaseModel):
     trigger_count = models.IntegerField(default=0)
     # Historical execution counts cannot be converted into item counts. This
     # counter starts at zero and only counts confirmed inserts after migration.
-    routed_count = models.PositiveBigIntegerField(default=0)
+    routed_count = models.PositiveBigIntegerField(default=0, db_default=0)
 
     class Meta(BaseModel.Meta):
         constraints = [

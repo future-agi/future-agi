@@ -443,6 +443,7 @@ class UserEvalMetric(ModelBaseModel):
     # experiments"). Written only by model_hub.services.experiment_defaults.
     is_experiment_default = models.BooleanField(
         default=False,
+        db_default=False,
         help_text="Preselect this dataset eval in the dataset's new experiments.",
     )
 

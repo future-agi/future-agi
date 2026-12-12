@@ -25,6 +25,7 @@ class CustomAIModel(KeysAtRestMixin, BaseModel):
         max_length=200,
         blank=True,
         default="",
+        db_default="",
         validators=[
             RegexValidator(
                 r"^[^\s?\[\]]*\Z",
@@ -32,7 +33,7 @@ class CustomAIModel(KeysAtRestMixin, BaseModel):
             )
         ],
     )
-    match_priority = models.IntegerField(default=0)
+    match_priority = models.IntegerField(default=0, db_default=0)
     deleted = models.BooleanField(default=False)
     # Every string ``enc::`` plus Fernet ciphertext (RF19).
     key_config = models.JSONField(null=True, blank=True)

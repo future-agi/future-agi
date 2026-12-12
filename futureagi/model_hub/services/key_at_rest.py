@@ -102,20 +102,33 @@ KEY_FIX = (
 
 def key_problem():
     """Why this deployment cannot encrypt model-hub keys, or ``None`` when it
-    can: ``NO_KEY`` (``INTEGRATION_ENCRYPTION_KEY`` unset), ``EPHEMERAL_KEY``
-    (made up for this process by ``settings.py`` on a local install, so
-    another process or a restart could not read what it encrypted) or
-    ``MALFORMED_KEY`` (set to something Fernet refuses, such as the
-    ``your-fernet-key`` placeholder, so encrypting would fail)."""
-    key = getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "")
-    if not key:
-        return NO_KEY
-    if getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False):
-        return EPHEMERAL_KEY
-    try:
-        Fernet(key.encode() if isinstance(key, str) else key)
-    except (TypeError, ValueError):  # binascii.Error is a ValueError
-        return MALFORMED_KEY
+    can: ``NO_KEY`` (neither ``INTEGRATION_ENCRYPTION_KEYS`` nor
+    ``INTEGRATION_ENCRYPTION_KEY`` is set), ``EPHEMERAL_KEY`` (made up for this
+    process by ``settings.py`` on a local install, so another process or a
+    restart could not read what it encrypted) or ``MALFORMED_KEY`` (any
+    configured key is rejected by Fernet, such as a placeholder)."""
+    from integrations.services.credentials import (
+        _parse_key_entries,
+        _read_optional_setting_or_env,
+    )
+
+    entries = _parse_key_entries(
+        _read_optional_setting_or_env("INTEGRATION_ENCRYPTION_KEYS")
+    )
+    if not entries:
+        key = getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "")
+        if not key:
+            return NO_KEY
+        if getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False):
+            return EPHEMERAL_KEY
+        entries = _parse_key_entries(key)
+        if not entries:
+            return NO_KEY
+    for entry in entries:
+        try:
+            Fernet(entry)
+        except (TypeError, ValueError):  # binascii.Error is a ValueError
+            return MALFORMED_KEY
     return None
 
 
