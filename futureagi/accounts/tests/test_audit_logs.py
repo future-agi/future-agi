@@ -21,7 +21,12 @@ from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+from tfc.licensing.types import (
+    DeploymentFlavor,
+    DeploymentLocation,
+    LicenseSnapshot,
+    LicenseState,
+)
 from tfc.tests.sign_in import SignedInClient
 
 pytestmark = pytest.mark.django_db
@@ -29,11 +34,27 @@ preserve_capability_service = capability_testing.preserve_capability_service
 URL = "/api/audit-logs/"
 
 
+class _AuditLogsLicense:
+    """A self-hosted EE license whose features include audit logs."""
+
+    def get_snapshot(self) -> LicenseSnapshot:
+        now = timezone.now()
+        return LicenseSnapshot(
+            state=LicenseState.ACTIVE,
+            features=frozenset({"audit_logs"}),
+            issued_at=now - timedelta(days=1),
+            expires_at=now + timedelta(days=30),
+            grace_ends_at=now + timedelta(days=60),
+            validated_at=now,
+        )
+
+
 @pytest.fixture(autouse=True)
 def _self_hosted(preserve_capability_service: None) -> None:
     service.configure(
-        flavor=DeploymentFlavor.OSS,
+        flavor=DeploymentFlavor.SELF_HOSTED_EE,
         location=DeploymentLocation.SELF_HOSTED,
+        license_resolver=_AuditLogsLicense(),
     )
 
 
