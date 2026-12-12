@@ -3518,11 +3518,10 @@ class GetDatasetTableView(APIView):
                     if task_error and task_error not in error_messages:
                         error_messages.append(task_error)
                 else:
-                    response_data["synthetic_dataset_percentage"] = (
-                        task_manager.get_progress(
-                            dataset_id=str(dataset.id), request_uuid=None
-                        )
+                    synthetic_progress = task_manager.get_progress(
+                        dataset_id=str(dataset.id), request_uuid=None
                     )
+                    response_data["synthetic_dataset_percentage"] = synthetic_progress
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
                         op="get", dataset_id=str(dataset.id)
@@ -8962,17 +8961,16 @@ class EditAndRunUserEvalView(APIView):
                 # The knowledge base is checked before the template copy and
                 # swap below, so a refusal writes nothing.
                 new_kb_id = request_data.get("kb_id")
-                kb_organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    new_kb_id
-                    and str(new_kb_id) != str(eval_metric.kb_id or "")
-                    and not KnowledgeBaseFile.no_workspace_objects.filter(
-                        id=new_kb_id, organization=kb_organization
-                    ).exists()
-                ):
-                    raise ValueError("Knowledge base not found")
+                if new_kb_id and str(new_kb_id) != str(eval_metric.kb_id or ""):
+                    from model_hub.utils.eval_knowledge_base import (
+                        resolve_eval_knowledge_base,
+                    )
+
+                    resolve_eval_knowledge_base(
+                        new_kb_id,
+                        organization=getattr(request, "organization", None),
+                        workspace=getattr(request, "workspace", None),
+                    )
 
                 if save_as_template:
                     template = eval_metric.template

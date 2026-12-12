@@ -1,0 +1,504 @@
+"""Score analytics for one Observe project: distribution, trend and agreement.
+
+Scores are Postgres rows (``model_hub.Score``) scoped to an Observe project by
+the indexed ``tracer_project_id`` (see ``annotation_label_source``), so this is
+one bounded Postgres read per requested score name: at most
+``SCORE_ANALYTICS_MAX_ROWS`` rows in a window of at most
+``SCORE_ANALYTICS_MAX_DAYS`` days. A read past the bound fails closed rather
+than publishing statistics over a silently truncated sample.
+
+The answer shapes and agreement statistics are the ones the eval agreement
+report reads (``model_hub.services.eval_agreement_stats``).
+"""
+
+import math
+from collections import Counter, defaultdict
+from datetime import UTC
+
+from django.db.models import Exists, OuterRef, Q
+
+from model_hub.models.choices import AnnotationTypeChoices
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.score import Score
+from model_hub.services import eval_agreement_stats as stats
+from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
+
+SCORE_ANALYTICS_MAX_ROWS = 50_000
+# A 12-month preset spanning Feb 29 (plus the picker's hour floor) fits.
+SCORE_ANALYTICS_MAX_DAYS = 370
+SCORE_ANALYTICS_MAX_LABELS = 200
+MIN_OVERLAP = 5
+DEFAULT_BINS = 10
+MAX_BINS = 50
+MAX_SCATTER_POINTS = 500
+MAX_CATEGORIES = 100
+
+# Scores on Observe objects; dataset rows, prompt runs and calls are not here.
+OBSERVE_SOURCE_TYPES = ("trace", "observation_span", "trace_session")
+
+NUMERIC_TYPES = {AnnotationTypeChoices.NUMERIC.value, AnnotationTypeChoices.STAR.value}
+CATEGORICAL_TYPES = {
+    AnnotationTypeChoices.CATEGORICAL.value,
+    AnnotationTypeChoices.THUMBS_UP_DOWN.value,
+}
+THUMBS = ["up", "down"]
+
+
+class ScoreAnalyticsReadBoundExceeded(Exception):
+    """More scores in the window than one analytics read may load."""
+
+
+class ScoreAnalyticsInvalidData(ValueError):
+    """Stored scores the analytics cannot summarise (e.g. a value span too
+    wide for a float); refused instead of answering with a 500."""
+
+
+def kind_of(label_type):
+    if label_type in NUMERIC_TYPES:
+        return "numeric"
+    if label_type in CATEGORICAL_TYPES:
+        return "categorical"
+    return "text"
+
+
+# ── answer parsing ──────────────────────────────────────────────────────────
+
+
+def numeric_value(value, label_type):
+    return stats.scalar(value, label_type)
+
+
+def _thumb(answer):
+    if isinstance(answer, bool):
+        return "up" if answer else "down"
+    if isinstance(answer, str):
+        lowered = answer.strip().lower()
+        if lowered in ("up", "true", "1"):
+            return "up"
+        if lowered in ("down", "false", "0"):
+            return "down"
+    return None
+
+
+def categorical_values(value, label_type):
+    """Every chosen value of one answer (a multi-choice answer has several)."""
+    if label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+        thumb = _thumb(value.get("value") if isinstance(value, dict) else value)
+        return [thumb] if thumb else []
+    selected = value.get("selected") if isinstance(value, dict) else value
+    if isinstance(selected, str):
+        # One choice, as the score validator and agreement report read it;
+        # an option label may itself contain a comma.
+        selected = [selected]
+    if not isinstance(selected, list):
+        return []
+    return list(
+        dict.fromkeys(str(item) for item in selected if stats.nonblank(str(item)))
+    )
+
+
+def single_category(value, label_type):
+    """The one chosen value, or None for a blank or multi-choice answer."""
+    values = categorical_values(value, label_type)
+    return values[0] if len(values) == 1 else None
+
+
+# ── aggregates (pure) ───────────────────────────────────────────────────────
+
+
+def _clean(number):
+    return int(number) if float(number).is_integer() else float(number)
+
+
+def numeric_histogram(values, bins=DEFAULT_BINS, lower=None, upper=None):
+    """Equal-width buckets over [lower, upper], widened to fit every value.
+
+    Buckets are half-open except the last, which includes the maximum.
+    """
+    if not values:
+        return []
+    lo = min(values) if lower is None else min(lower, min(values))
+    hi = max(values) if upper is None else max(upper, max(values))
+    if lo == hi:
+        return [{"lower": _clean(lo), "upper": _clean(hi), "count": len(values)}]
+    if not math.isfinite((hi - lo) * bins):
+        # Each value is finite but the span (or the scaled bucket index,
+        # at most (hi - lo) * bins) overflows: values near ±1e308.
+        raise ScoreAnalyticsInvalidData("These scores span too wide a range to chart.")
+    width = (hi - lo) / bins
+    counts = [0] * bins
+    for value in values:
+        # Scale before dividing: (v - lo) / width misplaces edge values
+        # (0.3 / 0.1 == 2.999...), putting them one bucket low.
+        counts[min(int((value - lo) * bins / (hi - lo)), bins - 1)] += 1
+    return [
+        {
+            "lower": _clean(lo + i * width),
+            "upper": _clean(hi if i == bins - 1 else lo + (i + 1) * width),
+            "count": count,
+        }
+        for i, count in enumerate(counts)
+    ]
+
+
+def star_histogram(values, stars):
+    """One bucket per configured star, 1..stars. A rating outside that range
+    (an import or backfill that skipped the validators) is not bucketed, so a
+    stray huge rating cannot size the histogram."""
+    top = int(stars)
+    counts = Counter(round(v) for v in values)
+    return [
+        {"lower": star, "upper": star, "count": counts.get(star, 0)}
+        for star in range(1, top + 1)
+    ]
+
+
+def category_order(observed, options=()):
+    """Configured options first (in their order), then any other value seen."""
+    ordered = [option for option in options if option in observed]
+    extra = sorted(set(observed) - set(ordered), key=lambda v: (-observed[v], v))
+    return ordered + extra
+
+
+def daily_trend(rows, kind, categories=None):
+    """``rows``: (created_at, value) pairs; numeric values are floats,
+    categorical values are lists of chosen values. One point per UTC day
+    with scores: the mean, or each category's share of that day's scores."""
+    days = defaultdict(list)
+    for created_at, value in rows:
+        days[created_at.astimezone(UTC).date()].append(value)
+    points = []
+    for day in sorted(days):
+        values = days[day]
+        point = {"date": day.isoformat(), "n": len(values), "mean": None, "ratios": []}
+        if kind == "numeric":
+            point["mean"] = stats.numeric_mean(values)
+        elif kind == "categorical":
+            point["ratios"] = [
+                {
+                    "value": category,
+                    "ratio": sum(category in chosen for chosen in values) / len(values),
+                }
+                for category in categories or []
+            ]
+        points.append(point)
+    return points
+
+
+def pearson(x, y):
+    n = len(x)
+    if n < 2:
+        return None
+    mx, my = sum(x) / n, sum(y) / n
+    dx, dy = [v - mx for v in x], [v - my for v in y]
+    denom = math.sqrt(sum(v * v for v in dx) * sum(v * v for v in dy))
+    if not denom:
+        return None
+    return stats.finite(sum(a * b for a, b in zip(dx, dy, strict=True)) / denom)
+
+
+def spearman(x, y):
+    return stats.spearman([{"human": a, "judge": b} for a, b in zip(x, y, strict=True)])
+
+
+def cohen_kappa(a, b):
+    """Agreement of two categorical scores on the same items.
+
+    Rows of ``matrix`` are the first score's values, columns the second's.
+    """
+    report = stats.statistics(
+        [{"human": left, "judge": right} for left, right in zip(a, b, strict=True)],
+        numeric=False,
+    )
+    return {
+        "accuracy": report["accuracy"],
+        "kappa": report["kappa"],
+        "labels": report["labels"],
+        "matrix": report["matrix"],
+    }
+
+
+# ── reads ───────────────────────────────────────────────────────────────────
+
+
+def project_scores(project, organization, *, start, end, filters):
+    """The project's live Observe scores in [start, end) after the filters."""
+    queryset = scores_in_their_own_organization(
+        Score.no_workspace_objects.filter(
+            organization=organization,
+            tracer_project_id=project.id,
+            source_type__in=OBSERVE_SOURCE_TYPES,
+            deleted=False,
+            created_at__gte=start,
+            created_at__lt=end,
+        )
+    )
+    if filters.get("score_source"):
+        queryset = queryset.filter(score_source=filters["score_source"])
+    if filters.get("source_type"):
+        queryset = queryset.filter(source_type=filters["source_type"])
+    if filters.get("annotator_id"):
+        queryset = queryset.filter(annotator_id=filters["annotator_id"])
+    return queryset
+
+
+def _project_label_scope(project, organization):
+    # One correlated EXISTS probe per candidate label (served by the
+    # (tracer_project_id, label) index), never a semi-join over every score
+    # of the project.
+    scored_here = Score.no_workspace_objects.filter(
+        label=OuterRef("pk"),
+        organization=organization,
+        tracer_project_id=project.id,
+        source_type__in=OBSERVE_SOURCE_TYPES,
+        deleted=False,
+    )
+    return AnnotationsLabels.no_workspace_objects.filter(
+        Q(project=project) | Exists(scored_here),
+        organization=organization,
+        deleted=False,
+    )
+
+
+def project_labels(project, organization):
+    """Score names of the project (its own labels and any label scored on it),
+    at most ``SCORE_ANALYTICS_MAX_LABELS``, and whether more were cut."""
+    limit = SCORE_ANALYTICS_MAX_LABELS
+    labels = list(
+        _project_label_scope(project, organization).order_by("name", "id")[: limit + 1]
+    )
+    return labels[:limit], len(labels) > limit
+
+
+def project_label(project, organization, label_id):
+    """The label if it is one of the project's score names, else None."""
+    return _project_label_scope(project, organization).filter(pk=label_id).first()
+
+
+def _label_rows(queryset, label):
+    rows = list(
+        queryset.filter(label=label)
+        .order_by()
+        .values_list("value", "created_at", "trace_id", "observation_span_id")[
+            : SCORE_ANALYTICS_MAX_ROWS + 1
+        ]
+    )
+    if len(rows) > SCORE_ANALYTICS_MAX_ROWS:
+        raise ScoreAnalyticsReadBoundExceeded(
+            f"More than {SCORE_ANALYTICS_MAX_ROWS:,} scores in this window; "
+            "narrow the date range or filters."
+        )
+    return rows
+
+
+def label_summary(label):
+    return {"id": str(label.id), "name": label.name, "type": label.type}
+
+
+def distribution(label, rows, bins):
+    kind = kind_of(label.type)
+    settings = label.settings if isinstance(label.settings, dict) else {}
+    result = {
+        "label": label_summary(label),
+        "kind": kind,
+        "n": 0,
+        "mean": None,
+        "min": None,
+        "max": None,
+        "buckets": [],
+        "categories": [],
+        "categories_truncated": False,
+    }
+    if kind == "numeric":
+        values = [
+            v
+            for v in (numeric_value(value, label.type) for value, *_ in rows)
+            if v is not None
+        ]
+        result["n"] = len(values)
+        if values:
+            result.update(
+                mean=stats.numeric_mean(values), min=min(values), max=max(values)
+            )
+        if label.type == AnnotationTypeChoices.STAR.value:
+            stars = settings.get("no_of_stars")
+            result["buckets"] = star_histogram(
+                values, stars if isinstance(stars, int) and 0 < stars <= 100 else 5
+            )
+        else:
+            result["buckets"] = numeric_histogram(
+                values,
+                bins,
+                stats.finite(settings.get("min")),
+                stats.finite(settings.get("max")),
+            )
+        trend_rows = [
+            (created_at, v)
+            for value, created_at, *_ in rows
+            if (v := numeric_value(value, label.type)) is not None
+        ]
+        return result, daily_trend(trend_rows, "numeric")
+    if kind == "categorical":
+        answers = [
+            (created_at, chosen)
+            for value, created_at, *_ in rows
+            if (chosen := categorical_values(value, label.type))
+        ]
+        observed = Counter(v for _, chosen in answers for v in chosen)
+        if label.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+            options = THUMBS
+        else:
+            options = [
+                str(option.get("label"))
+                for option in settings.get("options") or []
+                if isinstance(option, dict) and option.get("label") is not None
+            ]
+        order = category_order(observed, options)
+        if label.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+            order = THUMBS
+        result["categories_truncated"] = len(order) > MAX_CATEGORIES
+        order = order[:MAX_CATEGORIES]
+        result["n"] = len(answers)
+        result["categories"] = [
+            {"value": value, "count": observed.get(value, 0)} for value in order
+        ]
+        return result, daily_trend(answers, "categorical", order)
+    answered = [
+        (created_at, None)
+        for value, created_at, *_ in rows
+        if stats.scalar(value, label.type) is not None
+    ]
+    result["n"] = len(answered)
+    return result, daily_trend(answered, "text")
+
+
+def per_item(label, rows):
+    """One value per scored item: the mean of numeric answers, or the majority
+    single-choice answer (a tie, or no single-choice answer, leaves it out).
+
+    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. A span
+    score carries no trace id (``Score.clean()``) and traces live in
+    ClickHouse, so span scores pair with span scores and trace scores with
+    trace scores, never with each other. Session scores are not compared."""
+    kind = kind_of(label.type)
+    grouped = defaultdict(list)
+    for value, _, trace_id, span_id in rows:
+        if trace_id is not None:
+            key = ("trace", str(trace_id))
+        elif span_id is not None:
+            key = ("span", str(span_id))
+        else:
+            continue
+        if kind == "numeric":
+            parsed = numeric_value(value, label.type)
+        else:
+            parsed = single_category(value, label.type)
+        if parsed is not None:
+            grouped[key].append(parsed)
+    result = {}
+    for key, values in grouped.items():
+        if kind == "numeric":
+            mean = stats.numeric_mean(values)
+            # None when the answers' sum overflows; such an item has no
+            # usable value to compare.
+            if mean is not None:
+                result[key] = mean
+            continue
+        (top, count), *rest = Counter(values).most_common(2) + [(None, 0)]
+        if count > rest[0][1]:
+            result[key] = top
+    return result
+
+
+def _comparable(label, other):
+    kind = kind_of(label.type)
+    if kind != kind_of(other.type) or kind == "text":
+        return False
+    # Thumbs and categorical answers share no vocabulary ("up" vs "pass"), so
+    # kappa between them is meaningless. Numeric and star stay comparable:
+    # correlation does not depend on scale.
+    return kind == "numeric" or label.type == other.type
+
+
+def agreement(label, label_rows, other, other_rows):
+    kind_a, kind_b = kind_of(label.type), kind_of(other.type)
+    result = {
+        "label": label_summary(other),
+        "kind": kind_a if kind_a == kind_b else "incompatible",
+        "status": "ok",
+        "n": 0,
+        "min_overlap": MIN_OVERLAP,
+        "pearson": None,
+        "spearman": None,
+        "kappa": None,
+        "accuracy": None,
+        "labels": [],
+        "matrix": [],
+        "points": [],
+        "points_truncated": False,
+    }
+    a, b = per_item(label, label_rows), per_item(other, other_rows)
+    shared = sorted(set(a) & set(b))
+    result["n"] = len(shared)
+    if not _comparable(label, other):
+        result["kind"] = "incompatible"
+        result["status"] = "incompatible"
+        return result
+    if len(shared) < MIN_OVERLAP:
+        result["status"] = "insufficient_overlap"
+        return result
+    x, y = [a[t] for t in shared], [b[t] for t in shared]
+    if kind_a == "numeric":
+        result["pearson"] = pearson(x, y)
+        result["spearman"] = spearman(x, y)
+        result["points"] = [
+            {
+                "x": x[i],
+                "y": y[i],
+                "trace_id": item_id if source == "trace" else None,
+                "span_id": item_id if source == "span" else None,
+            }
+            for i, (source, item_id) in enumerate(shared[:MAX_SCATTER_POINTS])
+        ]
+        result["points_truncated"] = len(shared) > MAX_SCATTER_POINTS
+        return result
+    if len(set(x) | set(y)) > MAX_CATEGORIES:
+        result["status"] = "incompatible"
+        return result
+    result.update(cohen_kappa(x, y))
+    return result
+
+
+def score_analytics(
+    project,
+    organization,
+    *,
+    start,
+    end,
+    label=None,
+    compare_label=None,
+    filters=None,
+    bins=DEFAULT_BINS,
+):
+    filters = filters or {}
+    labels, labels_truncated = project_labels(project, organization)
+    report = {
+        "labels": [label_summary(item) for item in labels],
+        "labels_truncated": labels_truncated,
+        "window": {"start": start, "end": end},
+        "distribution": None,
+        "trend": [],
+        "agreement": None,
+    }
+    if label is None:
+        return report
+    queryset = project_scores(
+        project, organization, start=start, end=end, filters=filters
+    )
+    rows = _label_rows(queryset, label)
+    report["distribution"], report["trend"] = distribution(label, rows, bins)
+    if compare_label is not None:
+        report["agreement"] = agreement(
+            label, rows, compare_label, _label_rows(queryset, compare_label)
+        )
+    return report

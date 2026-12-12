@@ -10,8 +10,8 @@ import { provisionActor } from '../../lib/provisioning';
 const RULES_ROUTE = '/dashboard/gateway/guardrails/configuration';
 // agentcc/urls.py and AgentccOrgConfigViewSet.active/create.
 const CONFIGS = '/agentcc/org-configs/';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-002.
-const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+// The stack's generated gateway admin token (bin/e2e), as in GW-E2E-002.
+const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // A Future AGI check with a template but no keys fails before it calls anything
 // (agentcc-gateway guardrails/futureagi/futureagi.go Check), so the gateway
 // reports it unavailable with no outbound address saved. Saving one without a

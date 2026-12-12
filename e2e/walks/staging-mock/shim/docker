@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# PATH shim for the walk: adds the walk overlay (STAGING_MOCK_OVERLAY) as the last
+# -f file of every `docker compose ...` that bin/e2e runs, since bin/e2e has no
+# hook for an extra overlay. Everything else goes to the real docker unchanged.
+set -euo pipefail
+SHIM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REAL="$(PATH="${PATH//$SHIM_DIR:/}" command -v docker)"
+if [[ "${1:-}" == compose && -n "${STAGING_MOCK_OVERLAY:-}" ]]; then
+  args=("$@"); last=-1
+  for i in "${!args[@]}"; do
+    case "${args[i]}" in
+      up|down|ps|logs|exec|run|create|start|stop|restart|rm|config|pull|build|port|top|kill|wait|images|cp|events|pause|unpause|version|watch) break ;;
+      -f) last=$i ;;
+    esac
+  done
+  if ((last >= 0)); then
+    out=()
+    for i in "${!args[@]}"; do
+      out+=("${args[i]}")
+      if ((i == last + 1)); then out+=(-f "$STAGING_MOCK_OVERLAY"); fi
+    done
+    exec "$REAL" "${out[@]}"
+  fi
+fi
+exec "$REAL" "$@"

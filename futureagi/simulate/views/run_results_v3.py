@@ -626,6 +626,7 @@ class RunCallSerializer(serializers.Serializer):
     ideal_outcome = serializers.CharField(allow_null=True)
     conversation_branch = serializers.CharField(allow_null=True)
     persona = serializers.CharField(allow_null=True)
+    persona_attribution = serializers.CharField(allow_null=True, required=False)
     persona_details = PersonaDetailsSerializer(allow_null=True)
     sub_goals = serializers.ListField(child=serializers.CharField())
     sub_goal_results = SubGoalResultSerializer(many=True)

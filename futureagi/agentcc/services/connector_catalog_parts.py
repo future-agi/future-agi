@@ -17,6 +17,7 @@ catalog_ref is refused as one the catalog does not have. Never a value is
 logged: the records hold none but constants. No Django import.
 """
 
+import gzip
 import json
 import threading
 from dataclasses import dataclass
@@ -55,6 +56,10 @@ class Declared:
     kind: str = ""
     hosts: tuple[str, ...] = ()
     ports: tuple[int, ...] = ()
+    # "self_hosted" for self-hosted products (Harbor, Prometheus, Backstage,
+    # Orthanc, Moodle, etc.) that accept any customer-owned public HTTPS FQDN
+    # instead of a fixed vendor domain list, while blocking public demo hosts.
+    host_match: str = ""
 
 
 class CatalogParts:
@@ -105,6 +110,9 @@ def _declared(part):
         for n in ports  # a bool is not a port
     ):
         return None
+    host_match = part.get("hostMatch", "")
+    if not isinstance(host_match, str):
+        return None
     return Declared(
         where,
         name,
@@ -117,6 +125,7 @@ def _declared(part):
         kind,
         tuple(hosts),
         tuple(ports),
+        host_match,
     )
 
 
@@ -188,7 +197,10 @@ def load(path):
             cached = _cache_holder[0]
             if cached is not None and cached[0] == key:
                 return cached[1]
-        parts = parse(json.loads(path.read_bytes()))
+        raw_bytes = path.read_bytes()
+        if path.suffix == ".gz":
+            raw_bytes = gzip.decompress(raw_bytes)
+        parts = parse(json.loads(raw_bytes))
     except (OSError, ValueError) as exc:
         logger.warning(
             "connector_catalog_parts_unavailable",

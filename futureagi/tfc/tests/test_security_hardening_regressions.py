@@ -107,25 +107,26 @@ def test_serving_client_prefetches_media_through_safe_fetch():
 
 
 def test_model_serving_safe_download_blocks_private_ips_redirects_and_oversize():
-    import sys
-
-    sys.modules.setdefault("av", MagicMock())
-    from model_serving.app.utils.utils import (
-        AudioFetchBlockedError,
-        _is_public_ip,
+    # Model serving fetches media through its outbound guard; the guard module
+    # imports nothing from the model serving app, so it loads from here too.
+    # Redirects and size caps are covered in model_serving/tests.
+    from model_serving.app.utils.outbound_guard import (
+        IPClass,
+        SsrfBlocked,
         _resolve_pinned_ip,
+        classify_ip,
     )
 
-    assert _is_public_ip("169.254.169.254") is False
-    assert _is_public_ip("127.0.0.1") is False
-    assert _is_public_ip("10.0.0.1") is False
-    assert _is_public_ip("93.184.216.34") is True
+    assert classify_ip("169.254.169.254") is not IPClass.PUBLIC
+    assert classify_ip("127.0.0.1") is not IPClass.PUBLIC
+    assert classify_ip("10.0.0.1") is not IPClass.PUBLIC
+    assert classify_ip("93.184.216.34") is IPClass.PUBLIC
 
-    with pytest.raises(AudioFetchBlockedError):
-        _resolve_pinned_ip("169.254.169.254", 80)
+    with pytest.raises(SsrfBlocked):
+        _resolve_pinned_ip("169.254.169.254")
 
-    with pytest.raises(AudioFetchBlockedError):
-        _resolve_pinned_ip("127.0.0.1", 80)
+    with pytest.raises(SsrfBlocked):
+        _resolve_pinned_ip("127.0.0.1")
 
 
 # ---------------------------------------------------------------------------

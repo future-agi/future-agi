@@ -553,6 +553,14 @@ class TestV2TenantGate:
         }
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=True)
+            # The organization has a run, so a stored row can link a call and
+            # the evidence read runs.
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=True,
+                )
+            )
             execute = stack.enter_context(
                 patch.object(
                     simulation_recordings,
@@ -573,6 +581,125 @@ class TestV2TenantGate:
                 assert exc.value.code == "recording_evidence_unavailable"
         execute.assert_called_once()
         assert execute.call_args.args[1]["ev_pairs"] == (("P1", "T1"), ("", ""))
+
+    def test_deleted_sibling_reads_no_evidence_where_no_stored_row_is_a_candidate(self):
+        span = _root_span_row(input='{"note":"https://example.test/audio"}')
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        # The candidate probe, sent through the detail's analytics after its
+        # identity, content and annotation reads, finds no stored row of the
+        # trace that is a candidate of the evidence read, and counts its two
+        # stored rows, within the read's bounds, under the server's defaults:
+        # each overflow mode ``throw``, so it read every row, and ``final``
+        # off with no table filter, so no row was hidden from it.
+        probe = {
+            "ev_project_id": "P1",
+            "ev_trace_id": "T1",
+            "ev_candidate": 0,
+            "ev_rows": 2,
+            "ev_read_overflow": "throw",
+            "ev_leaf_overflow": "throw",
+            "ev_timeout_overflow": "throw",
+            "ev_timeout_leaf_overflow": "throw",
+            "ev_final": 0,
+            "ev_table_filters": "{}",
+        }
+        analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            has_calls = stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=False,
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        (entry,) = result["observation_spans"]
+        assert entry["observation_span"]["id"] == span["id"]
+        # Served as it is: no stored row is a candidate. Only the probe ran,
+        # through the detail's analytics, and no evidence statement.
+        assert "https://example.test/audio" in str(result)
+        has_calls.assert_called_once()
+        execute.assert_not_called()
+        assert len(analytics.query_calls) == 4
+        probe_call = analytics.query_calls[3]
+        probe_sql, probe_params, probe_timeout_ms, probe_kwargs = probe_call
+        assert probe_sql == simulation_recordings.capped_candidate_probe_statement()
+        assert probe_params["ev_pairs"] == (("P1", "T1"), ("", ""))
+        assert probe_kwargs["settings"]["max_result_rows"] == 2
+        # The server is asked to stop the probe at what is left of the wall.
+        assert 0 < probe_kwargs["server_execution_cap_ms"] == probe_timeout_ms
+
+    def test_deleted_sibling_is_unavailable_where_the_candidate_probe_finds_no_row(
+        self,
+    ):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        # The probe returns no row of a trace that has stored rows.
+        analytics = _SequenceAnalytics([[identity, deleted], [span], [], []])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=False,
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            with pytest.raises(TraceDetailReadUnavailable) as exc:
+                retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        assert exc.value.code == "recording_evidence_unavailable"
+        execute.assert_not_called()
+        assert len(analytics.query_calls) == 4
+
+    def test_deleted_sibling_is_unavailable_where_the_run_lookup_fails(self):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        analytics = _SequenceAnalytics([[identity, deleted], [span], []])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    side_effect=simulation_recordings.RecordingLookupUnavailable(
+                        "recording lookup unavailable"
+                    ),
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            with pytest.raises(simulation_recordings.RecordingLookupUnavailable):
+                retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        execute.assert_not_called()
 
     def test_all_trace_detail_queries_share_one_wall_deadline(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)

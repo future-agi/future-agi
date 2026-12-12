@@ -487,31 +487,39 @@ def test_server_recorded_platform_failure_waives_charge_via_session_state(
     assert charges == []
 
 
-def test_ephemeral_key_bind_gateway_key_fallback_and_revoke(
+def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api_key_id(
     lock, charges, monkeypatch, django_capture_on_commit_callbacks
 ):
-    """Boot binds a per-session ephemeral key, falls back to gateway get_key when
-    request logs have not flushed yet, and revokes the key on teardown."""
+    """Boot mints an ephemeral key with customer org_id + user_id metadata (required
+    by control-plane gateways and log_ingestion) scoped to simulator, harness, and
+    fallback models, matches strictly on platform-owned api_key_id (even if the
+    sandbox spoofs x-agentcc-session-id), and revokes the key on teardown."""
     from datetime import timedelta
 
+    from agentcc.models.request_log import AgentccRequestLog
+    from agentcc.services.log_ingestion import _group_by_org
     from simulate.services import sandbox_ephemeral_key
     from simulate.services.sandbox_ephemeral_key import EphemeralSandboxKey
 
     session = _session(lock)
-    minted = EphemeralSandboxKey(
-        run_id=rl_sessions._rl_gateway_run_id(session.id),
-        key_id=f"gw-key-{session.id}",
-        api_key="sk-ephem-secret-test",
-        models=("gpt-4o-mini",),
-        expires_at=timezone.now() + timedelta(hours=1),
-        max_spend_usd=25.0,
-    )
+    captured_issue_kwargs: dict = {}
     revoked_runs: list[str] = []
+
+    def _fake_issue(**kwargs):
+        captured_issue_kwargs.update(kwargs)
+        return EphemeralSandboxKey(
+            run_id=kwargs["run_id"],
+            key_id=f"gw-key-{session.id}",
+            api_key="sk-ephem-secret-test",
+            models=tuple(kwargs["models"]),
+            expires_at=timezone.now() + timedelta(hours=1),
+            max_spend_usd=25.0,
+        )
 
     monkeypatch.setattr(
         sandbox_ephemeral_key,
         "issue_ephemeral_sandbox_key",
-        lambda **kwargs: minted,
+        _fake_issue,
     )
     monkeypatch.setattr(
         sandbox_ephemeral_key,
@@ -519,26 +527,51 @@ def test_ephemeral_key_bind_gateway_key_fallback_and_revoke(
         lambda *, run_id: revoked_runs.append(run_id) or True,
     )
 
-    class _FakeAdminClient:
-        def get_key(self, key_id):
-            assert key_id == minted.key_id
-            return {"request_count": 4, "total_tokens": 2750, "current_spend": 0.12}
-
-    monkeypatch.setattr(
-        sandbox_ephemeral_key,
-        "_build_gateway_admin_client",
-        lambda: _FakeAdminClient(),
-    )
-
     sim_env = {
         "AGENTCC_BASE_URL": "https://gateway.internal",
         "AGENTCC_API_KEY": "sk-shared-static",
-        "ALK_HARNESS_MODEL": "gpt-4o-mini",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "SIMULATOR_LLM_FALLBACK_MODELS": "openai/gpt-4o-mini,anthropic/claude-haiku",
     }
     key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
-    assert key_id == minted.key_id
+    assert key_id == f"gw-key-{session.id}"
     assert sim_env["AGENTCC_API_KEY"] == "sk-ephem-secret-test"
-    assert sim_env["AGENTCC_SESSION_ID"] == str(session.id)
+    # Control-plane personMetadata (org_id + user_id) is sent on mint
+    meta = captured_issue_kwargs["extra_metadata"]
+    assert meta["org_id"] == str(session.organization_id)
+    assert meta["user_id"]
+    assert meta["rl_session_id"] == str(session.id)
+    # Full model list includes simulator, harness, and fallback models
+    allowed_models = captured_issue_kwargs["models"]
+    assert "vertex_ai/gemini-3.8-flash" in allowed_models
+    assert "vertex_ai/gemini-3.7-flash" in allowed_models
+    assert "openai/gpt-4o-mini" in allowed_models
+    assert "anthropic/claude-haiku" in allowed_models
+
+    # log_ingestion resolves logs carrying this key metadata to session.organization
+    groups, unresolved = _group_by_org(
+        [
+            {
+                "api_key_id": key_id,
+                "metadata": {"org_id": meta["org_id"], "user_id": meta["user_id"]},
+            }
+        ]
+    )
+    assert unresolved == 0
+    assert len(groups) == 1
+    assert groups[0][0].id == session.organization_id
+
+    # Sandbox spoofs a completely different session_id header, but api_key_id still joins!
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        request_id=f"req-keyid-{session.id}",
+        api_key_id=key_id,
+        session_id="spoofed-by-sandbox",
+        model="vertex_ai/gemini-3.8-flash",
+        total_tokens=2750,
+    )
 
     with django_capture_on_commit_callbacks(execute=True):
         _finished(session, _record(5, funding="customer"), graded=False)
@@ -546,8 +579,62 @@ def test_ephemeral_key_bind_gateway_key_fallback_and_revoke(
     assert len(charges) == 1
     assert charges[0].amount == 2750
     assert charges[0].properties["funding"] == "platform"
-    assert charges[0].properties["metering_source"] == "gateway_key"
+    assert charges[0].properties["metering_source"] == "gateway_ledger"
 
     rl_sessions._revoke_rl_ephemeral_gateway_key(session.id)
     assert revoked_runs == [rl_sessions._rl_gateway_run_id(session.id)]
     assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+
+
+@pytest.mark.parametrize(
+    "case_name",
+    ["platform_fault", "ungraded_timeout", "release_removed"],
+)
+def test_delete_sandbox_sweep_does_not_charge_test_evaluation_trial_sessions(
+    case_name, lock, charges, monkeypatch, django_capture_on_commit_callbacks
+):
+    """B1: RL test trial attempts closed on _PlatformFault, _Ungraded, or
+    release_removed carry test_evaluation_id and must NEVER be charged by
+    _delete_sandbox sweep."""
+    from simulate.models.rl_evaluation import RlEvaluation
+
+    session = _session(lock)
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        checkpoint_id=f"ckpt-{case_name}",
+        env_name="test-env",
+        locked_version=session.locked_version,
+        target_key=f"lock:{session.locked_version_id}",
+        policy_base_url="https://policy.example.test/v1",
+        policy_model="test-policy-model",
+        trials=1,
+        test_tasks=1,
+    )
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        test_evaluation=evaluation,
+        state=RlSession.State.CLOSED,
+        provider_ref=f"sbx-ref-{case_name}",
+        moves=[{"tool": "say", "ok": True}],
+        grading={"customer_spoke": True},
+    )
+
+    class _FakeProvider:
+        def get(self, ref, request_timeout=15):
+            return ref
+
+        def delete(self, handle, timeout=120, wait=True):
+            return True
+
+    monkeypatch.setattr(
+        rl_sessions.hosted_sandbox,
+        "get_sandbox_provider",
+        lambda: _FakeProvider(),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        deleted = rl_sessions._delete_sandbox(session.id, fetch_log=False)
+
+    assert deleted is True
+    assert charges == []

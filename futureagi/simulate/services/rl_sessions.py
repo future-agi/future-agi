@@ -1995,7 +1995,12 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
-    if session.finished_at is None:
+    # RL test trials explicitly decide billing on stop/retry paths (waiving
+    # _PlatformFault, _Ungraded, and release_removed in rl_test_trials.py).
+    if (
+        session.finished_at is None
+        and getattr(session, "test_evaluation_id", None) is None
+    ):
         emit_interrupted_usage(session)
     _revoke_rl_ephemeral_gateway_key(session.id)
     RlSession.no_workspace_objects.filter(id=session_id).update(
@@ -3477,11 +3482,48 @@ def _forget_rl_gateway_key_id(session_id: Any) -> None:
         logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
 
 
+def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
+    """Collect the full model set required by RL simulator, harness, and judge calls
+    (matching _platform_simulator_material) so ephemeral keys never block episodes."""
+    models: list[str] = []
+    sim_model = str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip()
+    fallback_raw = str(simulator_env.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").strip()
+    if not sim_model or not fallback_raw:
+        try:
+            from simulate.services.hosted_harness_gateway import simulator_settings
+
+            sim_cfg = simulator_settings()
+            if not sim_model:
+                sim_model = str(sim_cfg.get("SIMULATOR_LLM_MODEL") or "").strip()
+            if not fallback_raw:
+                fallback_raw = str(
+                    sim_cfg.get("SIMULATOR_LLM_FALLBACK_MODELS") or ""
+                ).strip()
+        except Exception:
+            pass
+    import os
+
+    harness_model = str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip()
+    agentcc_model = str(
+        os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "vertex_ai/gemini-3.7-flash"
+    ).strip()
+    for candidate in (
+        sim_model,
+        harness_model,
+        agentcc_model,
+        *(part.strip() for part in fallback_raw.split(",") if part.strip()),
+    ):
+        if candidate and candidate not in models:
+            models.append(candidate)
+    return models
+
+
 def _bind_rl_ephemeral_gateway_key(
     session: RlSession, simulator_env: dict[str, str]
 ) -> str | None:
-    """Mint a per-session ephemeral AgentCC key so gateway-side RL metering is
-    strictly attributable to this session and cannot be forged by sandbox code."""
+    """Mint a per-session ephemeral AgentCC key scoped to all simulator/harness/judge
+    models and stamped with customer org_id + user_id metadata so control-plane
+    gateways accept the key and log_ingestion resolves logs to session.organization."""
     simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
     if not (
         simulator_env.get("AGENTCC_BASE_URL")
@@ -3490,14 +3532,17 @@ def _bind_rl_ephemeral_gateway_key(
         return None
     from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
 
-    models: list[str] = []
-    harness_model = str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip()
-    if harness_model:
-        models.append(harness_model)
+    org_id = str(session.organization_id)
+    user_id = str(getattr(session, "created_by_id", None) or org_id)
     ephemeral = issue_ephemeral_sandbox_key(
         run_id=_rl_gateway_run_id(session.id),
-        models=models,
+        models=_rl_ephemeral_allowed_models(simulator_env),
         ttl_seconds=MAX_SESSION_SECONDS,
+        extra_metadata={
+            "org_id": org_id,
+            "user_id": user_id,
+            "rl_session_id": str(session.id),
+        },
     )
     if ephemeral is None:
         return None
@@ -3531,15 +3576,15 @@ def _is_server_platform_failure(session: RlSession) -> bool:
 def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
     """Read authoritative platform-side gateway metering for an RL session.
 
-    Checks ``AgentccRequestLog`` rows matched by the session's server-minted
-    ephemeral ``api_key_id`` or ``session_id`` (both controlled outside the
-    sandbox), falling back to the gateway admin key usage endpoint when a
-    per-session key was minted and request logs have not flushed yet.
+    When a per-session ephemeral key was minted, matches ``AgentccRequestLog``
+    strictly on the platform-owned ``api_key_id`` so sandbox code cannot evade
+    attribution by altering the client ``x-agentcc-session-id`` header.
     """
     key_id = _lookup_rl_gateway_key_id(session.id)
-    match_q = Q(session_id=str(session.id))
     if key_id:
-        match_q |= Q(api_key_id=key_id)
+        match_q = Q(api_key_id=key_id)
+    else:
+        match_q = Q(session_id=str(session.id))
 
     try:
         from agentcc.models.request_log import AgentccRequestLog
@@ -3566,46 +3611,6 @@ def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage
             "rl_platform_gateway_ledger_lookup_failed",
             session_id=str(session.id),
         )
-
-    if key_id:
-        try:
-            from agentcc.services.gateway_client import GatewayClientError
-            from simulate.services.sandbox_ephemeral_key import (
-                _build_gateway_admin_client,
-            )
-
-            client = _build_gateway_admin_client()
-            if client is not None:
-                info = client.get_key(key_id) or {}
-                if isinstance(info, Mapping):
-                    req_count = int(
-                        info.get("request_count")
-                        or info.get("requests")
-                        or info.get("usage_count")
-                        or 0
-                    )
-                    tok_total = int(info.get("total_tokens") or 0)
-                    spend = float(
-                        info.get("current_spend")
-                        or info.get("spend_usd")
-                        or info.get("total_cost")
-                        or 0.0
-                    )
-                    if spend > 0 and req_count == 0 and tok_total == 0:
-                        req_count = 1
-                    if req_count > 0 or tok_total > 0:
-                        return _PlatformGatewayUsage(
-                            request_count=req_count,
-                            total_tokens=tok_total,
-                            key_id=key_id,
-                            source="gateway_key",
-                        )
-        except (GatewayClientError, ImportError, OSError, ValueError, TypeError):
-            logger.debug(
-                "rl_platform_gateway_key_lookup_failed",
-                session_id=str(session.id),
-                key_id=key_id,
-            )
 
     return _PlatformGatewayUsage(key_id=key_id)
 

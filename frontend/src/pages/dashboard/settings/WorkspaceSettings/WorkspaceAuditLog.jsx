@@ -93,7 +93,7 @@ function OrgAuditEntryRow({ entry }) {
         }}
       >
         <Iconify
-          icon={expanded ? "mingcute:down-line" : "mingcute:right-line"}
+          icon={expanded ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
           width={14}
           sx={{ opacity: details.length > 0 ? 0.7 : 0 }}
         />
@@ -109,14 +109,12 @@ function OrgAuditEntryRow({ entry }) {
               size="small"
               variant="outlined"
               label={entry.action}
-              sx={{ height: 20, fontSize: "0.7rem" }}
             />
             {entry.scope ? (
               <Chip
                 size="small"
                 variant="soft"
                 label={entry.scope}
-                sx={{ height: 20, fontSize: "0.7rem" }}
               />
             ) : null}
           </Stack>
