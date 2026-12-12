@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 
 // The futureagi-sdk live suites take "which Skills cases are required" from the product contract
@@ -34,4 +36,20 @@ test("enablement is read from the running backend of either stack and fails clos
   assert.match(read.run, /SKILLS_CONTEXT_CONSUMPTION_ENABLED/);
   assert.match(read.run, /::error::Could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED/);
   assert.match(read.run, /exit 1/);
+});
+
+test("Python SDK xdist call-aggregator plugin preserves catalog completeness across workers", () => {
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-B",
+      fileURLToPath(new URL("./test_pytest_sdk_xdist_calls.py", import.meta.url)),
+    ],
+    { stdio: "inherit" },
+  );
+  const pySuite = suites.find((step) => step.id === "sdk-python");
+  assert.ok(pySuite, "sdk-python step exists");
+  assert.match(pySuite.run, /FI_SDK_CALLS_MODE=record pytest .*-p pytest_sdk_xdist_calls/);
+  assert.match(pySuite.run, /FI_SDK_CALLS_MODE=verify pytest .*-p pytest_sdk_xdist_calls/);
 });

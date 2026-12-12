@@ -32,6 +32,25 @@ def temporal_test_server_options():
 
 
 @pytest.fixture(autouse=True)
+def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
+    """Allow FIX_MY_AGENT through tfc.ee_gating for simulate unit tests.
+
+    Tests that exercise the Epoch license gate explicitly patch
+    ``check_ee_feature`` or configure ``tfc.capabilities.service``.
+    """
+    from tfc import ee_gating
+
+    real_check = ee_gating.check_ee_feature
+
+    def _check(feature, *args, **kwargs):
+        if ee_gating._feature_name(feature) == ee_gating.EEFeature.FIX_MY_AGENT.value:
+            return None
+        return real_check(feature, *args, **kwargs)
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+
+
+@pytest.fixture(autouse=True)
 def set_integration_encryption_key(settings):
     settings.INTEGRATION_ENCRYPTION_KEY = TEST_INTEGRATION_ENCRYPTION_KEY
 

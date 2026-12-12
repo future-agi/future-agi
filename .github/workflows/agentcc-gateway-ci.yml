@@ -6,18 +6,24 @@ on:
     paths:
       - "agentcc-gateway/**"
       - "api_contracts/gateway/**"
+      - "futureagi/agentcc/connector_catalog/**"
       - "futureagi/agentcc/contracts/**"
       - "futureagi/agentcc/tests/fixtures/gateway_org_config.full.json"
       - "scripts/generate-agentcc-gateway-contracts.py"
+      - "scripts/sync-connector-catalog.py"
+      - "scripts/test_sync_connector_catalog.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
   push:
     branches: [main, develop, dev]
     paths:
       - "agentcc-gateway/**"
       - "api_contracts/gateway/**"
+      - "futureagi/agentcc/connector_catalog/**"
       - "futureagi/agentcc/contracts/**"
       - "futureagi/agentcc/tests/fixtures/gateway_org_config.full.json"
       - "scripts/generate-agentcc-gateway-contracts.py"
+      - "scripts/sync-connector-catalog.py"
+      - "scripts/test_sync_connector_catalog.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
   workflow_dispatch:
 
@@ -62,6 +68,11 @@ jobs:
 
       - name: Check generated gateway contracts
         run: python3 scripts/generate-agentcc-gateway-contracts.py --check
+
+      - name: Check connector catalog sync parity
+        run: |
+          python3 -I scripts/test_sync_connector_catalog.py
+          python3 scripts/sync-connector-catalog.py --check
 
       - name: Download gateway deps
         working-directory: agentcc-gateway

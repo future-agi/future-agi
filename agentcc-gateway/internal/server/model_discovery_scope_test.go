@@ -1,0 +1,155 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+func TestListAndGetModels_ScopedKeyListsOnlyAuthorizedModels(t *testing.T) {
+	t.Parallel()
+
+	registry, err := providers.NewRegistry(config.DefaultConfig())
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	tenantStore := tenant.NewStore()
+	tenantStore.Set("org-scoped", &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"openrouter": {
+				Enabled:   true,
+				APIKey:    "sk-or-test-placeholder",
+				BaseURL:   "https://openrouter.ai/api/v1",
+				APIFormat: "openai",
+				Models:    []string{"openai/gpt-4o-mini", "anthropic/claude-haiku-4.5"},
+			},
+			"openai": {
+				Enabled:   true,
+				APIKey:    "sk-openai-test-placeholder",
+				BaseURL:   "https://api.openai.com/v1",
+				APIFormat: "openai",
+				Models:    []string{"gpt-4o"},
+			},
+		},
+	})
+
+	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
+	scopedKey, scopedRaw := keyStore.Create("scoped-key", "owner", []string{"openrouter/openai/gpt-4o-mini"}, nil, map[string]string{"org_id": "org-scoped"}, "off")
+	scopedKey.KeyType = "byok"
+	unscopedKey, unscopedRaw := keyStore.Create("unscoped-key", "owner", nil, nil, map[string]string{"org_id": "org-scoped"}, "off")
+	unscopedKey.KeyType = "byok"
+
+	h := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)
+
+	t.Run("scoped key lists only its callable qualified model", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer "+scopedRaw)
+		rec := httptest.NewRecorder()
+		h.ListModels(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		var list models.EnrichedModelListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(list.Data) != 1 || list.Data[0].ID != "openrouter/openai/gpt-4o-mini" {
+			t.Fatalf("got models = %+v, want only [openrouter/openai/gpt-4o-mini]", list.Data)
+		}
+		if list.Data[0].OwnedBy != "openrouter" {
+			t.Errorf("OwnedBy = %q, want openrouter", list.Data[0].OwnedBy)
+		}
+	})
+
+	t.Run("scoped key GetModel allows qualified model and hides disallowed models", func(t *testing.T) {
+		reqAllowed := httptest.NewRequest(http.MethodGet, "/v1/models?model=openrouter/openai/gpt-4o-mini", nil)
+		reqAllowed.Header.Set("Authorization", "Bearer "+scopedRaw)
+		recAllowed := httptest.NewRecorder()
+		h.GetModel(recAllowed, reqAllowed)
+		if recAllowed.Code != http.StatusOK {
+			t.Fatalf("allowed GetModel status = %d, want 200; body=%s", recAllowed.Code, recAllowed.Body.String())
+		}
+
+		for _, denied := range []string{"gpt-4o", "anthropic/claude-haiku-4.5", "auto"} {
+			reqDenied := httptest.NewRequest(http.MethodGet, "/v1/models?model="+denied, nil)
+			reqDenied.Header.Set("Authorization", "Bearer "+scopedRaw)
+			recDenied := httptest.NewRecorder()
+			h.GetModel(recDenied, reqDenied)
+			if recDenied.Code != http.StatusNotFound {
+				t.Errorf("GetModel(%q) status = %d, want 404", denied, recDenied.Code)
+			}
+		}
+	})
+
+	t.Run("unscoped key still lists all org models", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer "+unscopedRaw)
+		rec := httptest.NewRecorder()
+		h.ListModels(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var list models.EnrichedModelListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(list.Data) != 3 {
+			t.Fatalf("unscoped key got %d models (%+v), want 3", len(list.Data), list.Data)
+		}
+	})
+}
+
+func TestListModels_ProviderRestrictionFiltersModels(t *testing.T) {
+	t.Parallel()
+
+	registry, err := providers.NewRegistry(config.DefaultConfig())
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	tenantStore := tenant.NewStore()
+	tenantStore.Set("org-prov", &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"openrouter": {
+				Enabled: true,
+				APIKey:  "sk-or-placeholder",
+				BaseURL: "https://openrouter.ai/api/v1",
+				Models:  []string{"openai/gpt-4o-mini"},
+			},
+			"openai": {
+				Enabled: true,
+				APIKey:  "sk-openai-placeholder",
+				BaseURL: "https://api.openai.com/v1",
+				Models:  []string{"gpt-4o"},
+			},
+		},
+	})
+
+	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
+	k, raw := keyStore.Create("prov-scoped", "owner", nil, []string{"openai"}, map[string]string{"org_id": "org-prov"}, "off")
+	k.KeyType = "byok"
+
+	h := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	rec := httptest.NewRecorder()
+	h.ListModels(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var list models.EnrichedModelListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(list.Data) != 1 || list.Data[0].ID != "gpt-4o" {
+		t.Fatalf("got %+v, want only [gpt-4o]", list.Data)
+	}
+}

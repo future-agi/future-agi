@@ -7,6 +7,7 @@ from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
 )
+from tfc.utils.email_fields import IDNAEmailField
 from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
@@ -17,6 +18,7 @@ from tracer.models.monitor import (
     ThresholdCalculationMethodChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -110,8 +112,24 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     # Switching from email to webhook explicitly clears the email channel.
     notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False, allow_empty=True
+        child=IDNAEmailField(), required=False, allow_empty=True
     )
+    slack_webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+    webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        return super().build_standard_field(field_name, model_field)
 
     class Meta:
         model = UserAlertMonitor
@@ -148,11 +166,36 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 
     def validate_webhook_url(self, value):
         if value:
+            if (
+                self.instance is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(self.instance.webhook_url)
+            ):
+                return self.instance.webhook_url
             try:
                 validate_webhook_url(value)
             except SsrfBlocked as error:
                 raise serializers.ValidationError(str(error)) from None
         return value
+
+    def validate_slack_webhook_url(self, value):
+        if (
+            value
+            and self.instance is not None
+            and isinstance(value, str)
+            and "****" in value
+            and value == mask_delivery_credential(self.instance.slack_webhook_url)
+        ):
+            return self.instance.slack_webhook_url
+        return value
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in ("slack_webhook_url", "webhook_url"):
+            if data.get(field_name):
+                data[field_name] = mask_delivery_credential(data[field_name])
+        return data
 
     def validate_notification_emails(self, value):
         if value and len(value) > 5:
@@ -641,10 +684,27 @@ class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     created_by = UserSerializer(read_only=True)
 
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        return super().build_standard_field(field_name, model_field)
+
     class Meta:
         model = UserAlertMonitor
         # fields = "__all__"
         exclude = ["deleted_at", "deleted", "organization", "logs"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in ("slack_webhook_url", "webhook_url"):
+            if data.get(field_name):
+                data[field_name] = mask_delivery_credential(data[field_name])
+        return data
 
     def get_metric_name(self, obj):
         if obj.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value:

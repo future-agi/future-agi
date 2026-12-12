@@ -3,7 +3,8 @@ from urllib.parse import urlencode
 import structlog
 from django.conf import settings
 from django.db.models import Q
-from django.http import HttpRequest, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.shortcuts import render
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -18,7 +19,9 @@ from integrations.models import (
 from integrations.serializers.contracts import IntegrationEmptyRequestSerializer
 from integrations.services.github_app import (
     can_manage_org_github,
+    cancel_install_request,
     complete_github_install,
+    pending_install_request,
     start_github_install,
 )
 from integrations.services.source_hosts import (
@@ -36,6 +39,26 @@ from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
 
+GITHUB_SIDE_PAGES = {
+    "install": {
+        "status": "Installed",
+        "heading": "Future AGI is installed on GitHub",
+        "message": (
+            "If someone in your organization asked for this install, GitHub is "
+            "now connected in their Future AGI account. They may need to "
+            "refresh the page to see it."
+        ),
+    },
+    "update": {
+        "status": "Saved",
+        "heading": "Your GitHub App settings are saved",
+        "message": (
+            "Future AGI picks up the new repository access on its own. "
+            "Nothing else is needed."
+        ),
+    },
+}
+
 
 class GitHubInstallResultSerializer(serializers.Serializer):
     install_url = serializers.URLField()
@@ -44,6 +67,16 @@ class GitHubInstallResultSerializer(serializers.Serializer):
 class GitHubInstallResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = GitHubInstallResultSerializer()
+
+
+class GitHubInstallRequestResultSerializer(serializers.Serializer):
+    requested = serializers.BooleanField()
+    requested_at = serializers.DateTimeField(allow_null=True)
+
+
+class GitHubInstallRequestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GitHubInstallRequestResultSerializer()
 
 
 class SourceRepositoriesQuerySerializer(StrictInputSerializer):
@@ -129,19 +162,78 @@ class GitHubInstallView(APIView):
         )
 
 
-def _callback_redirect(outcome: str) -> HttpResponseRedirect:
+def _integrations_url() -> str:
     app_url = settings.APP_BASE_URL or settings.BASE_URL
+    return f"{app_url.rstrip('/')}/dashboard/settings/integrations"
+
+
+def _callback_redirect(outcome: str) -> HttpResponseRedirect:
     return HttpResponseRedirect(
-        f"{app_url.rstrip('/')}/dashboard/settings/integrations?"
-        f"{urlencode({'github': outcome})}"
+        f"{_integrations_url()}?{urlencode({'github': outcome})}"
     )
 
 
-def github_install_callback(request: HttpRequest) -> HttpResponseRedirect:
+class GitHubInstallRequestView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={
+            200: GitHubInstallRequestResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+        },
+    )
+    def get(self, request):
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return _error("Organization context is required.", 400)
+        requested_at = pending_install_request(organization)
+        return Response(
+            GitHubInstallRequestResponseSerializer(
+                {
+                    "status": True,
+                    "result": {
+                        "requested": requested_at is not None,
+                        "requested_at": requested_at,
+                    },
+                }
+            ).data
+        )
+
+    @validated_request(
+        responses={
+            200: GitHubInstallRequestResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorWithDetailsResponseSerializer,
+        },
+    )
+    def delete(self, request):
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return _error("Organization context is required.", 400)
+        if not can_manage_org_github(request.user, organization):
+            return _error(
+                "Organization admin access is required to change GitHub.", 403
+            )
+        cancel_install_request(organization)
+        return Response(
+            GitHubInstallRequestResponseSerializer(
+                {"status": True, "result": {"requested": False, "requested_at": None}}
+            ).data
+        )
+
+
+def github_install_callback(request: HttpRequest) -> HttpResponse:
     """GitHub's redirect after the install. Nothing is saved here: the request
     carries no session, so the app finishes it from the signed-in user."""
     state = request.GET.get("state", "")
     if not state:
+        page = GITHUB_SIDE_PAGES.get(request.GET.get("setup_action", ""))
+        if page and request.GET.get("installation_id", "").isdigit():
+            return render(
+                request,
+                "integrations/github_installed.html",
+                {**page, "integrations_url": _integrations_url()},
+            )
         return _callback_redirect("error")
     app_url = settings.APP_BASE_URL or settings.BASE_URL
     handoff = {

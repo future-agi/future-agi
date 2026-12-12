@@ -20,6 +20,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Admitted before the body is read, so a refused upload is never buffered.
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	// Parse multipart form (max 512MB).
 	const maxFileSize = 512 << 20
 	if err := r.ParseMultipartForm(maxFileSize); err != nil {
@@ -57,7 +62,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 
 	orgID := extractOrgID(r, h)
 
-	meta := h.fileStore.Upload(orgID, header.Filename, purpose, fileData)
+	meta, err := h.fileStore.UploadErr(orgID, header.Filename, purpose, fileData)
+	if err != nil {
+		writeStoreUnavailable(w, "file", err)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -76,10 +85,18 @@ func (h *Handlers) ListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	orgID := extractOrgID(r, h)
 	purpose := r.URL.Query().Get("purpose")
 
-	files := h.fileStore.List(orgID, purpose)
+	files, err := h.fileStore.ListErr(orgID, purpose)
+	if err != nil {
+		writeStoreUnavailable(w, "file", err)
+		return
+	}
 	if files == nil {
 		files = []models.FileObject{}
 	}
@@ -104,6 +121,10 @@ func (h *Handlers) GetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	fileID := r.URL.Query().Get("file_id")
 	if fileID == "" {
 		models.WriteError(w, models.ErrBadRequest("missing_file_id", "file_id is required"))
@@ -112,7 +133,11 @@ func (h *Handlers) GetFile(w http.ResponseWriter, r *http.Request) {
 
 	orgID := extractOrgID(r, h)
 
-	stored := h.fileStore.Get(fileID, orgID)
+	stored, err := h.fileStore.GetErr(fileID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "file", err)
+		return
+	}
 	if stored == nil {
 		models.WriteError(w, models.ErrNotFound("file_not_found", "File not found"))
 		return
@@ -135,6 +160,10 @@ func (h *Handlers) GetFileContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	fileID := r.URL.Query().Get("file_id")
 	if fileID == "" {
 		models.WriteError(w, models.ErrBadRequest("missing_file_id", "file_id is required"))
@@ -143,7 +172,11 @@ func (h *Handlers) GetFileContent(w http.ResponseWriter, r *http.Request) {
 
 	orgID := extractOrgID(r, h)
 
-	stored := h.fileStore.Get(fileID, orgID)
+	stored, err := h.fileStore.GetErr(fileID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "file", err)
+		return
+	}
 	if stored == nil {
 		models.WriteError(w, models.ErrNotFound("file_not_found", "File not found"))
 		return
@@ -167,6 +200,10 @@ func (h *Handlers) DeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := h.admitScheduledCaller(w, r); !ok {
+		return
+	}
+
 	fileID := r.URL.Query().Get("file_id")
 	if fileID == "" {
 		models.WriteError(w, models.ErrBadRequest("missing_file_id", "file_id is required"))
@@ -175,7 +212,12 @@ func (h *Handlers) DeleteFile(w http.ResponseWriter, r *http.Request) {
 
 	orgID := extractOrgID(r, h)
 
-	if !h.fileStore.Delete(fileID, orgID) {
+	deleted, err := h.fileStore.DeleteErr(fileID, orgID)
+	if err != nil {
+		writeStoreUnavailable(w, "file", err)
+		return
+	}
+	if !deleted {
 		models.WriteError(w, models.ErrNotFound("file_not_found", "File not found"))
 		return
 	}

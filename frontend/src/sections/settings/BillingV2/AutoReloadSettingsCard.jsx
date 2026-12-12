@@ -1,0 +1,273 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  FormControlLabel,
+  Skeleton,
+  Stack,
+  Switch,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { enqueueSnackbar } from "notistack";
+import Section from "src/components/section";
+import axios from "src/utils/axios";
+import { fCurrency } from "src/utils/format-number";
+import { getBillingV2Endpoint } from "./retentionConstants";
+
+const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
+
+const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
+const DEFAULT_CONSENT_TERMS =
+  "I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits.";
+
+export default function AutoReloadSettingsCard() {
+  const queryClient = useQueryClient();
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["v2-auto-reload"],
+    queryFn: () => axios.get(AUTO_RELOAD_ENDPOINT()),
+    select: (res) => res?.data?.result ?? null,
+    retry: false,
+  });
+
+  const [enabled, setEnabled] = useState(false);
+  const [thresholdUsd, setThresholdUsd] = useState("5");
+  const [amountUsd, setAmountUsd] = useState("25");
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    if (!data) return;
+    setEnabled(Boolean(data.enabled));
+    if (data.threshold_usd != null) {
+      setThresholdUsd(String(data.threshold_usd));
+    }
+    if (data.amount_usd != null) {
+      setAmountUsd(String(data.amount_usd));
+    }
+    setConsentAccepted(Boolean(data.enabled));
+  }, [data]);
+
+  const saveMutation = useMutation({
+    mutationFn: (payload) => axios.put(AUTO_RELOAD_ENDPOINT(), payload),
+    onSuccess: (res) => {
+      const updated = res?.data?.result;
+      setErrorMessage("");
+      queryClient.setQueryData(["v2-auto-reload"], res);
+      queryClient.invalidateQueries({ queryKey: ["v2-auto-reload"] });
+      enqueueSnackbar(
+        updated?.enabled
+          ? "Automatic credit reload enabled"
+          : "Automatic credit reload disabled",
+        { variant: "success" },
+      );
+    },
+    onError: (err) => {
+      const msg =
+        err?.response?.data?.result ||
+        err?.response?.data?.message ||
+        err?.message ||
+        "Could not update automatic credit reload settings.";
+      setErrorMessage(typeof msg === "string" ? msg : "Validation failed.");
+    },
+  });
+
+  if (isLoading) {
+    return <Skeleton variant="rounded" height={160} />;
+  }
+
+  if (isError || !data) {
+    return null;
+  }
+
+  const consentVersion = data.consent_version || DEFAULT_CONSENT_VERSION;
+  const consentTerms = data.consent_terms || DEFAULT_CONSENT_TERMS;
+  const minAmount = data.min_amount_usd ?? 25;
+  const minThreshold = data.min_threshold_usd ?? 5;
+  const hasPaymentMethod = data.has_payment_method !== false;
+  const isManagedModelsDisabled =
+    data.gateway_warning === "managed_models_disabled";
+  const isAutoReloadUnavailable =
+    data.available === false ||
+    data.auto_reload_available === false ||
+    isManagedModelsDisabled;
+
+  const handleSave = () => {
+    setErrorMessage("");
+    if (enabled) {
+      if (!consentAccepted) {
+        setErrorMessage(
+          `Accept the automatic reload authorization (${consentVersion}) before saving.`,
+        );
+        return;
+      }
+      const parsedThreshold = Number(thresholdUsd);
+      const parsedAmount = Number(amountUsd);
+      if (!Number.isFinite(parsedThreshold) || parsedThreshold < minThreshold) {
+        setErrorMessage(
+          `Threshold must be at least ${fCurrency(minThreshold)}.`,
+        );
+        return;
+      }
+      if (!Number.isFinite(parsedAmount) || parsedAmount < minAmount) {
+        setErrorMessage(
+          `Reload amount must be at least ${fCurrency(minAmount)}.`,
+        );
+        return;
+      }
+      saveMutation.mutate({
+        enabled: true,
+        threshold_usd: parsedThreshold,
+        amount_usd: parsedAmount,
+        consent_version: consentVersion,
+        ...(data.default_payment_method_id
+          ? { payment_method_id: data.default_payment_method_id }
+          : {}),
+      });
+      return;
+    }
+
+    saveMutation.mutate({
+      enabled: false,
+      threshold_usd: null,
+      amount_usd: null,
+    });
+  };
+
+  return (
+    <Section variant="panel" sx={{ p: 3 }} data-testid="auto-reload-card">
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        justifyContent="space-between"
+        alignItems={{ xs: "flex-start", sm: "center" }}
+        spacing={1.5}
+        mb={2}
+      >
+        <Box>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography variant="subtitle1" fontWeight={600}>
+              Automatic Credit Reload
+            </Typography>
+            <Chip
+              label={data.enabled ? "Enabled" : "Off"}
+              size="small"
+              color={data.enabled ? "success" : "default"}
+              variant="outlined"
+            />
+          </Stack>
+          <Typography variant="body2" color="text.secondary">
+            Automatically top up your credit wallet when your balance drops to
+            or below your threshold. Your single credit wallet (including $10
+            sign-up + $10 card-verified credits on your first organization)
+            applies across all platform usage.
+          </Typography>
+        </Box>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={enabled}
+              disabled={isAutoReloadUnavailable}
+              onChange={(e) => {
+                setEnabled(e.target.checked);
+                setErrorMessage("");
+              }}
+              inputProps={{
+                "aria-label": isAutoReloadUnavailable
+                  ? "Enable automatic credit reload (unavailable)"
+                  : "Enable automatic credit reload",
+              }}
+            />
+          }
+          label={
+            isAutoReloadUnavailable
+              ? "Unavailable"
+              : enabled
+                ? "On"
+                : "Off"
+          }
+        />
+      </Stack>
+
+      {isAutoReloadUnavailable && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {isManagedModelsDisabled
+            ? "Automatic credit reload is unavailable while no Future AGI models are served."
+            : "Automatic credit reload is unavailable in this deployment."}
+        </Alert>
+      )}
+
+      {errorMessage && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {errorMessage}
+        </Alert>
+      )}
+
+      {enabled && !hasPaymentMethod && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Add a default payment method below before enabling automatic credit
+          reload.
+        </Alert>
+      )}
+
+      {enabled && (
+        <Stack spacing={2} mb={2}>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+            <TextField
+              label="Reload when balance is at or below (USD)"
+              type="number"
+              size="small"
+              fullWidth
+              value={thresholdUsd}
+              onChange={(e) => setThresholdUsd(e.target.value)}
+              inputProps={{ min: minThreshold, step: "1" }}
+            />
+            <TextField
+              label="Auto-reload amount (USD)"
+              type="number"
+              size="small"
+              fullWidth
+              value={amountUsd}
+              onChange={(e) => setAmountUsd(e.target.value)}
+              inputProps={{ min: minAmount, step: "5" }}
+            />
+          </Stack>
+
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={consentAccepted}
+                onChange={(e) => setConsentAccepted(e.target.checked)}
+                inputProps={{ "aria-label": "Authorize automatic credit reload" }}
+              />
+            }
+            label={
+              <Typography variant="caption" color="text.secondary">
+                {consentTerms}
+              </Typography>
+            }
+          />
+        </Stack>
+      )}
+
+      <Stack direction="row" justifyContent="flex-end">
+        <Button
+          variant="contained"
+          size="small"
+          onClick={handleSave}
+          disabled={
+            isAutoReloadUnavailable ||
+            saveMutation.isPending ||
+            (enabled && !hasPaymentMethod)
+          }
+        >
+          {saveMutation.isPending ? "Saving..." : "Save auto-reload settings"}
+        </Button>
+      </Stack>
+    </Section>
+  );
+}

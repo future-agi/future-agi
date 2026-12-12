@@ -3,22 +3,83 @@
 import unittest
 
 from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
     RUNNER_RESERVED_ENVIRONMENT,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
+    is_reserved_environment_name,
+    user_agent_env_names,
 )
 
 
 class CredentialValidationTests(unittest.TestCase):
     def test_empty_and_valid_values(self):
-        for values in ({}, {"TOKEN_FILE": ""}, {"_TOKEN": "sample"}):
+        for values in (
+            {},
+            {"TOKEN_FILE": ""},
+            {"_TOKEN": "sample"},
+            {"FI_API_KEY": ""},
+            {"FI_API_KEY": "customer-key", "FI_SECRET_KEY": "customer-secret"},
+            {"FI_BASE_URL": "https://fi.acme.example"},
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_SECRET_KEY": "customer-secret",
+                "FI_BASE_URL": "https://fi.acme.example",
+            },
+        ):
             with self.subTest(names=list(values)):
                 self.assertEqual(check_credential_values(values), [])
+                self.assertEqual(check_variable_values(values), [])
+
+    def test_reserved_environment_parity_and_case_insensitivity(self):
+        self.assertEqual(
+            RUNNER_RESERVED_ENVIRONMENT,
+            frozenset(
+                {
+                    "DOCKER_HOST",
+                    "HARNESS_OBSERVABILITY",
+                    "HARNESS_OBSERVABILITY_API_KEY",
+                    "HARNESS_OBSERVABILITY_PROJECT",
+                    "HARNESS_OBSERVABILITY_SECRET_KEY",
+                    "HARNESS_OBSERVABILITY_URL",
+                    "HARNESS_PLATFORM_API_KEY",
+                    "HARNESS_PLATFORM_SECRET_KEY",
+                    "HARNESS_PLATFORM_URL",
+                    "HARNESS_PLATFORM_WORKSPACE_ID",
+                    "HARNESS_WEBHOOK_HOST",
+                    "HARNESS_WEBHOOK_PORT",
+                    "HOME",
+                    "PATH",
+                    "PYTHONPATH",
+                }
+            ),
+        )
+        for alias in (
+            "HARNESS_OBSERVABILITY",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "HARNESS_OBSERVABILITY_SECRET_KEY",
+            "HARNESS_OBSERVABILITY_URL",
+            "HARNESS_OBSERVABILITY_PROJECT",
+            "HARNESS_PLATFORM_WORKSPACE_ID",
+            "HARNESS_WEBHOOK_HOST",
+            "HARNESS_WEBHOOK_PORT",
+            "harness_observability_api_key",
+            "harness_platform_url",
+            "ALK_SANDBOX_TOKEN",
+            "alk_lower_token",
+        ):
+            with self.subTest(alias=alias):
+                self.assertTrue(check_variable_values({alias: "val"}))
+                self.assertTrue(check_credential_values({alias: "val"}))
 
     def test_reserved_and_invalid_aliases(self):
         for alias in [
             *RUNNER_RESERVED_ENVIRONMENT,
             "SIMULATOR_TOKEN",
+            "simulator_token",
+            "ALK_INTERNAL",
+            "alk_internal",
             "",
             "1TOKEN",
             "TOKEN-FILE",
@@ -30,6 +91,30 @@ class CredentialValidationTests(unittest.TestCase):
     def test_simulator_names_remain_valid_for_environment_variables(self):
         self.assertEqual(check_variable_values({"SIMULATOR_TOKEN": ""}), [])
         self.assertTrue(check_credential_values({"SIMULATOR_TOKEN": ""}))
+
+    def test_platform_managed_names_are_refused_as_credentials(self):
+        self.assertEqual(
+            check_credential_values({"ALK_HARNESS_MODEL": "x", "SIMULATOR_TOKEN": ""}),
+            [
+                "invalid or runner-reserved environment names: ALK_HARNESS_MODEL",
+                "SIMULATOR_ names are reserved for platform-managed credentials:"
+                " SIMULATOR_TOKEN",
+            ],
+        )
+        self.assertEqual(
+            check_credential_values({"alk_harness_model": "x", "simulator_token": ""}),
+            [
+                "invalid or runner-reserved environment names: alk_harness_model",
+                "SIMULATOR_ names are reserved for platform-managed credentials:"
+                " simulator_token",
+            ],
+        )
+
+    def test_the_runner_webhook_address_is_reserved(self):
+        for name in ("HARNESS_WEBHOOK_HOST", "HARNESS_WEBHOOK_PORT"):
+            with self.subTest(name=name):
+                self.assertTrue(is_reserved_environment_name(name))
+                self.assertTrue(check_credential_values({name: "x"}))
 
     def test_count_limit(self):
         values = {f"TOKEN_{number}": "" for number in range(100)}
@@ -52,6 +137,80 @@ class CredentialValidationTests(unittest.TestCase):
             check_credential_values({"TOKEN": object(), "OTHER": None}),
             ["values must be strings: OTHER, TOKEN"],
         )
+
+    def test_reserved_environment_helpers(self):
+        for name in (
+            "HARNESS_OBSERVABILITY",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "HARNESS_OBSERVABILITY_SECRET_KEY",
+            "HARNESS_OBSERVABILITY_URL",
+            "HARNESS_OBSERVABILITY_PROJECT",
+            "HARNESS_PLATFORM_API_KEY",
+            "HARNESS_PLATFORM_WORKSPACE_ID",
+            "SIMULATOR_OPENAI_API_KEY",
+            "ALK_SCAN_MAX_SECONDS",
+            "PATH",
+            "harness_observability_api_key",
+            "harness_platform_url",
+            "simulator_token",
+            "alk_internal",
+            " harness_observability_api_key ",
+        ):
+            with self.subTest(reserved=name):
+                self.assertTrue(is_reserved_environment_name(name))
+        for name in (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "DB_URL",
+            "FI_PROJECT_NAME",
+            "FI_API_KEY",
+            "FI_SECRET_KEY",
+            "FI_BASE_URL",
+            "",
+            "   ",
+            None,
+            123,
+        ):
+            with self.subTest(allowed=name):
+                self.assertFalse(is_reserved_environment_name(name))
+        self.assertEqual(
+            filter_user_environment_names(
+                [
+                    "OPENAI_API_KEY",
+                    "FI_API_KEY",
+                    "FI_SECRET_KEY",
+                    "FI_BASE_URL",
+                    "HARNESS_OBSERVABILITY_API_KEY",
+                    "harness_platform_url",
+                    "SIMULATOR_TOKEN",
+                    "simulator_token",
+                    "ALK_HARNESS",
+                    "alk_internal",
+                    "DB_URL",
+                ]
+            ),
+            ["OPENAI_API_KEY", "FI_API_KEY", "FI_SECRET_KEY", "FI_BASE_URL", "DB_URL"],
+        )
+
+    def test_agent_env_names_keep_required_names_inside_the_cap(self):
+        env_names = [f"ENV_{i}" for i in range(MAX_AGENT_ENV_NAMES)]
+
+        merged, required = user_agent_env_names(
+            [*env_names, "HARNESS_OBSERVABILITY_API_KEY", "harness_platform_url"],
+            ["MUST_HAVE_KEY", "SIMULATOR_TOKEN", "simulator_token", "alk_internal"],
+        )
+
+        self.assertEqual(required, ["MUST_HAVE_KEY"])
+        self.assertEqual(len(merged), MAX_AGENT_ENV_NAMES)
+        self.assertEqual(merged[0], "MUST_HAVE_KEY")
+        for reserved in (
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "harness_platform_url",
+            "SIMULATOR_TOKEN",
+            "simulator_token",
+            "alk_internal",
+        ):
+            self.assertNotIn(reserved, merged)
 
 
 if __name__ == "__main__":

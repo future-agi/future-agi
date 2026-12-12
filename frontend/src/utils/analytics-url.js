@@ -29,6 +29,8 @@ export const ONE_TIME_PARAMS = new Set([
   "samlresponse",
   "samlrequest",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 // Secrets masked inside text and URL properties sent to analytics; ONE_TIME_PARAMS stays the list removed from analytics page addresses.
@@ -42,6 +44,8 @@ export const ONE_TIME_SECRET_PARAMS = new Set([
   "onboarding_gcp_token",
   "samlresponse",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 const BASE = "https://analytics-url.invalid";

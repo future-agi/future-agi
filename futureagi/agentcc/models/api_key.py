@@ -60,6 +60,14 @@ class AgentccAPIKey(BaseModel):
     allowed_models = models.JSONField(default=list, blank=True)
     allowed_providers = models.JSONField(default=list, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
+    METADATA_ENFORCEMENT_CHOICES = [
+        ("off", "Off"),
+        ("log_only", "Log only"),
+        ("reject", "Reject"),
+    ]
+    metadata_enforcement = models.CharField(
+        max_length=10, choices=METADATA_ENFORCEMENT_CHOICES, default="off"
+    )
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
 

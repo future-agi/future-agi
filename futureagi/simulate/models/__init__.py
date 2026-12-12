@@ -97,6 +97,7 @@ from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
+from .rl_training_run import RlTrainingRun
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
@@ -111,6 +112,7 @@ from .test_execution import (
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
+from .url_gym import HarnessUrlGymBuild
 
 __all__ = [
     "SimulateAsk",
@@ -174,12 +176,14 @@ __all__ = [
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
     "HarnessTaskSplitChoice",
+    "HarnessUrlGymBuild",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
     "RlEvaluation",
     "RlEvaluationTrial",
     "RlSession",
+    "RlTrainingRun",
     "RunTest",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",

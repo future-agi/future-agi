@@ -23,7 +23,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
-from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
+from saml2_auth.tests.conftest import bound_attempt, complete, post_acs, seat
 from saml2_auth.tests.saml_fixtures import build_idp_metadata
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -232,6 +232,8 @@ def test_e_foreign_delete_is_404_and_leaves_row_alive(saml_tenants, idp_a, idp_b
 
 
 def test_e_non_admin_member_cannot_change_the_idp(saml_tenants, idp_a):
+    # A seat, so the IdP admin check refuses the member, not the no-seat rule.
+    seat(saml_tenants.a2, saml_tenants.workspace_a)
     member = _client(saml_tenants.a2)
 
     put = member.put(
@@ -246,12 +248,16 @@ def test_e_non_admin_member_cannot_change_the_idp(saml_tenants, idp_a):
     delete = member.delete(f"/saml2_auth/idp-uploads/{idp_a.id}/")
 
     assert put.status_code == 403
+    assert put.json()["code"] == "permission_denied"
     assert delete.status_code == 403
+    assert delete.json()["code"] == "permission_denied"
     idp_a.refresh_from_db(from_queryset=SAMLMetadataModel.all_objects)
     assert (idp_a.deleted, idp_a.is_enabled, idp_a.name) == (False, True, None)
 
 
 def test_e_non_admin_member_cannot_upload_an_idp(saml_tenants, idp_metadata):
+    # A seat, so the IdP admin check refuses the member, not the no-seat rule.
+    seat(saml_tenants.a2, saml_tenants.workspace_a)
     response = _client(saml_tenants.a2).post(
         "/saml2_auth/idp-uploads/",
         {
@@ -266,6 +272,7 @@ def test_e_non_admin_member_cannot_upload_an_idp(saml_tenants, idp_metadata):
     )
 
     assert response.status_code == 403
+    assert response.json()["code"] == "permission_denied"
     assert not SAMLMetadataModel.all_objects.filter(
         organization=saml_tenants.org_a
     ).exists()

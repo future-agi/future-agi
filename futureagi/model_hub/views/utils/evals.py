@@ -1,7 +1,7 @@
 import copy
 import json
+import re
 import time
-import traceback
 import uuid
 from decimal import Decimal
 
@@ -9,7 +9,9 @@ import structlog
 from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
+from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -42,8 +44,8 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -51,10 +53,59 @@ logger = structlog.get_logger(__name__)
 # run was checked against (``run_eval_func``'s ``playground_call_id``).
 PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 
+# The reason a failed run records when it failed for any reason other than a
+# setup error below. The judge runner's exception text can quote a provider's
+# reply, so it is never recorded or logged; the log names the error class.
+EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
+
+# Setup errors whose text is always the backend's own and says what to change
+# (the views show it as it is), so a failed run records that text.
+_SETUP_ERRORS = (
+    EvalConfigError,
+    CodeEvalSetupError,
+    UnavailableModelError,
+    MissingProviderKeyError,
+    ProviderKeyRejectedError,
+    ServingUnavailableError,
+)
+
+# The agent evaluator refuses a mapping that lacks a required input with a
+# ValueError in exactly this shape. It names only the template's and the
+# mapping's keys, never their values, and says what to change, so a failed run
+# records it. Only a whole message of this shape counts, and every key in it
+# must be a plain identifier.
+_INPUT_KEY = r"[A-Za-z_][A-Za-z0-9_]*"
+_INPUT_KEY_LIST = rf"\[(?:'{_INPUT_KEY}'(?:, '{_INPUT_KEY}')*)?\]"
+MISSING_INPUT_MESSAGE = re.compile(
+    rf"Missing required input\(s\) for eval: {_INPUT_KEY}(?:, {_INPUT_KEY})*\. "
+    rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
+    rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
+    r"in this evaluator's variable mapping\."
+)
+
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+
+
+def failed_evaluation_reason(error: BaseException) -> str:
+    """The reason recorded for a run that failed with ``error``.
+
+    A failed Jev run gets its fixed text, and a setup error or a missing input
+    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
+    its own text.
+    """
+    from tfc.ee_gates import jev_error_message
+
+    jev_message = jev_error_message(error)
+    if jev_message is not None:
+        return jev_message
+    if isinstance(error, _SETUP_ERRORS):
+        return str(error)
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+        return str(error)
+    return EVALUATION_FAILED_REASON
 
 
 def _canonical_playground_output(
@@ -78,6 +129,116 @@ def _canonical_playground_output(
     if payload.get("ground_truth_examples") is None:
         payload.pop("ground_truth_examples", None)
     return payload
+
+
+def _build_eval_setup(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+    use_working_copy=False,
+    resolved_version=None,
+):
+    call_type = config.get("call_type", None)
+    protect = False
+    is_only_eval = True
+    if call_type:
+        if call_type == "protect":
+            protect = True
+            is_only_eval = False
+
+    # The evaluator set-up writes its settings into the dict it is given.
+    data_config = copy.deepcopy(config.get("config")) if config else {}
+    if not isinstance(data_config, dict):
+        data_config = {}
+    eval_id = eval_id or template.config.get("eval_type_id")
+
+    # Code evals: if the template is explicitly a code eval AND has code,
+    # ensure eval_id is set to CustomCodeEval (guards against frontend saving
+    # the wrong eval_type_id). Don't override for other eval types even if
+    # they happen to have a stale "code" key in their config.
+    if (
+        template.config.get("code")
+        and template.config.get("eval_type_id") == "CustomCodeEval"
+        and eval_id != "CustomCodeEval"
+    ):
+        eval_id = "CustomCodeEval"
+
+    # get eval class from eval_id (use provided eval_id if available, otherwise from template)
+    from evaluations.engine.registry import get_eval_class
+
+    eval_class = globals().get(eval_id)
+    if not eval_class:
+        try:
+            eval_class = get_eval_class(eval_id)
+        except Exception:
+            pass
+    futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
+    runner = EvaluationRunner(
+        eval_id,
+        is_only_eval=is_only_eval,
+        format_output=True,
+        futureagi_eval=futureagi_eval,
+        source=source,
+        source_id=str(template.id),
+        protect=protect,
+        organization_id=org.id,
+        workspace_id=workspace.id if workspace else None,
+        use_working_copy=use_working_copy,
+    )
+    # Ground-truth and feedback examples join the evaluator's message. A caller
+    # that measured that message before sending passes ``with_examples=False``,
+    # so what it measured is what is sent.
+    runner.examples_from_feedback = with_examples
+    # Read by the evaluator's set-up below, so set first. The caller passes the
+    # version only when building from saved versions is enabled; otherwise the
+    # legacy branch overlays its snapshot.
+    runner._resolved_version = resolved_version
+    runner.eval_template = template
+    if "mapping" in data_config:
+        data_config.pop("mapping")
+
+    eval_instance = runner._create_eval_instance(
+        config=data_config,
+        eval_class=eval_class,
+        model=model,
+        kb_id=kb_id,
+        runtime_config=config,
+    )
+    return runner, eval_instance, eval_id, futureagi_eval
+
+
+def build_eval_instance(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+):
+    """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
+    _, eval_instance, _, _ = _build_eval_setup(
+        config,
+        template,
+        org,
+        model=model,
+        eval_id=eval_id,
+        workspace=workspace,
+        kb_id=kb_id,
+        source=source,
+        with_examples=with_examples,
+    )
+    return eval_instance
 
 
 def run_eval_func(
@@ -160,8 +321,6 @@ def run_eval_func(
                     "Use LLM-as-a-Judge or Code evaluations instead."
                 )
 
-        # call_type = config["mapping"].get("call_type",None) ## doubt
-        call_type = config.get("call_type", None)
         workspace = kwargs.get("workspace", None)
         input_data_types = kwargs.get("input_data_types", {})
         error_localizer = kwargs.get("error_localizer", False)
@@ -176,88 +335,21 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
-        protect = False
-        is_only_eval = True
-        if call_type:
-            if call_type == "protect":
-                protect = True
-                is_only_eval = False
-
-        # Run the evaluation and get the result
-        # The evaluator set-up writes its settings into the dict it is given.
-        data_config = copy.deepcopy(config.get("config")) if config else {}
-        if not isinstance(data_config, dict):
-            data_config = {}
-        eval_id = kwargs.get("eval_id", None) or template.config.get("eval_type_id")
-
-        # Code evals: if the template is explicitly a code eval AND has code,
-        # ensure eval_id is set to CustomCodeEval (guards against frontend saving
-        # the wrong eval_type_id). Don't override for other eval types even if
-        # they happen to have a stale "code" key in their config.
-        if (
-            template.config.get("code")
-            and template.config.get("eval_type_id") == "CustomCodeEval"
-            and eval_id != "CustomCodeEval"
-        ):
-            eval_id = "CustomCodeEval"
-
-        # get eval class from eval_id (use provided eval_id if available, otherwise from template)
-        from evaluations.engine.registry import get_eval_class
-
-        eval_class = globals().get(eval_id)
-        if not eval_class:
-            try:
-                eval_class = get_eval_class(eval_id)
-            except Exception:
-                pass
-        futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
         source = kwargs.get("source", "eval_playground")
-        runner = EvaluationRunner(
-            eval_id,
-            is_only_eval=is_only_eval,
-            format_output=True,
-            futureagi_eval=futureagi_eval,
-            source=source,
-            source_id=str(template.id),
-            protect=protect,
-            organization_id=org.id,
-            workspace_id=workspace.id if workspace else None,
-            use_working_copy=use_working_copy,
-        )
-        # Ground-truth and feedback examples join the evaluator's message. A caller
-        # that measured that message before sending passes ``with_examples=False``,
-        # so what it measured is what is sent.
         with_examples = kwargs.get("with_examples", True)
-        runner.examples_from_feedback = with_examples
 
-        source_config = {
-            "reference_id": str(template.id),
-            "is_futureagi_eval": futureagi_eval,
-        }
-        if input_data_types:
-            source_config.update({"input_data_types": input_data_types})
-        source_config.update({"mappings": mappings, "source": "eval_playground"})
-        # api_call_log_row = log_and_deduct_cost_for_api_request(organization=org,api_call_type=APICallTypeChoices.DATASET_EVALUATION.value, config=source_config, source='eval_playground',source_id=template.id, workspace=workspace)
-
-        # if not api_call_log_row:
-        #     raise ValueError("API call not allowed : Error validating the api call.")
-
-        # if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
-        #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
-
-        # Only attach the resolved version to the runner when building from saved
-        # versions is enabled; otherwise the legacy branch overlays its snapshot.
-        runner._resolved_version = tracked_version if build_from_version else None
-        runner.eval_template = template
-        if "mapping" in data_config:
-            data_config.pop("mapping")
-
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
+        runner, eval_instance, eval_id, futureagi_eval = _build_eval_setup(
+            config,
+            template,
+            org,
             model=model,
+            eval_id=kwargs.get("eval_id", None),
+            workspace=workspace,
             kb_id=kb_id,
-            runtime_config=config,
+            source=source,
+            with_examples=with_examples,
+            use_working_copy=use_working_copy,
+            resolved_version=tracked_version if build_from_version else None,
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
@@ -701,15 +793,13 @@ def run_eval_func(
     except Exception as e:
         try:
             if api_call_log_row:
-                from tfc.ee_gates import jev_error_message
-
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 current_config = json.loads(api_call_log_row.config)
                 current_config.update(
                     {
                         "output": {
                             "output": None,
-                            "reason": jev_error_message(e) or str(e),
+                            "reason": failed_evaluation_reason(e),
                         },
                         "mappings": mappings,
                         "required_keys": list(mappings.keys()),
@@ -717,9 +807,14 @@ def run_eval_func(
                 )
                 api_call_log_row.config = json.dumps(current_config, default=str)
                 api_call_log_row.save()
-        except Exception as exc:
-            logger.exception(f"Error updating api call log row status: {str(exc)}")
-            pass
+        except Exception as exc:  # noqa: BLE001 - best-effort record of a failure
+            # Raised while handling the run's failure: a rendered traceback
+            # would quote the run's exception too, so log classes and frames.
+            logger.error(
+                "evaluation_failure_not_recorded",
+                error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
+            )
 
         if isinstance(e, UnavailableModelError):
             # A saved model retired from the catalog is the user's to replace,
@@ -736,7 +831,11 @@ def run_eval_func(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
         else:
-            logger.exception(f"Error running evaluation: {str(e)}")
+            logger.error(
+                "evaluation_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         raise e
 
 
@@ -899,17 +998,21 @@ def process_eval_for_single_row(
             "error_code": error.code,
         }
     except Exception as e:
+        reason = failed_evaluation_reason(e)
         try:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             current_config = json.loads(api_call_log_row.config)
-            current_config.update({"output": {"output": None, "reason": str(e)}})
+            current_config.update({"output": {"output": None, "reason": reason}})
             api_call_log_row.config = json.dumps(current_config, default=str)
             api_call_log_row.save()
         except Exception:
             pass
-        traceback.print_exc()
-        response = {"reason": get_specific_error_message(e), "output_type": "reason"}
-        return response
+        logger.error(
+            "evaluation_row_run_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
+        return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
 
@@ -1012,4 +1115,10 @@ def run_eval_func_task(
     except Exception as e:
         if log_lookup_failed:
             raise
-        logger.exception(f"Error running evaluation for feedback: {str(e)}")
+        # Usually the run's own failure, raised again by run_eval_func: its
+        # text is not logged there, so it is not logged here either.
+        logger.error(
+            "feedback_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )

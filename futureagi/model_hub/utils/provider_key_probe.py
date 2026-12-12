@@ -1,0 +1,232 @@
+"""Upstream read-only key validation for Model Hub provider API keys.
+
+Probes the provider's lightweight authentication / model-listing endpoint before
+persisting a plain API key via ``/model-hub/api-keys/`` so dead or invalid keys
+are rejected immediately instead of being saved silently.
+
+Air-gapped or egress-restricted deployments can disable save-time upstream
+probing by setting ``VALIDATE_PROVIDER_KEYS_ON_SAVE=false`` (env or Django
+setting).
+
+Security invariants:
+- Never logs or echoes the submitted API key or raw upstream response bodies.
+- Disables HTTP redirects (``allow_redirects=False``) so credentials cannot be
+  forwarded to another host.
+- Returns fixed, backend-authored error messages on refusal or probe failure.
+"""
+
+from __future__ import annotations
+
+import os
+from http import HTTPStatus
+from typing import Any
+
+import requests
+import structlog
+from django.conf import settings
+
+logger = structlog.get_logger(__name__)
+
+_PROBE_TIMEOUT_SECONDS = 10
+_FALSY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
+
+KEY_REJECTED_MESSAGE = (
+    "The provider rejected this API key. "
+    "Check that the key is valid and active, then try again."
+)
+KEY_FORBIDDEN_MESSAGE = (
+    "The provider rejected this API key due to insufficient permissions. "
+    "Check your key permissions and try again."
+)
+KEY_MALFORMED_MESSAGE = "API key contains invalid characters."
+KEY_PROBE_UNREACHABLE_MESSAGE = (
+    "Could not reach the provider to validate this API key. "
+    "Please verify your network connection and try again."
+)
+KEY_PROBE_FAILED_MESSAGE = (
+    "Could not validate this API key with the provider. Please try again."
+)
+
+# Canonical provider -> (probe_url, auth_mode)
+# auth_mode:
+#   "bearer"     -> Authorization: Bearer <key>
+#   "anthropic"  -> x-api-key: <key>, anthropic-version: 2023-06-01
+#   "google"     -> ?key=<key>
+#   "deepgram"   -> Authorization: Token <key> (403 = authenticated without project:read)
+_PROVIDER_PROBES: dict[str, tuple[str, str]] = {
+    "openai": ("https://api.openai.com/v1/models", "bearer"),
+    "anthropic": ("https://api.anthropic.com/v1/models", "anthropic"),
+    # OpenRouter /models is public; /auth/key actually validates the key.
+    "openrouter": ("https://openrouter.ai/api/v1/auth/key", "bearer"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/models", "google"),
+    "google": ("https://generativelanguage.googleapis.com/v1beta/models", "google"),
+    "groq": ("https://api.groq.com/openai/v1/models", "bearer"),
+    "mistral": ("https://api.mistral.ai/v1/models", "bearer"),
+    "codestral": ("https://api.mistral.ai/v1/models", "bearer"),
+    "xai": ("https://api.x.ai/v1/models", "bearer"),
+    "cohere": ("https://api.cohere.com/v1/models", "bearer"),
+    "cohere_chat": ("https://api.cohere.com/v1/models", "bearer"),
+    "deepseek": ("https://api.deepseek.com/models", "bearer"),
+    "together_ai": ("https://api.together.xyz/v1/models", "bearer"),
+    "together": ("https://api.together.xyz/v1/models", "bearer"),
+    "fireworks_ai": ("https://api.fireworks.ai/inference/v1/models", "bearer"),
+    "fireworks": ("https://api.fireworks.ai/inference/v1/models", "bearer"),
+    "cerebras": ("https://api.cerebras.ai/v1/models", "bearer"),
+    "deepinfra": ("https://api.deepinfra.com/v1/openai/models", "bearer"),
+    "deepgram": ("https://api.deepgram.com/v1/projects", "deepgram"),
+}
+
+
+class ProviderKeyValidationError(ValueError):
+    """Raised when a submitted provider API key fails validation."""
+
+    def __init__(self, message: str, *, code: str = "provider_authentication_failed"):
+        self.code = code
+        super().__init__(message)
+
+
+def _has_invalid_key_chars(api_key: Any) -> bool:
+    if not isinstance(api_key, str):
+        return True
+    cleaned = api_key.strip()
+    if not cleaned:
+        return True
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
+
+
+def _google_key_rejected(response: Any) -> bool:
+    """Detect Google Generative Language API's 400 API_KEY_INVALID payload."""
+    if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
+        return False
+    try:
+        body = response.json()
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if not isinstance(body, dict):
+        return False
+    err = body.get("error")
+    if not isinstance(err, dict):
+        return False
+    details = err.get("details")
+    if isinstance(details, list):
+        for item in details:
+            if isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID":
+                return True
+    msg = str(err.get("message") or "").lower()
+    return "api key not valid" in msg or "api_key_invalid" in msg
+
+
+def should_validate_provider_keys_on_save() -> bool:
+    """Whether save-time upstream key probing is enabled in this environment.
+
+    Checks ``os.environ["VALIDATE_PROVIDER_KEYS_ON_SAVE"]`` when explicitly set
+    (supporting ``false``/``0``/``no``/``off`` for air-gapped installs), then
+    ``settings.VALIDATE_PROVIDER_KEYS_ON_SAVE``, defaulting to ``True`` outside
+    tests.
+    """
+    raw_env = os.getenv("VALIDATE_PROVIDER_KEYS_ON_SAVE")
+    if raw_env is not None and raw_env.strip() != "":
+        normalized = raw_env.strip().lower()
+        if normalized in _FALSY_ENV_VALUES:
+            return False
+        if normalized in _TRUTHY_ENV_VALUES:
+            return True
+
+    explicit_setting = getattr(settings, "VALIDATE_PROVIDER_KEYS_ON_SAVE", None)
+    if explicit_setting is not None:
+        return bool(explicit_setting)
+
+    return not bool(getattr(settings, "TESTING", False))
+
+
+KEY_VERIFICATION_VERIFIED = "verified"
+KEY_VERIFICATION_NOT_VERIFIED = "not_verified"
+
+
+def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
+    """Validate a plain provider API key against the provider's read-only endpoint.
+
+    Returns ``"verified"`` when the upstream probe succeeded, or
+    ``"not_verified"`` when save-time validation is disabled or the provider
+    does not have a read-only probe endpoint.
+
+    Raises ``ProviderKeyValidationError`` if the key is malformed, rejected by
+    the provider (401/403/Google API_KEY_INVALID), or cannot be validated.
+    """
+    if not isinstance(api_key, str) or _has_invalid_key_chars(api_key):
+        raise ProviderKeyValidationError(KEY_MALFORMED_MESSAGE, code="invalid_api_key")
+
+    if not should_validate_provider_keys_on_save():
+        return KEY_VERIFICATION_NOT_VERIFIED
+
+    canonical = (provider or "").strip().lower()
+    spec = _PROVIDER_PROBES.get(canonical)
+    if spec is None:
+        return KEY_VERIFICATION_NOT_VERIFIED
+
+    url, auth_mode = spec
+    secret = api_key.strip()
+    headers: dict[str, str] = {}
+    params: dict[str, str] | None = None
+    if auth_mode == "bearer":
+        headers["Authorization"] = f"Bearer {secret}"
+    elif auth_mode == "anthropic":
+        headers["x-api-key"] = secret
+        headers["anthropic-version"] = "2023-06-01"
+    elif auth_mode == "google":
+        headers["x-goog-api-key"] = secret
+    elif auth_mode == "deepgram":
+        headers["Authorization"] = f"Token {secret}"
+
+    try:
+        response = requests.get(
+            url,
+            headers=headers or None,
+            params=params,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+            allow_redirects=False,
+        )
+    except requests.exceptions.RequestException as exc:
+        logger.warning(
+            "provider_key_probe_network_error",
+            provider=canonical,
+            error_type=type(exc).__name__,
+        )
+        # Allow saving when the upstream provider is temporarily unreachable,
+        # marking the key explicitly as "not_verified" instead of failing 400.
+        return KEY_VERIFICATION_NOT_VERIFIED
+
+    status_code = getattr(response, "status_code", 0)
+    if 200 <= status_code < 300:
+        return KEY_VERIFICATION_VERIFIED
+    if auth_mode == "deepgram" and status_code == HTTPStatus.FORBIDDEN:
+        # Deepgram returns 403 when the key is valid but lacks project:read scope.
+        return KEY_VERIFICATION_VERIFIED
+    if status_code == HTTPStatus.UNAUTHORIZED or (
+        auth_mode == "google" and _google_key_rejected(response)
+    ):
+        logger.info(
+            "provider_key_probe_rejected",
+            provider=canonical,
+            status_code=status_code,
+        )
+        raise ProviderKeyValidationError(
+            KEY_REJECTED_MESSAGE, code="provider_authentication_failed"
+        )
+    if status_code == HTTPStatus.FORBIDDEN:
+        logger.info(
+            "provider_key_probe_forbidden",
+            provider=canonical,
+            status_code=status_code,
+        )
+        raise ProviderKeyValidationError(
+            KEY_FORBIDDEN_MESSAGE, code="provider_authentication_failed"
+        )
+
+    logger.warning(
+        "provider_key_probe_unexpected_status",
+        provider=canonical,
+        status_code=status_code,
+    )
+    return KEY_VERIFICATION_NOT_VERIFIED

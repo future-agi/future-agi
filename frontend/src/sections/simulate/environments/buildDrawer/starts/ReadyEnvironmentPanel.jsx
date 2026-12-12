@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -23,15 +23,14 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessAdaptation,
   createHarnessCustomization,
 } from "src/api/harness/releases";
-import { harnessJobQuery } from "src/api/simulate-environments/environment";
 import {
   containerImageRuntimeLabel,
   formatInspectDate,
@@ -42,6 +41,10 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import {
+  formatRepeatsMetric,
+  graderLabelOf,
+} from "../../benchmarks/benchmarkCopy";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { MONO } from "../forms/formBits";
@@ -52,6 +55,8 @@ import ReadyAgentConnectSidebar, {
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
+import AdaptProgress from "./AdaptProgress";
+import { adaptSteps } from "./adaptSteps";
 import { useAdaptedVersion, useFit } from "./useAgentFit";
 import BuildSourceFields from "../forms/shared/BuildSourceFields";
 import useBuildSources from "../forms/shared/useBuildSources";
@@ -103,8 +108,19 @@ const firstOf = (items, more) =>
 /* World: what the environment is, in one line each, and its sections in full on request. */
 function WorldTab({ world, onUse }) {
   const [details, setDetails] = useState(false);
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
   const imageProvenance = world.containerImage || null;
+  const sourceLabel = world.benchmarkRelease
+    ? "Public benchmark"
+    : imageProvenance
+      ? "Private container image"
+      : "Future AGI catalogue";
+  const hasDetails =
+    tables.length > 0 ||
+    world.toolList.length > 0 ||
+    world.rules.length > 0 ||
+    world.apps.length > 0;
   const inspectedDate = imageProvenance?.inspectedAt
     ? formatInspectDate(imageProvenance.inspectedAt)
     : null;
@@ -119,8 +135,10 @@ function WorldTab({ world, onUse }) {
           icon={<Iconify icon="solar:lock-keyhole-linear" width={18} />}
         >
           Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
-          tasks. The source tasks and scoring checks are fixed. Customize
-          creates an unlocked private copy.
+          tasks. The source tasks and scoring checks are fixed.
+          {isLockedBenchmark
+            ? " Copy to edit creates an unlocked private copy."
+            : " Customize creates an unlocked private copy."}
         </Alert>
       )}
       {world.copyOf && !world.lock && (
@@ -134,7 +152,7 @@ function WorldTab({ world, onUse }) {
           <Typography sx={{ ...T13 }}>{world.tagline}</Typography>
         )}
         <Typography sx={{ ...T12, color: "text.secondary", mt: 0.5 }}>
-          {`${imageProvenance ? "Private container image" : "Future AGI catalogue"} · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
+          {`${sourceLabel} · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
         </Typography>
         {world.exampleRequests[0] && (
           <Typography
@@ -175,7 +193,7 @@ function WorldTab({ world, onUse }) {
               .join(" · ")}
           </Row>
         )}
-        <Row label="Scenarios">
+        <Row label={isLockedBenchmark ? "Tasks" : "Scenarios"}>
           {`${world.scenarioCount} in the base suite, each proved on this world`}
         </Row>
         {imageProvenance?.digest && (
@@ -198,64 +216,72 @@ function WorldTab({ world, onUse }) {
         {inspectedDate && <Row label="Inspected">{inspectedDate}</Row>}
       </StartCard>
 
-      <Button
-        size="small"
-        color="inherit"
-        onClick={() => setDetails((d) => !d)}
-        endIcon={
-          <Iconify
-            icon={
-              details
-                ? "solar:alt-arrow-up-linear"
-                : "solar:alt-arrow-down-linear"
-            }
-            width={14}
-          />
-        }
-        sx={{ ...BTN_SX, alignSelf: "flex-start", color: "text.secondary" }}
-      >
-        {details ? "Hide details" : "Show details"}
-      </Button>
+      {hasDetails && (
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => setDetails((d) => !d)}
+          endIcon={
+            <Iconify
+              icon={
+                details
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={14}
+            />
+          }
+          sx={{ ...BTN_SX, alignSelf: "flex-start", color: "text.secondary" }}
+        >
+          {details ? "Hide details" : "Show details"}
+        </Button>
+      )}
 
-      {details && (
+      {hasDetails && details && (
         <Stack spacing={2}>
-          <StartCard
-            title="Seeded records"
-            subtitle="Synthetic. The world never touches production."
-          >
-            {tables.map(([table, count]) => (
-              <Row key={table} label={table.replace(/_/g, " ")}>
-                {count.toLocaleString()}
-              </Row>
-            ))}
-          </StartCard>
-          <StartCard title="Tools">
-            {world.toolList.map((tool) => (
-              <Row
-                key={tool.name}
-                label={tool.mutates_state ? "Changes" : "Reads"}
-              >
-                <Typography
-                  component="span"
-                  sx={{ ...T13, fontFamily: "monospace" }}
+          {tables.length > 0 && (
+            <StartCard
+              title="Seeded records"
+              subtitle="Synthetic. The world never touches production."
+            >
+              {tables.map(([table, count]) => (
+                <Row key={table} label={table.replace(/_/g, " ")}>
+                  {count.toLocaleString()}
+                </Row>
+              ))}
+            </StartCard>
+          )}
+          {world.toolList.length > 0 && (
+            <StartCard title="Tools">
+              {world.toolList.map((tool) => (
+                <Row
+                  key={tool.name}
+                  label={tool.mutates_state ? "Changes" : "Reads"}
                 >
-                  {tool.name}
-                </Typography>
-                {tool.description && (
-                  <Typography sx={{ ...T12, color: "text.secondary" }}>
-                    {tool.description}
+                  <Typography
+                    component="span"
+                    sx={{ ...T13, fontFamily: "monospace" }}
+                  >
+                    {tool.name}
                   </Typography>
-                )}
-              </Row>
-            ))}
-          </StartCard>
-          <StartCard title="Rules the agent is graded on">
-            {world.rules.map((rule) => (
-              <Row key={rule.id} label={rule.id.replace(/_/g, " ")}>
-                {rule.text}
-              </Row>
-            ))}
-          </StartCard>
+                  {tool.description && (
+                    <Typography sx={{ ...T12, color: "text.secondary" }}>
+                      {tool.description}
+                    </Typography>
+                  )}
+                </Row>
+              ))}
+            </StartCard>
+          )}
+          {world.rules.length > 0 && (
+            <StartCard title="Rules the agent is graded on">
+              {world.rules.map((rule) => (
+                <Row key={rule.id} label={rule.id.replace(/_/g, " ")}>
+                  {rule.text}
+                </Row>
+              ))}
+            </StartCard>
+          )}
           {world.apps.map((app) => (
             <StartCard
               key={app.capability}
@@ -292,154 +318,6 @@ WorldTab.propTypes = {
 const suiteLabel = (suite) =>
   suite.name.endsWith("_base") ? "Base suite" : suite.name;
 
-// What running the measurable cases waits for, in the order the adaptation does it.
-const PREPARING = [
-  { key: "reading", label: "Reading your agent" },
-  {
-    key: "mapping",
-    label: "Mapping arguments and checking them on every case",
-  },
-  { key: "starting", label: "Starting the run" },
-];
-const STEP_OF_STATE = { queued: 0, provisioning: 0, running: 1 };
-
-// A run starts just after its adaptation completes; how long it is waited for, and how often.
-const RUN_WAIT_MS = 30000;
-const RUN_POLL_MS = 2000;
-const ENDED = ["failed", "canceled"];
-
-/* Run the measurable cases: the adaptation is drafted and checked without a session, then its
-   run opens. The environment page is never shown. */
-function Preparing({ jobId, onFailed, onClose }) {
-  const navigate = useNavigate();
-  const jobQuery = harnessJobQuery(jobId);
-  const { data, error, isError, refetch } = useQuery({
-    ...jobQuery,
-    // The poll stops when the job ends; a completed one is read on until its run shows.
-    refetchInterval: (query) =>
-      jobQuery.refetchInterval?.(query) ||
-      (query.state.data?.status?.state === "completed" ? RUN_POLL_MS : false),
-  });
-  const result = data?.job?.metadata?.adaptation_result;
-  const status = data?.status;
-  const completed = status?.state === "completed";
-  const run = result?.run;
-  const refused = result?.compose?.message;
-  const notStarted = result?.run_failure?.message || result?.run_failure?.code;
-  const compositionId = result?.composition_id;
-  const failure = status?.failure?.message;
-  const ended = ENDED.includes(status?.state);
-  const current = STEP_OF_STATE[status?.state] ?? (result ? 2 : 0);
-  useEffect(() => {
-    if (run) {
-      startTransition(() =>
-        navigate(
-          paths.dashboard.simulate.environments.execution(
-            compositionId,
-            run.run_test_id,
-            run.test_execution_id,
-          ),
-        ),
-      );
-    } else if (ended) {
-      onFailed(failure || "Preparing your run failed");
-    } else if (completed && refused) {
-      onFailed(`Your run can't start: ${refused}`);
-    } else if (completed && notStarted) {
-      onFailed(
-        `Your environment is ready, but its run didn't start: ${notStarted}`,
-        compositionId,
-      );
-    }
-  }, [
-    run,
-    ended,
-    failure,
-    completed,
-    refused,
-    notStarted,
-    compositionId,
-    navigate,
-    onFailed,
-  ]);
-  const [waitExpired, setWaitExpired] = useState(false);
-  const overdue = completed && !run && !refused && !notStarted;
-  useEffect(() => {
-    if (!overdue) return undefined;
-    // Elapsed time is not a run outcome. Keep polling this job with the original
-    // operation intact until the server confirms a run or an explicit failure.
-    const timer = setTimeout(() => setWaitExpired(true), RUN_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [overdue]);
-  return (
-    <Stack spacing={0.75}>
-      <Stack spacing={0.75} role="status" aria-label="Preparing your run">
-        <Typography sx={{ ...T13, fontWeight: 600 }}>
-          Preparing your run
-        </Typography>
-        {PREPARING.map((step, index) => (
-          <Stack key={step.key} direction="row" spacing={1} alignItems="center">
-            <Iconify
-              icon={
-                index < current
-                  ? "solar:check-circle-linear"
-                  : index === current
-                    ? "solar:refresh-circle-linear"
-                    : "solar:record-circle-linear"
-              }
-              width={16}
-              sx={{
-                color: index < current ? "status.success.fg" : "text.tertiary",
-              }}
-            />
-            <Typography
-              sx={{
-                ...T12,
-                color: index === current ? "text.primary" : "text.secondary",
-              }}
-            >
-              {step.label}
-            </Typography>
-          </Stack>
-        ))}
-      </Stack>
-      {overdue && waitExpired && (
-        <Alert severity="info" sx={{ ...T12 }}>
-          Run status is not confirmed yet. Still checking the original run.
-        </Alert>
-      )}
-      {isError && (
-        <Alert
-          severity="error"
-          sx={{ ...T12 }}
-          action={
-            <Button size="small" color="inherit" onClick={() => refetch()}>
-              Retry
-            </Button>
-          }
-        >
-          {`Couldn't read how your run is going: ${errorMessage(error)}`}
-        </Alert>
-      )}
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
-          This keeps going if you close it. Its environment shows in My
-          environments once it&apos;s ready.
-        </Typography>
-        <Button size="small" color="inherit" onClick={onClose} sx={BTN_SX}>
-          Close
-        </Button>
-      </Stack>
-    </Stack>
-  );
-}
-Preparing.propTypes = {
-  jobId: PropTypes.string.isRequired,
-  // (message, the environment it made if any)
-  onFailed: PropTypes.func.isRequired,
-  onClose: PropTypes.func.isRequired,
-};
-
 /*
   Use with my agent (env-world-use-agent, env-world-agent-picked, env-world-no-match): pick a
   connected agent and see how it fits, the world's tools paired with its own and the cases that
@@ -450,8 +328,18 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
+  const displayWorldName =
+    (isLockedBenchmark && world.benchmarkRelease?.benchmarkName) || world.name;
+  const benchmarkGrader = isLockedBenchmark
+    ? graderLabelOf(
+        world.benchmarkRelease?.graderKind,
+        world.benchmarkRelease?.graderLabel,
+      )
+    : null;
   const modality = modalityOfWorld(world);
-  const [, setConnectParams] = useSearchParams();
+  const [connectParams, setConnectParams] = useSearchParams();
+  const connecting = Boolean(connectParams.get(READY_CONNECT_PARAM));
   const [connectedId, setConnectedId] = useState(null);
   const { data: connected, error: connectedError } =
     useAgentDetail(connectedId);
@@ -468,7 +356,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
   const agentDetailQuery = useAgentDetail(agentId, {
-    enabled: Boolean(agentId && agent?.observeProject === undefined),
+    enabled: Boolean(
+      !isLockedBenchmark && agentId && agent?.observeProject === undefined,
+    ),
   });
   const resolvedAgent = agent
     ? agentDetailQuery.data
@@ -518,13 +408,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     ...fitQuery.fit,
     rows: pairedRows(fitQuery.fit, pairing),
   };
-  // The run being prepared.
-  const [job, setJob] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  // { message, compositionId }: what went wrong, and the environment it still made.
+  // A failed creation request stays in the drawer with a retry.
   const [error, setError] = useState(null);
-  // One key per choice, so a retried click cannot start a second adaptation. An adaptation that
-  // ended without its run, or a key already spent, takes a new one.
+  // One key per choice, so a retried click cannot start a second adaptation.
+  // A conflicting key takes a new one; a lost response reuses the original.
   const [attempt, setAttempt] = useState(0);
   const keys = useMemo(
     () => ({ review: harnessIdempotencyKey(), run: harnessIdempotencyKey() }),
@@ -554,21 +442,12 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     });
   const stopped = useCallback(
     (failure) => {
-      setJob(null);
       setSubmitting(false);
       setError(failure);
       onBusyChange?.(false);
     },
     [onBusyChange],
   );
-  const runFailed = useCallback(
-    (message, compositionId = null) => {
-      setAttempt((n) => n + 1);
-      stopped({ message, compositionId });
-    },
-    [stopped],
-  );
-
   const start = async (mode) => {
     setSubmitting(true);
     onBusyChange?.(true);
@@ -577,22 +456,26 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       const created = await createHarnessAdaptation({
         suite_id: suite.id,
         agent_version_id: version.id,
-        name: `${world.name} · ${agent.name}`,
+        name: `${displayWorldName} · ${agent.name}`,
         idempotency_key: keys[mode],
         pairing: pairingOf(fit.rows),
         mode,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      if (mode === "review") {
-        onBusyChange?.(false);
-        startTransition(() =>
-          navigate(
-            paths.dashboard.simulate.environments.detail(created.job.job_id),
-          ),
-        );
-      } else {
-        setJob({ id: created.job.job_id });
-      }
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      // Both choices open a durable page as soon as the job exists. Run mode keeps
+      // its automatic preparation and execution; it never asks for design approval.
+      onBusyChange?.(false);
+      startTransition(() =>
+        navigate(
+          mode === "run"
+            ? paths.dashboard.simulate.environments.workspaceTab(
+                created.job.job_id,
+                "runs",
+              )
+            : paths.dashboard.simulate.environments.detail(created.job.job_id),
+        ),
+      );
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
         setAttempt((n) => n + 1);
@@ -600,298 +483,364 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     }
   };
 
-  const { verdict, none, measurable } =
+  const { verdict, none, measurable, requiresMappingReview } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
-  // An agent with no tools of its own has nothing to pair, so there is nothing to adapt.
+  // An agent with no tools of its own has nothing to pair when the world requires tools.
+  // Locked public benchmarks bind canonical world tools directly on the backend, so zero-tool
+  // or partial-tool user agents can always connect and run.
   const noAgentTools =
-    Boolean(fit && fitQuery.counted) && !(fit.agent_tools || []).length;
+    !isLockedBenchmark &&
+    Boolean(fit && fitQuery.counted) &&
+    (fit.rows || []).length > 0 &&
+    !(fit.agent_tools || []).length;
   const blocked = !agent
     ? null
     : versionsError && !version
-      ? {
-          error: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
-          retry: refetchVersions,
-        }
+      ? { adapting: true }
       : versionLoading
-        ? { loading: "Reading the agent's versions" }
+        ? { adapting: true }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.error
-            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-            : !fit
-              ? { loading: "Reading your agent's tools" }
+          : fitQuery.reading || !fit
+            ? { adapting: true }
+            : fitQuery.error
+              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
               : null;
-  const waiting =
-    !fit ||
-    !fitQuery.counted ||
-    fitQuery.isFetching ||
-    Boolean(blocked) ||
-    submitting;
+  // While the environment is adapted to the agent: each step as it goes, and the one that
+  // failed and why.
+  const adaptStepsShown = blocked?.adapting
+    ? adaptSteps({
+        version:
+          versionsError && !version
+            ? {
+                failed: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
+              }
+            : versionLoading
+              ? "running"
+              : "done",
+        progress: version ? fitQuery.progress : null,
+        fitRunning: Boolean(version) && (fitQuery.running || fitQuery.reading),
+        error:
+          fitQuery.error && !fitQuery.reading
+            ? errorMessage(fitQuery.error)
+            : null,
+      }).map((step) =>
+        // A just-connected code agent's tools are still being read: not a failure yet.
+        fitQuery.reading && step.key === "agent"
+          ? {
+              ...step,
+              state: "running",
+              detail: "Your agent's code is still being read",
+            }
+          : step,
+      )
+    : null;
+  const waiting = !fit || !fitQuery.counted || Boolean(blocked) || submitting;
   // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
   const fewMeasurable =
     verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
-  const runTip = none
-    ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-    : fewMeasurable
-      ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
-      : "";
+  const runTip = isLockedBenchmark
+    ? ""
+    : requiresMappingReview
+      ? "Required tool inputs are missing. Adapt to review the mapping, or change the pairing or agent before running."
+      : none
+        ? "Nothing can be measured yet. Pair a world tool, or choose another world."
+        : fewMeasurable
+          ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+          : "";
 
   return (
-    <StartCard title="Use with my agent">
-      <Stack sx={{ p: 2 }} spacing={2}>
-        <AgentPicker
-          agents={agents}
-          isLoading={isLoading}
-          value={agentId}
-          onChange={choose}
-          modality={modality}
-          disabled={submitting}
-          onConnect={() =>
-            setConnectParams(
-              (previous) => {
-                const next = new URLSearchParams(previous);
-                next.set(READY_CONNECT_PARAM, "new");
-                return next;
-              },
-              { replace: true },
-            )
-          }
-          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
-        />
-        <ReadyAgentConnectSidebar
-          worldId={world.id}
-          modality={modality}
-          onConnected={(id) => {
-            setConnectedId(id);
-            choose(id);
-          }}
-        />
-        {connectedId === agentId &&
-          connected &&
-          connected.agentType !== modality && (
-            <Alert severity="info">
-              Your agent was connected, but this world requires a{" "}
-              {modality === "voice" ? "voice" : "chat"} agent. Choose a
-              compatible agent.
-            </Alert>
-          )}
-        {connectedError && !agent && (
-          <Alert severity="error">
-            Your agent was connected, but we couldn&apos;t reload it. Refresh to
-            select it.
-          </Alert>
-        )}
-        {effectiveAgent && projectStateKnown && !waitingForProject && (
-          <AgentTracingProjectNote
-            agent={effectiveAgent}
-            canEdit={canEdit}
-            showObservabilitySwitch={false}
-            onLinked={(proj) =>
-              setLinkedByAgent((prev) => ({
-                ...prev,
-                [effectiveAgent.id]: proj,
-              }))
-            }
-          />
-        )}
-        {fit && (
-          <WorldFitReport
-            agentName={agent.name}
-            fit={fit}
-            counting={!fitQuery.counted}
-            disabled={submitting}
-            onPair={pair}
-            onOtherWorld={onOtherWorld}
-          />
-        )}
-        {blocked?.text && (
-          <Typography sx={{ ...T12, color: "text.secondary" }}>
-            {blocked.text}
-          </Typography>
-        )}
-        {blocked?.loading && (
-          <ContentSkeleton rows={3} label={blocked.loading} />
-        )}
-        {blocked?.error && (
-          <Alert
-            severity="error"
-            sx={{ ...T12 }}
-            action={
-              <Button
-                size="small"
-                color="inherit"
-                onClick={() => blocked.retry()}
-              >
-                Retry
-              </Button>
-            }
-          >
-            {blocked.error}
-          </Alert>
-        )}
-        <Stack
-          spacing={0.75}
-          sx={{ pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}
-        >
-          <Typography sx={{ ...T12, color: "text.tertiary" }}>
-            Review before you adopt
-          </Typography>
-          {version && (
-            <Line
-              label="Agent version"
-              value={version.version_name_display || version.version_name}
+    <>
+      <ReadyAgentConnectSidebar
+        worldId={world.id}
+        modality={modality}
+        onBusyChange={onBusyChange}
+        onConnected={(id) => {
+          setConnectedId(id);
+          choose(id);
+        }}
+      />
+      <Box sx={{ display: connecting ? "none" : undefined }}>
+        <StartCard title="Use it with your agent">
+          <Stack sx={{ p: 2 }} spacing={2}>
+            <AgentPicker
+              agents={agents}
+              isLoading={isLoading}
+              value={agentId}
+              onChange={choose}
+              modality={modality}
+              disabled={submitting}
+              onConnect={() =>
+                setConnectParams(
+                  (previous) => {
+                    const next = new URLSearchParams(previous);
+                    next.set(READY_CONNECT_PARAM, "new");
+                    return next;
+                  },
+                  { replace: true },
+                )
+              }
+              subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
             />
-          )}
-          <Line
-            label="Copied"
-            value={[
-              world.recordCount != null &&
-                `${world.recordCount.toLocaleString()} seeded rows`,
-              plural(suite.scenario_count, "scenario"),
-              `release ${world.releaseName}`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          />
-          <Line
-            label="Visibility"
-            value="Private to this workspace. The release stays unchanged."
-          />
-        </Stack>
-        {error && (
-          <Alert
-            severity={error.compositionId ? "warning" : "error"}
-            sx={{ ...T12 }}
-            action={
-              error.compositionId && (
-                <Button
-                  size="small"
-                  color="inherit"
-                  onClick={() =>
-                    startTransition(() =>
-                      navigate(
-                        paths.dashboard.simulate.environments.detail(
-                          error.compositionId,
-                        ),
-                      ),
-                    )
+            {connectedId === agentId &&
+              connected &&
+              connected.agentType !== modality && (
+                <Alert severity="info">
+                  Your agent was connected, but this world requires a{" "}
+                  {modality === "voice" ? "voice" : "chat"} agent. Choose a
+                  compatible agent.
+                </Alert>
+              )}
+            {connectedError && !agent && (
+              <Alert severity="error">
+                Your agent was connected, but we couldn&apos;t reload it.
+                Refresh to select it.
+              </Alert>
+            )}
+            {!isLockedBenchmark &&
+              effectiveAgent &&
+              projectStateKnown &&
+              !waitingForProject && (
+                <AgentTracingProjectNote
+                  agent={effectiveAgent}
+                  canEdit={canEdit}
+                  showObservabilitySwitch={false}
+                  onLinked={(proj) =>
+                    setLinkedByAgent((prev) => ({
+                      ...prev,
+                      [effectiveAgent.id]: proj,
+                    }))
                   }
-                >
-                  Open environment
-                </Button>
-              )
-            }
-          >
-            {error.message}
-          </Alert>
-        )}
-        {job && (
-          <Preparing
-            jobId={job.id}
-            onFailed={runFailed}
-            onClose={() => stopped(null)}
-          />
-        )}
-      </Stack>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
-          <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
-            {plural(suite.scenario_count, "scenario")}
-          </Box>
-          {` · ${suiteLabel(suite)} · `}
-          <ButtonBase
-            disabled={submitting}
-            onClick={(event) => setSuiteAnchor(event.currentTarget)}
-            sx={{
-              ...T12,
-              fontWeight: 500,
-              color: "text.primary",
-              textDecoration: "underline",
-              textUnderlineOffset: 3,
-              verticalAlign: "baseline",
-            }}
-          >
-            Change
-          </ButtonBase>
-        </Typography>
-        <Menu
-          anchorEl={suiteAnchor}
-          open={Boolean(suiteAnchor)}
-          onClose={() => setSuiteAnchor(null)}
-        >
-          {suites.map((one) => (
-            <MenuItem
-              key={one.id}
-              selected={one.id === suite.id}
-              onClick={() => {
-                setSuiteId(one.id);
-                setSuiteAnchor(null);
-              }}
-              sx={{ ...T13, gap: 2 }}
+                />
+              )}
+            {fit && (
+              <WorldFitReport
+                agentName={agent.name}
+                fit={fit}
+                counting={!fitQuery.counted}
+                disabled={submitting}
+                lockedBenchmark={isLockedBenchmark}
+                onPair={pair}
+                onOtherWorld={onOtherWorld}
+              />
+            )}
+            {blocked?.text && (
+              <Typography sx={{ ...T12, color: "text.secondary" }}>
+                {blocked.text}
+              </Typography>
+            )}
+            {adaptStepsShown && (
+              <AdaptProgress
+                agentName={agent.name}
+                steps={adaptStepsShown}
+                onRetry={
+                  versionsError && !version ? refetchVersions : fitQuery.retry
+                }
+              />
+            )}
+            {blocked?.error && (
+              <Alert
+                severity="error"
+                sx={{ ...T12 }}
+                action={
+                  <Button
+                    size="small"
+                    color="inherit"
+                    onClick={() => blocked.retry()}
+                  >
+                    Retry
+                  </Button>
+                }
+              >
+                {blocked.error}
+              </Alert>
+            )}
+            <Stack
+              spacing={0.75}
+              sx={{ pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}
             >
-              <Box component="span" sx={{ flex: 1 }}>
-                {suiteLabel(one)}
-              </Box>
+              <Typography sx={{ ...T12, color: "text.tertiary" }}>
+                Review before you adopt
+              </Typography>
+              {version && (
+                <Line
+                  label="Agent version"
+                  value={version.version_name_display || version.version_name}
+                />
+              )}
+              <Line
+                label="Copied"
+                value={[
+                  world.recordCount != null &&
+                    `${world.recordCount.toLocaleString()} seeded rows`,
+                  plural(
+                    suite.scenario_count,
+                    isLockedBenchmark ? "task" : "scenario",
+                  ),
+                  `release ${world.releaseName}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
+              {isLockedBenchmark && world.benchmarkRelease?.repeats != null && (
+                <Line
+                  label="Repeats"
+                  value={`${formatRepeatsMetric(
+                    world.benchmarkRelease.repeats,
+                    world.benchmarkRelease.metricName,
+                  )} · locked by benchmark release`}
+                />
+              )}
+              {isLockedBenchmark && benchmarkGrader && (
+                <Line label="Grader" value={benchmarkGrader} />
+              )}
+              <Line
+                label="Visibility"
+                value="Private to this workspace. The release stays unchanged."
+              />
+            </Stack>
+            {error && (
+              <Alert
+                severity={error.compositionId ? "warning" : "error"}
+                sx={{ ...T12 }}
+                action={
+                  error.compositionId && (
+                    <Button
+                      size="small"
+                      color="inherit"
+                      onClick={() =>
+                        startTransition(() =>
+                          navigate(
+                            paths.dashboard.simulate.environments.detail(
+                              error.compositionId,
+                            ),
+                          ),
+                        )
+                      }
+                    >
+                      Open environment
+                    </Button>
+                  )
+                }
+              >
+                {error.message}
+              </Alert>
+            )}
+          </Stack>
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
               <Box
                 component="span"
+                sx={{ color: "text.primary", fontWeight: 500 }}
+              >
+                {plural(
+                  suite.scenario_count,
+                  isLockedBenchmark ? "task" : "scenario",
+                )}
+              </Box>
+              {` · ${suiteLabel(suite)} · `}
+              <ButtonBase
+                disabled={submitting}
+                onClick={(event) => setSuiteAnchor(event.currentTarget)}
                 sx={{
-                  color: "text.tertiary",
-                  fontVariantNumeric: "tabular-nums",
+                  ...T12,
+                  fontWeight: 500,
+                  color: "text.primary",
+                  textDecoration: "underline",
+                  textUnderlineOffset: 3,
+                  verticalAlign: "baseline",
                 }}
               >
-                {one.scenario_count}
-              </Box>
-            </MenuItem>
-          ))}
-        </Menu>
-        <Box flex={1} />
-        <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
-          <Tooltip
-            arrow
-            title={
-              canEdit && noAgentTools
-                ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
-                : ""
-            }
-          >
-            <span>
-              <Button
-                variant="outlined"
-                size="small"
-                color="inherit"
-                disabled={waiting || !canEdit || noAgentTools}
-                onClick={() => start("review")}
-                sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
+                Change
+              </ButtonBase>
+            </Typography>
+            <Menu
+              anchorEl={suiteAnchor}
+              open={Boolean(suiteAnchor)}
+              onClose={() => setSuiteAnchor(null)}
+            >
+              {suites.map((one) => (
+                <MenuItem
+                  key={one.id}
+                  selected={one.id === suite.id}
+                  onClick={() => {
+                    setSuiteId(one.id);
+                    setSuiteAnchor(null);
+                  }}
+                  sx={{ ...T13, gap: 2 }}
+                >
+                  <Box component="span" sx={{ flex: 1 }}>
+                    {suiteLabel(one)}
+                  </Box>
+                  <Box
+                    component="span"
+                    sx={{
+                      color: "text.tertiary",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {one.scenario_count}
+                  </Box>
+                </MenuItem>
+              ))}
+            </Menu>
+            <Box flex={1} />
+            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+              <Tooltip
+                arrow
+                title={
+                  canEdit && noAgentTools
+                    ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
+                    : ""
+                }
               >
-                Adapt to my agent
-              </Button>
-            </span>
-          </Tooltip>
-        </ViewerLock>
-        <ViewerLock
-          locked={!canEdit || !canRun}
-          title={WORKSPACE_COPY.viewer[canEdit ? "run" : "create"]}
-        >
-          <Tooltip arrow title={canEdit && canRun ? runTip : ""}>
-            <span>
-              <Button
-                variant="contained"
-                size="small"
-                color="primary"
-                disabled={waiting || none || !canEdit || !canRun}
-                onClick={() => start("run")}
-                startIcon={<Iconify icon="solar:play-bold" width={14} />}
-                sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
-              >
-                {verdict === "partial"
-                  ? `Run the ${plural(measurable, "measurable case")}`
-                  : "Run the same cases"}
-              </Button>
-            </span>
-          </Tooltip>
-        </ViewerLock>
-      </Stack>
-    </StartCard>
+                <span>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    color="inherit"
+                    disabled={waiting || !canEdit || noAgentTools}
+                    onClick={() => start("review")}
+                    sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
+                  >
+                    {isLockedBenchmark ? "Connect agent" : "Adapt to my agent"}
+                  </Button>
+                </span>
+              </Tooltip>
+            </ViewerLock>
+            <ViewerLock
+              locked={!canEdit || !canRun}
+              title={WORKSPACE_COPY.viewer[canEdit ? "run" : "create"]}
+            >
+              <Tooltip arrow title={canEdit && canRun ? runTip : ""}>
+                <span>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    color="primary"
+                    disabled={
+                      waiting ||
+                      (!isLockedBenchmark && (none || requiresMappingReview)) ||
+                      !canEdit ||
+                      !canRun
+                    }
+                    onClick={() => start("run")}
+                    startIcon={<Iconify icon="solar:play-bold" width={14} />}
+                    sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
+                  >
+                    {isLockedBenchmark
+                      ? "Connect and run"
+                      : !requiresMappingReview && verdict === "partial"
+                        ? `Run the ${plural(measurable, "measurable case")}`
+                        : "Run the same cases"}
+                  </Button>
+                </span>
+              </Tooltip>
+            </ViewerLock>
+          </Stack>
+        </StartCard>
+      </Box>
+    </>
   );
 }
 UseTab.propTypes = {
@@ -927,6 +876,9 @@ function CustomizeTab({ world }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
+  const displayWorldName =
+    (isLockedBenchmark && world.benchmarkRelease?.benchmarkName) || world.name;
   const [change, setChange] = useState("");
   const sources = useBuildSources();
   const [submitting, setSubmitting] = useState(false);
@@ -948,7 +900,7 @@ function CustomizeTab({ world }) {
     try {
       const payload = {
         suite_id: world.suite.id,
-        name: `${world.name} copy`,
+        name: `${displayWorldName} copy`,
         change: change.trim(),
         ...(sources.selection ? { source_selection: sources.selection } : {}),
       };
@@ -961,6 +913,7 @@ function CustomizeTab({ world }) {
         idempotency_key: submission.current.key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       startTransition(() =>
         navigate(
           paths.dashboard.simulate.environments.detail(created.job.job_id),
@@ -975,15 +928,15 @@ function CustomizeTab({ world }) {
   };
   return (
     <StartCard
-      title="Customize a private copy"
+      title={isLockedBenchmark ? "Copy to edit" : "Customize a private copy"}
       subtitle="Your own editable copy. Its scores won't compare with this release."
     >
       <Stack sx={{ p: 2 }} spacing={1.5}>
-        {world.lock && (
+        {(world.lock || isLockedBenchmark) && (
           <Alert severity="info">
-            You will create an unlocked private copy. The locked source stays
-            unchanged; validate and lock the resulting environment separately
-            for a new comparison baseline.
+            {isLockedBenchmark
+              ? "Creates an editable private copy without modifying the locked benchmark. Scores on the copy are separate from the locked benchmark baseline."
+              : "You will create an unlocked private copy. The locked source stays unchanged; validate and lock the resulting environment separately for a new comparison baseline."}
           </Alert>
         )}
         <TextField
@@ -994,7 +947,7 @@ function CustomizeTab({ world }) {
           value={change}
           disabled={submitting}
           onChange={(e) => setChange(e.target.value)}
-          placeholder={`What should change in ${world.name}? For example: refunds over $500 need a supervisor.`}
+          placeholder={`What should change in ${displayWorldName}? For example: refunds over $500 need a supervisor.`}
           inputProps={{ "aria-label": "What should change", maxLength: 4000 }}
           sx={INPUT_SX}
         />
@@ -1046,10 +999,13 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const [params] = useSearchParams();
+  const connecting = Boolean(params.get(READY_CONNECT_PARAM));
   const [tab, setTab] = useState(
-    params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
+    connecting ? "start" : item.initialTab || "world",
   );
+  const activeTab = connecting ? "start" : tab;
   const [busy, setBusy] = useState(false);
   // A tab stays mounted once opened, so what was typed or picked there is still
   // there on the way back.
@@ -1063,15 +1019,15 @@ export default function ReadyEnvironmentPanel({
     value: id,
     id: ids(id).tab,
     "aria-controls": ids(id).panel,
-    disabled: busy,
+    disabled: busy || connecting,
   });
   const panel = (id, node) =>
-    opened.has(id) && (
+    (opened.has(id) || activeTab === id) && (
       <Box
         role="tabpanel"
         id={ids(id).panel}
         aria-labelledby={ids(id).tab}
-        hidden={tab !== id}
+        hidden={activeTab !== id}
       >
         {node}
       </Box>
@@ -1085,10 +1041,13 @@ export default function ReadyEnvironmentPanel({
   );
   return (
     <Stack spacing={2} sx={{ pb: 2.5 }}>
-      <Tabs value={tab} onChange={(_, v) => show(v)}>
+      <Tabs value={activeTab} onChange={(_, v) => show(v)}>
         <Tab label="World" {...tabProps("world")} />
         <Tab label="Use with my agent" {...tabProps("start")} />
-        <Tab label="Customize" {...tabProps("customize")} />
+        <Tab
+          label={isLockedBenchmark ? "Copy to edit" : "Customize"}
+          {...tabProps("customize")}
+        />
       </Tabs>
       {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
       {panel(

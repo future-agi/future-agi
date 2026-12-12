@@ -660,7 +660,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>MCP</b></td>
 <td><code>GET /-/mcp/tools</code> · prompts · resources · status · <code>POST /-/mcp/test</code></td>
-<td>Full MCP server + client · tool governance · MCP security guardrail</td>
+<td>Full MCP server + client · tool governance · MCP security guardrail (wire names use <code>&lt;server&gt;__&lt;tool&gt;</code>; Omega CLI local specs use <code>&lt;server&gt;_&lt;tool&gt;</code>)</td>
 </tr>
 <tr>
 <td><b>Scheduled jobs</b></td>

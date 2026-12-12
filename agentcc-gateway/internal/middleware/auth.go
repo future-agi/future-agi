@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -37,7 +39,28 @@ func KeyAuth(keyStore *auth.KeyStore, enabled ...bool) func(http.Handler) http.H
 				return
 			}
 
-			if !anyKeyAuthenticates(keyStore, extractRequestAPIKeys(r)) {
+			ok, err := anyKeyAuthenticates(r.Context(), keyStore, extractRequestAPIKeys(r))
+			if err != nil {
+				if errors.Is(err, auth.ErrAuthStoreUnavailable) {
+					models.WriteError(w, &models.APIError{
+						Status:     http.StatusServiceUnavailable,
+						Type:       models.ErrTypeServer,
+						Code:       "auth_store_unavailable",
+						Message:    "Unable to verify API key state right now; please retry",
+						RetryAfter: "1",
+					})
+					return
+				}
+				models.WriteError(w, &models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "auth_unavailable",
+					Message:    "Authentication service temporarily unavailable; please retry",
+					RetryAfter: "1",
+				})
+				return
+			}
+			if !ok {
 				models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 				return
 			}
@@ -57,13 +80,21 @@ func isPublicOrSeparatelyAuthenticatedPath(path string) bool {
 }
 
 // anyKeyAuthenticates reports whether at least one candidate key is valid.
-func anyKeyAuthenticates(keyStore *auth.KeyStore, candidates []string) bool {
+// Transient revocation/auth store errors are returned so KeyAuth responds with
+// 503 + Retry-After instead of 401 invalid_api_key.
+func anyKeyAuthenticates(ctx context.Context, keyStore *auth.KeyStore, candidates []string) (bool, error) {
+	var storeErr error
 	for _, key := range candidates {
-		if keyStore.Authenticate(key) != nil {
-			return true
+		apiKey, err := keyStore.AuthenticateContext(ctx, key)
+		if err != nil {
+			storeErr = err
+			continue
+		}
+		if apiKey != nil {
+			return true, nil
 		}
 	}
-	return false
+	return false, storeErr
 }
 
 // AuthenticateRequestAPIKey returns the first valid candidate in KeyAuth order.

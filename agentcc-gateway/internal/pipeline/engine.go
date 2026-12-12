@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -339,12 +340,15 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 // the plugins after it, logging among them, see the request as refused. A
 // streamed response is already sent, so its caller has nothing to refuse.
 func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	if reason := models.MetadataValidationError(ctx); reason != "" {
+		rc.Metadata["metadata_error"] = reason
+	}
 	attachInspection(ctx, rc)
 	// Streaming handlers can invoke RunPostPlugins directly after Process returns,
 	// so reattach RequestContext here as well.
 	ctx = models.WithRequestContext(ctx, rc)
 
-	isCacheHit := rc.Flags.ShortCircuited && rc.Metadata["cache_status"] == "hit_exact"
+	isCacheHit := rc.Flags.ShortCircuited && (rc.Flags.CacheHit || strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).

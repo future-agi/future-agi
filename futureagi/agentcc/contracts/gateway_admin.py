@@ -495,6 +495,7 @@ class ModelDatabaseOrgConfig(GatewayAdminContractModel):
 
 
 class OrgConfig(GatewayAdminContractModel):
+    metadata_schema: MetadataSchema | None = Field(None, validation_alias=AliasChoices('metadata_schema', 'metadataSchema'))
     providers: dict[str, ProviderConfig] | None = None
     guardrails: GuardrailConfig | None = None
     routing: RoutingConfig | None = None
@@ -514,6 +515,7 @@ class OrgConfig(GatewayAdminContractModel):
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str
     owner: str | None = None
     models: list[str] | None = None
@@ -522,6 +524,7 @@ class CreateKeyRequest(GatewayAdminContractModel):
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str | None = None
     owner: str | None = None
     models: list[str] | None = None
@@ -554,6 +557,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    metadata_enforcement: str | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     id: str
     name: str | None = None
     owner: str | None = None
@@ -585,3 +589,14 @@ class OrgConfigListResponse(GatewayAdminContractModel):
     object: str | None = None
     count: int | None = None
     data: dict[str, OrgConfig] | None = None
+
+
+class MetadataPropertySchema(GatewayAdminContractModel):
+    name: str
+    property_type: str = Field(..., validation_alias=AliasChoices('property_type', 'propertyType'))
+    required: bool
+    allowed_values: list[Any] | None = Field(None, validation_alias=AliasChoices('allowed_values', 'allowedValues'))
+
+
+class MetadataSchema(GatewayAdminContractModel):
+    properties: list[MetadataPropertySchema]

@@ -508,6 +508,56 @@ describe("PlatformConnectFlow", () => {
     expect(connect()).toBeEnabled();
   });
 
+  it("connects a self-hosted chat endpoint without requiring Retell or an API key", async () => {
+    const onConnected = vi.fn();
+    mockPost.mockResolvedValue({
+      data: {
+        exists: false,
+        agent: {
+          id: "chat-ep-1",
+          agent_name: "Local Chat Bot",
+          agent_type: "text",
+        },
+      },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PlatformConnectFlow
+          platform="chat_endpoint"
+          modality="text"
+          onConnected={onConnected}
+        />
+      </QueryClientProvider>,
+    );
+
+    type("Agent name", "Local Chat Bot");
+    type("Endpoint URL", "ftp://invalid.local");
+    type("System prompt", "You answer billing questions.");
+    expect(connect()).toBeDisabled();
+    expect(
+      screen.getAllByText(/Use an http:\/\/ or https:\/\/ endpoint URL/).length,
+    ).toBeGreaterThan(0);
+
+    type("Endpoint URL", "http://127.0.0.1:8080/v1/chat/completions");
+    type("Model name (optional)", "qwen-2.5");
+    expect(connect()).toBeEnabled();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body.agent_type).toBe("text");
+    expect(body.provider).toBe("others");
+    expect(body.websocket_url).toBe(
+      "http://127.0.0.1:8080/v1/chat/completions",
+    );
+    expect(body.model).toBe("qwen-2.5");
+    expect(body.description).toBe("You answer billing questions.");
+    expect(body.api_key).toBeUndefined();
+    expect(onConnected).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "chat-ep-1", modality: "text" }),
+    );
+  });
+
   it("won't let a viewer connect", () => {
     auth.role = "Viewer";
     renderFlow("retell");

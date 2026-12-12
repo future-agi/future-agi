@@ -805,6 +805,159 @@ class TestAgentConnectRequestSerializer:
             "only a github source names a commit"
         ]
 
+    def test_staged_credential_files_are_accepted(self):
+        ref = {
+            "manager": "platform-vault",
+            "key": "harness-google-adc-1234",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+        serializer = self._connect(files=[ref])
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["files"] == [ref]
+
+    def test_required_env_names_drop_reserved_and_invalid_names_and_repeats(self):
+        serializer = self._connect(
+            required_env_names=[
+                "B_KEY",
+                "SIMULATOR_TOKEN",
+                "1BAD",
+                "A_KEY",
+                "ALK_RUN_ID",
+                "a-b",
+                "B_KEY",
+            ]
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["required_env_names"] == ["B_KEY", "A_KEY"]
+
+    def test_required_env_names_are_optional(self):
+        serializer = self._connect()
+
+        assert serializer.is_valid(), serializer.errors
+        assert "required_env_names" not in serializer.validated_data
+
+    def test_too_many_credential_files_are_refused(self):
+        ref = {
+            "manager": "platform-vault",
+            "key": "harness-google-adc-1234",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+        serializer = self._connect(files=[ref] * 11)
+
+        assert not serializer.is_valid()
+        assert "files" in serializer.errors
+
+    def test_connect_agent_passes_secret_files_to_connect_checked_source(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from simulate.services import agent_connect
+
+        org = SimpleNamespace(id="org-1")
+        ws = SimpleNamespace(id="ws-1")
+        user = SimpleNamespace(pk="user-1")
+        staged = [SimpleNamespace(alias="GOOGLE_APPLICATION_CREDENTIALS_JSON")]
+        sentinel = object()
+
+        with (
+            patch.object(agent_connect, "_require_reading"),
+            patch.object(
+                agent_connect,
+                "_check_source",
+                side_effect=lambda _org, _ws, cleaned: cleaned,
+            ),
+            patch.object(agent_connect, "_claimed_lookup", return_value=None),
+            patch(
+                "simulate.services.agent_versions.branch_head_of",
+                return_value="a" * 40,
+            ),
+            patch.object(agent_connect, "uploaded_fingerprint", return_value="fp-1"),
+            patch.object(
+                agent_connect,
+                "connect_checked_source",
+                return_value=sentinel,
+            ) as mock_checked,
+        ):
+            result = agent_connect.connect_agent(
+                organization=org,
+                workspace=ws,
+                user=user,
+                source={"kind": "github", "repository": "acme/agent"},
+                name="Vertex agent",
+                env_values={"OPENAI_API_KEY": "sk-test"},
+                secret_files=staged,
+            )
+
+        assert result is sentinel
+        assert mock_checked.call_args.kwargs["secret_files"] == staged
+
+    def test_agent_connect_view_resolves_staged_files(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from simulate.views.agent_connect import AgentConnectView
+
+        ref = {
+            "manager": "platform-vault",
+            "key": "harness-google-adc-1234",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+        org = SimpleNamespace(id="org-1")
+        ws = SimpleNamespace(id="ws-1")
+        user = SimpleNamespace(
+            pk="user-1",
+            is_authenticated=True,
+            organization=org,
+            workspace=ws,
+            role="admin",
+        )
+        resolved = [SimpleNamespace(alias="GOOGLE_APPLICATION_CREDENTIALS_JSON")]
+        connected = SimpleNamespace(
+            definition=SimpleNamespace(id=uuid.uuid4()),
+            version=SimpleNamespace(id=uuid.uuid4()),
+            created=True,
+        )
+        raw = APIRequestFactory().post(
+            "/simulate/agents/connect/",
+            {
+                "kind": "github",
+                "repository": "acme/agent",
+                "name": "Vertex agent",
+                "files": [ref],
+            },
+            format="json",
+        )
+        force_authenticate(raw, user=user)
+        raw.organization = org
+        raw.workspace = ws
+
+        with (
+            patch(
+                "simulate.services.harness_credentials.request_scope",
+                return_value=(org, ws),
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.staged_credential_files",
+                return_value=resolved,
+            ) as mock_staged,
+            patch(
+                "simulate.services.agent_connect.connect_agent",
+                return_value=connected,
+            ) as mock_connect,
+        ):
+            response = AgentConnectView.as_view()(raw)
+
+        assert response.status_code == 201, response.data
+        mock_staged.assert_called_once_with(org, [ref], workspace=ws)
+        assert mock_connect.call_args.kwargs["secret_files"] == resolved
+
 
 @pytest.mark.integration
 class TestAgentVersionSource:

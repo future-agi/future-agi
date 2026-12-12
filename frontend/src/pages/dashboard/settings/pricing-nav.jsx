@@ -36,7 +36,8 @@ const PricingNavComponent = ({ tabs, currentTab, onTabChange }) => {
           width: "100%",
         }}
       >
-        <Tabs sx={{ boxShadow: "none" }}
+        <Tabs
+          sx={{ boxShadow: "none" }}
           value={currentTab?.path || tabs[0]?.path}
           onChange={handleTabChange}
         >

@@ -28,6 +28,10 @@ deploy/standalone/bin/*             text eol=lf
 futureagi/bin/temporal-worker       text eol=lf
 futureagi/bin/test                  text eol=lf
 
+# Git hooks run with sh, which can't read CRLF ("exit 0\r"). They have no
+# extension, so *.sh above doesn't cover them.
+.husky/*                            text eol=lf
+
 # Container and SQL inputs read by Linux tooling.
 Dockerfile*     text eol=lf
 *.sql           text eol=lf

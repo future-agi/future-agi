@@ -1108,16 +1108,25 @@ class EvalOrchestrator:
             }
 
         try:
+            from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
             from ee.falcon_ai.models import MCPConnector
-            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.tool_scope import (
+                accessible_connectors,
+                connector_for_execution,
+                current_tool_context,
+            )
 
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
-            connectors = MCPConnector.objects.filter(
-                organization_id=org_id,
-                is_active=True,
-                is_verified=True,
-            )
+            tool_ctx = current_tool_context()
+            if tool_ctx.user is not None:
+                connectors = accessible_connectors(tool_ctx)
+            else:
+                # Find the connector that has this tool
+                connectors = MCPConnector.objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    is_verified=True,
+                )
             connector = None
             for c in connectors:
                 discovered = c.discovered_tools or []
@@ -1134,8 +1143,29 @@ class EvalOrchestrator:
             if not connector:
                 return {"error": f"No connector found with tool '{tool_name}'"}
 
+            before_send = None
+            if tool_ctx.user is not None:
+                connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
+                if connector is None:
+                    return {
+                        "error": f"MCP tool '{tool_name}' is no longer available in this workspace."
+                    }
+
+                def _check_before_send():
+                    if connector_for_execution(connector.pk, tool_name, tool_ctx) is None:
+                        raise AttemptRefused(
+                            f"Tool '{tool_name}' is no longer available in this workspace."
+                        )
+
+                before_send = _check_before_send
+
             proxy = MCPConnectorProxy()
-            result = proxy.execute_tool_sync(connector, tool_name, params)
+            try:
+                result = proxy.execute_tool_sync(
+                    connector, tool_name, params, before_send=before_send
+                )
+            except AttemptRefused as refused:
+                return {"error": str(refused)}
 
             if "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")

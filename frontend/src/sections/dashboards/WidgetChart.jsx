@@ -486,8 +486,9 @@ export default function WidgetChart({
     return series.filter((_, i) => visibleSeries.has(i));
   }, [series, visibleSeries]);
 
-  // chartSeries[i] came from series[chartSeriesIndices[i]]. series_axis is keyed
-  // by that original index, so the dual-axis branch must map through this.
+  // chartSeries[i] came from series[chartSeriesIndices[i]]. A saved side is read
+  // by stable series key (getSeriesAxisKey); a series_axis map with only numeric
+  // keys, as older widgets carry, is read by this unfiltered index instead.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(series, visibleSeries),
     [series, visibleSeries],
@@ -914,7 +915,7 @@ export default function WidgetChart({
                     sx={{
                       display: "block",
                       fontWeight: 400,
-                      fontSize: "10px",
+                      fontSize: "11px",
                       color: "text.disabled",
                       whiteSpace: "nowrap",
                     }}

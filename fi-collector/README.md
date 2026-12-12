@@ -447,12 +447,21 @@ counts accepted distinct traces plus accepted spans. Fully dropped or empty
 batches emit no ingestion usage. Usage follows enqueue, not confirmation of a
 durable database insert; existing retry/dedup semantics are unchanged.
 
-Standalone uses GOMEMLIMIT=512MiB: a 216 MiB ingest budget and a 144 MiB
-work pool, with three ClickHouse inserts at once. 8,192 spans with 50 short string attributes each can exceed it;
-start Collector pipelines at send_batch_size/send_batch_max_size 4096 and
-reduce further when needed. GOMEMLIMIT is soft, not a hard RSS bound. The
-512MiB setting was measured on the collector alone; whole-container load at
-minimum Standalone resources has not been measured, so leave headroom.
+Standalone defaults to `GOMEMLIMIT=512MiB` (`FI_COLLECTOR_GOMEMLIMIT` in
+Standalone): a 216 MiB ingest budget and a 144 MiB work pool, with three
+ClickHouse inserts at once (`FI_INSERT_CONCURRENCY=3`). At those defaults,
+measured Standalone throughput tops out at roughly **3,200–4,100 spans/s** over
+OTLP HTTP/JSON on an `n2d-standard-32` host; sustained bursts beyond that
+ceiling receive `503 "server busy"` (`Retry-After: 1`) so exporters retry rather
+than OOMing the container. 8,192 spans with 50 short string attributes each can
+exceed the 144 MiB work pool; start Collector pipelines at
+`send_batch_size`/`send_batch_max_size` 4096 and reduce further when needed.
+`GOMEMLIMIT` is soft, not a hard RSS bound. To raise Standalone burst headroom on
+a larger host, raise `FI_COLLECTOR_GOMEMLIMIT` (for example `1GiB`–`2GiB`),
+optionally tune `FI_INGEST_BUDGET_MIB`, `FI_INSERT_CONCURRENCY`, and
+`FI_INGEST_BATCH_SIZE`, or switch to Distributed / Helm for sustained high
+volume. The 512MiB default was measured on the collector alone; whole-container
+load at minimum Standalone resources has not been measured, so leave headroom.
 
 | Setting | Default | What |
 |---|---|---|
@@ -462,6 +471,7 @@ minimum Standalone resources has not been measured, so leave headroom.
 | `FI_OTLP_MAX_CONNECTIONS` (`server.otlp_max_connections`) | 0 (no cap) | open connections per listener |
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
 | `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
+| `FI_INGEST_BATCH_SIZE` (`server.batch_max_rows`) | 5000 | maximum pending span rows before a batch flushes to ClickHouse (also flushed by `FI_BATCH_MAX_AGE`, default `5s`) |
 | `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. Dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on). The 5s default fits the 10s default stop grace of Docker Compose and supervisord; raise it only together with the grace |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,

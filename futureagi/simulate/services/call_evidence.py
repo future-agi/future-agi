@@ -42,13 +42,18 @@ from simulate.models.hosted_harness import (
     HostedHarnessArtifact,
     HostedHarnessExecution,
     HostedHarnessManifest,
+    HostedHarnessScenario,
 )
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_contracts import stored_version_contract
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_ingestion import _ALLOWED_ARTIFACTS
-from simulate.services.run_traces_v3 import read_run_traces, run_traces_source
+from simulate.services.run_traces_v3 import (
+    call_resets,
+    read_run_traces,
+    run_traces_source,
+)
 from simulate.utils.speaker_roles import SpeakerRoleResolver
 from simulate.utils.stored_transcript_roles import call_actor_label
 from tracer.models.observability_provider import ProviderChoices
@@ -381,14 +386,72 @@ def hosted_trial(
     """The hosted job this call was a trial of, or ``None`` for a call no job made.
     The job's counts are read once per ``shared``."""
     memo = shared if shared is not None else {}
+    # The base manager hides neither a deleted trial row nor another workspace's: the
+    # call's tenant was checked before this, and a deleted row still made the call.
     execution = (
-        HostedHarnessExecution.objects.filter(call_execution_id=call.id)
+        HostedHarnessExecution._base_manager.filter(call_execution_id=call.id)
         .select_related("job", "source_scenario")
         .first()
     )
-    if execution is None:
+    if execution is not None:
+        job = execution.job
+        return _trial_of(
+            job,
+            memo,
+            trials=_once(
+                memo,
+                ("trials", job.id, execution.source_scenario_id),
+                # Counted as the lookup is: a deleted sibling is still a trial.
+                HostedHarnessExecution._base_manager.filter(
+                    job_id=job.id, source_scenario_id=execution.source_scenario_id
+                ).count,
+            ),
+            execution_key=execution.execution_key,
+            scenario_key=execution.source_scenario.scenario_key,
+        )
+    # A call a registration alone points at has no trial row to read.
+    if shared is None:
+        registration = (
+            HostedHarnessScenario._base_manager.filter(call_execution_id=call.id)
+            .select_related("job")
+            .first()
+        )
+    else:
+        # The run's registrations in one query, so a trial-less call adds none.
+        registration = _once(
+            memo,
+            ("registrations", call.test_execution_id),
+            lambda: {
+                row.call_execution_id: row
+                for row in HostedHarnessScenario._base_manager.filter(
+                    call_execution__test_execution_id=call.test_execution_id
+                ).select_related("job")
+            },
+        ).get(call.id)
+    if registration is None:
         return None
-    job = execution.job
+    return _trial_of(
+        registration.job,
+        memo,
+        trials=1,
+        execution_key=None,
+        scenario_key=registration.scenario_key,
+    )
+
+
+def is_hosted_call(call: CallExecution) -> bool:
+    """Whether a hosted job made this call, by a trial row or by a registration."""
+    return hosted_trial(call) is not None
+
+
+def _trial_of(
+    job: Any,
+    memo: dict[Any, Any],
+    *,
+    trials: int,
+    execution_key: str | None,
+    scenario_key: str | None,
+) -> HostedTrial:
     agent = _mapping(_mapping(job.payload).get("agent"))
     connector = agent.get("connector")
     return HostedTrial(
@@ -396,16 +459,10 @@ def hosted_trial(
         connector=connector if isinstance(connector, str) else None,
         artifact_level=job.artifact_level,
         attempts=_once(memo, ("attempts", job.id), job.attempts.count),
-        trials=_once(
-            memo,
-            ("trials", job.id, execution.source_scenario_id),
-            HostedHarnessExecution.objects.filter(
-                job_id=job.id, source_scenario_id=execution.source_scenario_id
-            ).count,
-        ),
+        trials=trials,
         environment_version_id=job.environment_version_id,
-        execution_key=execution.execution_key,
-        scenario_key=execution.source_scenario.scenario_key,
+        execution_key=execution_key,
+        scenario_key=scenario_key,
         contract=_job_contract(job.stage_outputs),
         configured_prompt=_text_or_none(
             _mapping(agent.get("config")).get("target_system_prompt")
@@ -733,7 +790,14 @@ def _agent_traces(read: _Read) -> Evidence:
     if read.states_only:
         # Present whether or not the agent recorded any: an empty record is a record.
         return _present_unread(kind, "agent_traces")
-    traces = read_run_traces(source, call_execution_id=str(read.call.id))
+    # A re-run keeps the call's id: only the traces begun after its last reset are
+    # this attempt's.
+    call_id = str(read.call.id)
+    traces = read_run_traces(
+        source,
+        call_execution_id=call_id,
+        since=call_resets(run, call_execution_id=read.call.id).get(call_id),
+    )
     if not traces:
         return _present(kind, "agent_traces", EMPTY_TRACE_RECORD)
     kept, marks = _masked([_trace_row(trace) for trace in traces])

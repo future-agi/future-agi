@@ -1008,6 +1008,9 @@ describe("useRunDetail", () => {
     expect(result.current.identity.status).toBe("passed");
     expect(result.current.identity.ordinal).toBe(2);
     expect(result.current.identity.name).toBe("Refund Copilot");
+    expect(result.current.identity.completedAt).toBe(
+      "2026-01-14T09:22:00.000Z",
+    );
     expect(result.current.identity.scenarioIds).toEqual([
       "scenario-a",
       "scenario-b",
@@ -2408,6 +2411,41 @@ describe("useCallTraces", () => {
     renderHook(() => useCallTraces("exec-1", null), { wrapper: makeWrapper() });
 
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps the client's default retry on initial load, but suppresses retries for pollRefetch", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get
+      .mockRejectedValueOnce({ statusCode: 503, result: "transient" })
+      .mockResolvedValueOnce({
+        data: {
+          project_id: "hidden-project",
+          traces: [{ trace_id: "trace-1", name: null }],
+        },
+      })
+      .mockRejectedValueOnce({ statusCode: 503, result: "poll failed" });
+
+    const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() =>
+      expect(result.current.traces.map((t) => t.traceId)).toEqual(["trace-1"]),
+    );
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await result.current.pollRefetch();
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(axios.get).toHaveBeenCalledTimes(3);
   });
 });
 

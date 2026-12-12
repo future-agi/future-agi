@@ -270,6 +270,36 @@ func TestBuildRecord_GenericError(t *testing.T) {
 	}
 }
 
+func TestBuildRecord_ClientCanceled(t *testing.T) {
+	rc := newRC()
+	rc.Errors = []error{context.Canceled}
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.StatusCode != 499 {
+		t.Errorf("StatusCode = %d, want 499", rec.StatusCode)
+	}
+	if rec.ErrorCode != "client_cancelled" {
+		t.Errorf("ErrorCode = %q, want client_cancelled", rec.ErrorCode)
+	}
+}
+
+func TestBuildRecord_MidStreamClientCanceled(t *testing.T) {
+	rc := newRC()
+	rc.IsStream = true
+	rc.Response = &models.ChatCompletionResponse{}
+	rc.Metadata["outcome"] = "cancelled"
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.StatusCode != 499 {
+		t.Errorf("StatusCode = %d, want 499", rec.StatusCode)
+	}
+	if rec.ErrorCode != "client_cancelled" {
+		t.Errorf("ErrorCode = %q, want client_cancelled", rec.ErrorCode)
+	}
+}
+
 // A provider's error text can quote the request's provider key; the request
 // log records the message without it.
 func TestBuildRecord_ErrorMessageOmitsProviderKey(t *testing.T) {

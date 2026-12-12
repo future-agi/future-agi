@@ -1,0 +1,60 @@
+name: Django support gate
+
+# Blocks any pull request, push, merge group, or scheduled check if the pinned
+# Django version drifts across manifests or reaches official end-of-support.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "Dockerfile"
+      - "futureagi/Dockerfile"
+      - "futureagi/pyproject.toml"
+      - "futureagi/requirements.txt"
+      - "futureagi/requirements-test.txt"
+      - "futureagi/ee/requirements.txt"
+      - "futureagi/uv.lock"
+      - "scripts/check_django_eol.py"
+      - "scripts/test_check_django_eol.py"
+      - ".github/workflows/django-support-gate.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "Dockerfile"
+      - "futureagi/Dockerfile"
+      - "futureagi/pyproject.toml"
+      - "futureagi/requirements.txt"
+      - "futureagi/requirements-test.txt"
+      - "futureagi/ee/requirements.txt"
+      - "futureagi/uv.lock"
+      - "scripts/check_django_eol.py"
+      - "scripts/test_check_django_eol.py"
+      - ".github/workflows/django-support-gate.yml"
+  merge_group:
+    types: [checks_requested]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: django-support-gate-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  django-eol-check:
+    name: Django LTS support check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Django EOL gate unit tests
+        run: python3 -I scripts/test_check_django_eol.py
+
+      - name: Verify pinned Django version is supported and consistent
+        run: python3 -I scripts/check_django_eol.py

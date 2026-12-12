@@ -24,8 +24,12 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix import OUTSIDE_ATTEMPTS_MAX
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    VERIFY_CHANGE_Q,
     active_fix_blocker,
     held_back_keys,
+    preload_variations_progress,
+    queue_positions_for_runs,
+    reusable_check_run_ids,
     run_number,
     scenario_results,
     split_held_back,
@@ -41,8 +45,6 @@ from simulate.services.harness_versioning.locked_versions import run_locked_vers
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 
-# Match on a nested required key so JSON `null` stored on regular Epochs never matches.
-VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
 OUTSIDE_CANDIDATE_Q = Q(request__outside_candidate__number__isnull=False)
 VERIFY_MODE_Q = VERIFY_CHANGE_Q | OUTSIDE_CANDIDATE_Q
 
@@ -679,9 +681,87 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
             cursor = parent_by_id.get(cursor)
         lineage_spent_by_run[run.id] = total
 
+    earlier_by_run: dict[UUID, list[UUID]] = {}
+    all_earlier_ids: set[UUID] = set()
+    base_version_ids: set[Any] = set()
+    for run in fix_runs:
+        if not hasattr(run, "check_run_list"):
+            continue
+        earlier: list[UUID] = []
+        seen_ancestors: set[UUID] = {run.id}
+        anc_cursor: UUID | None = parent_by_id.get(run.id)
+        while anc_cursor is not None and anc_cursor not in seen_ancestors:
+            seen_ancestors.add(anc_cursor)
+            earlier.append(anc_cursor)
+            anc_cursor = parent_by_id.get(anc_cursor)
+        earlier_by_run[run.id] = earlier
+        if earlier and run.base_agent_version_id is not None:
+            all_earlier_ids.update(earlier)
+            base_version_ids.add(run.base_agent_version_id)
+
+    earlier_runs_by_key: dict[tuple[UUID, Any], list[HostedHarnessJob]] = {}
+    if all_earlier_ids and base_version_ids:
+        for job in with_result_links(
+            HostedHarnessJob.no_workspace_objects.filter(
+                fix_run_id__in=all_earlier_ids,
+                agent_version_id__in=base_version_ids,
+                state=HostedHarnessJob.State.COMPLETED,
+                deleted=False,
+            )
+        ).order_by("-created_at"):
+            if job.fix_run_id is not None:
+                earlier_runs_by_key.setdefault(
+                    (job.fix_run_id, job.agent_version_id), []
+                ).append(job)
+                if job.id not in check_run_costs:
+                    check_run_costs[job.id] = (
+                        job.fix_cost_usd,
+                        job.fix_eval_cost_usd,
+                    )
+
+    base_check_runs_by_run: dict[UUID, list[HostedHarnessJob]] = {}
+    candidates_by_run: dict[UUID, list[HostedHarnessJob]] = {}
+    candidate_ids: set[Any] = set()
+    for run in fix_runs:
+        if run.id not in earlier_by_run:
+            continue
+        base = run.base_agent_version_id
+        own = [
+            job
+            for job in getattr(run, "check_run_list", ())
+            if job.agent_version_id == base
+        ]
+        base_check_runs_by_run[run.id] = own
+        earlier = earlier_by_run[run.id]
+        if not earlier or base is None:
+            continue
+        labels = {job.fix_label for job in own}
+        found = [
+            job
+            for anc_id in earlier
+            for job in earlier_runs_by_key.get((anc_id, base), ())
+            if job.fix_label not in labels
+        ]
+        found.sort(key=lambda job: job.created_at, reverse=True)
+        if found:
+            candidates_by_run[run.id] = found
+            candidate_ids.update(job.id for job in found)
+
+    usable_earlier = reusable_check_run_ids(candidate_ids) if candidate_ids else set()
+    for run_id, found in candidates_by_run.items():
+        own = base_check_runs_by_run[run_id]
+        labels = {job.fix_label for job in own}
+        for job in found:
+            if job.id in usable_earlier and job.fix_label not in labels:
+                labels.add(job.fix_label)
+                own.append(job)
+
     return {
         "verify_chains": verify_chains,
         "check_run_costs": check_run_costs,
         "source_run_links": source_run_links,
         "lineage_spent_by_run": lineage_spent_by_run,
+        "variations_progress_by_run": preload_variations_progress(fix_runs),
+        "queue_positions": queue_positions_for_runs(fix_runs),
+        "base_check_runs_by_run": base_check_runs_by_run,
     }

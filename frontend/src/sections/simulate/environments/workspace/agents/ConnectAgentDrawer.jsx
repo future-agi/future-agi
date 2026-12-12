@@ -69,6 +69,7 @@ import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConne
 import UploadDropZone from "src/sections/agent-playground/connect/UploadDropZone";
 import { saveConnectDraft } from "src/sections/agent-playground/connect/connectDraft";
 import { UPLOAD_SOURCE } from "src/sections/agent-playground/connect/connectSources";
+import { scannedFolder } from "src/sections/agent-playground/connect/uploadKind";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { CONNECT_PARAM } from "../helpers/useWorkspaceTab";
 
@@ -259,8 +260,10 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   useEffect(() => {
     if (atEnd && hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [atEnd, hasNextPage, isFetchingNextPage, fetchNextPage]);
-  const listed = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const rawListed = data?.items ?? [];
+  const listed = rawListed.filter((a) => a.source !== "public_benchmark");
+  const excludedCount = rawListed.length - listed.length;
+  const total = Math.max(0, (data?.total ?? 0) - excludedCount);
   // Agents connected here are in this browser only, so they're matched here.
   const local = samples.filter(
     (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),
@@ -966,10 +969,14 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                 uploadSlot={({ item, onPick }) => (
                   // A dropped folder is read here; the upload opens on the agents it found.
                   <UploadDropZone
-                    onScanned={({ folder, scanId }) => {
+                    onScanned={({ folder, scanId, kind }) => {
                       onPick(item);
                       saveConnectDraft(
-                        { stage: "agents", folder, scanId },
+                        {
+                          stage: "agents",
+                          folder: scannedFolder({ folder, kind }),
+                          scanId,
+                        },
                         UPLOAD_SOURCE,
                         DRAFT_KEY,
                       );

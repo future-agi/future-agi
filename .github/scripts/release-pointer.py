@@ -16,6 +16,9 @@ dev commit as its second parent. Anything else fails, for example a tip that is
 a hotfix or an earlier release-please merge: an older pointer does not describe
 the tree under test, so the release-please pull request must follow a train merge.
 
+A release line, `release/vX.Y`, names no commit, so a release-please pull request
+that follows the merge of a release line is refused until pairing it is designed.
+
 Every other event or head prints an empty pointer, which leaves the existing
 resolution order unchanged. Writes `pointer=<name or empty>` to GITHUB_OUTPUT.
 """
@@ -30,8 +33,12 @@ from pathlib import Path
 
 RELEASE_HEAD = re.compile(r"release-please--\S+")
 SHA = re.compile(r"[0-9a-f]{40}")
-# GitHub's subject for the release train's dev to main merge.
-RELEASE_MERGE = re.compile(r"Merge pull request #\d+ from future-agi/(release/dev-[0-9a-f]{9})")
+# A release line branch, cut once per minor release and kept for its patches.
+RELEASE_LINE = re.compile(r"release/v[0-9]+\.[0-9]+")
+# GitHub's subject for the release train's merge of a dev pointer or a release line into main.
+RELEASE_MERGE = re.compile(
+    r"Merge pull request #[0-9]+ from future-agi/(release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+)"
+)
 
 
 class PointerError(RuntimeError):
@@ -81,6 +88,12 @@ def derive(repo: Path, event: str, head: str, base: str, tested: str, *, fetch: 
     released = parents(repo, tip)
     subject = _git(repo, "log", "-1", "--format=%s", tip).strip()
     named = RELEASE_MERGE.fullmatch(subject)
+    if named and RELEASE_LINE.fullmatch(named.group(1)):
+        raise PointerError(
+            f"main's tip {tip} ({subject!r}) merges the release line {named.group(1)}, which names no "
+            "commit. Pairing a release-please pull request with a release line is not designed yet, so "
+            "there is no release pointer to pair with."
+        )
     if len(released) != 2 or not named or named.group(1) != f"release/dev-{released[1][:9]}":
         raise PointerError(
             f"main's tip {tip} ({subject!r}, {len(released)} parent(s)) is not a release train merge of "

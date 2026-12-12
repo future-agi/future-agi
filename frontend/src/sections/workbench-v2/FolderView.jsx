@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Button, Divider, Stack, useTheme } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import PageHeader from "src/components/page-header";
 import { useParams } from "react-router";
 import { usePromptStore } from "./store/usePromptStore";
 import ActionBar from "./components/ActionBar";
@@ -65,6 +66,12 @@ export default function FolderView() {
     setNewPromptModal(true);
   };
 
+  const pageTitle = useMemo(() => {
+    if (selectedFolder?.name) return selectedFolder.name;
+    if (folder === "my-templates") return "My Templates";
+    return "Prompts";
+  }, [selectedFolder, folder]);
+
   return (
     <Box
       sx={{
@@ -75,6 +82,45 @@ export default function FolderView() {
         position: "relative",
       }}
     >
+      <Box sx={{ px: 2 }}>
+        <PageHeader
+          title={pageTitle}
+          actions={
+            <>
+              <Button
+                variant="outlined"
+                size="medium"
+                sx={{
+                  color: "text.primary",
+                  borderColor: "divider",
+                }}
+                startIcon={<SvgColor src="/assets/icons/ic_docs_single.svg" />}
+                component="a"
+                href="https://docs.futureagi.com/docs/prompt/"
+                target="_blank"
+              >
+                View Docs
+              </Button>
+              <Button
+                onClick={handleUseTemplate}
+                color="primary"
+                variant="outlined"
+                disabled={!RolePermission.PROMPTS[PERMISSIONS.CREATE][role]}
+              >
+                Use template
+              </Button>
+              <Button
+                onClick={handleCreateTemplate}
+                variant="contained"
+                color="primary"
+                disabled={!RolePermission.PROMPTS[PERMISSIONS.CREATE][role]}
+              >
+                Create prompt
+              </Button>
+            </>
+          }
+        />
+      </Box>
       <Stack
         sx={{
           p: theme.spacing(2),
@@ -92,46 +138,6 @@ export default function FolderView() {
           searchQuery={searchQuery}
           onChange={(e) => onSearchQueryChange(e.target.value)}
         />
-
-        <Stack
-          sx={{
-            ml: "auto",
-          }}
-          direction={"row"}
-          alignItems={"center"}
-          gap={theme.spacing(2)}
-        >
-          <Button
-            variant="outlined"
-            size="medium"
-            sx={{
-              color: "text.primary",
-              borderColor: "divider",
-            }}
-            startIcon={<SvgColor src="/assets/icons/ic_docs_single.svg" />}
-            component="a"
-            href="https://docs.futureagi.com/docs/prompt/"
-            target="_blank"
-          >
-            View Docs
-          </Button>
-          <Button
-            onClick={handleUseTemplate}
-            color="primary"
-            variant="outlined"
-            disabled={!RolePermission.PROMPTS[PERMISSIONS.CREATE][role]}
-          >
-            Use template
-          </Button>
-          <Button
-            onClick={handleCreateTemplate}
-            variant="contained"
-            color="primary"
-            disabled={!RolePermission.PROMPTS[PERMISSIONS.CREATE][role]}
-          >
-            Create prompt
-          </Button>
-        </Stack>
       </Stack>
       {!debouncedSearchQuery && (
         <>

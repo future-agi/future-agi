@@ -1562,16 +1562,19 @@ def _recorded_against(
     )
 
 
-def _kept_agent_matches(kept: Mapping[str, Any], job: HostedHarnessJob) -> bool:
+def _kept_agent_matches(
+    kept: Mapping[str, Any], job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> bool:
     from simulate.services.harness_versioning.assembly import same_bundle_agent
 
-    agent_version_id = kept.get("agent_version_id")
+    kept_agent_id = kept.get("agent_version_id")
     # An entry kept before agents were named is the current agent's: an agent move
     # names every such entry first (``_name_kept_pairs``).
-    if not agent_version_id:
+    if not kept_agent_id:
         return True
+    target_id = agent_version_id or job.agent_version_id
     # An agent with the same bundle key replays the same sealed bundle.
-    return same_bundle_agent(agent_version_id, job.agent_version_id, job)
+    return same_bundle_agent(kept_agent_id, target_id, job)
 
 
 def _name_kept_pairs(metadata: dict[str, Any], agent_version_id: Any) -> None:
@@ -1639,16 +1642,19 @@ def _rollback_unavailable(piece: str) -> HostedHarnessError:
     )
 
 
-def _default_runtime(job: HostedHarnessJob) -> HarnessAgentVersionRuntime | None:
-    """The default agent's side row, with the facts it runs with in ``job``."""
+def _default_runtime(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> HarnessAgentVersionRuntime | None:
+    """The target agent's side row (defaulting to the environment's), with the facts it runs with in ``job``."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
     return effective_runtime(
         job,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
+            agent_version_id=target_id
         ).first(),
     )
 
@@ -1657,11 +1663,13 @@ def _cached_sealed(
     job: HostedHarnessJob,
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
+    *,
+    agent_version_id: Any = None,
 ) -> tuple[dict[str, bytes] | None, str]:
-    """The sealed files of a ready bundle the default agent has for this pair."""
+    """The sealed files of a ready bundle the target agent has for this pair."""
     from simulate.services.harness_versioning import assembly
 
-    runtime = _default_runtime(job)
+    runtime = _default_runtime(job, agent_version_id=agent_version_id)
     if runtime is None:
         return None, ""
     bundle = HarnessAssembledBundle._base_manager.filter(
@@ -1679,6 +1687,8 @@ def _kept_pair(
     metadata: Mapping[str, Any],
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
+    *,
+    agent_version_id: Any = None,
 ) -> _Pair | None:
     """The archive kept from when this pair was the default, when it is this agent's to
     replay and is still stored."""
@@ -1691,7 +1701,10 @@ def _kept_pair(
     if not (
         kept_key
         # A bundle sealed for another agent is not this agent's to replay.
-        and (kept.get("sealed") is False or _kept_agent_matches(kept, job))
+        and (
+            kept.get("sealed") is False
+            or _kept_agent_matches(kept, job, agent_version_id=agent_version_id)
+        )
         and archives.archive_exists(kept_key)
     ):
         return None
@@ -1754,14 +1767,24 @@ def sealed_pair(
     metadata: Mapping[str, Any],
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
+    *,
+    agent_version_id: Any = None,
 ) -> _Pair | None:
-    """The archive of this pair that holds a sealed bundle the default agent replays, as a
+    """The archive of this pair that holds a sealed bundle the target agent replays, as a
     rollback finds it: the one kept from when it was the default, else composed with a
     cached bundle. ``None`` when the pair has none for this agent."""
-    pair = _kept_pair(job, metadata, environment_version, suite_version)
+    pair = _kept_pair(
+        job,
+        metadata,
+        environment_version,
+        suite_version,
+        agent_version_id=agent_version_id,
+    )
     if pair is not None and pair.sealed:
         return pair
-    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
+    sealed, sealed_key = _cached_sealed(
+        job, environment_version, suite_version, agent_version_id=agent_version_id
+    )
     if sealed is None:
         return None
     return _composed_pair(job, environment_version, suite_version, sealed, sealed_key)

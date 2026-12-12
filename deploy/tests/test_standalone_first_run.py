@@ -189,8 +189,20 @@ class BootSummaryTest(RunDir):
         )
 
     def test_telemetry(self):
+        # Telemetry is opt-in (off by default); FUTURE_AGI_TELEMETRY_DISABLED=false alone does not opt in.
         self.assertEqual(
             self.row("Telemetry"),
+            "off: one registration ping (instance id, version, deployment type, "
+            "timestamp) only",
+        )
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"),
+            "off: one registration ping (instance id, version, deployment type, "
+            "timestamp) only",
+        )
+        # Opting in via FUTURE_AGI_ANALYTICS=true turns full usage telemetry on.
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_ANALYTICS="true"),
             "on: owner, admin and staff emails once, then usage counts every 6 h, "
             "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
             "turns it off",
@@ -199,18 +211,28 @@ class BootSummaryTest(RunDir):
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
                 f"every {shown},",
-                self.row("Telemetry", FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours),
+                self.row(
+                    "Telemetry",
+                    FUTURE_AGI_ANALYTICS="true",
+                    FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours,
+                ),
                 hours,
             )
         self.assertIn(
             "to t.example.com:8443.",
             self.row(
-                "Telemetry", FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/"
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/",
             ),
         )
-        # What the opt-out still sends (wire_reference.toml [opt_out], the telemetry page).
+        # Explicit opt-out still wins over FUTURE_AGI_ANALYTICS=true.
         self.assertEqual(
-            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="true"),
+            self.row(
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_DISABLED="true",
+            ),
             "off: one registration ping (instance id, version, deployment type, "
             "timestamp) only",
         )
@@ -715,6 +737,68 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("failed to rewrite [program:api]", result.stderr)
+
+    def test_standalone_memory_limits_defaults_overrides_and_validation(self):
+        probe = (
+            'source "$1"; resolve_standalone_memory_limits; '
+            'printf "%s %s\\n" "$AGENTCC_GOMEMLIMIT" "$FI_COLLECTOR_GOMEMLIMIT"'
+        )
+        valid_cases = [
+            ({}, "768MiB 512MiB"),
+            ({"AGENTCC_GOMEMLIMIT": "1GiB"}, "1GiB 512MiB"),
+            (
+                {
+                    "AGENTCC_GOMEMLIMIT": "2GiB",
+                    "FI_COLLECTOR_GOMEMLIMIT": "2GiB",
+                },
+                "2GiB 2GiB",
+            ),
+        ]
+        for overrides, expected in valid_cases:
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+        for bad in (
+            {"AGENTCC_GOMEMLIMIT": "0MiB"},
+            {"AGENTCC_GOMEMLIMIT": "abc"},
+            {"FI_COLLECTOR_GOMEMLIMIT": "-512MiB"},
+            {"FI_COLLECTOR_GOMEMLIMIT": "512MB"},
+        ):
+            with self.subTest(invalid=bad):
+                result = self.run_start_helper(probe, env_overrides=bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[start]", result.stderr)
+
+    def test_supervisord_and_compose_wire_standalone_memory_limits(self):
+        conf = configparser.RawConfigParser()
+        conf.read(self.STOCK_CONF, encoding="utf-8")
+        self.assertIn(
+            'GOMEMLIMIT="%(ENV_FI_COLLECTOR_GOMEMLIMIT)s"',
+            conf["program:collector"]["environment"],
+        )
+        self.assertIn(
+            'GOMEMLIMIT="%(ENV_AGENTCC_GOMEMLIMIT)s"',
+            conf["program:gateway"]["environment"],
+        )
+
+        compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}", compose_text)
+        self.assertIn(
+            "FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}", compose_text
+        )
+        self.assertIn("FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}", compose_text)
+        self.assertIn("FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}", compose_text)
+
+        distributed_text = (ROOT / "docker-compose.distributed.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"',
+            distributed_text,
+        )
+        self.assertIn("image: temporalio/admin-tools:1.29.7", distributed_text)
 
 
 if __name__ == "__main__":

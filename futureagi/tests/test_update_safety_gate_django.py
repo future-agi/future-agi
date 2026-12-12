@@ -81,6 +81,17 @@ def reviewed(risks):
     }
 
 
+def hot_parent_lock(operation, via):
+    # The row a new FK constraint referencing hot_events must produce.
+    return {
+        "table": "postgres:hot_events",
+        "risk_class": "constraint",
+        "operation": operation,
+        "lock": "SHARE ROW EXCLUSIVE",
+        "via": via,
+    }
+
+
 class TestLoaderFixtures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -176,6 +187,175 @@ class TestLoaderFixtures(unittest.TestCase):
         self.mapping["apps"][0]["condition"] = "if_present"
         with override_settings(BASE_DIR=self.root / "misleading_tfc"):
             gate.check_migration_layout(apps, self.loader, settings, self.mapping)
+
+    EE_PATH = "futureagi/ee_only/migrations/0001_initial.py"
+
+    def ee_mapping(self):
+        # An EE-only app this OSS fixture registry does not install.
+        mapping = copy.deepcopy(self.mapping)
+        mapping["apps"].append(
+            {
+                "label": "ee_only",
+                "module": "ee_only",
+                "source_root": "ee_only",
+                "condition": "unsupported_ee",
+                "migrations": True,
+            }
+        )
+        return mapping
+
+    def test_uninstalled_ee_only_migration_is_deferred_never_skipped(self):
+        deferred = []
+        self.assertEqual(
+            gate.lint_migrations(
+                self.loader,
+                [self.EE_PATH],
+                self.root,
+                REGISTRY,
+                self.ee_mapping(),
+                deferred=deferred,
+            ),
+            [],
+        )
+        self.assertEqual(deferred, [self.EE_PATH])
+        # Without a list for the EE pass the path is refused, not dropped.
+        with self.assertRaisesRegex(
+            gate.GateError, "not in the active OSS MigrationLoader"
+        ):
+            gate.lint_migrations(
+                self.loader, [self.EE_PATH], self.root, REGISTRY, self.ee_mapping()
+            )
+        # The EE pass itself never defers.
+        deferred = []
+        with self.assertRaisesRegex(
+            gate.GateError, "not in the active EE MigrationLoader"
+        ):
+            gate.lint_migrations(
+                self.loader,
+                [self.EE_PATH],
+                self.root,
+                REGISTRY,
+                self.ee_mapping(),
+                inventory="ee",
+                deferred=deferred,
+            )
+        self.assertEqual(deferred, [])
+
+    def test_ee_only_app_is_refused_by_oss_layout_and_required_by_ee_layout(self):
+        from django.apps import apps
+        from django.conf import settings
+
+        self.mapping["apps"][0]["condition"] = "unsupported_ee"
+        with self.assertRaisesRegex(gate.GateError, "not a supported OSS app"):
+            gate.check_migration_layout(apps, self.loader, settings, self.mapping)
+        with override_settings(EE_LICENSE_KEY="update-safety-gate-not-a-license"):
+            gate.check_migration_layout(
+                apps, self.loader, settings, self.mapping, inventory="ee"
+            )
+        with override_settings(EE_LICENSE_KEY=""):
+            with self.assertRaisesRegex(gate.GateError, "no EE license key"):
+                gate.check_migration_layout(
+                    apps, self.loader, settings, self.mapping, inventory="ee"
+                )
+
+    def test_ee_layout_refuses_a_shipped_ee_app_that_did_not_load(self):
+        from django.apps import apps
+        from django.conf import settings
+
+        mapping = copy.deepcopy(self.mapping)
+        # Its source directory exists, but EE settings did not install it.
+        mapping["apps"].append(
+            {
+                "label": "ee_shipped",
+                "module": "ee_shipped",
+                "source_root": "update_gate_fixture/migrations",
+                "condition": "unsupported_ee",
+                "migrations": True,
+            }
+        )
+        gate.check_migration_layout(apps, self.loader, settings, mapping)
+        with override_settings(EE_LICENSE_KEY="update-safety-gate-not-a-license"):
+            with self.assertRaisesRegex(
+                gate.GateError, "EE pass: ee_shipped presence differs from source"
+            ):
+                gate.check_migration_layout(
+                    apps, self.loader, settings, mapping, inventory="ee"
+                )
+
+    def test_ee_inventory_lints_a_loaded_ee_only_data_migration(self):
+        self.mapping["apps"][0]["condition"] = "unsupported_ee"
+        with self.assertRaisesRegex(gate.GateError, "reviewed declaration required"):
+            gate.lint_migrations(
+                self.loader,
+                ["update_gate_fixture/migrations/0002_backfill.py"],
+                self.root,
+                REGISTRY,
+                self.mapping,
+                inventory="ee",
+                deferred=[],
+            )
+
+    def test_registry_excuses_an_absent_ee_only_app_only_in_oss(self):
+        from django.apps import apps
+
+        registry = copy.deepcopy(REGISTRY)
+        registry["tables"][0].update(app_label="ee_only", model="Event")
+        gate.check_registry_models(apps, registry, self.ee_mapping())
+        with self.assertRaisesRegex(gate.GateError, "no longer exists"):
+            gate.check_registry_models(
+                apps, registry, self.ee_mapping(), inventory="ee"
+            )
+
+    def test_django_gate_requires_the_ee_pass_to_lint_exactly_the_deferred(self):
+        from unittest.mock import patch
+
+        row = {
+            "path": self.EE_PATH,
+            "tables": ["postgres:ee_table"],
+            "risk_classes": ["data_migration"],
+            "large_volume_rehearsal": True,
+        }
+        cases = (
+            ([], [self.EE_PATH], None),
+            ([self.EE_PATH], [self.EE_PATH], None),
+            ([self.EE_PATH], [], "EE loader pass linted"),
+            ([self.EE_PATH], [self.EE_PATH, "other.py"], "EE loader pass linted"),
+        )
+        for paths, linted, error in cases:
+            child = {
+                "real_django_loader": True,
+                "linted": linted,
+                "requirements": [row],
+            }
+            # django_gate's own setup is a no-op here; undo its path/env edits.
+            self.addCleanup(sys.path.remove, str(self.root / "futureagi"))
+            with (
+                self.subTest(paths=paths, linted=linted),
+                patch.dict(os.environ),
+                patch("django.setup"),
+                patch.object(gate, "loader_child", return_value=child) as launch,
+            ):
+                mapping = self.ee_mapping()
+                if error:
+                    with self.assertRaisesRegex(gate.GateError, error):
+                        gate.django_gate(self.root, paths, mapping, REGISTRY)
+                else:
+                    self.assertEqual(
+                        gate.django_gate(self.root, paths, mapping, REGISTRY),
+                        [row] if paths else [],
+                    )
+                if paths:
+                    launch.assert_called_once_with(
+                        self.root,
+                        "ee",
+                        paths,
+                        self.ee_mapping(),
+                        REGISTRY,
+                        strict=True,
+                        timeout=180,
+                    )
+                else:
+                    launch.assert_not_called()
 
     def test_wrong_basename_label_fails(self):
         from django.apps import apps
@@ -1273,6 +1453,263 @@ class Migration(migrations.Migration):
             [],
         )
 
+    def child_model(self, *fields, **options):
+        return migrations.CreateModel(
+            "Child",
+            [("id", models.AutoField(primary_key=True)), *fields],
+            options=options,
+        )
+
+    def test_create_model_fk_reports_registered_parent_lock(self):
+        operation = self.child_model(
+            ("event", models.ForeignKey("fixed_label.Event", on_delete=models.CASCADE))
+        )
+        self.assertEqual(
+            self.risks(operation),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+
+    def test_create_model_one_to_one_primary_key_reports_parent_lock(self):
+        operation = migrations.CreateModel(
+            "Child",
+            [
+                (
+                    "event",
+                    models.OneToOneField(
+                        "fixed_label.Event",
+                        primary_key=True,
+                        serialize=False,
+                        on_delete=models.CASCADE,
+                    ),
+                )
+            ],
+        )
+        self.assertEqual(
+            self.risks(operation),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+
+    def test_create_model_without_constrained_existing_registered_parent_adds_nothing(
+        self,
+    ):
+        def fk(to, **extra):
+            return (
+                "parent",
+                models.ForeignKey(to, null=True, on_delete=models.CASCADE, **extra),
+            )
+
+        # Control: the same field shape against the registered parent is reported.
+        self.assertEqual(
+            self.risks(self.child_model(fk("fixed_label.Event"))),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+        for operation in (
+            self.child_model(fk("fixed_label.Event", db_constraint=False)),
+            self.child_model(fk("fixed_label.Event"), managed=False),
+            self.child_model(fk("fixed_label.ColdEvent")),
+            self.child_model(fk("self")),
+        ):
+            with self.subTest(operation=operation):
+                self.assertEqual(self.risks(operation), [])
+        state = self.state.clone()
+        migrations.DeleteModel("Event").state_forwards("fixed_label", state)
+        new_parent = migrations.CreateModel(
+            "NewEvent",
+            [("id", models.AutoField(primary_key=True))],
+            options={"db_table": "hot_events"},
+        )
+        fresh = set()
+        self.assertEqual(
+            gate.operation_risks(new_parent, "fixed_label", state, REGISTRY, fresh), []
+        )
+        new_parent.state_forwards("fixed_label", state)
+        child = self.child_model(fk("fixed_label.NewEvent"))
+        # Control: without this migration's fresh set the parent counts as existing.
+        self.assertEqual(
+            gate.operation_risks(child, "fixed_label", state, REGISTRY),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+        self.assertEqual(
+            gate.operation_risks(child, "fixed_label", state, REGISTRY, fresh), []
+        )
+
+    def test_add_field_fk_on_small_table_reports_registered_parent_lock(self):
+        operation = migrations.AddField(
+            "coldevent",
+            "event",
+            models.ForeignKey("fixed_label.Event", null=True, on_delete=models.CASCADE),
+        )
+        self.assertEqual(
+            self.risks(operation), [hot_parent_lock("AddField", "postgres:cold_events")]
+        )
+
+    def test_add_field_fk_on_unmanaged_model_reports_no_parent_lock(self):
+        # Django runs no DDL for an unmanaged model, so its new FK locks nothing;
+        # the managed control proves the same field otherwise reports the lock.
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                state = self.state.clone()
+                migrations.CreateModel(
+                    "Outside",
+                    [("id", models.AutoField(primary_key=True))],
+                    options={"managed": managed, "db_table": "outside_rows"},
+                ).state_forwards("fixed_label", state)
+                operation = migrations.AddField(
+                    "outside",
+                    "event",
+                    models.ForeignKey(
+                        "fixed_label.Event", null=True, on_delete=models.CASCADE
+                    ),
+                )
+                locks = [
+                    row
+                    for row in gate.operation_risks(
+                        operation, "fixed_label", state, REGISTRY
+                    )
+                    if "lock" in row
+                ]
+                expected = (
+                    [hot_parent_lock("AddField", "postgres:outside_rows")]
+                    if managed
+                    else []
+                )
+                self.assertEqual(locks, expected)
+
+    def test_add_field_self_fk_reports_child_constraint_and_parent_lock(self):
+        operation = migrations.AddField(
+            "event",
+            "parent",
+            models.ForeignKey(
+                "self", null=True, db_index=False, on_delete=models.CASCADE
+            ),
+        )
+        self.assertEqual(
+            self.risks(operation),
+            [
+                {
+                    "table": "postgres:hot_events",
+                    "risk_class": "constraint",
+                    "operation": "AddField",
+                },
+                hot_parent_lock("AddField", "postgres:hot_events"),
+            ],
+        )
+
+    def test_auto_created_m2m_reports_parent_lock_and_explicit_through_defers(self):
+        self.assertEqual(
+            self.risks(
+                self.child_model(
+                    ("events", models.ManyToManyField("fixed_label.Event"))
+                )
+            ),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child_events")],
+        )
+        # The owner side of an auto-created through table is the existing table.
+        self.assertIn(
+            hot_parent_lock("AddField", "postgres:hot_events_tags"),
+            self.risks(
+                migrations.AddField(
+                    "event", "tags", models.ManyToManyField("fixed_label.ColdEvent")
+                )
+            ),
+        )
+        state = self.state.clone()
+        fresh = set()
+        child = self.child_model(
+            (
+                "events",
+                models.ManyToManyField(
+                    "fixed_label.Event", through="fixed_label.Membership"
+                ),
+            )
+        )
+        self.assertEqual(
+            gate.operation_risks(child, "fixed_label", state, REGISTRY, fresh), []
+        )
+        child.state_forwards("fixed_label", state)
+        # An explicit through model's own CreateModel reports its FKs instead.
+        membership = migrations.CreateModel(
+            "Membership",
+            [
+                ("id", models.AutoField(primary_key=True)),
+                (
+                    "child",
+                    models.ForeignKey("fixed_label.Child", on_delete=models.CASCADE),
+                ),
+                (
+                    "event",
+                    models.ForeignKey("fixed_label.Event", on_delete=models.CASCADE),
+                ),
+            ],
+        )
+        self.assertEqual(
+            gate.operation_risks(membership, "fixed_label", state, REGISTRY, fresh),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_membership")],
+        )
+
+    def test_unresolvable_or_proxy_fk_target_fails_closed(self):
+        with self.assertRaisesRegex(gate.GateError, "cannot resolve historical model"):
+            self.risks(
+                self.child_model(
+                    (
+                        "event",
+                        models.ForeignKey(
+                            "fixed_label.Missing", on_delete=models.CASCADE
+                        ),
+                    )
+                )
+            )
+        state = self.state.clone()
+        migrations.CreateModel(
+            "EventProxy", [], options={"proxy": True}, bases=("fixed_label.event",)
+        ).state_forwards("fixed_label", state)
+        # The proxy's own table is unregistered: the check must not rely on add().
+        with self.assertRaisesRegex(gate.GateError, "foreign key to proxy model"):
+            gate.operation_risks(
+                self.child_model(
+                    (
+                        "event",
+                        models.ForeignKey(
+                            "fixed_label.EventProxy", on_delete=models.CASCADE
+                        ),
+                    )
+                ),
+                "fixed_label",
+                state,
+                REGISTRY,
+            )
+
+    def test_loader_requires_review_naming_parent_lock_for_new_child_fk(self):
+        source = """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0002_backfill")]
+    operations = [migrations.CreateModel("Child", [
+        ("id", models.AutoField(primary_key=True)),
+        ("event", models.ForeignKey("fixed_label.Event", on_delete=models.CASCADE)),
+    ])]
+"""
+        loader, relative = self.load_candidate("0003_child_fk", source)
+        with self.assertRaisesRegex(
+            gate.GateError,
+            "reviewed declaration required.*constraint.*hot_events.*SHARE ROW EXCLUSIVE",
+        ):
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+        value = reviewed([{"table": "postgres:hot_events", "risk_class": "constraint"}])
+        (self.root / relative).write_text(
+            source + "\nUPDATE_SAFETY = " + repr(value) + "\n"
+        )
+        self.assertEqual(
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY),
+            [
+                {
+                    "path": relative,
+                    "tables": ["postgres:hot_events"],
+                    "risk_classes": ["constraint"],
+                    "large_volume_rehearsal": True,
+                }
+            ],
+        )
+
     def test_loader_linter_rejects_new_backfill_without_declaration(self):
         with self.assertRaisesRegex(gate.GateError, "data_migration.*safe patterns"):
             gate.lint_migrations(
@@ -1518,6 +1955,153 @@ gate.django_gate(root,[],gate.document(root/"deploy/update/migration-apps.json")
             timeout=180,
         )
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+
+
+@unittest.skipUnless(
+    (ROOT / "futureagi/ee/falcon_ai").is_dir(), "needs the enterprise ee/ package"
+)
+class TestProductionEERegistry(unittest.TestCase):
+    """The EE loader pass in the gate's own locked env (uv sync --no-dev)."""
+
+    FALCON = "futureagi/ee/falcon_ai/migrations/0009_resync_builtin_skills.py"
+
+    def documents(self):
+        return (
+            gate.document(ROOT / "deploy/update/migration-apps.json"),
+            gate.document(ROOT / "deploy/update/high-volume-tables.json"),
+        )
+
+    def test_ee_child_installs_falcon_and_checks_the_registry(self):
+        # Runs on every job, so EE setup and the EE registry check never go stale.
+        result = gate.loader_child(ROOT, "ee", [], *self.documents(), strict=True)
+        self.assertIn("falcon_ai", result["installed"])
+        self.assertEqual(result["linted"], [])
+
+    def test_oss_child_defers_falcon_instead_of_passing_it(self):
+        result = gate.loader_child(
+            ROOT, "oss", [self.FALCON], *self.documents(), strict=False
+        )
+        self.assertTrue(result["real_django_loader"], result.get("loader_error"))
+        self.assertNotIn("falcon_ai", result["installed"])
+        self.assertEqual(result["deferred_ee"], [self.FALCON])
+        self.assertEqual(
+            [row["status"] for row in result["migrations"]], ["deferred_ee"]
+        )
+
+    def test_django_gate_lints_a_falcon_data_migration_in_the_ee_pass(self):
+        runner = """import sys
+sys.path.insert(0,sys.argv[1])
+import importlib.util
+from pathlib import Path
+root=Path(sys.argv[2]); spec=importlib.util.spec_from_file_location("gate",root/"scripts/check_update_safety.py")
+gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
+try:
+    gate.django_gate(root,[sys.argv[3]],gate.document(root/"deploy/update/migration-apps.json"),gate.document(root/"deploy/update/high-volume-tables.json"))
+except gate.GateError as exc:
+    print(exc); sys.exit(3)
+"""
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                runner,
+                str(ROOT / "futureagi"),
+                str(ROOT),
+                self.FALCON,
+            ],
+            env=gate.gate_env("oss"),
+            capture_output=True,
+            text=True,
+            timeout=420,  # The OSS setup plus the EE child's own 180 s limit.
+        )
+        self.assertEqual(process.returncode, 3, process.stdout + process.stderr)
+        self.assertIn("EE loader child", process.stdout)
+        self.assertIn(self.FALCON, process.stdout)
+        self.assertIn(
+            "reviewed declaration required for ['data_migration']", process.stdout
+        )
+
+    def test_ee_child_env_has_no_license_or_telemetry_egress(self):
+        # The real URL getters, after EE-mode django.setup(), in a fresh process.
+        runner = """import socket, sys
+from urllib.parse import urlsplit
+sys.path.insert(0, sys.argv[1])
+import django; django.setup()
+from django.conf import settings
+assert settings.EE_LICENSE_KEY == "update-safety-gate-not-a-license", "license key"
+assert not getattr(settings, "CLOUD_DEPLOYMENT", ""), "cloud deployment"
+from ee.licensing.activation_client import get_activation_url
+from ee.licensing.heartbeat import get_heartbeat_url
+from tfc.deployment_telemetry.config import get_telemetry_url
+from agentcc.services.gateway_client import resolve_gateway_internal_url
+for url in (get_activation_url(), get_heartbeat_url(), get_telemetry_url(),
+            resolve_gateway_internal_url(), settings.FUTUREAGI_CLOUD_GATEWAY_URL):
+    parts = urlsplit(url)
+    assert (parts.hostname, parts.port) == ("127.0.0.1", 9), url
+    try:
+        socket.create_connection((parts.hostname, parts.port), timeout=5).close()
+    except OSError:
+        continue
+    sys.exit("connected to " + url)
+print("no egress")
+"""
+        from unittest.mock import patch
+
+        parent = {
+            "CLOUD_DEPLOYMENT": "US",
+            "EE_LICENSE_KEY": "parent-license",
+            "FUTURE_AGI_LICENSE_URL": "https://license.example",
+            "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
+            "FUTUREAGI_CLOUD_GATEWAY_URL": "https://gateway.example",
+            "AGENTCC_GATEWAY_INTERNAL_URL": "http://gw.internal",
+            "AGENTCC_GATEWAY_URL": "https://gw.example",
+        }
+        with patch.dict(os.environ, parent):
+            env = gate.gate_env("ee")
+        process = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", runner, str(ROOT / "futureagi")],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        self.assertIn("no egress", process.stdout)
+
+    def test_no_placeholder_update_safety_attestations_in_migrations(self):
+        placeholders = (
+            "<actual-github-login>",
+            "<actual-PR-review-discussion-permalink>",
+        )
+        offending = []
+        for path in sorted((ROOT / "futureagi").glob("*/migrations/*.py")):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for token in placeholders:
+                if token in text:
+                    offending.append(f"{path.relative_to(ROOT)}: {token}")
+        self.assertEqual(
+            offending, [], f"Placeholder UPDATE_SAFETY tokens found: {offending}"
+        )
+
+        # Verify the gate itself refuses placeholder reviewer/review declarations.
+        bad_decl = {
+            "schema_version": 1,
+            "risk_classes": ["data_migration"],
+            "tables": ["postgres:hot_events"],
+            "mitigation": "Batched cursor backfill.",
+            "review": "<actual-PR-review-discussion-permalink>",
+            "reviewer": "<actual-github-login>",
+            "large_volume_rehearsal": True,
+        }
+        with self.assertRaises(gate.GateError):
+            gate.validate_declaration(
+                bad_decl,
+                [{"table": "postgres:hot_events", "risk_class": "data_migration"}],
+                REGISTRY,
+                "0003_placeholder.py",
+            )
 
 
 if __name__ == "__main__":

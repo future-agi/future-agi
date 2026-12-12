@@ -26,6 +26,8 @@ import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
 import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
+  ENV_STATUS,
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
   PARKED_REFETCH_MS,
@@ -70,17 +72,16 @@ const toPage = (data) => ({
 // without re-reading the whole page every few seconds.
 const LIST_REFETCH_MS = 10000;
 
+const isParkedRow = (row) =>
+  row?.stage === AWAITING_USER_INPUT_STAGE ||
+  row?.status === ENV_STATUS.NEEDS_INPUT ||
+  (row?.stage === AWAITING_APPROVAL_STAGE && row?.source_kind !== "design");
+
 export const listRefetchInterval = (data) => {
   const live = (data?.results ?? []).filter((row) =>
     LIVE_ENV_STATUSES.has(row?.status),
   );
-  if (
-    live.some(
-      (row) =>
-        row?.stage !== AWAITING_APPROVAL_STAGE || row?.source_kind === "design",
-    )
-  )
-    return LIST_REFETCH_MS;
+  if (live.some((row) => !isParkedRow(row))) return LIST_REFETCH_MS;
   return live.length ? PARKED_REFETCH_MS : false;
 };
 
@@ -302,6 +303,12 @@ export function useBuildEnvironment() {
       }
       if (credentialValues && Object.keys(credentialValues).length) {
         built.payload.credential_values = credentialValues;
+      }
+      if (draft.requiredEnvNames?.length) {
+        built.payload.required_env_names = draft.requiredEnvNames;
+      }
+      if (draft.requiredEnvChoices?.length) {
+        built.payload.required_env_choices = draft.requiredEnvChoices;
       }
       if (draft.testFocus) built.payload.test_focus = draft.testFocus;
       if (sourceSelection) built.payload.source_selection = sourceSelection;

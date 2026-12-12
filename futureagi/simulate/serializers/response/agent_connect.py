@@ -27,6 +27,14 @@ class FoundAgentSerializer(serializers.Serializer):
     )
     evidence = serializers.ListField(child=serializers.CharField(), read_only=True)
     env_names = serializers.ListField(child=serializers.CharField(), read_only=True)
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(), read_only=True, default=list
+    )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        read_only=True,
+        default=list,
+    )
     estimates = FoundAgentEstimatesSerializer(read_only=True)
     connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 

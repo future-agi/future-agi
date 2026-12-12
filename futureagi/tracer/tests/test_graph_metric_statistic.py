@@ -36,6 +36,7 @@ pytestmark = pytest.mark.unit
 
 PROJECT = str(uuid4())
 ORG = str(uuid4())
+WORKSPACE = str(uuid4())
 
 _MODEL_FILTER = {
     "column_id": "model",
@@ -299,6 +300,9 @@ def _session_graph(config, *, filters=(), analytics=None):
         filters=list(filters),
         interval="day",
         req_data_config=config,
+        # As the view passes them: the request's organization and workspace.
+        organization_id=ORG,
+        workspace_id=WORKSPACE,
     )
 
 

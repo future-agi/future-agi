@@ -1,3 +1,8 @@
+from agentcc.models.account_pool import (
+    AgentccAccountPoolOAuthConfig,
+    AgentccAccountPoolPolicy,
+    AgentccAccountPoolRecord,
+)
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.blocklist import AgentccBlocklist
 from agentcc.models.custom_property import AgentccCustomPropertySchema
@@ -15,6 +20,9 @@ from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
 __all__ = [
+    "AgentccAccountPoolOAuthConfig",
+    "AgentccAccountPoolPolicy",
+    "AgentccAccountPoolRecord",
     "AgentccProject",
     "AgentccAPIKey",
     "AgentccRequestLog",

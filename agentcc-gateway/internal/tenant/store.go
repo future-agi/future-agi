@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -15,10 +16,11 @@ import (
 // It maps organization IDs to their merged OrgConfig. All methods are safe
 // for concurrent use.
 type Store struct {
-	mu         sync.RWMutex
-	configs    map[string]*OrgConfig
-	configHash map[string][32]byte // SHA-256 of serialized config per org
-	onChange   func(orgID string)  // optional callback fired when an org config changes
+	metadataWarnings map[string]bool
+	mu               sync.RWMutex
+	configs          map[string]*OrgConfig
+	configHash       map[string][32]byte // SHA-256 of serialized config per org
+	onChange         func(orgID string)  // optional callback fired when an org config changes
 
 	// redactors caches the per-org privacy.Redactor built from configs.
 	// It lives here rather than in the plugins that use it so that every
@@ -35,9 +37,10 @@ type Store struct {
 // NewStore creates a new empty tenant config store.
 func NewStore() *Store {
 	return &Store{
-		configs:    make(map[string]*OrgConfig),
-		configHash: make(map[string][32]byte),
-		redactors:  make(map[string]*privacy.Redactor),
+		configs:          make(map[string]*OrgConfig),
+		metadataWarnings: make(map[string]bool),
+		configHash:       make(map[string][32]byte),
+		redactors:        make(map[string]*privacy.Redactor),
 	}
 }
 
@@ -79,6 +82,7 @@ func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
 // It fires no onChange; the caller notifies (see SetOnChange).
 func (s *Store) Set(orgID string, cfg *OrgConfig) {
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	s.configs[orgID] = cfg
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
@@ -89,6 +93,7 @@ func (s *Store) Set(orgID string, cfg *OrgConfig) {
 // It fires no onChange; the caller notifies (see SetOnChange).
 func (s *Store) Delete(orgID string) {
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	delete(s.configs, orgID)
 	delete(s.configHash, orgID)
 	delete(s.redactors, orgID)
@@ -134,6 +139,7 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) (removed []string) {
 	}
 
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	defer s.mu.Unlock()
 	for orgID := range s.configs {
 		if _, kept := configs[orgID]; !kept {
@@ -155,13 +161,26 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) (removed []string) {
 // MergeBulk merges successfully parsed org configs into the store.
 //   - Orgs in parsedConfigs are added or updated.
 //   - Orgs present in the control plane response (allOrgIDs) but NOT in
-//     parsedConfigs failed to parse here or could not be built by the control
-//     plane — their existing store entries are preserved.
+//     parsedConfigs failed to parse here — their existing store entries are
+//     preserved.
 //   - Orgs in the store that are NOT in allOrgIDs were removed from the control
 //     plane — they are deleted from the store.
 //
 // Fires the onChange callback for each org that was added, updated, or removed.
 func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[string]struct{}) {
+	s.mergeBulk(parsedConfigs, allOrgIDs, nil)
+}
+
+// mergeBulk is MergeBulk for a sync whose response also lists the orgs the
+// control plane could not build (unbuilt, each also in allOrgIDs). The entry
+// of each of those the store holds is replaced by a copy without providers,
+// marked unbuilt (see OrgConfig.Unbuilt): the org keeps its other settings,
+// but not credentials it may since have deleted or rotated. The entry it
+// replaces is not modified, since a request may still be reading it. An
+// unbuilt org the store does not hold gets no entry, and one that also has a
+// parsed config takes that config. A later sync or admin write with a config
+// that could be built replaces the copy.
+func (s *Store) mergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[string]struct{}, unbuilt []string) {
 	// Hashing serializes every config, so it runs before the write lock every request's Get waits on.
 	hashes := make(map[string][32]byte, len(parsedConfigs))
 	for orgID, cfg := range parsedConfigs {
@@ -169,6 +188,7 @@ func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[str
 	}
 
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 
 	// Track orgs that actually changed so we can fire onChange outside the lock.
 	var changed []string
@@ -190,6 +210,24 @@ func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[str
 			changed = append(changed, orgID)
 		}
 		s.configs[orgID] = cfg
+		s.configHash[orgID] = newHash
+	}
+
+	// Each copy is made from the entry it replaces, so it is built and hashed
+	// under the lock. Few orgs are unbuilt at once.
+	for _, orgID := range unbuilt {
+		old := s.configs[orgID]
+		if _, parsed := parsedConfigs[orgID]; parsed || old == nil || old.unbuilt {
+			continue
+		}
+		suspended := *old
+		suspended.Providers = nil
+		suspended.unbuilt = true
+		newHash := hashConfig(&suspended)
+		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {
+			changed = append(changed, orgID)
+		}
+		s.configs[orgID] = &suspended
 		s.configHash[orgID] = newHash
 	}
 
@@ -290,4 +328,36 @@ func (s *Store) GetProviderConfig(orgID, providerName string) *ProviderConfig {
 		return nil
 	}
 	return cfg.Providers[providerName]
+}
+
+// MetadataSchema returns only the org's synced schema; it never borrows another org's.
+func (s *Store) MetadataSchema(orgID string) *MetadataSchema {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	if cfg := s.configs[orgID]; cfg != nil && cfg.MetadataSchema != nil {
+		schema := cfg.MetadataSchema
+		s.mu.RUnlock()
+		return schema
+	}
+	warned := s.metadataWarnings[orgID]
+	s.mu.RUnlock()
+	if warned {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Config may have synced while acquiring the write lock.
+	if cfg := s.configs[orgID]; cfg != nil && cfg.MetadataSchema != nil {
+		return cfg.MetadataSchema
+	}
+	if !s.metadataWarnings[orgID] {
+		slog.Warn("metadata enforcement is off because the organization schema has not synced", "org_id", orgID)
+		if s.metadataWarnings == nil {
+			s.metadataWarnings = make(map[string]bool)
+		}
+		s.metadataWarnings[orgID] = true
+	}
+	return nil
 }

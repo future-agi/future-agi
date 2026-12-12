@@ -166,6 +166,22 @@ export const benchmarkImportFromApi = (raw) => {
     rlAllowed: Boolean(raw.rl_allowed),
     rlMessage: raw.rl_message || null,
     runtimeConfig: raw.runtime_config || null,
+    // Optional: tasks the import couldn't adapt and graders it swapped in.
+    // Shown in the "About this import" panel when the API sends them.
+    unadaptedTasks: Array.isArray(raw.unadapted_tasks)
+      ? raw.unadapted_tasks.map((item) =>
+          typeof item === "string"
+            ? { task: item, reason: null }
+            : { task: item?.task || null, reason: item?.reason || null },
+        )
+      : [],
+    graderSubstitutions: Array.isArray(raw.grader_substitutions)
+      ? raw.grader_substitutions.map((item) => ({
+          original: item?.original || null,
+          used: item?.used || null,
+          reason: item?.reason || null,
+        }))
+      : [],
     parityMatched: Boolean(raw.parity_matched),
     determinism: raw.determinism || null,
     deterministicChecks: Array.isArray(raw.deterministic_checks)
@@ -227,6 +243,10 @@ export const benchmarkReleaseFromApi = (raw) => {
     benchmarkId: raw.benchmark_id || null,
     benchmarkName: raw.benchmark_name || null,
     releaseId: raw.release_id || null,
+    environmentReleaseId: raw.environment_release_id || null,
+    environmentReleaseDigest: raw.environment_release_digest || null,
+    suiteReleaseId: raw.suite_release_id || null,
+    suiteReleaseDigest: raw.suite_release_digest || null,
     upstream: raw.upstream || null,
     upstreamUrl: raw.upstream_url || null,
     upstreamRevision: raw.upstream_revision || null,

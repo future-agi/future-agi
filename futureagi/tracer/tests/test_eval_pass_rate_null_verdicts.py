@@ -145,7 +145,7 @@ def test_unresolved_status_counts_only_toward_traffic(
     assert point == {"timestamp": _bucket(0), "value": None, "primary_traffic": 2}
 
 
-def test_no_rows_keeps_existing_zero_filled_series(eval_store, custom_eval_config):
+def test_no_rows_returns_null_gaps_instead_of_zero(eval_store, custom_eval_config):
     _, analytics = eval_store
     builder = _builder(custom_eval_config)
     result = _execute(builder, analytics)
@@ -154,7 +154,7 @@ def test_no_rows_keeps_existing_zero_filled_series(eval_store, custom_eval_confi
     expected = {
         "id": str(custom_eval_config.id),
         "name": custom_eval_config.name,
-        "data": [{"timestamp": _bucket(hour), "value": 0} for hour in range(3)],
+        "data": [{"timestamp": _bucket(hour), "value": None} for hour in range(3)],
     }
     assert builder.format_result(result.data, result.columns) == expected
     assert builder.format_result([], []) == expected

@@ -892,6 +892,13 @@ func TestCircuitBreakerAuthoringAndReloadDefaults(t *testing.T) {
 	if cb := example.Routing.CircuitBreaker; cb.Enabled || cb.HalfOpenMaxProbes != 1 || !cb.GateDirectCalls {
 		t.Fatalf("copying the example must persist new-config settings with breakers off: %+v", cb)
 	}
+	rawExample, err := os.ReadFile("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawExample), "X-Project-Name:") || !strings.Contains(string(rawExample), "project_name:") {
+		t.Fatal("config.example.yaml otel block must include X-Project-Name and project_name so the Future AGI collector accepts exported spans")
+	}
 	path := filepath.Join(t.TempDir(), "gateway.yaml")
 	for _, test := range []struct {
 		name    string
@@ -960,6 +967,68 @@ func TestFlushIntervalEnvOverrides(t *testing.T) {
 		}
 		if cfg.Logging.RequestLogging.FlushInterval != 0 || cfg.OTel.FlushInterval != 0 {
 			t.Fatalf("invalid env overwrote defaults: log=%v otlp=%v", cfg.Logging.RequestLogging.FlushInterval, cfg.OTel.FlushInterval)
+		}
+	})
+}
+
+func TestLoadExpandsShellDefaultEnvSyntax(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `
+server:
+  port: 8080
+otel:
+  service_name: "${FI_PROJECT_NAME:-ai-gateway}"
+  attributes:
+    env: "${AGENTCC_TEST_ENV-staging}"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("unset uses default for both :- and -", func(t *testing.T) {
+		t.Setenv("FI_PROJECT_NAME", "")
+		os.Unsetenv("FI_PROJECT_NAME")
+		os.Unsetenv("AGENTCC_TEST_ENV")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load failed with shell default syntax: %v", err)
+		}
+		if cfg.OTel.ServiceName != "ai-gateway" {
+			t.Fatalf("service_name = %q, want %q", cfg.OTel.ServiceName, "ai-gateway")
+		}
+		if cfg.OTel.Attributes["env"] != "staging" {
+			t.Fatalf("attributes.env = %q, want %q", cfg.OTel.Attributes["env"], "staging")
+		}
+	})
+
+	t.Run("empty string falls back for :- but stays empty for -", func(t *testing.T) {
+		t.Setenv("FI_PROJECT_NAME", "")
+		t.Setenv("AGENTCC_TEST_ENV", "")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if cfg.OTel.ServiceName != "ai-gateway" {
+			t.Fatalf("service_name = %q, want %q", cfg.OTel.ServiceName, "ai-gateway")
+		}
+		if cfg.OTel.Attributes["env"] != "" {
+			t.Fatalf("attributes.env = %q, want empty", cfg.OTel.Attributes["env"])
+		}
+	})
+
+	t.Run("explicit env value overrides default", func(t *testing.T) {
+		t.Setenv("FI_PROJECT_NAME", "custom-gw")
+		t.Setenv("AGENTCC_TEST_ENV", "prod")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if cfg.OTel.ServiceName != "custom-gw" {
+			t.Fatalf("service_name = %q, want %q", cfg.OTel.ServiceName, "custom-gw")
+		}
+		if cfg.OTel.Attributes["env"] != "prod" {
+			t.Fatalf("attributes.env = %q, want %q", cfg.OTel.Attributes["env"], "prod")
 		}
 	})
 }

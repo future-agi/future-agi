@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -471,6 +472,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				lease.Complete(ctx, outcome.err)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 				if outcome.err != nil {
+					if errors.Is(outcome.err, context.Canceled) {
+						rc.SetMetadata("outcome", "cancelled")
+					}
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -518,6 +522,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			lease.Complete(ctx, outcome.err)
+			if errors.Is(outcome.err, context.Canceled) {
+				rc.SetMetadata("outcome", "cancelled")
+			}
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. Drain the channel and run post-plugins.
 			if apiErr := outcome.apiError(ctx); apiErr != nil {
