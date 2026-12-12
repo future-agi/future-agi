@@ -1127,6 +1127,12 @@ export const SUPPORTED_AGENTS_DOCS_HREF =
   "https://docs.futureagi.com/docs/environments/reference/supported-agents";
 export const TOOL_SHAPES_DOCS_HREF = `${SUPPORTED_AGENTS_DOCS_HREF}#tool-shapes`;
 
+export const HELD_END_COPY = {
+  canceled:
+    "Stopped before it started, while the agent version was being checked",
+  failed: "Never started: the agent version failed its check",
+};
+
 export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
@@ -1319,6 +1325,7 @@ export const TAB_WAITING_COPY = {
 
 export const STOPPED_NOTE_COPY = {
   text: (step) => `Not written. The build stopped at ${step}.`,
+  neverStarted: "Not written. The build never started.",
   tip: (reason) => `${reason} The strip at the top says what to do next.`,
   why: "Why it stopped",
 };

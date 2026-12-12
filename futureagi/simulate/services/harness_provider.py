@@ -3446,6 +3446,7 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
+        from simulate.services.harness_agent_versions import _require_ready
         from simulate.services.harness_fit import resolved_pairing
         from simulate.services.harness_releases import (
             _run_measurable,
@@ -3508,6 +3509,7 @@ class HostedHarnessProvider:
             agent_version = organization_agent_version(
                 organization, workspace, data["agent_version_id"], for_adaptation=True
             )
+            _require_ready(getattr(agent_version, "harness_runtime", None))
             target = None
             if data.get("environment_id"):
                 target = self._job(request, data["environment_id"])
@@ -4127,6 +4129,7 @@ class HostedHarnessProvider:
         secret_values = payload.pop("credential_values", None) or {}
         form_required_names = payload.pop("required_env_names", None) or []
         form_required_choices = payload.pop("required_env_choices", None) or []
+        hold_until_checked = payload.pop("hold_until_checked", False) is True
         if test_focus := payload.pop("test_focus", None):
             payload["metadata"]["test_focus"] = test_focus
         build_options = (payload.get("source") or {}).pop("build_options", None)
@@ -4269,9 +4272,9 @@ class HostedHarnessProvider:
                 if reused is not None:
                     admitted, connected_runtime = reused
                 agent_reused = connected_runtime is not None
-                if agent_reused and configured_runtime(connected_runtime):
-                    # Never build on a LiveKit or phone version whose check is
-                    # still pending; the binder refuses it again.
+                if agent_reused:
+                    # Never build on a version still being read or checked; the
+                    # binder refuses it again.
                     _require_ready(connected_runtime)
             if connected_runtime is not None:
                 payload["source"] = _connected_build_source(connected_runtime, payload)
@@ -4336,6 +4339,26 @@ class HostedHarnessProvider:
         review_pending = review_contract is not None or (
             review_wanted(payload, connected_runtime)
             and (connected_build or versioning_enabled())
+        )
+        from simulate.services.harness_agent_versions import MATCH_NAMED
+        from simulate.services.harness_held_builds import (
+            HOLD_KEY,
+            HOLD_STAGE,
+            held_version_id,
+            hold_record,
+            release_held_build,
+            waits_for_check,
+        )
+
+        held = (
+            hold_until_checked
+            and replay is None
+            and admitted is not None
+            and admitted.kind == MATCH_NAMED
+            and not review_pending
+            and selection is None
+            and not configured_runtime(connected_runtime)
+            and waits_for_check(connected_runtime, payload.get("metadata") or {})
         )
         if (
             replay is None
@@ -4589,6 +4612,11 @@ class HostedHarnessProvider:
                 source_fingerprint = uploaded_fingerprint(
                     organization.id, payload.get("source") or {}
                 )
+            if held:
+                payload["metadata"] = {
+                    **payload["metadata"],
+                    HOLD_KEY: hold_record(connected_runtime),
+                }
             prepared_job_id = None
             bundle_authoring_key = None
             if replayed is None and source.get("kind") == "bundle":
@@ -4664,10 +4692,13 @@ class HostedHarnessProvider:
                     job_id=prepared_job_id,
                     state=(
                         HostedHarnessJob.State.RECEIVED
-                        if review_pending
+                        if review_pending or held
                         else HostedHarnessJob.State.QUEUED
                     ),
                 )
+                if created and held:
+                    job.current_stage = HOLD_STAGE
+                    job.save(update_fields=["current_stage", "updated_at"])
                 if created and source.get("kind") == "bundle":
                     job.payload["metadata"]["authoring_object_key"] = (
                         bundle_authoring_key
@@ -4703,6 +4734,16 @@ class HostedHarnessProvider:
         if selection or design_review_pending(job):
             from simulate.services.harness_failure_attribution import viewer_audience
 
+            return Response(
+                serialize_job(job, audience=viewer_audience(request)),
+                status=status.HTTP_202_ACCEPTED,
+            )
+        if held_version_id(job) is not None:
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            # The check may have settled before the build was stored.
+            release_held_build(job.id)
+            job.refresh_from_db()
             return Response(
                 serialize_job(job, audience=viewer_audience(request)),
                 status=status.HTTP_202_ACCEPTED,
@@ -5382,7 +5423,8 @@ class HostedHarnessProvider:
 
         audience = viewer_audience(request)
         if request_cancellation(job, reason).state == HostedHarnessJob.State.CANCELED:
-            # Ended at once (a parked copy): no workflow or sandbox is left to stop.
+            # Ended at once (a parked copy or a held build): no workflow or sandbox is
+            # left to stop.
             job.refresh_from_db()
             return Response(serialize_job(job, audience=audience))
         try:

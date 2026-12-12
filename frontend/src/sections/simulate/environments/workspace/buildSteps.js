@@ -6,7 +6,7 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
 import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
-import { FAILURE_ATTRIBUTION_COPY } from "./workspace.constants";
+import { FAILURE_ATTRIBUTION_COPY, HELD_END_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
 
 export const BUILD_STEP_TOTAL = 12;
@@ -85,6 +85,8 @@ const BUILD_STEPS = [
   { no: 12, phase: "checks", stage: "cleaning_up", label: "Cleaning up" },
 ];
 
+export const HELD_FOR_CHECK_STAGE = "waiting_for_agent_check";
+
 // A design build (Build from scratch) reports no job stages: its steps are the design's own,
 // reached as the builder's tools succeed.
 const SEAL_PHASE = {
@@ -162,6 +164,7 @@ const BEFORE_FIRST_STEP = new Set([
   "queued",
   "admitted",
   "received",
+  HELD_FOR_CHECK_STAGE,
   "acquiring_source",
 ]);
 
@@ -219,7 +222,18 @@ export function atLeastResumePoint(step, status) {
   return step && resumeStep && resumeStep.no > step.no ? resumeStep : step;
 }
 
-export function stoppedStep(status, { events, outputs, designApproved } = {}) {
+export function endedAtHold(status, metadata) {
+  if (status?.stage === "failed")
+    return status.failure?.stage === HELD_FOR_CHECK_STAGE;
+  return status?.stage === "canceled" && Boolean(metadata?.agent_check_hold);
+}
+
+export function stoppedStep(
+  status,
+  { events, outputs, designApproved, metadata } = {},
+) {
+  if (endedAtHold(status, metadata))
+    return { ...BUILD_STEPS[0], held: status.stage };
   let step = null;
   if (status?.stage === AWAITING_USER_INPUT_STAGE) {
     const failedStage =
@@ -320,6 +334,10 @@ export function phaseRows(
   return phases.map((phase, index) => {
     const steps = stepsOf(step).filter((one) => one.phase === phase.id);
     const base = { id: phase.id, label: phase.label, range: rangeOf(steps) };
+    if (step.held)
+      return index
+        ? { ...base, state: "next", note: "Not run" }
+        : { ...base, state: "stopped", note: HELD_END_COPY[step.held] };
     if (index < at) {
       const made = madeNote(phase.id, counts);
       const isPhaseKept =
@@ -450,6 +468,7 @@ export function tabWaits(
       now: !stopped && (written || step.phase === phaseId),
       stopped,
       step: step.label,
+      held: Boolean(step.held),
       reason: stopped ? reason : null,
     };
   });

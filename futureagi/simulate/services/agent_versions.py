@@ -1610,8 +1610,21 @@ def build_preflight(
             " Agents page. Connect the agent to make a version that can be built",
         )
     else:
+        from simulate.services.harness_design_review import reading_environment
+
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        if ready:
+        reader = (
+            reading_environment(version.id, organization_id=version.organization_id)
+            if ready
+            else None
+        )
+        if reader is not None:
+            version_status = "in_progress"
+            version_message = (
+                f'{label} is still being read for the environment "{reader["name"]}".'
+                " Wait for the read to finish before building."
+            )
+        elif ready:
             version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
