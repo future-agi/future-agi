@@ -8,11 +8,13 @@ fallback runner is the exception: it runs real (tiny) subprocesses."""
 from __future__ import annotations
 
 import configparser
+import contextlib
 import ctypes
 import importlib.util
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import time
@@ -1178,6 +1180,14 @@ def _alive(pid: int) -> bool:
 # down on a busy shared runner.
 KILLED_PROCESS_EXIT_SECONDS = 60
 
+# The run's child sleeps far longer than the wait above, so only a kill can
+# end it inside that wait; a child that exits on its own proves nothing.
+CHILD_SLEEP_SECONDS = 10 * KILLED_PROCESS_EXIT_SECONDS
+SLEEPING_CHILD = (
+    "    child = subprocess.Popen("
+    f"[sys.executable, '-c', 'import time; time.sleep({CHILD_SLEEP_SECONDS})'])\n"
+)
+
 
 def _wait_until_gone(pid: int) -> bool:
     """True once ``pid`` has exited (or is a zombie), polled for up to a minute."""
@@ -1187,6 +1197,16 @@ def _wait_until_gone(pid: int) -> bool:
             return False
         time.sleep(0.1)
     return True
+
+
+def _assert_killed(pid: int) -> None:
+    """Fail unless ``pid`` exits within the wait. A survivor is killed first,
+    so a failing test leaves no process behind."""
+    if _wait_until_gone(pid):
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
+    pytest.fail(f"process {pid} the run started is still alive")
 
 
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
@@ -1219,7 +1239,7 @@ def test_fallback_timeout_kills_everything_the_run_started(
     code = (
         "import subprocess, sys, time\n"
         "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"{SLEEPING_CHILD}"
         f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
         "    time.sleep(60)\n"
     )
@@ -1227,8 +1247,7 @@ def test_fallback_timeout_kills_everything_the_run_started(
     result = executor._execute_python_fallback(code, {}, 2)
     assert result == {"status": "error", "data": "Timed out (2s)"}
     assert time.monotonic() - started < 20
-    child = int(pid_file.read_text())
-    assert _wait_until_gone(child), f"process {child} the run started is still alive"
+    _assert_killed(int(pid_file.read_text()))
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
@@ -1239,14 +1258,13 @@ def test_fallback_kills_background_processes_after_a_normal_run(
     code = (
         "import subprocess, sys\n"
         "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"{SLEEPING_CHILD}"
         f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
         "    return True\n"
     )
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
-    child = int(pid_file.read_text())
-    assert _wait_until_gone(child), f"process {child} the run started is still alive"
+    _assert_killed(int(pid_file.read_text()))
 
 
 def test_fallback_caps_output(executor) -> None:
