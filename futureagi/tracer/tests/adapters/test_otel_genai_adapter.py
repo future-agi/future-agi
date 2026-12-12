@@ -1,5 +1,6 @@
 """Legacy kind aliases must agree with downstream LLM classification."""
 
+import json
 import math
 
 import pytest
