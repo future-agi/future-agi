@@ -19,7 +19,7 @@ export const COMPLETED_CHECKPOINT = 7;
 /** Preregistration is derived from the prepared fixture, never from a run's output. */
 export async function buildJ6Registration({ seed, provenance, wheelsDir, guest, author, apiUrl }) {
   requireValue(provenance && [provenance.product_base, provenance.product_head, provenance.product_tree, provenance.sdk_commit].every((value) => COMMIT.test(value)), 'Supply real source refs in J6_PROVENANCE; dirty provenance stays explicit');
-  requireValue(['gcp', 'blacksmith'].includes(provenance.environment) && approvedEnvironment(provenance) && typeof provenance.dirty === 'boolean', 'Expected an observed GCP project or Blacksmith runner and checkout state in J6_PROVENANCE');
+  requireValue(['gcp', 'blacksmith', 'github'].includes(provenance.environment) && approvedEnvironment(provenance) && typeof provenance.dirty === 'boolean', 'Expected an observed GCP project or CI runner and checkout state in J6_PROVENANCE');
   const headers = { Authorization: `Bearer ${author.access}`, 'X-Organization-Id': author.organizationId, 'X-Workspace-Id': author.workspaceId };
   const files = [];
   for (let offset = 0; ; offset = files.length) {
