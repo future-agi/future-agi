@@ -12,7 +12,8 @@ import { standaloneMockStack } from './managed-mock-standalone';
 export const MOCK_MODEL = 'gpt-4o';
 export const MOCK_BASE = 'http://agentcc-gateway:8080/v1';
 export const MOCK_SERVING_BASE = 'http://mock-llm:8080';
-export const MOCK_KEY = 'local-dev-only-shared-secret-replace-me';
+// The stack's generated AGENTCC_INTERNAL_API_KEY (bin/e2e).
+export const MOCK_KEY = E2E.gatewayInternalKey;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const gatewayFile = `${root}e2e/stack/gateway.e2e.yaml`;
 export const mockFile = `${root}e2e/stack/mock-llm/server.mjs`;
