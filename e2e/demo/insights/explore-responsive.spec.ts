@@ -1,3 +1,4 @@
+import { openProjectTopics } from './topics-navigation';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
@@ -72,10 +73,7 @@ test('Explore report windows, measures and exports across screen sizes', async (
   await test.step('Sign in and switch to a lens without a report', async () => {
     await signInThroughPage(page, actor);
     await expect(page).toHaveURL(/\/dashboard\//);
-    await page.getByRole('navigation').getByRole('link', { name: /^Insights/ }).click();
-    await page.getByRole('list', { name: 'Projects', exact: true })
-      .getByRole('link', { name: seed.projectName, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/insights/${seed.projectId}/topics`));
+    await openProjectTopics(page, seed.projectId, seed.projectName);
     await expect(sample).toBeVisible();
     await choose('Group by', /^Where it falls short/);
     await expect(page).toHaveURL(/[?&]lens=short(?:&|$)/);

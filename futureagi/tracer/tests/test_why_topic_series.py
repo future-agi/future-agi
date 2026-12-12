@@ -91,8 +91,12 @@ def _request(project, topic_id, run_id=None):
 
 
 def test_report_uses_selected_units_across_workflow(
-    auth_client, observe_project, monkeypatch
+    auth_client, observe_project, monkeypatch, settings
 ):
+    # A saved report can be investigated without a live assignment pipeline
+    # or the cross-project Instant eval feed.
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.INSIGHTS_HUB = settings.TOPICS_TAB = settings.TOPICS_LIVE = False
     run = _saved(observe_project)
     body = _request(observe_project, "a", run.pk)
     response = auth_client.post(URL, body, format="json")
@@ -128,6 +132,20 @@ def test_report_uses_selected_units_across_workflow(
     assert saved.result["topic_evidence"][0]["key"] == "prompt_version"
     assert saved.result["comparisons"] == {}
     assert saved.result["decompose"]["split"] is None
+
+
+def test_enabling_the_hub_does_not_enable_topic_investigations(
+    auth_client, observe_project, settings
+):
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.INSIGHTS_HUB = True
+    settings.TOPICS_EXPLORE = False
+    run = _saved(observe_project)
+    body = _request(observe_project, "a", run.pk)
+    assert auth_client.post(URL, body, format="json").status_code == 404
+    assert not WhyExplanation.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
 
 
 def test_invalid_scopes_are_refused(auth_client, observe_project):

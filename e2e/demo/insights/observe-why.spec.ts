@@ -1,3 +1,4 @@
+import { changesPath } from './topics-navigation';
 import { request } from '@playwright/test';
 import { E2E } from '../../lib/env';
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
@@ -61,7 +62,7 @@ test('Open project changes from Observe, return, and analyze the span error grap
     primarySpanDateFilter: JSON.stringify({ dateOption: 'Custom', dateFilter: [start, end] }),
   });
   const observe = `/dashboard/observe/${id}/llm-tracing`;
-  const list = `/dashboard/insights/${id}/reports/why`;
+  const list = changesPath(id);
   const starts: string[] = [];
   page.on('request', r => {
     if (r.method() === 'POST' && new URL(r.url()).pathname === EXPLANATIONS) starts.push(r.url());
@@ -119,7 +120,7 @@ test('Open project changes from Observe, return, and analyze the span error grap
       project_id: id, metric: { type: 'system_metric', id: 'error_rate' }, start, end, bucket: 'hour',
     });
     const explanationId = (await response.json()).result.id as string;
-    await expect(page).toHaveURL(new RegExp(`${list}/${explanationId}$`));
+    await expect(page).toHaveURL(url => url.pathname === changesPath(id, explanationId));
     await expect(page.getByRole('region', { name: 'The answer' })).toBeVisible({ timeout: 150_000 });
     await expect(page.getByRole('heading', { level: 2, name: /error rate/i })).toBeVisible();
     const detail = await actor.api.get<{

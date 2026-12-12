@@ -407,24 +407,11 @@ export function AttributePills({ attributes }) {
 
 AttributePills.propTypes = { attributes: PropTypes.object };
 
-// "Unresolved · 3,920 (31%)"; with a prefix and a unit,
-// "Refund status · Unresolved · 3,920 sessions (31%)".
-const segmentTitle = (segment, prefix, unit) =>
-  `${prefix ? `${prefix} · ` : ""}${segment.name} · ${formatCount(segment.count)}${unit ? ` ${unit}` : ""} (${formatPercent(segment.share)})`;
-
 /**
  * One stacked bar of shares. Segments are separated by a 2px surface gap and
  * each carries its own tooltip; clicking one opens its category.
- * `onSegmentClick` gets the segment id and the click event.
  */
-export function StackedBar({
-  segments,
-  height = 12,
-  onSegmentClick,
-  label,
-  tooltipPrefix,
-  unit,
-}) {
+export function StackedBar({ segments, height = 12, onSegmentClick, label }) {
   const visible = segments.filter((s) => s.count > 0);
   return (
     <Box
@@ -440,12 +427,12 @@ export function StackedBar({
           describeChild
           key={segment.id}
           arrow
-          title={segmentTitle(segment, tooltipPrefix, unit)}
+          title={`${segment.name} · ${formatCount(segment.count)} (${formatPercent(segment.share)})`}
         >
           <Box
             onClick={
               onSegmentClick && !segment.members?.length
-                ? (event) => onSegmentClick(segment.id, event)
+                ? () => onSegmentClick(segment.id)
                 : undefined
             }
             sx={{
@@ -473,8 +460,6 @@ StackedBar.propTypes = {
   height: PropTypes.number,
   onSegmentClick: PropTypes.func,
   label: PropTypes.string,
-  tooltipPrefix: PropTypes.string,
-  unit: PropTypes.string,
 };
 
 export function Legend({ segments, onClick, dense }) {

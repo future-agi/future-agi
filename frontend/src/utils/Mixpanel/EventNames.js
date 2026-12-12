@@ -509,12 +509,12 @@ export const Events = {
   // "pick a project" page), tab; a tab change sends from_tab and to_tab.
   insightsHubViewed: "insights_hub_viewed",
   insightsHubTabChanged: "insights_hub_tab_changed",
-  // Topics (sections/insights-hub/topics). Properties: project_id, lens. A
+  // Topics (sections/topics/explore). Properties: project_id, lens. A
   // topic page sends topics_topic_opened however it opens; a hand-off also
   // sends `to` (ask or reports).
   topicsTopicOpened: "topics_topic_opened",
   topicsBridgeClicked: "topics_bridge_clicked",
-  // The change explainer (sections/insights-hub/why). Ids and fixed words
+  // The change explainer (sections/topics/why). Ids and fixed words
   // only, never the explanation's text: viewed sends project_id,
   // explanation_id, verdict_kind, family and confidence; a chip opened sends
   // project_id, explanation_id, source (the lane) and state; the verdict's

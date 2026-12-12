@@ -1,5 +1,4 @@
-import { useMemo, useState } from "react";
-import { boundedReader } from "../boundedReader";
+import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import {
   fetchConfig,
@@ -28,7 +27,6 @@ const combineDetails = (results) => ({
 /** Per lens id, `{config, run}` of the report it shows, or null. */
 export function useTopicSources(projectId) {
   const configs = useInsightsConfigs(projectId);
-  const [readConfig] = useState(() => boundedReader(fetchConfig));
   const list = configs.data;
   // The list holds each report's latest run only; when that one is not
   // finished, the report's run list may hold an older finished run.
@@ -42,15 +40,20 @@ export function useTopicSources(projectId) {
       )
       .map((c) => ({
         queryKey: insightsKeys.config(c.id),
-        queryFn: ({ signal }) => readConfig(c.id, signal),
+        queryFn: ({ signal }) => fetchConfig(c.id, signal),
         meta: { errorHandled: true },
       })),
     combine: combineDetails,
   });
-  const sources = useMemo(() => {
-    const byId = new Map(details.data.map((d) => [d.id, d]));
-    return pickSources((list ?? []).map((c) => byId.get(c.id) ?? c));
-  }, [list, details.data]);
+  const sources = useMemo(
+    () =>
+      pickSources(
+        (list ?? []).map(
+          (c) => details.data.find((d) => d.id === c.id) ?? c,
+        ),
+      ),
+    [list, details.data],
+  );
   return {
     sources,
     isLoading: configs.isLoading || details.isLoading,
@@ -77,9 +80,6 @@ export function useTopicsOverview(projectId, lensId) {
     overview,
     isLoading: list.isLoading || runQuery.isLoading,
     isError: list.isError || runQuery.isError,
-    // The list read and settled: `source` is the lens's report even while
-    // its run's own read loads or fails.
-    listOk: !list.isLoading && !list.isError,
     refetch: () =>
       list.isError || !source?.run ? list.refetch() : runQuery.refetch(),
   };

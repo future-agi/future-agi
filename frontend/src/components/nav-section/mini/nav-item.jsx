@@ -48,7 +48,6 @@ const NavItem = forwardRef(
       disabled,
       disabledTooltip,
       caption,
-      tooltip,
       roles,
       //
       open,
@@ -63,10 +62,6 @@ const NavItem = forwardRef(
     ref,
   ) => {
     const subItem = depth !== 1;
-    // The icon-only item's tooltip names it; a `tooltip` follows the title
-    // there, and the link keeps the title alone as its name, described by
-    // the tooltip.
-    const linkTooltip = tooltip ? `${title} · ${tooltip}` : title;
 
     const renderContent = (
       <StyledNavItem
@@ -182,19 +177,12 @@ const NavItem = forwardRef(
       );
 
     return (
-      <CustomTooltip
-        title={linkTooltip}
-        show={true}
-        describeChild={Boolean(tooltip)}
-        placement="right"
-        arrow
-      >
+      <CustomTooltip title={title} show={true} placement="right" arrow>
         <Link
           component={RouterLink}
           href={path}
           color="inherit"
           underline="none"
-          {...(tooltip && { "aria-label": title })}
           sx={{
             width: 1,
             minHeight: "24px",
@@ -223,7 +211,6 @@ NavItem.propTypes = {
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
-  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),

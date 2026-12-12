@@ -18,7 +18,7 @@ import {
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
-import { useWhyExplainerRoute } from "src/sections/insights-hub/why/whyExplainerFlag";
+import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));

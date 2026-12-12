@@ -32,7 +32,7 @@ import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import ProjectChangesLink from "src/sections/insights-hub/why/ProjectChangesLink";
+import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
@@ -280,10 +280,10 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
         display="flex"
         alignItems="center"
         justifyContent="space-between"
-        sx={{ minHeight: 38, flexWrap: "wrap", rowGap: 1 }}
+        sx={{ minHeight: 38, ...(isLLMTracingTab && { flexWrap: "wrap", rowGap: 1 }) }}
       >
         {/* ── Left: Back + Project dropdown + Tag icon ── */}
-        <Box display="flex" alignItems="center" gap={1.5} flexWrap="wrap">
+        <Box display="flex" alignItems="center" gap={1.5} flexWrap={isLLMTracingTab ? "wrap" : undefined}>
           {/* Back button */}
           <Button
             variant="outlined"
@@ -433,7 +433,7 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
             />
           )}
 
-          {observeId && projectDetail && (
+          {isLLMTracingTab && observeId && projectDetail && (
             <ProjectChangesLink projectId={observeId} origin="observe" />
           )}
           {/* Show simulation calls toggle — moved to Display panel */}

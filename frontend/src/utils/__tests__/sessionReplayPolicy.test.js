@@ -60,6 +60,8 @@ describe("sessionReplayPolicy", () => {
     "/dashboard/error-feed",
     "/dashboard/insights",
     "/dashboard/insights/project-id/reports",
+    "/dashboard/topics",
+    "/dashboard/topics/project-id/changes/one",
   ])("blocks mutation-heavy route %s", (pathname) => {
     expect(policy.isSessionReplayBlockedPath(pathname)).toBe(true);
   });

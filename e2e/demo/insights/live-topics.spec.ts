@@ -1,3 +1,4 @@
+import { openProjectTopics, topicPath, changesPath } from './topics-navigation';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { recordJourney } from './record';
 import { request } from '@playwright/test';
@@ -162,8 +163,7 @@ test('Discover live topics from raw conversations and classify a later batch', a
   });
   await test.step('Sign in, open the project and enable Basic sorting', async()=>{
     await signInThroughPage(page,actor);
-    await page.getByRole('navigation').getByRole('link',{name:/^Insights/}).click();
-    await page.getByRole('list',{name:'Projects'}).getByRole('link',{name:project.name,exact:true}).click();
+    await openProjectTopics(page, project.id, project.name);
     await button('Set up live Topics').click();
     const form=page.getByRole('dialog',{name:'Live Topics'});
     await expect(form.getByRole('radio',{name:'Basic'})).toBeChecked();
@@ -324,6 +324,8 @@ test('Discover live topics from raw conversations and classify a later batch', a
     const link=page.locator(`a[href*="${target.topic_id}"][href*="cohort="]`).first();
     const selected=page.waitForResponse(r=>new URL(r.url()).pathname===`/tracer/topics/${target.topic_id}/`);
     await link.click();
+    const topic = topicPath(project.id, 'want', target.topic_id);
+    await expect(page).toHaveURL(url => url.pathname === topic && url.searchParams.get('source') === 'live');
     const detailResponse=await selected;
     expect(detailResponse.status()).toBe(200);
     expect((await detailResponse.json()).result.topic.sessions).toBe(1);
@@ -336,6 +338,7 @@ test('Discover live topics from raw conversations and classify a later batch', a
     const posted=await submit;
     expect(posted.status()).toBe(200);
     const id=(await posted.json()).result.id as string;
+    await expect(page).toHaveURL(url => url.pathname === changesPath(project.id, id));
     await expect(page.getByRole('region',{name:'Topic evidence'})).toBeVisible({timeout:120_000});
     const {result: detail}=await actor.api.get<{result:{request:{scope:{filter_count:number}};result:{series:{points:{n:number}[]}}}}>(`/tracer/why/explanations/${id}/`);
     expect(detail.request.scope.filter_count).toBe(1);
@@ -344,6 +347,7 @@ test('Discover live topics from raw conversations and classify a later batch', a
     const reopen=page.getByRole('link',{name:'Open topic',exact:true});
     await expect(reopen).toHaveAttribute('href',/cohort=/);
     await reopen.click();
+    await expect(page).toHaveURL(url => url.pathname === topic && url.searchParams.has('cohort'));
     await expect(page.getByText(/1 active filter/).first()).toBeVisible();
     await snapshot('08-filtered-return');
     await page.reload();

@@ -138,6 +138,15 @@ export const paths = {
       alerts: `${ROOTS.DASHBOARD}/error-feed/alerts`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
     },
+    topics: {
+      root: `${ROOTS.DASHBOARD}/topics`,
+      overview: (id) => `${ROOTS.DASHBOARD}/topics/${id}`,
+      topic: (id, lens, topicId) =>
+        `${ROOTS.DASHBOARD}/topics/${id}/topic/${lens}/${topicId}`,
+      whyList: (id) => `${ROOTS.DASHBOARD}/topics/${id}/changes`,
+      why: (id, explanationId) =>
+        `${ROOTS.DASHBOARD}/topics/${id}/changes/${explanationId}`,
+    },
     // The Insights hub (behind the insightsHub flag). Not the Observe
     // project's Insights tab, which stays at observe/:observeId/insights.
     insightsHub: {
@@ -149,12 +158,6 @@ export const paths = {
           : `${ROOTS.DASHBOARD}/insights/${t}`,
       topic: (id, lens, topicId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
-      // A project's saved change explanations, under Reports (whyExplainer
-      // flag).
-      whyList: (id) => `${ROOTS.DASHBOARD}/insights/${id}/reports/why`,
-      // One saved change explanation, under Reports (whyExplainer flag).
-      why: (id, explanationId) =>
-        `${ROOTS.DASHBOARD}/insights/${id}/reports/why/${explanationId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {

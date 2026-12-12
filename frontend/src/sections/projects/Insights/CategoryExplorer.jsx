@@ -954,12 +954,7 @@ export default function CategoryExplorer({
   run,
   lens,
   onBack,
-  embedded = false,
-  summaryShown = false,
 }) {
-  // `embedded`: the host page (the hub's topic page) brings its own header,
-  // back link and hand-offs, so the back button, the report name and the
-  // Measure / ⋯ actions are left out.
   const navigate = useNavigate();
   const report = useReport();
   const category = report.categoriesById.get(categoryId);
@@ -1005,11 +1000,6 @@ export default function CategoryExplorer({
   const notes = sortNotable(category.notable);
   const rows = units.data?.units || [];
   const total = units.data?.total || 0;
-  // The Topics page may already supply the core KPIs and the daily chart.
-  // Keep this report's extra measurements and its statistics accessible.
-  const metrics = kpis(stats, totals, unit, lens).filter(
-    (kpi) => !summaryShown || !["count", "users", "cost"].includes(kpi.key),
-  );
 
   // Over the rows the report read: its filters and date (a preset's window
   // moved to now).
@@ -1065,58 +1055,43 @@ export default function CategoryExplorer({
   };
 
   return (
-    <Box
-      sx={{
-        display: "flex",
-        minHeight: summaryShown ? undefined : "100%",
-        flexDirection: summaryShown ? { xs: "column", md: "row" } : "row",
-      }}
-    >
+    <Box sx={{ display: "flex", minHeight: "100%" }}>
       <Box
         sx={{
-          width: summaryShown ? { xs: "100%", md: TREE_WIDTH } : TREE_WIDTH,
-          maxHeight: summaryShown ? { xs: 190, md: "none" } : undefined,
-          overflowY: summaryShown ? { xs: "auto", md: "visible" } : undefined,
+          width: TREE_WIDTH,
           flexShrink: 0,
-          borderRight: summaryShown ? { xs: 0, md: "1px solid" } : "1px solid",
+          borderRight: "1px solid",
           borderColor: "divider",
           px: 1.5,
           pt: 1.5,
           pb: 3,
         }}
       >
-        {!embedded && (
-          <Button
-            size="small"
-            color="inherit"
-            onClick={onBack}
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
-            sx={{ mb: 1.5, color: "text.secondary" }}
-          >
-            Back to report
-          </Button>
-        )}
+        <Button
+          size="small"
+          color="inherit"
+          onClick={onBack}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          sx={{ mb: 1.5, color: "text.secondary" }}
+        >
+          Back to report
+        </Button>
         <Box sx={{ position: "sticky", top: 12 }}>
           <CategoryTree key={categoryId} categoryId={categoryId} />
         </Box>
       </Box>
 
-      <Box
-        sx={{ flex: 1, minWidth: 0, px: summaryShown ? 2 : 3, pt: 2, pb: 4 }}
-      >
-        {!summaryShown && (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            component="div"
-            noWrap
-            sx={{ mb: 0.5 }}
-          >
-            {embedded
-              ? parent?.name ?? ""
-              : `${reportName ?? ""}${parent ? ` / ${parent.name}` : ""}`}
-          </Typography>
-        )}
+      <Box sx={{ flex: 1, minWidth: 0, px: 3, pt: 2, pb: 4 }}>
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          component="div"
+          noWrap
+          sx={{ mb: 0.5 }}
+        >
+          {reportName}
+          {parent ? ` / ${parent.name}` : ""}
+        </Typography>
         <Stack direction="row" alignItems="center" spacing={1.5}>
           <Swatch color={color} size={12} />
           <Typography
@@ -1125,19 +1100,17 @@ export default function CategoryExplorer({
             fontWeight={600}
             sx={{ minWidth: 0, flex: 1 }}
           >
-            {summaryShown ? "Breakdown" : category.name}{" "}
-            {!summaryShown && (
-              <Box
-                component="span"
-                sx={{
-                  color: "text.secondary",
-                  fontWeight: 400,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                ({formatCount(stats.count)} {unitWord(unit, stats.count)})
-              </Box>
-            )}
+            {category.name}{" "}
+            <Box
+              component="span"
+              sx={{
+                color: "text.secondary",
+                fontWeight: 400,
+                whiteSpace: "nowrap",
+              }}
+            >
+              ({formatCount(stats.count)} {unitWord(unit, stats.count)})
+            </Box>
           </Typography>
           <Tooltip
             arrow
@@ -1190,28 +1163,26 @@ export default function CategoryExplorer({
           </Typography>
         )}
 
-        {metrics.length > 0 && (
-          <Box
-            sx={{
-              mt: 2,
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))",
-              gap: 1,
-            }}
-          >
-            {metrics.map((kpi) => (
-              <Kpi
-                key={kpi.key}
-                label={kpi.label}
-                value={kpi.value}
-                compare={kpi.compare}
-                tone={kpi.tone}
-              />
-            ))}
-          </Box>
-        )}
+        <Box
+          sx={{
+            mt: 2,
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))",
+            gap: 1,
+          }}
+        >
+          {kpis(stats, totals, unit, lens).map((kpi) => (
+            <Kpi
+              key={kpi.key}
+              label={kpi.label}
+              value={kpi.value}
+              compare={kpi.compare}
+              tone={kpi.tone}
+            />
+          ))}
+        </Box>
 
-        {(notes.length > 0 || (!summaryShown && stats.daily)) && (
+        {(notes.length > 0 || stats.daily) && (
           <Stack
             direction="row"
             spacing={3}
@@ -1242,13 +1213,11 @@ export default function CategoryExplorer({
                 </Typography>
               )}
             </Box>
-            {!summaryShown && (
-              <DailyBars
-                daily={stats.daily}
-                reportDaily={totals.daily}
-                color={color}
-              />
-            )}
+            <DailyBars
+              daily={stats.daily}
+              reportDaily={totals.daily}
+              color={color}
+            />
           </Stack>
         )}
 
@@ -1279,38 +1248,34 @@ export default function CategoryExplorer({
               ? "Click a row to read it with its evidence"
               : "Click a row to open it in Observe"}
           </Typography>
-          {!embedded && (
-            <>
-              <Tooltip
-                arrow
-                describeChild
-                title={
-                  askDenied
-                    ? "Instant eval is an Enterprise feature."
-                    : `Opens Instant eval on ${plural} with this as a yes/no question, to measure it across all your traffic and keep tracking it.`
-                }
-              >
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={
-                    <Iconify icon="solar:magic-stick-3-linear" width={16} />
-                  }
-                  endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
-                  onClick={measure}
-                >
-                  Measure with Jev
-                </Button>
-              </Tooltip>
-              <MoreMenu
-                disabled={!stats.count || collecting.state.status === "busy"}
-                busy={collecting.state.status === "busy"}
-                onPatterns={findPatterns}
-                onGrid={openGrid}
-                canGrid={unit !== "users"}
-              />
-            </>
-          )}
+          <Tooltip
+            arrow
+            describeChild
+            title={
+              askDenied
+                ? "Instant eval is an Enterprise feature."
+                : `Opens Instant eval on ${plural} with this as a yes/no question, to measure it across all your traffic and keep tracking it.`
+            }
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={
+                <Iconify icon="solar:magic-stick-3-linear" width={16} />
+              }
+              endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
+              onClick={measure}
+            >
+              Measure with Jev
+            </Button>
+          </Tooltip>
+          <MoreMenu
+            disabled={!stats.count || collecting.state.status === "busy"}
+            busy={collecting.state.status === "busy"}
+            onPatterns={findPatterns}
+            onGrid={openGrid}
+            canGrid={unit !== "users"}
+          />
         </Stack>
         {collecting.state.status === "error" && (
           <Alert severity="error" onClose={collecting.reset} sx={{ mb: 1.25 }}>
@@ -1375,6 +1340,4 @@ CategoryExplorer.propTypes = {
   run: PropTypes.object.isRequired,
   lens: PropTypes.string,
   onBack: PropTypes.func.isRequired,
-  embedded: PropTypes.bool,
-  summaryShown: PropTypes.bool,
 };

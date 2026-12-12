@@ -637,7 +637,7 @@ def test_tool_proof_matches_the_saved_control_and_verdict(
 ):
     fixture = (
         Path(__file__).resolve().parents[3]
-        / "frontend/src/sections/insights-hub/why/__tests__/toolControl.json"
+        / "frontend/src/sections/topics/why/__tests__/toolControl.json"
     )
     proof = json.loads(fixture.read_text())
     step = ONSET - 2 * HOUR

@@ -77,7 +77,7 @@ import {
 // Map dashboard category → graph API type
 // ---------------------------------------------------------------------------
 const ObserveGraphWhy = React.lazy(
-  () => import("src/sections/insights-hub/why/ObserveGraphWhy"),
+  () => import("src/sections/topics/why/ObserveGraphWhy"),
 );
 
 const CATEGORY_TO_TYPE = {

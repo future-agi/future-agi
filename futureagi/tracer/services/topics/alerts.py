@@ -674,8 +674,8 @@ def _cursor(monitor):
 def _topic_url(project_id, lens, topic_id=None) -> str:
     base = (getattr(settings, "APP_URL", "") or "").rstrip("/")
     if topic_id:
-        return f"{base}/dashboard/insights/{project_id}/topics/{lens}/{topic_id}"
-    return f"{base}/dashboard/insights/{project_id}/topics?lens={lens}"
+        return f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
+    return f"{base}/dashboard/topics/{project_id}?lens={lens}"
 
 
 def _fire(monitor, message, *, now, window_start, value, threshold) -> None:

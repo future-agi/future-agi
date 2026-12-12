@@ -64,7 +64,7 @@ vi.mock("../viz", async (importOriginal) => ({
   ...(await importOriginal()),
   AskTimeline: () => null,
   AskPatterns: () => null,
-  AskHeatmap: () => <div data-testid="mounted-heatmap" />,
+  AskHeatmap: () => null,
 }));
 
 import { VIEWER_CANT_RUN } from "src/sections/projects/runPermission";
@@ -203,34 +203,6 @@ beforeEach(() => {
 });
 
 describe("a hub Ask run's header", () => {
-  it("filters by an answer from the summary and toggles back to all rows", () => {
-    render(wrapper()(runView(doneRun())));
-    const counts = within(
-      screen.getByRole("group", { name: "Answer summary" }),
-    );
-    const yes = counts.getByRole("button", { name: "2 Yes" });
-    const no = counts.getByRole("button", { name: "1 No" });
-    fireEvent.click(yes);
-    expect(yes).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(no);
-    expect(yes).toHaveAttribute("aria-pressed", "false");
-    expect(no).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(no);
-    expect(no).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("only computes the hub heatmap while it is expanded", () => {
-    render(wrapper()(runView(doneRun())));
-    const toggle = screen.getByRole("button", { name: /Heatmap · day/ });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("mounted-heatmap")).toBeNull();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("mounted-heatmap")).toBeInTheDocument();
-    fireEvent.click(toggle);
-    expect(screen.queryByTestId("mounted-heatmap")).toBeNull();
-  });
-
   it("shows the answer type as a chip and a sample as Random N of M", () => {
     render(
       wrapper()(
@@ -364,66 +336,6 @@ describe("a hub Ask run's Live dot", () => {
     );
   });
 
-  it("binds My annotations to the run's starter in the Live dot and in Keep answering", async () => {
-    // user-0 started the run; user-1, signed in here, opens it from History.
-    const theirs = {
-      column_id: "my_annotations",
-      filter_config: {
-        filter_type: "boolean",
-        filter_op: "equals",
-        user_id: "user-0",
-      },
-    };
-    fakes.findTask.mockResolvedValue({ id: "live-1", status: "running" });
-    const run = doneRun({
-      createdBy: { id: "user-0", name: "Ana", email: "ana@example.com" },
-    });
-    render(
-      wrapper()(
-        runView(
-          {
-            ...run,
-            summary: {
-              ...run.summary,
-              scope: { label: "Past 7D", filters: [theirs] },
-            },
-          },
-          { scope: null },
-        ),
-      ),
-    );
-    expect(await screen.findByText("Live")).toBeInTheDocument();
-    // The Live dot's lookup.
-    expect(fakes.findTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scopeFilters: [theirs],
-        userId: "user-0",
-        bound: true,
-      }),
-    );
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Keep answering new traces" }),
-    );
-    expect(
-      await screen.findByText(
-        "A matching task is already saved. Check its status on the task page.",
-      ),
-    ).toBeInTheDocument();
-    // Keep answering's lookup: the same person's task, so nothing is saved.
-    expect(fakes.findTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scopeFilters: [theirs],
-        userId: "user-0",
-        preferActive: true,
-      }),
-    );
-    expect(fakes.findTask).not.toHaveBeenCalledWith(
-      expect.objectContaining({ userId: "user-1" }),
-    );
-    expect(fakes.createTask).not.toHaveBeenCalled();
-  });
-
   it("shows Live for a pending live task too", async () => {
     fakes.findTask.mockResolvedValue({ id: "live-1", status: "pending" });
     render(wrapper()(runView(doneRun())));
@@ -460,13 +372,11 @@ describe("a hub Ask run's Live dot", () => {
   it("shows Live once Keep answering starts a task, without reopening the run", async () => {
     const TASK = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
     fakes.findTask
-      // The header's first lookup, then Keep answering's check for a stopped
-      // task (the hub resumes one) and its duplicate check on Start.
-      .mockResolvedValueOnce(undefined)
+      // The header's first lookup, then Keep answering's duplicate check.
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValue({ id: TASK, status: "pending" });
-    fakes.createTask.mockResolvedValue({ id: TASK });
+    fakes.createTask.mockResolvedValue(TASK);
     render(wrapper()(runView(doneRun())));
     await waitFor(() => expect(fakes.findTask).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Live")).toBeNull();
@@ -474,7 +384,7 @@ describe("a hub Ask run's Live dot", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Keep answering new traces" }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(
       await screen.findByText("Task saved. Check its status on the task page."),
     ).toBeInTheDocument();

@@ -4,7 +4,6 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { OTHER_ID, buildAreaSeries } from "./insightsDistribution";
 import { formatCount, formatPercent, formatWhen } from "./insightsFormat";
 import { nearestIndex, tickLabels, trendGeometry } from "./insightsTrend";
@@ -451,7 +450,6 @@ export default function TrendCard({
   onRunNow,
 }) {
   const theme = useTheme();
-  const { inHub } = useInsightsHub();
   const mode = theme.palette.mode;
   // The report's colour order and saved categories decide which categories
   // the chart names, so each keeps its name and colour from the report.
@@ -524,32 +522,30 @@ export default function TrendCard({
             height={20}
             onSegmentClick={onCategory}
           />
-          {(!inHub || runs.length > 1) && (
-            <Typography variant="caption" color="text.secondary">
-              {soFar}{" "}
-              {onRunNow ? (
-                <Box
-                  component="button"
-                  type="button"
-                  onClick={onRunNow}
-                  sx={{
-                    p: 0,
-                    border: 0,
-                    bgcolor: "transparent",
-                    font: "inherit",
-                    color: "text.link",
-                    cursor: "pointer",
-                    "&:hover": { textDecoration: "underline" },
-                  }}
-                >
-                  Run it again
-                </Box>
-              ) : (
-                "Run it again"
-              )}{" "}
-              to see how this moves.
-            </Typography>
-          )}
+          <Typography variant="caption" color="text.secondary">
+            {soFar}{" "}
+            {onRunNow ? (
+              <Box
+                component="button"
+                type="button"
+                onClick={onRunNow}
+                sx={{
+                  p: 0,
+                  border: 0,
+                  bgcolor: "transparent",
+                  font: "inherit",
+                  color: "text.link",
+                  cursor: "pointer",
+                  "&:hover": { textDecoration: "underline" },
+                }}
+              >
+                Run it again
+              </Box>
+            ) : (
+              "Run it again"
+            )}{" "}
+            to see how this moves.
+          </Typography>
         </Stack>
       )}
 

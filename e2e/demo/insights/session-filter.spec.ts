@@ -1,3 +1,4 @@
+import { openProjectTopics } from './topics-navigation';
 import { fileURLToPath } from 'node:url';
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
@@ -20,9 +21,7 @@ test('One Observe session narrows the report, its map and its export', async ({
       ORDER BY u.time DESC LIMIT 1`, [seed.runId, actor.workspaceId, actor.organizationId]);
   expect(target.id).toBeTruthy();
   await signInThroughPage(page, actor);
-  await page.getByRole('navigation').getByRole('link', { name: /^Insights/ }).click();
-  await page.getByRole('list', { name: 'Projects', exact: true })
-    .getByRole('link', { name: seed.projectName, exact: true }).click();
+  await openProjectTopics(page, seed.projectId, seed.projectName);
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByRole('button', { name: 'Property', exact: true }).click();
   await page.getByPlaceholder('Search properties...').fill('Session ID');

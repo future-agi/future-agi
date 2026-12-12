@@ -351,7 +351,6 @@ const ObservePage = React.memo(() => {
           activeTab={activeTab}
           onTabChange={handleTabChange}
           projectSource={projectDetail?.source}
-          projectName={projectDetail?.name}
           // The Ask page (Instant eval) has no list config to save as a view.
           canSaveView={currentRouteSegment !== "ask"}
         />

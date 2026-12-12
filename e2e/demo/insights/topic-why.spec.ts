@@ -1,3 +1,4 @@
+import { openProjectTopics, topicPath, changesPath } from './topics-navigation';
 import { fileURLToPath } from 'node:url';
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
@@ -15,10 +16,9 @@ test('Explain one sampled topic and build a dataset from its failing sessions', 
   ) as { runId: string; sessions: number; projectId: string; projectName: string; refunds: number };
   await seedSourceSessions(actor, probe, seed);
   await signInThroughPage(page, actor);
-  await page.getByRole('navigation').getByRole('link', { name: /^Insights/ }).click();
-  await page.getByRole('list', { name: 'Projects', exact: true })
-    .getByRole('link', { name: seed.projectName, exact: true }).click();
+  await openProjectTopics(page, seed.projectId, seed.projectName);
   await page.getByRole('link', { name: /^Refund status/ }).first().click();
+  await expect(page).toHaveURL(url => url.pathname === topicPath(seed.projectId, 'want', 'refunds'));
   await expect(page.getByRole('heading', { name: 'Refund status', exact: true }).first()).toBeVisible();
   const stop = process.env.E2E_RECORD_VIDEO === '1' ? await recordJourney(page, info) : null;
   const linger = async()=>{if(stop) await page.waitForTimeout(2200);};
@@ -32,7 +32,7 @@ test('Explain one sampled topic and build a dataset from its failing sessions', 
   const response = await start;
   expect(response.status()).toBe(200);
   const id = (await response.json()).result.id as string;
-  await expect(page).toHaveURL(new RegExp(`/reports/why/${id}$`));
+  await expect(page).toHaveURL(url => url.pathname === changesPath(seed.projectId, id));
   const evidence = page.getByRole('region', { name: 'Topic evidence' });
   await expect(evidence).toBeVisible({ timeout: 120_000 });
   await expect(evidence).toContainText('Prompt version');
@@ -55,6 +55,9 @@ test('Explain one sampled topic and build a dataset from its failing sessions', 
   await page.screenshot({ path: info.outputPath('topic-explanation.png') });
   await linger();
   await evidence.getByRole('link', { name: 'Fix plan' }).click();
+  await expect(page).toHaveURL(url =>
+    url.pathname === topicPath(seed.projectId, 'want', 'refunds') &&
+    url.searchParams.get('run') === seed.runId);
   const plan = page.getByRole('region', { name: 'Close the loop' });
   await expect(plan).toBeVisible();
   await plan.getByRole('button', { name: /Simulate fix/ }).click();

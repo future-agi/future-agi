@@ -103,8 +103,6 @@ describe("dashboard route registry", () => {
   });
 
   it.each([
-    ["topics", "insights"],
-    ["topics/:lens/:topicId", "insights"],
     ["ask", "instant_eval"],
     ["reports", "insights"],
   ])("gates the hub's %s tab on %s, as Observe does", (path, feature) => {
@@ -128,7 +126,7 @@ describe("Insights hub routes", () => {
     return matchRoutes(routes, url)?.map((match) => match.route.path);
   };
 
-  it.each(["topics", "ask", "reports"])(
+  it.each(["ask", "reports"])(
     "matches /dashboard/insights/%s as the pick-a-project page, not a project",
     (tab) => {
       expect(hubMatch(`/dashboard/insights/${tab}`)).toEqual([
@@ -140,16 +138,15 @@ describe("Insights hub routes", () => {
   );
 
   it.each([
-    ["/dashboard/insights/p1/ask", ["dashboard", "insights", ":observeId", "ask"]],
+    [
+      "/dashboard/insights/p1/ask",
+      ["dashboard", "insights", ":observeId", "ask"],
+    ],
     [
       "/dashboard/insights/p1/reports",
       ["dashboard", "insights", ":observeId", "reports"],
     ],
     ["/dashboard/insights/p1", ["dashboard", "insights", ":observeId"]],
-    [
-      "/dashboard/insights/p1/topics/short/t1",
-      ["dashboard", "insights", ":observeId", "topics/:lens/:topicId"],
-    ],
   ])("matches %s as a project's hub", (url, expected) => {
     expect(hubMatch(url)).toEqual(expected);
   });
@@ -555,79 +552,6 @@ describe("New agent", () => {
   });
 });
 
-// The change explainer is registered only while its flag is on (the Router
-// passes useWhyExplainerRoute()); with it off its URLs reach the 404 as
-// before the page existed.
-describe("The change explainer route", () => {
-  const URL = "/dashboard/insights/p1/reports/why/e1";
-  const leaf = (options) => {
-    const routes = [
-      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
-      CATCH_ALL,
-    ];
-    const matches = matchRoutes(routes, URL);
-    return matches?.[matches.length - 1]?.route;
-  };
-
-  it.each([
-    ["off", { whyExplainer: false }],
-    ["not passed", {}],
-  ])("falls through to the 404 when the flag is %s", (_label, options) => {
-    expect(leaf(options)).toBe(CATCH_ALL);
-  });
-
-  it("opens the explainer under Reports, in the Insights gate, when on", () => {
-    const route = leaf({ whyExplainer: true });
-    expect(route.path).toBe("reports/why/:explanationId");
-    expect(route.element.type).toBe(CapabilityGate);
-    expect(route.element.props.feature).toBe("insights");
-    expect(paths.dashboard.insightsHub.why("p1", "e1")).toBe(URL);
-  });
-
-  it.each([
-    ["off", { whyExplainer: false }],
-    ["not passed", {}],
-  ])("has no list of explanations when the flag is %s", (_label, options) => {
-    const routes = [
-      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
-      CATCH_ALL,
-    ];
-    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
-    expect(matches?.[matches.length - 1]?.route).toBe(CATCH_ALL);
-  });
-
-  it("opens the list of explanations under Reports, in the Insights gate, when on", () => {
-    const routes = [
-      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
-      CATCH_ALL,
-    ];
-    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
-    const route = matches?.[matches.length - 1]?.route;
-    expect(route.path).toBe("reports/why");
-    expect(route.element.type).toBe(CapabilityGate);
-    expect(route.element.props.feature).toBe("insights");
-    expect(paths.dashboard.insightsHub.whyList("p1")).toBe(
-      "/dashboard/insights/p1/reports/why",
-    );
-    // One explanation still opens its own page.
-    expect(leaf({ whyExplainer: true }).path).toBe(
-      "reports/why/:explanationId",
-    );
-  });
-
-  it("leaves the Reports tab where it is when on", () => {
-    const routes = [
-      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
-      CATCH_ALL,
-    ];
-    expect(
-      matchRoutes(routes, "/dashboard/insights/p1/reports")?.map(
-        (match) => match.route.path,
-      ),
-    ).toEqual(["dashboard", "insights", ":observeId", "reports"]);
-  });
-});
-
 // The navbar hides Epochs without the capability; a direct URL must not reach
 // the page either, and the gate names the feature, not its key.
 describe("The Epochs page route", () => {
@@ -650,5 +574,62 @@ describe("The Epochs page route", () => {
     expect(
       screen.queryByRole("heading", { name: "Epochs" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("Standalone Topics", () => {
+  const resolve = (path, enabled = true) =>
+    matchRoutes(
+      [
+        ...dashboardRoutes(null, null, {
+          isCloud: true,
+          whyExplainer: enabled,
+        }),
+        CATCH_ALL,
+      ],
+      path,
+    ).map((m) => m.route.path);
+  it("keeps discovery, topics and changes outside both Insights paths", () => {
+    expect(resolve(paths.dashboard.topics.root)).toEqual([
+      "dashboard",
+      "topics",
+      undefined,
+    ]);
+    expect(resolve(paths.dashboard.topics.overview("p"))).toEqual([
+      "dashboard",
+      "topics",
+      ":observeId",
+      undefined,
+    ]);
+    expect(resolve(paths.dashboard.topics.topic("p", "want", "t"))).toEqual([
+      "dashboard",
+      "topics",
+      ":observeId",
+      "topic/:lens/:topicId",
+    ]);
+    expect(resolve(paths.dashboard.topics.whyList("p"))).toEqual([
+      "dashboard",
+      "topics",
+      ":observeId",
+      "changes",
+    ]);
+    expect(resolve(paths.dashboard.topics.why("p", "e"))).toEqual([
+      "dashboard",
+      "topics",
+      ":observeId",
+      "changes/:explanationId",
+    ]);
+    expect(resolve("/dashboard/insights/p/reports")).toEqual([
+      "dashboard",
+      "insights",
+      ":observeId",
+      "reports",
+    ]);
+    expect(resolve("/dashboard/insights/p/reports/why")).toEqual(["*"]);
+    expect(resolve("/dashboard/insights/p/topics")).toEqual(["*"]);
+  });
+  it("removes change links when the feature is disabled", () => {
+    expect(resolve(paths.dashboard.topics.whyList("p"), false)).toEqual(["*"]);
+    expect(resolve(paths.dashboard.topics.why("p", "e"), false)).toEqual(["*"]);
   });
 });

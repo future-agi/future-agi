@@ -192,13 +192,12 @@ const population = Array.from({ length: 108 }, (_, i) => ({
   user_id: `u${i % 39}`,
 }));
 
-// The hub has a compact history drawer and a wider-screen inline rail.
+// The rail starts open on screens of 1440px and wider.
 function setViewport(width) {
   window.matchMedia = vi.fn((query) => {
     const min = Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? 0);
-    const max = Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Infinity);
     return {
-      matches: width >= min && width <= max,
+      matches: width >= min,
       media: query,
       addListener: () => {},
       removeListener: () => {},
@@ -796,29 +795,6 @@ describe("InsightsView", () => {
     expect(screen.getByText("Who are our users?")).toBeInTheDocument();
   });
 
-  it("shows history by default in the hub on a laptop", async () => {
-    setViewport(1280);
-    renderAt(`?report=${CONFIG_ID}`, { hub: true });
-    expect(await screen.findByText("users/personas test")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "Reports" })).toBeNull();
-  });
-
-  it("opens a temporary history drawer on a phone without changing desktop preferences", async () => {
-    setViewport(390);
-    localStorage.setItem("insights-rail-collapsed", "0");
-    renderAt(`?report=${CONFIG_ID}`, { hub: true });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Show reports" }),
-    );
-    const drawer = await screen.findByRole("dialog", { name: "Reports" });
-    fireEvent.click(within(drawer).getByRole("button", { name: "New report" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Reports" })).toBeNull(),
-    );
-    expect(screen.getByTestId("location").textContent).toContain("new=1");
-    expect(localStorage.getItem("insights-rail-collapsed")).toBe("0");
-  });
-
   it("starts with the reports rail closed on a narrow screen", async () => {
     setViewport(1280);
     renderAt(`?report=${CONFIG_ID}`);
@@ -1323,14 +1299,11 @@ describe("InsightsView", () => {
     mocks.enriched = true;
     const unitId = "5b2ca31b-3453-52f3-a646-a8801b377c16";
     renderAt(`?report=${CONFIG_ID}&example=${unitId}`);
-    const marks = await waitFor(
-      () => {
-        const found = document.querySelectorAll("mark");
-        expect(found.length).toBe(3);
-        return found;
-      },
-      { timeout: 5000 },
-    );
+    const marks = await waitFor(() => {
+      const found = document.querySelectorAll("mark");
+      expect(found.length).toBe(3);
+      return found;
+    });
     expect([...marks].map((m) => m.textContent)).toEqual([
       "Could you share your order number?",
       "I just gave it to you. HP-72336.",
@@ -2283,56 +2256,6 @@ describe("InsightsView", () => {
     expect(mocks.collect).not.toHaveBeenCalledWith(
       expect.objectContaining({ limit: 2000 }),
     );
-  });
-
-  describe("a topic's hand-over", () => {
-    const BACK = {
-      label: "Back to topic",
-      href: "/dashboard/insights/p1/topics/short/t1",
-      from: "From Topics: Where it falls short · Refunds",
-    };
-    const stash = (key, seed) =>
-      sessionStorage.setItem(`observe-handoff:${key}`, JSON.stringify(seed));
-    const topicSeed = {
-      unit: "sessions",
-      population: population.slice(0, 12),
-      question: "Why do sessions end up in “Refunds”?",
-      label: "Refunds",
-      source: "Topics: Refunds",
-      back: BACK,
-    };
-
-    it("names the lens and topic in the hub, with the way back", async () => {
-      stash("seedtopic1", topicSeed);
-      renderAt("?new=1&seed=seedtopic1", { hub: true });
-      expect(
-        await screen.findByText("From Topics: Where it falls short · Refunds"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("link", { name: "Back to topic" }),
-      ).toHaveAttribute("href", BACK.href);
-      expect(screen.queryByText("From Topics: Refunds · Refunds")).toBeNull();
-    });
-
-    it("keeps today's banner outside the hub", async () => {
-      stash("seedtopic2", topicSeed);
-      renderAt("?new=1&seed=seedtopic2");
-      expect(
-        await screen.findByText("From Topics: Refunds · Refunds"),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
-    });
-
-    it("keeps today's banner in the hub for a seed with no way back", async () => {
-      const { back, ...noBack } = topicSeed;
-      expect(back).toBe(BACK);
-      stash("seedtopic3", noBack);
-      renderAt("?new=1&seed=seedtopic3", { hub: true });
-      expect(
-        await screen.findByText("From Topics: Refunds · Refunds"),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
-    });
   });
 
   it("opens a Users hand-over on the view's date, filters and search", async () => {
@@ -3289,40 +3212,5 @@ describe("InsightsView", () => {
       );
       await waitFor(() => expect(button).toBeEnabled());
     });
-  });
-});
-
-describe("InsightsView with ?state=empty", () => {
-  const listRead = () =>
-    mocks.readQuery.mock.calls.some(
-      ([url]) => url === "/tracer/insights/configs/",
-    );
-
-  it("previews the first visit in the Insights hub, over saved reports", async () => {
-    renderAt("?state=empty", { hub: true });
-    const main = await screen.findByRole("main");
-    expect(
-      within(main).getByRole("heading", { name: "No reports yet" }),
-    ).toBeInTheDocument();
-    expect(
-      within(main).getByRole("button", { name: "New report" }),
-    ).toBeInTheDocument();
-    // The rail beside it lists no reports, only the templates.
-    expect(screen.getByText("Start from a template")).toBeInTheDocument();
-    expect(screen.queryByText("sessions/failures test")).toBeNull();
-    // Once the saved list could have loaded, the latest report is not opened.
-    await waitFor(() => expect(listRead()).toBe(true));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(screen.getByTestId("location").textContent).toBe("?state=empty");
-    expect(screen.queryByText("sessions/failures test")).toBeNull();
-  });
-
-  it("changes nothing on the Observe page", async () => {
-    renderAt("?state=empty");
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe(
-        `?report=${configsFixture.result.configs[0].id}&tab=insights`,
-      ),
-    );
   });
 });

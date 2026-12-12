@@ -6,6 +6,7 @@ import type { OtlpStatus } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { TOPICS, openLicensedTopics, topicsView } from './hub-seed';
 
 // What this flow needs from the stack, and where each piece comes from:
 // - lib/licensed-page-sign-in.ts: the browser starts signed out and the actor signs in through the
@@ -14,10 +15,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // - WHY_EXPLAINER "on" in the backend and worker env (e2e/stack/docker-compose.e2e.yml) and in the
 //   standalone app env (docker-compose.standalone-e2e.yml): with it off, POST /tracer/why/explanations/
 //   answers 404 (tracer/views/why.py why_gated) and the dialog shows why-save-error.
-// - VITE_WHY_EXPLAINER, VITE_INSIGHTS_HUB and VITE_TOPICS_TAB "on" in the frontend container env
-//   (e2e-ci.yml job env -> docker-compose.e2e.yml / docker-compose.standalone-e2e.yml ->
-//   frontend/docker-entrypoint.sh writing config.js; whyExplainerFlag.js configuredSetting reads it).
-//   The Why pages also need the hub flag (whyExplainerFlag.js isWhyExplainerEnabled).
+// - VITE_TOPICS_TAB and VITE_WHY_EXPLAINER enable the standalone Topics workspace and Changes.
 // No LLM, CDC or new service: the run reads ClickHouse and Postgres only. Nothing is stubbed.
 //
 // What it does not claim: cause attribution, release markers, marking a change as expected, or
@@ -36,10 +34,8 @@ const ui = expect.configure({ timeout: UI_READY });
 // far below 180 s.
 const WHY_RUN = { timeout: 180_000, intervals: [2_000, 5_000] };
 
-// frontend/src/routes/paths.js insightsHub.root, .whyList and .why.
-const HUB = '/dashboard/insights';
-const whyListPath = (projectId: string) => `${HUB}/${projectId}/reports/why`;
-const whyPath = (projectId: string, explanationId: string) => `${HUB}/${projectId}/reports/why/${explanationId}`;
+const whyListPath = (projectId: string) => `${TOPICS}/${projectId}/changes`;
+const whyPath = (projectId: string, explanationId: string) => `${whyListPath(projectId)}/${explanationId}`;
 // src/hooks/useCapabilities.js reads this once the app has a session (as
 // harness/licensed-page-sign-in.spec.ts waits for it); tfc/capabilities/views.py CapabilitiesView is
 // IsAuthenticated, so no read before the sign-in answers 200.
@@ -55,29 +51,10 @@ const EXPLANATION_READ = /^\/tracer\/why\/explanations\/([0-9a-f-]{36})\/$/;
 const REFUSED = new Set([402, 403, 404]);
 // The browser's own reads only: useCapabilities.js, whyList.js and whyApi.js all call through
 // src/utils/axios.js, whose baseURL is HOST_API, the backend at E2E.apiUrl on the stack. Origin
-// matched as flows/insights-hub/hub.spec.ts and report-findings.spec.ts browserRead do.
+// matched as hub.spec.ts browserRead does.
 const fromApi = (url: URL) => url.origin === new URL(E2E.apiUrl).origin;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path insightsHub.root),
-// carrying capability-gate/EnterpriseMark.jsx ("Enterprise") only on a confirmed denial of both hub
-// features. Locator as flows/insights-hub/hub.spec.ts openHubFromNav.
-const NAV_ITEM = /^Insights/;
-const ENTERPRISE = 'Enterprise';
-// insights-hub/PickProject.jsx ProjectCards: the h2 and the <ul aria-label="Projects">; each card is
-// a link named by aria-label={project.name}.
-const PICK_TITLE = 'Pick a project';
-const PROJECTS = 'Projects';
-// insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs");
-// components/observe-tabs/FixedTab.jsx names an allowed tab by its label alone.
-const TAB_ROW = 'Insights tabs';
-const REPORTS_TAB = 'Reports';
-// projects/Insights/ReportRail.jsx: the rail is <nav aria-label="Reports">, expanded at >= 1440 px
-// (InsightsView.jsx RAIL_FITS_WIDTH). The template is scoped to it because why-template repeats in
-// New report (WhyReportsEntry.jsx WhyTemplateOption) and in Ask (WhyAskEntry.jsx).
-const RAIL = 'Reports';
-// why/WhyReportsEntry.jsx WHY_TEMPLATE_TITLE (WhyTemplateRow, a link named by its text).
-const WHY_TEMPLATE = 'Why did a number change?';
 // why/WhyListPage.jsx PAGE_TITLE (Frame's h2), and the empty state's SaveButton label.
 const LIST_TITLE = 'What changed this week';
 const EXPLAIN_A_NUMBER = 'Explain a number';
@@ -117,8 +94,6 @@ const WORKFLOW_PREFIX = 'why-explanation-';
 // Terminal statuses of tracer/models/why.py WhyExplanation.STATUS_CHOICES.
 const TERMINAL = /^(completed|failed)$/;
 
-// Predicted from the code for this seed, to be confirmed on the first managed run; a different
-// title or verdict there means the plan goes back for approval.
 // - The question: tracer/services/why/explanations.py METRIC_NAMES labels error_rate "error rate";
 //   series.py unit_of gives "%"; why/whyApi.js questionOf writes "Why did <label> rise from <before>
 //   to <after>?" with formatPair(0, 100, "%") = ["0%", "100%"].
@@ -135,14 +110,9 @@ const VERDICT_KIND = 'unknown';
 const HEADLINE = 'Not sure yet';
 // why/Hero.jsx: <section aria-label="The answer"> holds the one h3, the headline.
 const ANSWER = 'The answer';
-// why/WhyPage.jsx Frame: the first crumb, aria-label `Back to ${origin.label}`; a page opened from
-// Save has no location.state.from, so the origin is REPORTS_ORIGIN.
-const BACK = 'Back to Reports';
-// why/WhyReportsEntry.jsx WhyRailSection: <section aria-labelledby="why-rail-title"> titled
-// "Change explanations", its "Open list" link (aria-label below) and a why-rail-row per row.
-const RAIL_SECTION = 'Change explanations';
-const OPEN_LIST = 'Open list of change explanations';
-const RAIL_ROW = 'why-rail-row';
+// Saving opens a new explanation without an origin. Opening it again from
+// a weekly card supplies a more specific link to the same project list.
+const BACK = 'Back to Changes';
 // why/WhyListPage.jsx ExplanationCard (why-list-row) inside Group `why-group-${group}`;
 // whyList.js GROUP.MOVED is "moved": a completed row whose family is not noise
 // (groupExplanations). Unexplained changes use another test id (why-unexplained-card).
@@ -194,45 +164,37 @@ function armed<T>(wait: Promise<T>): Promise<T> {
   return wait;
 }
 
-test.use({ viewport: { width: 1600, height: 1100 } }); // the reports rail shows expanded at >= 1440 (InsightsView.jsx RAIL_FITS_WIDTH)
-
-test('INSIGHTSHUB-E2E-022: start a change explanation of the error rate from the hub\'s Reports, follow its run to the answer, and find it in the list', {
+test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen the saved answer', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-022', area: 'insights-hub',
-    userGoal: 'Ask why a project\'s error rate changed. From the Insights hub\'s Reports, start a change explanation of the error rate over the last 7 days, follow its run to the finished answer, and find it saved in the project\'s list of change explanations.',
+    userGoal: 'Investigate why the project error rate changed over seven days and reopen the saved analysis in Topics.',
     steps: [
-      'Send 12 traces through the collector into a minted project, one per hour from 14 to 3 hours ago. The 6 older traces are OK; in the 6 newer ones, both spans are in error.',
-      'Sign in through the sign-in page.',
-      'Open Insights from the sidebar and pick the project on the pick page.',
-      'Open the Reports tab, then "Why did a number change?" in the reports rail.',
-      'On the empty list of change explanations, choose "Explain a number".',
-      'In "Save explanation", choose Error rate and Last 7 days, then Save.',
-      'Wait on the explanation page until the run finishes, then read the question and the answer.',
-      'Go "Back to Reports", read the rail\'s "Change explanations", and open the list.',
+      'Seed 12 hourly traces with both spans in error on the six most recent traces.',
+      'Sign in, open Topics and choose the seeded project.',
+      'Open Changes, then choose Explain a number.',
+      'Choose Error rate and Last 7 days, then save.',
+      'Wait for the run to finish and read the question and answer.',
+      'Return to Changes, reopen the saved analysis, and follow the weekly breadcrumb.',
     ],
     backendChecks: [
       'ClickHouse spans FINAL holds the 24 seeded spans under one project, across 12 distinct hours, the newest at least 2 hours old',
       'Save sends POST /tracer/why/explanations/ for the project with metric {type: system_metric, id: error_rate}, bucket: hour and a window of exactly 7 days ending on a whole hour. It answers 200 with an explanation id and status pending',
       'PG tracer_why_explanation holds exactly one live row for the project with that id, in the actor\'s org, created by the actor (accounts_user.email), workflow id why-explanation-<id>, and request metric error_rate with hour buckets. The row reaches status completed with an empty error',
       'The page reads the explanation through GET /tracer/why/explanations/<id>/ (200, completed). The snapshot\'s change is not noise, starts at 0 (segments[0].mean) and steps up 100 points (onset.delta). Its verdict has kind unknown and headline Not sure yet, and its family is null. The page shows that question, and the answer\'s h3 reads exactly "Not sure yet"',
-      'The list read the page makes after "Back to Reports" (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
+      'The list read the page makes after "Back to Changes" (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
     ],
     browserChecks: [
-      'the sidebar\'s Insights link points to /dashboard/insights and has no Enterprise mark, asserted only after the browser\'s own GET /api/capabilities/ answers 200 with insights allowed',
-      'the project\'s card on the pick page opens its Topics tab, and the tab row\'s Reports opens the reports rail',
-      '"Why did a number change?" in the rail opens /dashboard/insights/:id/reports/why, titled "What changed this week", with "Explain a number"',
-      'Save in "Save explanation" shows the toast "Explanation started" and opens /dashboard/insights/:id/reports/why/<id>',
-      'the finished page\'s h2 reads exactly "Why did error rate rise from 0% to 100%?", and "The answer" region\'s h3 reads exactly "Not sure yet"',
-      '"Back to Reports" shows exactly one why-rail-row under "Change explanations", linking to the explanation; "Open list of change explanations" shows exactly one why-list-row on the page, inside why-group-moved, with the same href',
+      'Topics opens the selected project with Overview active and no Insights tabs.',
+      'Changes opens /dashboard/topics/:id/changes, titled "What changed this week", with "Explain a number".',
+      'Save shows "Explanation started" and opens /dashboard/topics/:id/changes/:explanationId.',
+      'The accessible question is "Why did error rate rise from 0% to 100%?" and the answer is "Not sure yet".',
+      'The completed explanation is the only row under Moved your numbers. It reopens and links back to the weekly list.',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // SPAN_VISIBLE 15 s + WHY_RUN 180 s + eleven UI_READY 660 s (sign-in with its capabilities wait,
-  // counted twice, then sidebar, project card, Reports tab, rail template, dialog fill, Save,
-  // finished page, Back to Reports, Open list) + 45 s for the 12 seed sends, the PG reads and
-  // headroom = 900 s. Check 4's detail-read wait is armed at Save and runs alongside the PG poll,
-  // so it adds nothing.
+  // SPAN_VISIBLE (15 s), WHY_RUN (180 s), eleven browser actions at up
+  // to UI_READY each, plus 45 s for trace ingestion and database reads.
   test.setTimeout(900_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -312,35 +274,16 @@ test('INSIGHTSHUB-E2E-022: start a change explanation of the error rate from the
     expect(read.features.insights).toMatchObject({ allowed: true, reason_code: null });
   }, { timeout: 2 * UI_READY });
 
-  await test.step('UI: the sidebar\'s Insights, with no Enterprise mark, opens the pick page', async () => {
-    // Scoped to the nav landmarks, so a link in page content that starts with "Insights" cannot
-    // match. Asserted after the capabilities read above: the mark shows only on a confirmed denial,
-    // so before that read it would be absent for the wrong reason.
-    const item = page.getByRole('navigation').getByRole('link', { name: NAV_ITEM });
-    await ui(item).toHaveAttribute('href', HUB);
-    await expect(item.getByText(ENTERPRISE, { exact: true })).toHaveCount(0);
-    await item.click();
-    await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
-  }, { timeout: UI_READY });
+  await test.step('Open Topics and select the seeded project', async () => {
+    await openLicensedTopics(page, projectId, projectName);
+  }, { timeout: 2 * UI_READY });
 
-  await test.step('UI: the project\'s card opens its Topics tab', async () => {
-    await page.getByRole('list', { name: PROJECTS, exact: true })
-      .getByRole('link', { name: projectName, exact: true }).click();
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/topics$`));
-  }, { timeout: UI_READY });
-
-  const rail = page.getByRole('navigation', { name: RAIL, exact: true });
-
-  await test.step('UI: the tab row\'s Reports opens the reports rail', async () => {
-    await page.getByRole('navigation', { name: TAB_ROW, exact: true })
-      .getByRole('button', { name: REPORTS_TAB, exact: true }).click();
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/reports(\\?|$)`));
-    await ui(rail).toBeVisible();
-  }, { timeout: UI_READY });
-
-  await test.step('UI: "Why did a number change?" in the rail opens the empty list of change explanations', async () => {
-    await rail.getByRole('link', { name: WHY_TEMPLATE, exact: true }).click();
-    await ui(page).toHaveURL(new RegExp(`${whyListPath(projectId)}$`));
+  await test.step('Open the project Changes list', async () => {
+    const changes = topicsView(page, 'Changes');
+    await ui(changes).toHaveAttribute('href', whyListPath(projectId));
+    await changes.click();
+    await ui(page).toHaveURL(url => url.pathname === whyListPath(projectId));
+    await ui(changes).toHaveAttribute('aria-current', 'page');
     await ui(page.getByRole('heading', { level: 2, name: LIST_TITLE, exact: true })).toBeVisible();
     await ui(page.getByRole('button', { name: EXPLAIN_A_NUMBER, exact: true })).toBeVisible();
   }, { timeout: UI_READY });
@@ -472,19 +415,15 @@ test('INSIGHTSHUB-E2E-022: start a change explanation of the error rate from the
     await testInfo.attach('explanation-page', { body: await page.screenshot(), contentType: 'image/png' });
   }, { timeout: UI_READY });
 
-  const railSection = rail.getByRole('region', { name: RAIL_SECTION, exact: true });
-
-  await test.step('UI + API: "Back to Reports" reads the list again, and the rail lists the explanation (backend check 5)', async () => {
-    // The GET comes from the rail's list query mounting on Reports (WhyReportsEntry.jsx
-    // WhyRailSection); the explanation page does not hold that query. Exactly the list path with
-    // this project, so the detail reads (whyApi.js fetchExplanation) never match.
+  await test.step('Return to Changes and verify the saved run in the project list (backend check 5)', async () => {
+    // Match the project list read separately from polling a single explanation.
     const listed = armed(page.waitForResponse(r => {
       const url = new URL(r.url());
       return r.request().method() === 'GET' && fromApi(url) && url.pathname === EXPLANATIONS
         && url.searchParams.get('project_id') === projectId;
     }, { timeout: UI_READY }));
     await page.getByRole('link', { name: BACK, exact: true }).click();
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/reports(\\?|$)`));
+    await ui(page).toHaveURL(url => url.pathname === whyListPath(projectId));
     const response = await listed;
     const body = (await response.json().catch(() => ({}))) as { result?: { explanations?: ListRow[] } };
     await testInfo.attach('list', { contentType: 'application/json',
@@ -493,18 +432,21 @@ test('INSIGHTSHUB-E2E-022: start a change explanation of the error rate from the
     expect(response.status()).toBe(200);
     expect(body.result?.explanations?.map(row => ({ id: String(row.id), status: row.status })))
       .toEqual([{ id: explanationId, status: 'completed' }]);
-    const railRows = railSection.getByTestId(RAIL_ROW);
-    await ui(railRows).toHaveCount(1);
-    await ui(railRows).toHaveAttribute('href', whyPath(projectId, explanationId));
-  }, { timeout: UI_READY });
-
-  await test.step('UI: "Open list of change explanations" shows it under "Moved your numbers"', async () => {
-    await railSection.getByRole('link', { name: OPEN_LIST, exact: true }).click();
-    await ui(page).toHaveURL(new RegExp(`${whyListPath(projectId)}$`));
     const listRows = page.getByTestId(LIST_ROW);
     await ui(listRows).toHaveCount(1);
     await ui(listRows).toHaveAttribute('href', whyPath(projectId, explanationId));
     await ui(page.getByTestId(MOVED_GROUP).getByTestId(LIST_ROW)).toHaveCount(1);
     await testInfo.attach('list-page', { body: await page.screenshot(), contentType: 'image/png' });
   }, { timeout: UI_READY });
+
+  await test.step('Reopen the saved answer and return to the same weekly list', async () => {
+    await page.getByTestId(LIST_ROW).click();
+    await ui(page).toHaveURL(url => url.pathname === whyPath(projectId, explanationId));
+    await ui(page.getByRole('heading', { level: 2, name: QUESTION, exact: true })).toBeVisible();
+    const weekly = page.getByRole('link', { name: 'Back to What changed this week', exact: true });
+    await ui(weekly).toHaveAttribute('href', whyListPath(projectId));
+    await weekly.click();
+    await ui(page).toHaveURL(url => url.pathname === whyListPath(projectId));
+    await ui(page.getByTestId(LIST_ROW)).toHaveAttribute('href', whyPath(projectId, explanationId));
+  }, { timeout: 2 * UI_READY });
 });

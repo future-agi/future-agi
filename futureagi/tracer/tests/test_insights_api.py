@@ -714,6 +714,42 @@ def _history_run(config, **properties):
 
 
 @pytest.mark.django_db
+def test_topics_rollout_leaves_saved_insights_reports_unchanged(
+    auth_client, observe_project, settings
+):
+    settings.CLOUD_DEPLOYMENT = ""
+    config = _history_config(observe_project, "Existing report")
+    run = _history_run(config, status="completed", analysed_count=1)
+    run.save()
+    InsightUnit.objects.create(
+        run=run, unit_id="s1", status="done", summary="Saved", content="Full text"
+    )
+
+    def read_reports(*, topics, hub):
+        settings.TOPICS_TAB = settings.TOPICS_LIVE = settings.TOPICS_EXPLORE = topics
+        settings.INSIGHTS_HUB = hub
+        responses = [
+            auth_client.get(CONFIGS, {"project_id": str(observe_project.id)}),
+            auth_client.get(f"{CONFIGS}{config.pk}/"),
+            auth_client.get(f"{RUNS}{run.pk}/"),
+            auth_client.get(f"{RUNS}{run.pk}/units/"),
+        ]
+        assert all(r.status_code == 200 for r in responses)
+        return [r.json()["result"] for r in responses]
+
+    baseline = read_reports(topics=False, hub=False)
+    listing, detail, report, page = baseline
+    [item] = listing["configs"]
+    assert item == {key: value for key, value in detail.items() if key != "runs"}
+    assert detail["runs"] == [item["latest_run"]]
+    assert item["latest_run"]["id"] == report["id"] == str(run.pk)
+    [unit] = page["units"]
+    assert unit["summary"] == "Saved" and "content" not in unit
+    assert read_reports(topics=True, hub=False) == baseline
+    assert read_reports(topics=True, hub=True) == baseline
+
+
+@pytest.mark.django_db
 def test_report_list_batches_latest_visible_runs(
     observe_project, django_assert_num_queries, monkeypatch
 ):

@@ -1,3 +1,4 @@
+import { openProjectTopics, topicPath, changesPath } from './topics-navigation';
 import { fileURLToPath } from 'node:url';
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
@@ -48,14 +49,38 @@ test('Compare a failed deployment with the fix on the same appointment topic', a
   expect(await explanationCount()).toBe(0);
   await seedSourceSessions(actor, probe, seed);
   await signInThroughPage(page, actor);
-  await page.getByRole('navigation').getByRole('link', { name: /^Insights/ }).click();
-  await page.getByRole('list', { name: 'Projects', exact: true })
-    .getByRole('link', { name: seed.projectName, exact: true }).click();
+  await openProjectTopics(page, seed.projectId, seed.projectName);
   await page.getByRole('link', { name: new RegExp(`^${seed.topicName}`) }).first().click();
+  await expect(page).toHaveURL(url => url.pathname === topicPath(seed.projectId, 'want', 'reschedule'));
   await expect(page.getByRole('heading', { name: seed.topicName, exact: true }).first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Resolution rate over time' })).toBeVisible();
   await expect(page.getByRole('slider', { name: 'Inspect daily sessions' }))
     .toHaveAttribute('aria-valuemax', '18');
+  const releases = page.getByRole('group', { name: 'Resolution by version' });
+  const cards = releases.getByRole('button');
+  await expect(cards).toHaveCount(3);
+  for (const [index, rate] of [98, 58, 96].entries()) {
+    await expect(cards.nth(index)).toContainText(`Service v${index + 1}`);
+    await expect(cards.nth(index)).toContainText('300 sessions');
+    await expect(cards.nth(index)).toContainText(`${rate}%`);
+  }
+  // Click through the two changes before the explanation runs. Both the
+  // chart and release comparison must already come from the report.
+  const days = page.getByRole('slider', { name: 'Inspect daily sessions' });
+  await cards.nth(1).click();
+  await expect(days).toHaveAttribute('aria-valuenow', '7');
+  await cards.nth(2).click();
+  await expect(days).toHaveAttribute('aria-valuenow', '13');
+  await expect(page.getByRole('columnheader', { name: 'Summary' })).toBeVisible();
+  const unresolved = page.getByRole('button', { name: /^unresolved\s*144$/i });
+  await unresolved.click();
+  await expect(page.getByRole('heading', { name: 'Conversations · 144' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /original booking remained/i }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filter', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Conversations · 900' })).toBeVisible();
+  expect(await explanationCount()).toBe(0);
+  await page.getByRole('heading', { name: seed.topicName, exact: true }).first()
+    .evaluate(node => node.scrollIntoView({ block: 'start' }));
   const stop = process.env.E2E_RECORD_VIDEO === '1' ? await recordJourney(page, info) : null;
   const capture = async (name: string) => {
     await page.mouse.move(0, 0);
@@ -83,7 +108,7 @@ test('Compare a failed deployment with the fix on the same appointment topic', a
     const response = await started;
     expect(response.status()).toBe(200);
     const id = (await response.json()).result.id as string;
-    await expect(page).toHaveURL(new RegExp(`/reports/why/${id}$`));
+    await expect(page).toHaveURL(url => url.pathname === changesPath(seed.projectId, id));
     const journey = page.getByRole('region', { name: 'Failure and recovery' });
     await expect(journey).toBeVisible({ timeout: 120_000 });
     await journey.evaluate(el => el.scrollIntoView({ block: 'center' }));
@@ -101,6 +126,32 @@ test('Compare a failed deployment with the fix on the same appointment topic', a
     await expect(journey).toContainText('booking.update');
     await expect(journey).toContainText(seed.revisions[2].slice(0, 8));
     await capture('03-what-changed-at-recovery');
+    const timeline = page.getByRole('slider', { name: 'Point on the chart' });
+    await timeline.press('Home');
+    await timeline.press('Enter');
+    await expect(fail).toHaveAttribute('aria-pressed','true');
+    await timeline.press('End');
+    await timeline.press('Enter');
+    await expect(fix).toHaveAttribute('aria-pressed','true');
+    const examples = journey.getByRole('region', { name: 'Compare sessions' });
+    await expect(examples).toContainText('booking.preview');
+    await expect(examples).toContainText('booking.update');
+    await examples.getByRole('button', { name: 'Compare conversations' }).click();
+    await expect(examples.getByText(/Customer: Could you move/)).toHaveCount(2);
+    await capture('04-session-evidence');
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 2560, height: 1264 });
+    await page.getByRole('heading',{name:'Topics', exact:true}).first().scrollIntoViewIfNeeded();
+    const answer = page.getByRole('region',{name:'The answer',exact:true});
+    await expect.poll(async () => {
+      const box = await answer.boundingBox();
+      const evidence = await journey.boundingBox();
+      return Boolean(box && evidence && box.x + box.width <= evidence.x &&
+        Math.abs(box.y-evidence.y)<8 && evidence.width > 720);
+    }).toBe(true);
+    await answer.scrollIntoViewIfNeeded();
+    await capture('05-wide-investigation');
+    if (size) await page.setViewportSize(size);
 
     // Read from the API again to verify the saved result independently of the UI.
     const { result: detail } = await actor.api.get<Explanation>(`/tracer/why/explanations/${id}/`);

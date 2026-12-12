@@ -1,3 +1,4 @@
+import { openProjectTopics, topicPath, changesPath } from './topics-navigation';
 import { fileURLToPath } from 'node:url';
 import { recordJourney } from './record';
 import { seedSourceSessions } from './support-traces';
@@ -26,7 +27,7 @@ interface SupportSeed {
 // All navigation and reads after the fixture step use the signed-in UI.
 // An isolated E2E account lets us exercise licensed screens without starting
 // a model run, modifying a production workspace or intercepting any API.
-test('Inspect the refund regression across Topics, Map, Ask and Reports', async ({
+test('Inspect the refund regression across Topics, Map, Ask, Insights and Changes', async ({
   page, actor, probe,
 }, testInfo) => {
   page.setDefaultTimeout(45_000);
@@ -104,8 +105,10 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
     if (stopRecording) await page.waitForTimeout(name.startsWith('01') ? 3500 : 2300);
   }
 
-  const tabs = page.getByRole('navigation', { name: 'Insights tabs' });
-  const tab = (name: string) => tabs.getByRole('button', { name, exact: true });
+  const tabs = page.getByRole('navigation', { name: 'Topics views' });
+  const view = (name: string) => tabs.getByRole('link', { name, exact: true });
+  const refundTopic = topicPath(seed.projectId, 'want', 'refunds');
+  const observe = `/dashboard/observe/${seed.projectId}`;
   const choose = async (label: string, item: string | RegExp) => {
     await page.getByRole('button', { name: new RegExp(`^${label}: `) }).click();
     const menu = page.getByRole('menu', { name: label, exact: true });
@@ -113,13 +116,10 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
     await expect(menu).toBeHidden();
   };
 
-  await test.step('Sign in, enter Insights and select the support project', async () => {
+  await test.step('Sign in, open Topics and select the support project', async () => {
     await signInThroughPage(page, actor);
     await expect(page).toHaveURL(/\/dashboard\//);
-    await page.getByRole('navigation').getByRole('link', { name: /^Insights/ }).click();
-    await page.getByRole('list', { name: 'Projects', exact: true })
-      .getByRole('link', { name: seed.projectName, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/insights/${seed.projectId}/topics`));
+    await openProjectTopics(page, seed.projectId, seed.projectName);
   });
 
   if (process.env.E2E_RECORD_VIDEO === '1') {
@@ -154,7 +154,9 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
   });
 
   await test.step('Explore the conversation map and inspect the refund cluster', async () => {
-    await choose('View', 'Map');
+    await view('Map').click();
+    await expect(view('Map')).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveURL(url => url.searchParams.get('view') === 'map');
     const map = page.getByRole('region', { name: 'Conversation map' });
     await expect(map.getByRole('status')).toContainText(`${seed.sessions} mapped`);
     const plot = map.getByRole('group', { name: 'Session clusters' });
@@ -194,6 +196,7 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
     await plotReady();
     await capture('05-refund-cluster');
     await details.getByRole('button', { name: 'Open topic' }).click();
+    await expect(page).toHaveURL(url => url.pathname === refundTopic);
     await expect(page.getByRole('heading', { name: 'Refund status', exact: true }).first()).toBeVisible();
     await expect(page.getByRole('slider', { name: 'Inspect daily sessions' })).toHaveAttribute('aria-valuemax', '14');
     await expect(page.getByRole('columnheader', { name: 'Summary' })).toBeVisible();
@@ -208,10 +211,12 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
   });
 
   await test.step('Open the Ask composer and prepare a follow-up without starting a model run', async () => {
-    await tab('Ask').click();
-    await expect(page).toHaveURL(new RegExp(`/insights/${seed.projectId}/ask`));
-    await page.getByRole('button', { name: 'Ask about recent sessions', exact: true }).click();
+    await page.getByRole('button', { name: 'Check every session', exact: true }).click();
+    await expect(page).toHaveURL(url =>
+      url.pathname === `${observe}/ask` && url.searchParams.get('unit') === 'sessions' &&
+      url.searchParams.has('seed'));
     const question = page.getByRole('textbox', { name: 'Question 1' });
+    await expect(question).toHaveValue(/Refund status/i);
     await question.fill('Did the assistant check the refund status before asking for the order number again?');
     await expect(page.getByTestId('scope-choices-loading')).toBeHidden();
     await expect(page.getByRole('progressbar', { name: 'Counting the sessions' })).toBeHidden();
@@ -227,8 +232,12 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
   });
 
   await test.step('Check the saved report and open its findings', async () => {
-    await tab('Reports').click();
-    await expect(page).toHaveURL(new RegExp(`/insights/${seed.projectId}/reports`));
+    await page.goBack();
+    await expect(page).toHaveURL(url => url.pathname === refundTopic);
+    await page.getByRole('link', { name: new RegExp(`sample of ${seed.sessions}\\b`) }).click();
+    await expect(page).toHaveURL(url =>
+      url.pathname === `${observe}/insights` && url.searchParams.get('run') === seed.runId &&
+      url.searchParams.get('report') === seed.configId);
     await expect(page.getByRole('link', { name: `Open report ${seed.report}` }))
       .toHaveAttribute('aria-current', 'page');
     await expect(page.getByText(/^Refund resolution fell from/).first()).toBeVisible();
@@ -237,13 +246,19 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
   });
 
   await test.step('Review the saved weekly explanations and the computed prompt comparison', async () => {
-    await page.getByRole('link', { name: 'Open list of change explanations' }).click();
+    await expect(page.getByRole('link', { name: 'Open list of change explanations' })).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(url => url.pathname === refundTopic);
+    await expect(view('Changes')).toHaveAttribute('href', changesPath(seed.projectId));
+    await view('Changes').click();
+    await expect(page).toHaveURL(url => url.pathname === changesPath(seed.projectId));
+    await expect(view('Changes')).toHaveAttribute('aria-current', 'page');
     const card = page.getByTestId('why-list-row').filter({ hasText: /refund resolution/i });
     await expect(card.getByTestId('why-card-spark')).toBeVisible();
     await expect(page.getByTestId('why-card-spark')).toHaveCount(3);
     await capture('09-weekly-changes');
     await card.click();
-    await expect(page).toHaveURL(new RegExp(`/reports/why/${seed.explanationId}$`));
+    await expect(page).toHaveURL(url => url.pathname === changesPath(seed.projectId, seed.explanationId));
     await expect(page.getByTestId('why-headline')).toContainText('Prompt v2.4');
     await expect(page.getByRole('slider', { name: 'Point on the chart' })).toBeVisible();
     await expect(page.getByTestId('why-number-tiles')).toBeVisible();

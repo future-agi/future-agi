@@ -126,7 +126,7 @@ def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
         "100 sessions."
     )
     assert (
-        f"/dashboard/insights/{observe_project.id}/topics/want/{refunds.id}" in message
+        f"/dashboard/topics/{observe_project.id}/topic/want/{refunds.id}?source=live" in message
     )
 
     # A day later it may fire again.

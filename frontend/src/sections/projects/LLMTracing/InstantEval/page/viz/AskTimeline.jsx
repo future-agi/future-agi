@@ -16,18 +16,10 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
-import { visuallyHidden } from "@mui/utils";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import {
-  releaseLabel,
-  releasesText,
-} from "src/sections/insights-hub/why/releaseMarkers";
 import { UNITS } from "src/sections/projects/observePopulation";
-import AskWhyLink from "src/sections/insights-hub/why/AskWhyLink";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
 import {
@@ -35,12 +27,10 @@ import {
   formatCount,
   formatShare,
   isYesNo,
-  problemAnswer,
   questionLabels,
   resolveFocus,
 } from "./askAnswers";
 import { hourLabel } from "../../results/heatmap";
-import { stepDay } from "./askStats";
 import { runTally, tally } from "./askSummary";
 import {
   BADGE_H,
@@ -328,99 +318,6 @@ AxisLayer.propTypes = {
   theme: PropTypes.object.isRequired,
 };
 
-const NO_RELEASES = [];
-
-/**
- * Where each release in view sits on a time axis of `columns` (`{ start,
- * end }` in ms, left to right), each `colW` wide, drawn from `x0`: `{ id,
- * name, t, x, text, anchor, textX }`, labelled "v1.4.2 · Oct 15". A release
- * is placed inside its own column, by that column's start and end, so a 23-
- * or 25-hour day or a shorter last column does not move it. A label that
- * would run off the right edge turns to end at its line.
- */
-export function releaseMarks({ releases, columns, colW, x0, width }) {
-  if (!releases?.length || !columns?.length || !colW) return NO_RELEASES;
-  const last = columns[columns.length - 1];
-  const xOf = (t) => {
-    if (t === last.end) return x0 + columns.length * colW;
-    const index = columns.findIndex(
-      (column) => column.start <= t && t < column.end,
-    );
-    if (index === -1) return null;
-    const { start, end } = columns[index];
-    return x0 + (index + (t - start) / (end - start)) * colW;
-  };
-  return releases.flatMap((release) => {
-    const x = xOf(release.t);
-    if (x === null) return [];
-    const text = releaseLabel(release, (ms) => dayText(ms));
-    const flip = x + 4 + text.length * CHAR_PX > width;
-    return [
-      {
-        id: release.id ?? `${release.name}-${release.t}`,
-        name: release.name,
-        t: release.t,
-        x,
-        text,
-        anchor: flip ? "end" : "start",
-        textX: flip ? x - 4 : x + 4,
-      },
-    ];
-  });
-}
-
-// The releases drawn, by name and day, as the chart's description for screen
-// readers.
-function ReleaseList({ id, marks }) {
-  if (!marks.length) return null;
-  return (
-    <Box id={id} sx={visuallyHidden}>
-      {releasesText(marks, (ms) => dayText(ms))}
-    </Box>
-  );
-}
-
-ReleaseList.propTypes = {
-  id: PropTypes.string.isRequired,
-  marks: PropTypes.array.isRequired,
-};
-
-// A dashed line at each release, labelled at the top of the plot.
-function ReleaseLayer({ marks, baseY, theme }) {
-  return marks.map((mark) => (
-    <g key={mark.id} data-testid="ask-release-line" pointerEvents="none">
-      <line
-        x1={mark.x}
-        x2={mark.x}
-        y1={TOP - 2}
-        y2={baseY}
-        stroke={theme.palette.text.disabled}
-        strokeWidth={1}
-        strokeDasharray="4 3"
-      />
-      <text
-        x={mark.textX}
-        y={TOP + 9}
-        textAnchor={mark.anchor}
-        fill={theme.palette.text.secondary}
-        stroke={theme.palette.background.paper}
-        strokeWidth={3}
-        paintOrder="stroke"
-        fontSize={theme.typography.s3.fontSize}
-        fontFamily={theme.typography.fontFamily}
-      >
-        {mark.text}
-      </text>
-    </g>
-  ));
-}
-
-ReleaseLayer.propTypes = {
-  marks: PropTypes.array.isRequired,
-  baseY: PropTypes.number.isRequired,
-  theme: PropTypes.object.isRequired,
-};
-
 // Dragging across columns, clicking one, and the keyboard cursor, shared by
 // both kinds of plot. `locate(event)` gives {x, col, ...}; `onClick(at)` runs
 // for a click that did not drag.
@@ -567,12 +464,10 @@ function SquaresPlot({
   onOpen,
   unit,
   onModel,
-  releases = NO_RELEASES,
 }) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
   const svg = useRef(null);
-  const releasesId = useId();
   const configId = question?.configId;
   const maxColumns = columnBudget(records.length, width);
   // Stacked in the timeline's order; the colours stay the question's.
@@ -645,13 +540,6 @@ function SquaresPlot({
     width,
   });
   const height = baseY + (marks.hourStep ? AXIS_WITH_HOURS : AXIS);
-  const releaseLines = releaseMarks({
-    releases,
-    columns,
-    colW,
-    x0: 0,
-    width,
-  });
   const geometry = useMemo(
     () => ({
       w,
@@ -780,7 +668,6 @@ function SquaresPlot({
             .join(
               ", ",
             )}${counts.waiting ? `, ${counts.waiting} not answered yet` : ""}${errors ? `; ${errors} had a trace error` : ""}. Use the arrow keys to move between columns and Enter to select one.`}
-          aria-describedby={releaseLines.length ? releasesId : undefined}
           {...handlers(locate, setHover)}
           sx={svgSx(theme, drag)}
         >
@@ -904,7 +791,6 @@ function SquaresPlot({
               rx={2}
             />
           )}
-          <ReleaseLayer marks={releaseLines} baseY={baseY} theme={theme} />
           <AxisLayer
             marks={marks}
             dayTicks={timeline.dayTicks}
@@ -915,7 +801,6 @@ function SquaresPlot({
           />
         </Box>
       )}
-      <ReleaseList id={releasesId} marks={releaseLines} />
       <Popper
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
         open={Boolean(anchor) && !drag?.moved}
@@ -962,7 +847,6 @@ SquaresPlot.propTypes = {
   onOpen: PropTypes.func,
   unit: PropTypes.string,
   onModel: PropTypes.func.isRequired,
-  releases: PropTypes.array,
 };
 
 // Round a count up to a clean axis top: 1, 2, 2.5 or 5 times a power of 10.
@@ -1009,13 +893,11 @@ function DensityPlot({
   unit,
   sample,
   onModel,
-  releases = NO_RELEASES,
 }) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
   const svg = useRef(null);
   const hatchId = `failed-${useId().replace(/:/g, "")}`;
-  const releasesId = useId();
   const labels = question.labels;
   const configId = question.configId;
   const model = useMemo(
@@ -1049,13 +931,6 @@ function DensityPlot({
     width,
   });
   const height = baseY + (marks.hourStep ? AXIS_WITH_HOURS : AXIS);
-  const releaseLines = releaseMarks({
-    releases,
-    columns,
-    colW,
-    x0: GUTTER,
-    width,
-  });
   const yTop = share ? 1 : niceTop(maxN);
   const yOf = (value) => baseY - (value / yTop) * plotH;
   const xOf = (col) => GUTTER + col * colW + (colW - barW) / 2;
@@ -1216,7 +1091,6 @@ function DensityPlot({
             .join(
               ", ",
             )}${run.pending ? `, ${formatCount(run.pending)} not answered yet` : ""}${errors ? `; ${formatCount(errors)} had a trace error` : ""}. Use the arrow keys to move between columns and Enter to select one.`}
-          aria-describedby={releaseLines.length ? releasesId : undefined}
           {...handlers(locate, setHover)}
           sx={svgSx(theme, drag)}
         >
@@ -1379,7 +1253,6 @@ function DensityPlot({
               rx={2}
             />
           )}
-          <ReleaseLayer marks={releaseLines} baseY={baseY} theme={theme} />
           <AxisLayer
             marks={marks}
             dayTicks={dayTicks}
@@ -1390,7 +1263,6 @@ function DensityPlot({
           />
         </Box>
       )}
-      <ReleaseList id={releasesId} marks={releaseLines} />
       <Popper
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
         open={Boolean(anchor) && !drag?.moved}
@@ -1425,7 +1297,6 @@ DensityPlot.propTypes = {
   unit: PropTypes.string,
   sample: PropTypes.object,
   onModel: PropTypes.func.isRequired,
-  releases: PropTypes.array,
 };
 
 function TipCard({ children, width = 280 }) {
@@ -1561,9 +1432,7 @@ const dayRange = (start, end) => {
   return a === b ? a : `${a} – ${b}`;
 };
 
-// `problem` rings the swatch of the answer you want less of; what the ring
-// means is in the tooltip, not a chip.
-function LegendItem({ item, active, faded, onClick, quiet, problem }) {
+function LegendItem({ item, active, faded, onClick, quiet }) {
   const theme = useTheme();
   const content = (
     <>
@@ -1573,12 +1442,6 @@ function LegendItem({ item, active, faded, onClick, quiet, problem }) {
         sx={{
           ...(item.background ? { background: item.background } : {}),
           ...item.swatch,
-          ...(problem
-            ? {
-                outline: `1.5px solid ${theme.palette.status.danger.solid}`,
-                outlineOffset: "1.5px",
-              }
-            : {}),
         }}
       />
       <Typography
@@ -1607,7 +1470,7 @@ function LegendItem({ item, active, faded, onClick, quiet, problem }) {
         {content}
       </Stack>
     );
-  const button = (
+  return (
     <Stack
       component="button"
       type="button"
@@ -1615,7 +1478,6 @@ function LegendItem({ item, active, faded, onClick, quiet, problem }) {
       spacing={0.75}
       alignItems="center"
       aria-pressed={active}
-      data-problem={problem || undefined}
       onClick={onClick}
       sx={{
         px: 0.75,
@@ -1638,17 +1500,6 @@ function LegendItem({ item, active, faded, onClick, quiet, problem }) {
       {content}
     </Stack>
   );
-  if (!problem) return button;
-  // describeChild keeps the button's name its label and counts.
-  return (
-    <Tooltip
-      arrow
-      describeChild
-      title={`Problem answer: the one you want less of. ${active ? "Click again to show all." : "Click to focus it."}`}
-    >
-      {button}
-    </Tooltip>
-  );
 }
 
 LegendItem.propTypes = {
@@ -1657,7 +1508,6 @@ LegendItem.propTypes = {
   faded: PropTypes.bool,
   onClick: PropTypes.func,
   quiet: PropTypes.bool,
-  problem: PropTypes.bool,
 };
 
 /**
@@ -1667,8 +1517,7 @@ LegendItem.propTypes = {
  * rows not answered yet filling in as Jev reads, and the rows whose run hit an
  * error marked under the axis. Hover for the counts, click a square to open
  * its row, drag across columns to select a time range, click the legend to
- * focus an answer. The project's releases in view, when given, are dashed
- * lines labelled with their name and day.
+ * focus an answer.
  */
 export default function AskTimeline({
   summary: given,
@@ -1681,13 +1530,9 @@ export default function AskTimeline({
   running,
   window: viewWindow,
   unit: unitProp,
-  releases = NO_RELEASES,
-  projectId,
-  taskId,
 }) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
-  const { inHub } = useInsightsHub();
   const box = useRef(null);
   const width = useWidth(box);
   const { summary, questions, sample, squares, unit } = useRunData({
@@ -1721,35 +1566,10 @@ export default function AskTimeline({
       question ? stackOrder(summary, question, focusAnswer, explicit) : [],
     [summary, question, focusAnswer, explicit],
   );
-  // A finished run whose problem answer's share stepped on a day inside it.
-  // On a yes/no question that is the answer the user focused, as the sample
-  // estimate reads it, so a question whose bad answer is "Yes" can ask about
-  // "Yes"; else the question's own problem answer when it names one, else
-  // "No". Saved questions do not name one yet (their choice scores are
-  // always Yes 1, No 0). A user question counts users, which the explainer
-  // does not read.
-  const problem =
-    question && isYesNo(question)
-      ? explicit
-        ? focusAnswer
-        : questionLabels(question).includes(question.problemAnswer)
-          ? question.problemAnswer
-          : "No"
-      : null;
-  const step = useMemo(
-    () =>
-      problem && projectId && taskId && !running && unit !== "users"
-        ? stepDay(summary, question, problem)
-        : null,
-    [problem, projectId, taskId, running, unit, summary, question],
-  );
   if (!question) return null;
   const noun = UNITS[unit]?.noun || "row";
   const legend = legendAnswers(summary, question);
   const run = runTally(summary, question);
-  // In the hub the legend rings the answer you want less of. `problem`
-  // above is the answer whose step offers "Why?", a separate choice.
-  const ringed = inHub ? problemAnswer(question) : null;
 
   const answers = legend.map((entry) => ({
     key: entry.answer,
@@ -1818,9 +1638,6 @@ export default function AskTimeline({
     },
   ].filter(Boolean);
 
-  // Keep empty states and clipped-scale warnings visible alongside the chart.
-  const inTooltip =
-    inHub && model && Number.isFinite(model.start) && !model.capped;
   const captionText =
     model && Number.isFinite(model.start)
       ? [
@@ -1840,23 +1657,9 @@ export default function AskTimeline({
     <VizCard
       title="Timeline"
       label="Timeline of answers"
-      caption={inTooltip ? null : captionText}
-      info={inTooltip ? captionText : undefined}
+      caption={captionText}
       action={
         <>
-          {step && (
-            <AskWhyLink
-              projectId={projectId}
-              taskId={taskId}
-              configId={configId}
-              answer={problem}
-              from={summary?.timeline?.from}
-              to={summary?.timeline?.to}
-              at={step.at}
-              label={`Why did ${quoted(problem)} ${step.up ? "rise" : "fall"}?`}
-              tooltip={`${formatShare(step.before)} → ${formatShare(step.after)} from ${dayText(step.at)}`}
-            />
-          )}
           {!squares && (
             <ToggleButtonGroup
               size="small"
@@ -1913,7 +1716,6 @@ export default function AskTimeline({
               onOpen={onOpen}
               unit={unit}
               onModel={setModel}
-              releases={releases}
             />
           ) : (
             <DensityPlot
@@ -1928,7 +1730,6 @@ export default function AskTimeline({
               unit={unit}
               sample={sample}
               onModel={setModel}
-              releases={releases}
             />
           ))}
       </Box>
@@ -1950,24 +1751,21 @@ export default function AskTimeline({
               item={item}
               active={active}
               faded={explicit && !active}
-              problem={Boolean(ringed) && item.answer === ringed}
               onClick={() =>
                 onFocus?.({ configId, answer: active ? null : item.answer })
               }
             />
           );
         })}
-        {(!inHub || explicit) && (
-          <Typography
-            variant="caption"
-            color="text.disabled"
-            sx={{ ml: "auto", typography: "s1" }}
-          >
-            {explicit
-              ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
-              : "Click an answer to focus it."}
-          </Typography>
-        )}
+        <Typography
+          variant="caption"
+          color="text.disabled"
+          sx={{ ml: "auto", typography: "s1" }}
+        >
+          {explicit
+            ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
+            : "Click an answer to focus it."}
+        </Typography>
       </Stack>
       {status.length > 0 && (
         <Stack
@@ -2099,11 +1897,4 @@ AskTimeline.propTypes = {
   running: PropTypes.bool,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]),
   window: PropTypes.array,
-  /** The project's releases (useReleaseMarkers), drawn as dashed lines. */
-  releases: PropTypes.arrayOf(
-    PropTypes.shape({ name: PropTypes.string, t: PropTypes.number }),
-  ),
-  // With both, a step in the problem answer's share offers "Why?".
-  projectId: PropTypes.string,
-  taskId: PropTypes.string,
 };

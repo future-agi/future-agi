@@ -12,7 +12,7 @@ import {
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useErrorFeedTrends } from "src/api/errorFeed/error-feed";
-import ProjectChangesLink from "src/sections/insights-hub/why/ProjectChangesLink";
+import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
 import { useSharedIssue } from "../sharedIssueContext";
 import { LoadingScreen } from "src/components/loading-screen";
 

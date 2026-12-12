@@ -237,19 +237,23 @@ flags on as build-time defaults; `bin/install --from-source` and production buil
 Dockerfile default, `off`. With the flag on, hand-off links still open the Observe Insights and
 Ask pages, so the existing Observe flows keep their URLs.
 
-**The Topics UI flags.** The same ordinary legs also pass `VITE_TOPICS_TAB=on` and
-`VITE_TOPICS_EXPLORE=on` into the container at runtime, the same way, so the Topics specs run in
-the ordinary suite on the same image. The explore views need the Topics tab, so the two are set
-together. Local `bin/e2e build frontend` and `bin/e2e build standalone` also bake both on as
-build-time defaults; `bin/install --from-source` and production builds keep the Dockerfile
-defaults, `off`.
+**Standalone Topics.** The ordinary E2E jobs set `VITE_TOPICS_TAB=on` for the Topics sidebar
+entry under Observe and `VITE_TOPICS_EXPLORE=on` for the exploration views. Opening
+`/dashboard/topics` checks the Insights entitlement before loading a project. Licensed users
+land on their last available project or the first available project and can switch with the
+Project picker. The ordinary stack defaults to `VITE_TOPICS_LIVE=off` for saved reports.
+The Changes view uses `VITE_WHY_EXPLAINER=on` in the frontend and `WHY_EXPLAINER=on` in
+the backend and worker. Local E2E frontend and standalone builds also enable the three UI
+flags for Topics, exploration and Changes.
 
-**The change explainer UI flag.** The same ordinary legs also pass `VITE_WHY_EXPLAINER=on` into
-the container at runtime, the same way, so the change explainer page is on for the E2E stack and
-its flows, once they land, run in the ordinary suite on the same image. Local
-`bin/e2e build frontend` and `bin/e2e build standalone` also bake it on as a build-time default;
-the Skills cohorts, `bin/install --from-source` and production builds keep the Dockerfile
-default, `off`.
+The Topics flows share the `flows/insights-hub/` catalog area with the original Ask and
+Reports flows. Run `bin/e2e test flows/insights-hub/` to exercise both sets.
+
+| Flow | What it checks |
+| --- | --- |
+| `INSIGHTSHUB-E2E-003` | An unlicensed user sees the upgrade gate before the picker and no report, topic or change data is requested. |
+| `INSIGHTSHUB-E2E-024` | A completed report keeps its topic totals after session details are unavailable. Map shows no points and the topic links to the exact report and run in Observe Insights. |
+| `INSIGHTSHUB-E2E-022` | Twelve hourly traces drive an error-rate change. The flow starts a real explanation, checks its saved result and reopens it from the project’s Changes list. |
 
 **Which one to use when.**
 

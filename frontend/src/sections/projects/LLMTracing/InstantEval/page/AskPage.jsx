@@ -16,21 +16,17 @@ import {
   Link,
   ToggleButton,
   ToggleButtonGroup,
+  useMediaQuery,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
-import HistoryRail from "src/sections/projects/Insights/HistoryRail";
 import InsightsReplayScope from "src/components/insights-replay-scope";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
-import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
 import {
   ASK_NEW_PARAM,
   ASK_SEED_PARAM,
-  handoffBack,
-  isWhySeed,
   readHandoff,
 } from "src/sections/projects/observeHandoff";
 import {
@@ -44,7 +40,6 @@ import {
   AskRefused,
   AskSampleTooLarge,
   HISTORY_KEY,
-  LIVE_TASKS_KEY,
   SAVED_QUESTIONS_KEY,
   startAskRun,
   useInstantEvalHistory,
@@ -55,23 +50,8 @@ import { draftsFromQuestions } from "../instantEvalUnits";
 import AskComposer from "./AskComposer";
 import AskRail from "./AskRail";
 import AskRunView from "./AskRunView";
-import { useWhyExplainerFlag } from "src/sections/insights-hub/why/whyExplainerFlag";
-import {
-  RERUNNABLE_STATES,
-  isNotFound,
-  runQueryFilter,
-  useAskRun,
-} from "./useAskRun";
-import {
-  ASK_SPLIT_PARAM,
-  askedSplitFor,
-  readSplitParam,
-  rerunScope,
-  seedScope,
-  seedSplit,
-  splitParam,
-  splitRequest,
-} from "./askScope";
+import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
+import { rerunScope, seedScope } from "./askScope";
 import {
   ASK_RUN_PARAM,
   ASK_UNIT_PARAM,
@@ -84,9 +64,19 @@ import {
 //   ?new=1&seed=<key>&unit=<unit>   a new question about rows handed over
 //   ?run=<task id>                  a run, live or past
 //   (none)                          the latest run, or how to start one
-//   ?state=empty                    in the Insights hub, the first visit
 const RAIL_KEY = "ask-rail-collapsed";
+// Below this width the rail and the charts don't fit side by side.
+const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
+
+const readRailCollapsed = () => {
+  try {
+    const saved = globalThis.localStorage?.getItem(RAIL_KEY);
+    return saved == null ? null : saved === "1";
+  } catch {
+    return null;
+  }
+};
 
 function RunPane({
   projectId,
@@ -102,10 +92,6 @@ function RunPane({
   configsLoading = false,
   onProgress,
   evaluatorGone = () => false,
-  onEditAsNew,
-  onDeleted,
-  onLiveSaved,
-  split = null,
 }) {
   const run = useAskRun({
     projectId,
@@ -113,7 +99,6 @@ function RunPane({
     unit,
     questions: launch?.questions,
     startedAt: launch?.startedAt,
-    split: splitRequest(split),
   });
   // History's card for this run counts, and says where it stands, from
   // this summary too.
@@ -149,7 +134,6 @@ function RunPane({
       run={run}
       unit={run.unit || unit}
       scope={launch ? { label: launch.label, filters: launch.filters } : null}
-      back={launch?.back}
       creating={!taskId}
       launched={Boolean(launch)}
       onRunAgain={
@@ -162,10 +146,6 @@ function RunPane({
       needsEvaluator={run.questions.some(evaluatorGone)}
       runAgainConfirm={runAgainConfirm}
       onCancelRunAgain={onCancelRunAgain}
-      onEditAsNew={onEditAsNew}
-      onDeleted={onDeleted}
-      onLiveSaved={onLiveSaved}
-      runSplit={split || undefined}
     />
   );
 }
@@ -185,13 +165,6 @@ RunPane.propTypes = {
   onProgress: PropTypes.func,
   // Whether a question's saved evaluator is gone, so it is recreated.
   evaluatorGone: PropTypes.func,
-  // Insights hub only: the run menu's Edit as a new question and Delete, and
-  // Keep answering saving a live task.
-  onEditAsNew: PropTypes.func,
-  onDeleted: PropTypes.func,
-  onLiveSaved: PropTypes.func,
-  // The split the run's answers are read by: {by, value?, at?, label}.
-  split: PropTypes.object,
 };
 
 function Welcome({ onNew }) {
@@ -232,29 +205,7 @@ export default function AskPage() {
   const isNew = searchParams.get(ASK_NEW_PARAM) === "1";
   const seedKey = searchParams.get(ASK_SEED_PARAM);
   const unitParam = searchParams.get(ASK_UNIT_PARAM);
-  // In the Insights hub, ?state=empty previews the first visit.
-  const { inHub } = useInsightsHub();
-  const previewEmpty = inHub && searchParams.get("state") === "empty";
   const handedOff = useMemo(() => readHandoff(seedKey), [seedKey]);
-  // In the Insights hub a hand-over can say where it came from, with a way
-  // back; the composer and the run it starts show it. Elsewhere, never.
-  const back = useMemo(
-    () => (inHub ? handoffBack(handedOff) : null),
-    [inHub, handedOff],
-  );
-  // A question asked from a change explanation splits its run's answers in
-  // two; the run's URL keeps the split. Only while the explainer flag is on.
-  const whyFlag = useWhyExplainerFlag();
-  const askedSplit = useMemo(
-    () =>
-      whyFlag.enabled && isWhySeed(handedOff) ? seedSplit(handedOff) : null,
-    [whyFlag.enabled, handedOff],
-  );
-  const splitRaw = searchParams.get(ASK_SPLIT_PARAM);
-  const runSplit = useMemo(
-    () => (whyFlag.enabled ? readSplitParam(splitRaw) : null),
-    [whyFlag.enabled, splitRaw],
-  );
   const unit = UNITS[unitParam]
     ? unitParam
     : UNITS[handedOff?.unit]
@@ -306,6 +257,21 @@ export default function AskPage() {
     typedQuestions.current = next;
   }, []);
 
+  const railFits = useMediaQuery(`(min-width:${RAIL_FITS_WIDTH}px)`, {
+    noSsr: true,
+  });
+  const [savedCollapsed, setCollapsed] = useState(readRailCollapsed);
+  const collapsed = savedCollapsed ?? !railFits;
+  const toggleRail = () => {
+    const next = !collapsed;
+    try {
+      globalThis.localStorage?.setItem(RAIL_KEY, next ? "1" : "0");
+    } catch {
+      // The choice lasts until the page reloads.
+    }
+    setCollapsed(next);
+  };
+
   // Each move replaces the page's params but keeps the tab bar on the view
   // the rows came from.
   const go = useCallback(
@@ -348,16 +314,16 @@ export default function AskPage() {
 
   // With nothing chosen, open the most recent run.
   const latest = useInstantEvalHistory(observeId, configsById, {
-    enabled: !runId && !isNew && !previewEmpty,
+    enabled: !runId && !isNew,
   });
   const latestId = latest.runs[0]?.taskId;
   useEffect(() => {
-    if (runId || isNew || previewEmpty || !latestId) return;
+    if (runId || isNew || !latestId) return;
     go(
       { [ASK_RUN_PARAM]: latestId, [ASK_UNIT_PARAM]: latest.runs[0].unit },
       { replace: true },
     );
-  }, [runId, isNew, previewEmpty, latestId, latest.runs, go]);
+  }, [runId, isNew, latestId, latest.runs, go]);
 
   // Keep `unit` and `tab` in the URL in step with the run's real unit, for
   // links that carry only ?run=.
@@ -366,15 +332,11 @@ export default function AskPage() {
     (runUnit) => {
       if (unitParam === runUnit && tabParam === tabForUnit(runUnit)) return;
       go(
-        {
-          [ASK_RUN_PARAM]: runId,
-          [ASK_UNIT_PARAM]: runUnit,
-          ...(splitRaw ? { [ASK_SPLIT_PARAM]: splitRaw } : {}),
-        },
+        { [ASK_RUN_PARAM]: runId, [ASK_UNIT_PARAM]: runUnit },
         { replace: true },
       );
     },
-    [unitParam, tabParam, runId, splitRaw, go],
+    [unitParam, tabParam, runId, go],
   );
 
   const newQuestion = (nextUnit = unit) => {
@@ -405,53 +367,6 @@ export default function AskPage() {
     );
     newQuestion(nextUnit);
   };
-  // The run menu's Edit as a new question: the composer, seeded with the
-  // run's questions, over the past week of the run's unit.
-  const editAsNew = (questions, nextUnit) => {
-    setDraftVersion((version) => version + 1);
-    setEdited(null);
-    setCarriedQuestions(
-      draftsFromQuestions(
-        questions.map((question) => ({
-          ...question,
-          question: question.fullQuestion || question.question,
-        })),
-      ),
-    );
-    newQuestion(nextUnit);
-  };
-  // A deleted run leaves History's cached pages at once: with no run chosen
-  // the page opens the newest one, which must not be the run just deleted.
-  // Its reads still under way are cancelled and what was read of it (its
-  // summary, squares and rows) leaves the cache, so it is never shown from
-  // there again. Its id is matched in any case, as the server reads it.
-  const afterDelete = (taskId) => {
-    const deleted = String(taskId).toLowerCase();
-    const readOfRun = runQueryFilter(observeId, taskId);
-    queryClient.cancelQueries(readOfRun);
-    queryClient.removeQueries(readOfRun);
-    const withoutRun = (data) =>
-      data?.pages
-        ? {
-            ...data,
-            pages: data.pages.map((page) => ({
-              ...page,
-              runs: (page.runs || []).filter(
-                (run) => String(run.task_id).toLowerCase() !== deleted,
-              ),
-            })),
-          }
-        : data;
-    queryClient.setQueriesData(
-      { queryKey: [HISTORY_KEY, observeId] },
-      withoutRun,
-    );
-    refreshHistory();
-    setStartError(null);
-    go({}, { replace: true });
-  };
-  const refreshLive = () =>
-    queryClient.invalidateQueries({ queryKey: [LIVE_TASKS_KEY, observeId] });
   // Another unit keeps the date; filters it can't read are dropped, and the
   // page says so.
   const switchUnit = (nextUnit) => {
@@ -478,9 +393,7 @@ export default function AskPage() {
     window,
     datePreset,
     label,
-    back: runBack,
     onNeedsConfirm,
-    split,
   }) => {
     const startedAt = new Date().toISOString();
     const shown = {
@@ -495,8 +408,6 @@ export default function AskPage() {
       window,
       filters,
       label,
-      // The run's page leads back where its question came from.
-      back: runBack || null,
     };
     setPending(shown);
     setStartError(null);
@@ -522,19 +433,13 @@ export default function AskPage() {
       }));
       setPending(null);
       refreshHistory();
-      // The hub's pick page lists it among the recent questions next time.
-      queryClient.invalidateQueries({ queryKey: RECENT_QUESTIONS_KEY });
       // New questions were saved as evaluators.
       queryClient.invalidateQueries({
         queryKey: [SAVED_QUESTIONS_KEY, observeId],
       });
       // Replace the new-question entry, so Back from the run skips it.
       go(
-        {
-          [ASK_RUN_PARAM]: started.taskId,
-          [ASK_UNIT_PARAM]: unit,
-          ...(split ? { [ASK_SPLIT_PARAM]: splitParam(split) } : {}),
-        },
+        { [ASK_RUN_PARAM]: started.taskId, [ASK_UNIT_PARAM]: unit },
         { replace: isNew },
       );
     } catch (error) {
@@ -579,8 +484,6 @@ export default function AskPage() {
   const askFromComposer = (args) =>
     launchRun({
       ...args,
-      back,
-      split: askedSplitFor(askedSplit, handedOff, args.questions),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
@@ -616,9 +519,6 @@ export default function AskPage() {
         window: again.window,
         datePreset: again.datePreset,
         label: again.label,
-        back: launches[runId]?.back,
-        // Run again keeps the split it was read by.
-        split: runSplit,
         onNeedsConfirm: (held) =>
           setRerunConfirm({
             taskId: run.taskId,
@@ -638,7 +538,7 @@ export default function AskPage() {
     // the start and the questions growing above it never move it.
     <Box
       sx={{
-        px: { xs: 1.5, sm: 3 },
+        px: 3,
         pt: 2.5,
         maxWidth: 1180,
         width: "100%",
@@ -661,12 +561,7 @@ export default function AskPage() {
           value={unit}
           onChange={(_, next) => next && switchUnit(next)}
           aria-label="What to ask about"
-          sx={{
-            mb: inHub ? 1.5 : 2.5,
-            alignSelf: "flex-start",
-            maxWidth: "100%",
-            flexWrap: "wrap",
-          }}
+          sx={{ mb: 2.5, alignSelf: "flex-start" }}
         >
           {UNIT_CHOICES.map((choice) => (
             <ToggleButton key={choice} value={choice}>
@@ -680,7 +575,6 @@ export default function AskPage() {
         projectId={observeId}
         unit={unit}
         seed={handedOff}
-        back={back}
         initialQuestions={carriedQuestions}
         onQuestionsChange={onQuestionsChange}
         scope={scope}
@@ -721,8 +615,6 @@ export default function AskPage() {
     );
   } else if (isNew) {
     content = null;
-  } else if (previewEmpty) {
-    content = <Welcome onNew={startOver} />;
   } else if (runId) {
     content = (
       <RunPane
@@ -742,10 +634,6 @@ export default function AskPage() {
         configsLoading={saved.isLoading}
         onProgress={setOpenProgress}
         evaluatorGone={evaluatorGone}
-        onEditAsNew={editAsNew}
-        onDeleted={afterDelete}
-        onLiveSaved={refreshLive}
-        split={runSplit}
       />
     );
   } else if (latest.isError) {
@@ -771,16 +659,13 @@ export default function AskPage() {
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
-        <HistoryRail
-          key={observeId}
-          component={AskRail}
-          storageKey={RAIL_KEY}
-          label="Past questions"
+        <AskRail
           projectId={observeId}
           configsById={configsById}
           selectedId={isNew ? null : runId}
           openProgress={openProgress}
-          empty={previewEmpty}
+          collapsed={collapsed}
+          onToggle={toggleRail}
           onNew={() => startOver()}
           onRecreate={(runItem) =>
             recreateQuestions(runItem.items, runItem.unit)
