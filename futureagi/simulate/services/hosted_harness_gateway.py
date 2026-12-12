@@ -7036,6 +7036,11 @@ class HostedHarnessGateway:
                 if payload.get("operation") == "provision":
                     result = provision_scenarios(attempt, payload)
                 elif payload.get("operation") == "begin":
+                    # An earlier request in this pass may have committed provisioning;
+                    # check the begin against the job as it is now, not a stale copy.
+                    attempt.job = HostedHarnessJob.no_workspace_objects.get(
+                        id=attempt.job_id
+                    )
                     result = begin_scenarios(attempt, payload)
                 else:
                     raise HostedHarnessError(
