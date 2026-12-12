@@ -7,11 +7,13 @@ import librosa
 import numpy as np
 import structlog
 import torch
+import urllib3
 from PIL import Image
 from sentence_transformers import SentenceTransformer
 from transformers import AutoProcessor, CLIPModel, Wav2Vec2Model, Wav2Vec2Processor
 
 from app.servable_models import ModelServing
+from app.utils.outbound_guard import BodyTooLarge, SsrfBlocked
 from app.utils.utils import download_audio_from_url
 
 logger = structlog.get_logger(__name__)
@@ -27,6 +29,43 @@ _IMAGE_FETCH_HEADERS = {
         "Chrome/124.0 Safari/537.36"
     )
 }
+
+
+_IMAGE_FETCH_FAILED_MESSAGE = "Failed to fetch image from URL."
+
+
+def _fetch_image_from_url(url: str) -> Image.Image:
+    """Download and open an image URL through the outbound address guard.
+
+    Public addresses only, IP-pinned, redirects re-checked, identity-encoded
+    bodies only, capped at ``MAX_SERVING_IMAGE_BYTES``, one total time budget.
+    """
+    from app.utils.utils import (
+        MAX_SERVING_IMAGE_BYTES,
+        safe_download_media_bytes,
+    )
+
+    try:
+        img_bytes, _ = safe_download_media_bytes(
+            url,
+            max_bytes=MAX_SERVING_IMAGE_BYTES,
+            timeout=10,
+            headers=_IMAGE_FETCH_HEADERS,
+        )
+        return Image.open(io.BytesIO(img_bytes))
+    except BodyTooLarge:
+        raise
+    except SsrfBlocked as e:
+        logger.warning("image_url_fetch_refused", error=str(e))
+        raise SsrfBlocked(_IMAGE_FETCH_FAILED_MESSAGE) from e
+    except (
+        ValueError,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        Image.DecompressionBombError,
+    ) as e:
+        logger.error("image_url_fetch_failed", error=str(e))
+        raise ValueError(_IMAGE_FETCH_FAILED_MESSAGE) from e
 
 
 class TextEmbeddingModel(ModelServing):
@@ -91,22 +130,7 @@ class ImageEmbeddingModel(ModelServing):
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
             # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
-                try:
-                    from app.utils.utils import (
-                        MAX_SERVING_IMAGE_BYTES,
-                        safe_download_media_bytes,
-                    )
-
-                    img_bytes, _ = safe_download_media_bytes(
-                        data,
-                        max_bytes=MAX_SERVING_IMAGE_BYTES,
-                        timeout=10,
-                        headers=_IMAGE_FETCH_HEADERS,
-                    )
-                    return Image.open(io.BytesIO(img_bytes))
-                except Exception as e:
-                    logger.error(f"Error processing image URL: {e}")
-                    raise ValueError(f"Failed to fetch image from URL: {e}") from e
+                return _fetch_image_from_url(data)
             else:
                 # Handle text input for multimodal models
                 return data
@@ -243,25 +267,7 @@ class ImageTextEmbeddingModel(ModelServing):
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
             # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
-                try:
-                    from app.utils.utils import (
-                        MAX_SERVING_IMAGE_BYTES,
-                        safe_download_media_bytes,
-                    )
-
-                    img_bytes, _ = safe_download_media_bytes(
-                        data,
-                        max_bytes=MAX_SERVING_IMAGE_BYTES,
-                        timeout=10,
-                        headers=_IMAGE_FETCH_HEADERS,
-                    )
-                    return {
-                        "data": Image.open(io.BytesIO(img_bytes)),
-                        "type": "image",
-                    }
-                except Exception as e:
-                    logger.error(f"Error processing image URL: {e}")
-                    raise ValueError(f"Failed to fetch image from URL: {e}") from e
+                return {"data": _fetch_image_from_url(data), "type": "image"}
             else:
                 # Handle text input
                 return {"data": data, "type": "text"}

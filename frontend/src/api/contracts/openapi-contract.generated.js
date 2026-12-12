@@ -61703,9 +61703,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
-          403: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -71777,6 +71774,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/retention/": {
+      get: {
+        operationId: "usage_v2_retention_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "usage_v2_retention_partial_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/preview/": {
+      post: {
+        operationId: "usage_v2_retention_preview_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/update/": {
+      post: {
+        operationId: "usage_v2_retention_update_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/stripe-webhook/": {
       post: {
         operationId: "usage_v2_stripe-webhook_create",
@@ -73625,6 +73691,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call metadata",
           type: "object",
         },
+        persona: {
+          title: "Persona",
+          type: "object",
+          "x-nullable": true,
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          maxLength: 2000,
+          "x-nullable": true,
+        },
+        ideal_outcome: {
+          title: "Ideal outcome",
+          type: "string",
+          maxLength: 10000,
+          "x-nullable": true,
+        },
+        allow_positional_mapping: {
+          title: "Allow positional mapping",
+          type: "boolean",
+          default: false,
+        },
         benchmark_artifacts: {
           $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
         },
@@ -75249,6 +75337,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_enabled: {
           title: "Reading enabled",
           type: "boolean",
+          readOnly: true,
+        },
+        hosted_runner_ready: {
+          title: "Hosted runner ready",
+          type: "boolean",
+          readOnly: true,
+        },
+        hosted_runner_blockers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HostedRunnerBlocker",
+          },
           readOnly: true,
         },
       },
@@ -84081,6 +84181,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        persona_attribution: {
+          title: "Persona attribution",
+          type: "string",
+          readOnly: true,
+        },
         scenario_graph: {
           title: "Scenario graph",
           type: "string",
@@ -84719,6 +84824,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         harness_outcome_status: {
           title: "Harness outcome status",
+          type: "string",
+          readOnly: true,
+        },
+        persona_attribution: {
+          title: "Persona attribution",
           type: "string",
           readOnly: true,
         },
@@ -88410,13 +88520,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["minute", "hour", "day", "week", "month"],
           default: "day",
         },
-        query_mode: {
-          title: "Query mode",
-          description:
-            "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
-          type: "string",
-          enum: ["time_series", "distribution"],
-        },
         metrics: {
           type: "array",
           items: {
@@ -88591,7 +88694,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         chart_config: {
           title: "Chart config",
           description:
-            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
           type: "object",
         },
         created_by: {
@@ -139117,6 +139220,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HostedRunnerBlocker: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        docs_path: {
+          title: "Docs path",
+          type: "string",
+          readOnly: true,
+        },
+      },
+    },
     SecretReference: {
       required: ["manager", "key", "purpose"],
       type: "object",
@@ -161340,6 +161465,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             "hosted_agent",
@@ -163405,6 +163532,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+        },
+        details: {
+          title: "Details",
+          description:
+            "Optional structured warning metadata such as documentation paths.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
           },
         },
       },
@@ -169648,7 +169785,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Author",
           type: "object",
           readOnly: true,
-          "x-nullable": true,
         },
         mentioned_users: {
           type: "array",
@@ -174485,6 +174621,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         persona: {
           title: "Persona",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        persona_attribution: {
+          title: "Persona attribution",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -194075,11 +194217,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         series_truncated: {
           title: "Series truncated",
           type: "boolean",
-        },
-        unscored_count: {
-          title: "Unscored count",
-          type: "integer",
-          minimum: 0,
         },
         query_complete: {
           title: "Query complete",
@@ -220064,6 +220201,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        persona_attribution: {
+          title: "Persona attribution",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         persona_details: {
           $ref: "#/definitions/PersonaDetails",
         },
@@ -223731,21 +223874,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DashboardQuerySeriesPoint: {
-      required: ["value"],
+      required: ["timestamp", "value"],
       type: "object",
       properties: {
         timestamp: {
           title: "Timestamp",
           type: "string",
           minLength: 1,
-        },
-        bucket_start: {
-          title: "Bucket start",
-          type: "number",
-        },
-        bucket_end: {
-          title: "Bucket end",
-          type: "number",
         },
         value: {
           title: "Value",

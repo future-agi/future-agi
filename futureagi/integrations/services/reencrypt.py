@@ -70,7 +70,6 @@ from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
-from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
 
@@ -92,7 +91,6 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (RlSession, ("sandbox_token",)),
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
-    (ProjectOtlpForwarding, ("headers_encrypted",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.
@@ -266,11 +264,12 @@ def _rows(model, cols, after, chunk: int, *, using: str):
     return list(qs.order_by("pk").only("pk", *cols)[:chunk])
 
 
-def _column_identifier(model: type[models.Model], field_name: str) -> sql.Identifier:
-    column = getattr(model._meta.get_field(field_name), "column", None)
+def _column_name(model, col: str) -> str:
+    field = model._meta.get_field(col)
+    column = getattr(field, "column", None)
     if not isinstance(column, str):
-        raise TypeError(f"{model._meta.label}.{field_name} has no database column")
-    return sql.Identifier(column)
+        raise TypeError(f"{model._meta.label}.{col} has no concrete database column")
+    return column
 
 
 def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
@@ -278,7 +277,7 @@ def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
     conn = connections[using]
     tbl_ident = sql.Identifier(model._meta.db_table)
     pk_ident = sql.Identifier(model._meta.pk.column)
-    col_idents = [_column_identifier(model, col) for col in cols]
+    col_idents = [sql.Identifier(_column_name(model, col)) for col in cols]
     select_cols = sql.SQL(", ").join([pk_ident, *col_idents])
     params: list = []
     where: sql.Composable = sql.SQL("")
@@ -315,7 +314,7 @@ def _count_delivery_columns(
         tbl_ident = sql.Identifier(model._meta.db_table)
         for col in cols:
             key_name = f"{model._meta.db_table}.{col}"
-            col_ident = _column_identifier(model, col)
+            col_ident = sql.Identifier(_column_name(model, col))
             rem_count = 0
             undec_count = 0
             with conn.cursor() as cursor:
@@ -382,7 +381,7 @@ def _rotate_delivery_columns(
                     if updates:
                         assignment_parts: list[sql.Composable] = [
                             sql.SQL("{col} = %s").format(
-                                col=_column_identifier(model, c)
+                                col=sql.Identifier(_column_name(model, c))
                             )
                             for c in updates
                         ]

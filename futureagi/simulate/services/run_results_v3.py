@@ -129,6 +129,7 @@ CALL_ROW_METADATA_KEYS = (
     "row_data",
     "row_id",
     "persona",
+    "persona_attribution",
     "use_case",
     "goal",
     "hosted_harness_receipt",
@@ -1204,6 +1205,7 @@ def build_call_rows(
                     str(conversation_branch) if conversation_branch else None
                 ),
                 "persona": shared["persona"],
+                "persona_attribution": metadata.get("persona_attribution"),
                 "persona_details": shared["persona_details"],
                 # TODO: drop once clients read sub_goal_results.
                 "sub_goals": [goal["name"] for goal in sub_goal_results],
