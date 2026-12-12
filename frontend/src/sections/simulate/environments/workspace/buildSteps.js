@@ -166,6 +166,8 @@ const BEFORE_FIRST_STEP = new Set([
   "received",
   HELD_FOR_CHECK_STAGE,
   "acquiring_source",
+  "awaiting_source_review",
+  "source_review_dispatch_pending",
 ]);
 
 const STAGE_ALIAS = {

@@ -31,6 +31,7 @@ vi.mock("notistack", async (importOriginal) => {
 vi.mock("src/api/harness/harness", () => ({
   getHarnessJob: vi.fn(),
   listHarnessJobs: vi.fn(),
+  harnessIdempotencyKey: vi.fn(() => "idem-key-1"),
 }));
 
 // Keep the real `endpoints` so the executions URL assertion is genuine; only
@@ -220,6 +221,7 @@ const seedClientEnv = (env, envState) =>
 
 describe("EnvironmentWorkspace route shell", () => {
   beforeEach(() => {
+    window.sessionStorage.clear();
     // jsdom has no layout, so the console's scroll-to-bottom is a no-op here.
     Element.prototype.scrollIntoView = vi.fn();
     resetEnvironmentsStore();
@@ -1262,6 +1264,8 @@ describe("EnvironmentWorkspace route shell", () => {
 
       renderWorkspace("/dashboard/simulate/environments/job-build");
       expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
+      expect(screen.getByText("Reading sources")).toBeInTheDocument();
+      expect(screen.queryByText("Awaiting approval")).toBeNull();
       expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
       expect(
         screen.getByRole("button", { name: /Run simulation/ }),
@@ -1269,6 +1273,7 @@ describe("EnvironmentWorkspace route shell", () => {
     },
   );
 
+  const POLICY_RULE_TITLE = "Responses must include “refund ID”";
   const SOURCED_REVIEWS = {
     reading: { state: "reading", draft_digest: null, preview: {} },
     adding: {
@@ -1290,17 +1295,47 @@ describe("EnvironmentWorkspace route shell", () => {
     read: {
       state: "ready",
       draft_digest: `sha256:${"b".repeat(64)}`,
-      preview: { sources: [], diagnostics: [] },
+      preview: {
+        sources: [
+          {
+            pin: { source_id: "src_d1", role: "policy" },
+            origin: { document_id: "d1" },
+            filename: "policy.pdf",
+            statements: [
+              {
+                statement_id: "src_d1:page:1:statement:1",
+                page: 1,
+                text: 'Always include "refund ID" in replies.',
+                text_truncated: false,
+              },
+            ],
+          },
+        ],
+        proposals: {
+          policy_rules: [
+            {
+              rule_id: "src_d1:page:1:statement:1:rule",
+              statement_id: "src_d1:page:1:statement:1",
+              status: "supported",
+              title: POLICY_RULE_TITLE,
+            },
+          ],
+        },
+        diagnostics: [],
+      },
     },
     failed: {
       state: "needs_repair",
-      draft_digest: null,
+      draft_digest: `sha256:${"d".repeat(64)}`,
       preview: {
+        sources: [],
         diagnostics: [
           {
-            code: "source_processor_unavailable",
+            code: "source_no_extractable_text",
             severity: "blocking",
-            span: {},
+            span: { source_id: "src_d1" },
+            message:
+              "This PDF has no extractable text (it may be scanned images).",
           },
         ],
       },
@@ -1317,6 +1352,15 @@ describe("EnvironmentWorkspace route shell", () => {
     sourceState,
     { pending, approved, reviewError } = {},
   ) => {
+    const jobStage = approved
+      ? "awaiting_source_review"
+      : agentReading
+        ? "understanding_agent"
+        : sourceState === "reading"
+          ? "reading_sources"
+          : sourceState === "failed"
+            ? "source_read_failed"
+            : "awaiting_approval";
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -1333,19 +1377,21 @@ describe("EnvironmentWorkspace route shell", () => {
           source_review: {
             id: "review-1",
             state: SOURCED_REVIEWS[sourceState].state,
+            failed: sourceState === "failed",
             revision: 2,
           },
           review_sources: [
-            { key: "document:d1", kind: "document", name: "policy.pdf" },
+            {
+              key: "document:d1",
+              kind: "document",
+              name: "policy.pdf",
+              purpose: "policy",
+            },
           ],
         },
       },
       status: {
-        stage: approved
-          ? "awaiting_source_review"
-          : agentReading
-            ? "understanding_agent"
-            : "awaiting_approval",
+        stage: jobStage,
         created_at: NOW,
       },
     });
@@ -1361,7 +1407,11 @@ describe("EnvironmentWorkspace route shell", () => {
         return Promise.resolve({
           data: {
             id: "review-1",
-            scope: { id: "job-build", kind: "build_job" },
+            scope: {
+              id: "job-build",
+              kind: "build_job",
+              schema_digest: `sha256:${"s".repeat(64)}`,
+            },
             revision: 2,
             ...SOURCED_REVIEWS[sourceState],
           },
@@ -1420,38 +1470,411 @@ describe("EnvironmentWorkspace route shell", () => {
     },
   );
 
-  it.each(["reading", "read", "failed"])(
-    "shows the plain review page with Sources under the Brief once the agent is read (sources %s)",
-    async (sourceState) => {
-      mockSourcedBuild(false, sourceState);
-      renderWorkspace("/dashboard/simulate/environments/job-build");
-      expect(await screen.findByText("Review the design")).toBeInTheDocument();
-      expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
-      expect(
-        await screen.findByText(SOURCED_BADGE[sourceState]),
-      ).toBeInTheDocument();
-      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
-      expect(screen.getAllByText("Awaiting approval").length).toBeGreaterThan(
-        0,
-      );
-      expect(screen.queryByTestId("build-strip")).toBeNull();
-      const approve = screen.getByRole("button", { name: "Approve and build" });
-      expect(approve).toBeDisabled();
-      expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
-    },
-  );
+  it("shows Reading sources (never Awaiting approval), pending policy summary, and matching builder chat while sources are reading", async () => {
+    mockSourcedBuild(false, "reading");
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
+    expect(await screen.findByText("Reading")).toBeInTheDocument();
+    expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+    expect(screen.getByText("Reading sources")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getByText(/1 rule from the agent \(policy rules pending\)/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/Reading your sources\. You can approve/i).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("The builder takes changes once you approve the design."),
+    ).toBeNull();
+    expect(screen.queryByTestId("build-strip")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+    expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
+  });
+
+  it("shows Source failed with specific reason, Try again and Remove, and returns to Awaiting approval once removed", async () => {
+    mockSourcedBuild(false, "failed");
+    axios.post.mockReset();
+    axios.post.mockResolvedValue({ data: {} });
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't read")).toBeInTheDocument();
+    expect(screen.getByText("Source failed")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getByText(
+        "This PDF has no extractable text (it may be scanned images).",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the file and prepare it again."),
+    ).toBeNull();
+    expect(
+      screen.getAllByText(/A source couldn't be read\. Try again or remove it/i)
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("The builder takes changes once you approve the design."),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+
+    // Removing the failed source returns to agent-only Awaiting approval with Approve enabled.
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+        },
+      },
+      status: { stage: "awaiting_approval", created_at: NOW },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove policy.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove source" }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        "/simulate/api/harness-environments/job-build/design-review/sources/remove/",
+        { key: "document:d1" },
+      ),
+    );
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["harness-job", "job-build"] });
+    });
+    expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.queryByText("Source failed")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+    expect(
+      screen.getAllByText(
+        "The builder takes changes once you approve the design.",
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("shows policy rules and enables Approve and build with Awaiting approval without reload when reading finishes", async () => {
+    mockSourcedBuild(false, "reading");
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+    expect(await screen.findByText("Reading sources")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+
+    // Simulate background source read succeeding without reloading the page.
+    mockSourcedBuild(false, "read");
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: ["harness-source-review", "review-1"],
+      });
+    });
+
+    expect(await screen.findByText(POLICY_RULE_TITLE)).toBeInTheDocument();
+    expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(
+      screen.getByText(/1 agent rule · 1 policy rule · 1 use case/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+    expect(
+      screen.getAllByText(
+        "The builder takes changes once you approve the design.",
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("shows Applying changes (never Reading sources or Awaiting approval) immediately when applying source fixes until settled", async () => {
+    const privateReview = {
+      id: "review-1",
+      revision: 2,
+      state: "needs_repair",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      scope: {
+        id: "job-build",
+        kind: "build_job",
+        schema_digest: `sha256:${"s".repeat(64)}`,
+      },
+      preview: {
+        sources: [
+          {
+            pin: { source_id: "src_d1", role: "policy" },
+            origin: { document_id: "d1" },
+            filename: "policy.pdf",
+            statements: [
+              {
+                statement_id: "src_d1:page:1:statement:1",
+                page: 1,
+                text: "Contact alice@example.com for escalations.",
+                text_truncated: false,
+              },
+            ],
+          },
+        ],
+        diagnostics: [
+          {
+            code: "source_privacy_unresolved",
+            severity: "blocking",
+            span: { source_id: "src_d1", page: 1 },
+          },
+        ],
+      },
+    };
+    let currentSourceReview = privateReview;
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: {
+            id: "review-1",
+            state: "needs_repair",
+            failed: false,
+            applying: false,
+            revision: 2,
+          },
+          review_sources: [
+            {
+              key: "document:d1",
+              kind: "document",
+              name: "policy.pdf",
+              purpose: "policy",
+            },
+          ],
+        },
+      },
+      status: { stage: "source_needs_repair", created_at: NOW },
+    });
+    const fallbackGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-source-reviews/review-1/") {
+        return Promise.resolve({ data: currentSourceReview });
+      }
+      if (url.endsWith("/design-review/")) {
+        return Promise.resolve({
+          data: {
+            status: "awaiting_approval",
+            created_at: new Date().toISOString(),
+            tables: [],
+            tools: [],
+            rules: [{ id: "r1", text: "Greet the caller." }],
+            use_cases: [{ id: "u1", text: "Check an order." }],
+            actors: [],
+            unsupported: [],
+            edits: [],
+            brief: {},
+            revision: "a".repeat(64),
+          },
+        });
+      }
+      return fallbackGet(url);
+    });
+    let resolveReprepare;
+    axios.post.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReprepare = resolve)),
+    );
+
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+    expect(await screen.findByText("Needs review")).toBeInTheDocument();
+    const applyBtn = await screen.findByRole("button", { name: "Apply 1 fix" });
+    fireEvent.click(applyBtn);
+
+    // Immediately on click (before HTTP resolves), header & chat flip to Applying changes.
+    expect(await screen.findByText("Applying changes")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getAllByText(
+        "Applying your changes to the sources. You can approve the design once this finishes.",
+      ).length,
+    ).toBeGreaterThan(0);
+
+    // Server enters reading with previous preview preserved.
+    currentSourceReview = {
+      ...privateReview,
+      state: "reading",
+      revision: 3,
+    };
+    await act(async () => {
+      resolveReprepare({ data: currentSourceReview });
+    });
+    expect(await screen.findByText("Applying")).toBeInTheDocument();
+    expect(screen.getByText("Applying changes")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+
+    // Once reprepare finishes into ready, flips cleanly to Awaiting approval.
+    currentSourceReview = {
+      ...privateReview,
+      ...SOURCED_REVIEWS.read,
+      revision: 4,
+    };
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: ["harness-source-review", "review-1"],
+      });
+    });
+    expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.queryByText("Applying changes")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+  });
 
   it("goes straight to the build view once the design is approved, with the sources being added", async () => {
     mockSourcedBuild(false, "adding", { approved: true });
     renderWorkspace("/dashboard/simulate/environments/job-build");
     // The build screen folds Sources to one line; the file shows once opened.
     expect(await screen.findByText("1 adding")).toBeInTheDocument();
+    expect(screen.getByText("Adding sources")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getAllByText(
+        "Approved. The sources are being added before the build starts.",
+      ).length,
+    ).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
     expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     expect(screen.queryByText("Review the design")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Approve and build" }),
     ).toBeNull();
+  });
+
+  it("keeps unmatched batch failure alerts visible alongside row-matched failures on multi-source builds", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: {
+            id: "review-1",
+            state: "needs_repair",
+            failed: true,
+            revision: 2,
+          },
+          review_sources: [
+            {
+              key: "document:d1",
+              kind: "document",
+              name: "policy.pdf",
+              purpose: "policy",
+            },
+            {
+              key: "document:d2",
+              kind: "document",
+              name: "faq.txt",
+              purpose: "reference",
+            },
+          ],
+        },
+      },
+      status: { stage: "source_read_failed", created_at: NOW },
+    });
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith("/design-review/"))
+        return Promise.resolve({
+          data: {
+            status: "awaiting_approval",
+            created_at: new Date().toISOString(),
+            tables: [],
+            tools: [],
+            rules: [{ id: "r1", text: "Greet the caller." }],
+            use_cases: [{ id: "u1", text: "Check an order." }],
+            actors: [],
+            unsupported: [],
+            edits: [],
+            brief: {},
+            revision: "a".repeat(64),
+          },
+        });
+      if (url.includes("/harness-source-reviews/review-1/"))
+        return Promise.resolve({
+          data: {
+            id: "review-1",
+            revision: 2,
+            state: "needs_repair",
+            draft_digest: `sha256:${"d".repeat(64)}`,
+            scope: {
+              kind: "build_job",
+              id: "job-build",
+              schema_digest: "sha256:s1",
+            },
+            preview: {
+              sources: [
+                {
+                  pin: { source_id: "src_d2", role: "reference" },
+                  origin: { document_id: "d2" },
+                  filename: "faq.txt",
+                  statements: [],
+                },
+              ],
+              diagnostics: [
+                {
+                  code: "source_parse_failed",
+                  severity: "blocking",
+                  span: { source_id: "src_d1" },
+                  message: "Password-protected PDFs can't be read.",
+                },
+                {
+                  code: "source_limit_exceeded",
+                  severity: "blocking",
+                  span: {},
+                  message: "Total source size exceeds the build limit.",
+                },
+              ],
+            },
+          },
+        });
+      return fallback(url);
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Source failed")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Password-protected PDFs can't be read."),
+    ).toHaveLength(1);
+    expect(
+      screen.getByText("Total source size exceeds the build limit."),
+    ).toBeInTheDocument();
+  });
+
+  it("does not show Awaiting approval on awaiting_source_review when no source review id is present", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          name: "Agent build",
+        },
+      },
+      status: { stage: "awaiting_source_review", created_at: NOW },
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
   });
 
   it("brings the review back with its retry when the approved sources couldn't be added", async () => {
@@ -1461,6 +1884,12 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(
       await screen.findByRole("button", { name: "Approve and build" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Approved. The build is running from this design."),
+    ).toBeNull();
+    expect(
+      screen.getAllByText("The sources could not be added. Try again."),
+    ).toHaveLength(1);
   });
 
   it("stays on the build view while an accepted source review hands off to the build", async () => {

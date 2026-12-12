@@ -130,9 +130,12 @@ function useSourcesMutation(envId, mutationFn) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn,
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
       queryClient.invalidateQueries({ queryKey: ["harness-source-review"] });
+      queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
     },
   });
 }

@@ -26,18 +26,98 @@ export const sourceWords = (source) =>
 
 export const REVIEW_COPY = {
   title: "Review the design",
-  summary: ({ tables, tools, rules, useCases }) => {
-    const found = [
-      [tables, "record"],
-      [tools, "tool"],
-      [rules, "rule"],
-      [useCases, "use case"],
-    ]
-      .filter(([count]) => count > 0)
-      .map(([count, noun]) => plural(count, noun));
-    const gate = "Nothing is built until you approve.";
+  summary: ({ tables, tools, rules, useCases, sourceSummary = null }) => {
+    const state = sourceSummary?.state || null;
+    const hasPolicy = Boolean(sourceSummary?.hasPolicy);
+    const policyRules = sourceSummary?.policyRules || 0;
+    const found = [];
+    if (tables > 0) found.push(plural(tables, "record"));
+    if (tools > 0) found.push(plural(tools, "tool"));
+
+    if (state === "reading" && hasPolicy) {
+      found.push(
+        rules > 0
+          ? `${plural(rules, "rule")} from the agent (policy rules pending)`
+          : "policy rules pending",
+      );
+    } else if (state === "applying" && hasPolicy) {
+      found.push(
+        rules > 0
+          ? `${plural(rules, "rule")} from the agent (updating policy rules)`
+          : "updating policy rules",
+      );
+    } else if (state === "failed" && hasPolicy) {
+      found.push(
+        rules > 0
+          ? `${plural(rules, "rule")} from the agent (policy rules not included)`
+          : "policy rules not included",
+      );
+    } else if (state === "unavailable" && hasPolicy) {
+      found.push(
+        rules > 0
+          ? `${plural(rules, "rule")} from the agent (policy rules unavailable)`
+          : "policy rules unavailable",
+      );
+    } else if (state === "loading" && hasPolicy) {
+      found.push(
+        rules > 0
+          ? `${plural(rules, "rule")} from the agent (loading policy rules)`
+          : "loading policy rules",
+      );
+    } else if (state === "ready" && policyRules > 0) {
+      if (rules > 0) found.push(`${plural(rules, "agent rule")}`);
+      found.push(`${plural(policyRules, "policy rule")}`);
+    } else if (state === "choices" && hasPolicy) {
+      if (policyRules > 0) {
+        if (rules > 0) found.push(`${plural(rules, "agent rule")}`);
+        found.push(`${plural(policyRules, "policy rule")}`);
+      } else {
+        found.push(
+          rules > 0
+            ? `${plural(rules, "rule")} from the agent (policy rules pending review)`
+            : "policy rules pending review",
+        );
+      }
+    } else if (rules > 0) {
+      found.push(plural(rules, "rule"));
+    }
+
+    if (useCases > 0) found.push(plural(useCases, "use case"));
+    if (state === "reading" && !hasPolicy) found.push("reading sources");
+    if (state === "applying" && !hasPolicy)
+      found.push("applying source changes");
+    if (state === "failed" && !hasPolicy)
+      found.push("a source couldn't be read");
+    if (state === "unavailable" && !hasPolicy)
+      found.push("sources couldn't be loaded");
+
+    let gate = "Nothing is built until you approve.";
+    if (state === "reading") {
+      gate = "Reading sources. Nothing is built until you approve.";
+    } else if (state === "applying") {
+      gate = "Applying source changes. Nothing is built until you approve.";
+    } else if (state === "loading") {
+      gate = "Loading source details. Nothing is built until you approve.";
+    } else if (state === "failed") {
+      gate = "Fix or remove the failed source to continue.";
+    } else if (state === "unavailable") {
+      gate = "The sources couldn't be loaded. Retry under Sources.";
+    } else if (state === "choices") {
+      gate = "Finish the choices under Sources before approving.";
+    } else if (state === "adding") {
+      gate = "The sources are being added before the build starts.";
+    } else if (state === "cancelled") {
+      gate = "Source review was cancelled.";
+    } else if (state === "expired") {
+      gate = "Source review expired. Prepare a new review to continue.";
+    }
     return found.length ? `${found.join(" · ")}. ${gate}` : gate;
   },
+  rulesPendingNote: "policy rules pending",
+  rulesApplyingNote: "updating policy rules",
+  rulesChoicesNote: "policy rules pending review",
+  rulesFailedNote: "policy rules not included",
+  rulesUnavailableNote: "policy rules unavailable",
   approve: "Approve and build",
   continue: "Continue",
   approved: "Approved. The build is running from this design.",
@@ -60,7 +140,119 @@ export const REVIEW_COPY = {
       minute: "2-digit",
     })}. Continue picks up the same design.`,
   chatBlocked: "The builder takes changes once you approve the design.",
+  chatByState: {
+    loading: "Loading the design review…",
+    loadingSources:
+      "Loading your sources. You can approve the design once they load.",
+    loadError: "Couldn't load the design. Retry to continue.",
+    readingSources:
+      "Reading your sources. You can approve the design once they finish reading.",
+    applyingSources:
+      "Applying your changes to the sources. You can approve the design once this finishes.",
+    addingSources:
+      "Approved. The sources are being added before the build starts.",
+    sourceFailed:
+      "A source couldn't be read. Try again or remove it before approving the design.",
+    sourcesUnavailable:
+      "The sources couldn't be loaded. Retry under Sources before approving the design.",
+    sourceChoices:
+      "Finish the choices under Sources before approving the design.",
+    parked:
+      "This design is paused. Select Continue to resume reviewing it.",
+    agentChanged:
+      "The agent changed after this design was made. Discard this design and create the environment again.",
+    emptyWorld:
+      "There's nothing to build yet. Discard this design and create the environment again.",
+    editingRule:
+      "Save or cancel the rule you're changing before approving the design.",
+    approved: "Approved. The build is running from this design.",
+    discarded: "This design was discarded. Nothing is built from it.",
+    sourceCancelled: "Source review was cancelled.",
+    sourceExpired:
+      "Source review expired. Discard this design or refresh to continue.",
+    unavailable: "This design isn't open for approval right now.",
+  },
   runBlocked: "Approve the design first",
+  runBlockedByState: {
+    loading: "Loading the design review",
+    loadingSources: "Loading source details",
+    loadError: "Couldn't load the design",
+    readingSources: "Wait until the sources finish reading",
+    applyingSources: "Wait until source changes finish applying",
+    addingSources: "The sources are being added",
+    sourceFailed: "Fix or remove the failed source first",
+    sourcesUnavailable: "Retry loading the sources first",
+    sourceChoices: "Finish reviewing sources first",
+    parked: "Continue the paused design first",
+    agentChanged: "Discard this design and create the environment again",
+    emptyWorld: "There is nothing to build yet",
+    editingRule: "Save or cancel the rule you're changing first",
+    approved: "This environment is building",
+    discarded: "This design was discarded",
+    sourceCancelled: "Source review was cancelled",
+    sourceExpired: "Source review expired",
+    unavailable: "This design isn't open for approval",
+  },
+  headerLabels: {
+    loading: "Loading design",
+    loadingSources: "Loading sources",
+    loadError: "Couldn't load",
+    editingRule: "Editing design",
+    cancelled: "Cancelled",
+    unavailable: "Not ready",
+  },
+  sourceReviewChat: {
+    reading: {
+      empty:
+        "Reading your sources. Once they finish reading, you can review and approve them beside this conversation.",
+      frozen: "Wait for the sources to finish reading.",
+    },
+    applying: {
+      empty:
+        "Applying your changes to the sources. Once this finishes, you can review and approve them beside this conversation.",
+      frozen: "Wait for source changes to finish applying.",
+    },
+    adding: {
+      empty: "Adding your approved sources before starting the builder.",
+      frozen: "Adding the approved sources…",
+    },
+    accepted: {
+      empty: "Sources approved. Starting the build.",
+      frozen: "Starting the build…",
+    },
+    loading: {
+      empty: "Loading source details…",
+      frozen: "Loading source details…",
+    },
+    cancelling: {
+      empty: "Cancelling source review…",
+      frozen: "Cancelling source review…",
+    },
+    failed: {
+      empty:
+        "A source couldn't be read. Check the reason beside this conversation before starting the builder.",
+      frozen: "Fix or replace the failed source to continue.",
+    },
+    needsRepair: {
+      empty:
+        "Finish the source review choices beside this conversation before starting the builder.",
+      frozen: "Review and fix the sources to continue.",
+    },
+    ready: {
+      empty:
+        "The builder starts after source review. Review and approve your files beside this conversation.",
+      frozen: "Approve the sources to start the builder.",
+    },
+    cancelled: {
+      empty: "Source review was cancelled.",
+      frozen: "Source review was cancelled.",
+    },
+    expired: {
+      empty:
+        "Source review expired. Prepare a new review to use these sources.",
+      frozen: "Source review expired.",
+    },
+  },
   viewerLocked: "You don't have permission to change or approve this design.",
   loadError: "Couldn't load the design",
   brief: "Brief",
@@ -161,6 +353,11 @@ export const REVIEW_COPY = {
     reading: "Reading",
     applying: "Applying",
     read: "Read",
+    needsReview: "Needs review",
+    notRead: "Not read",
+    unavailable: "Unavailable",
+    cancelled: "Cancelled",
+    expired: "Expired",
     failed: "Couldn't read",
     adding: "Adding",
     added: "Added",
@@ -176,13 +373,22 @@ export const REVIEW_COPY = {
       knowledge_base: "Knowledge Base",
       knowledge_base_file: "Knowledge Base file",
     },
+    purpose: {
+      policy: "Policy",
+      reference: "Reference",
+      seed_records: "Records",
+    },
   },
   approveBlocked: {
+    loadingSources: "Loading source details…",
     readingSources: "Wait until the sources are read.",
+    applyingSources: "Applying your changes to the sources.",
     sourcesUnavailable: "The sources couldn't be loaded. Retry under Sources.",
     sourceFailed: "A source couldn't be read. Try again, or remove it.",
     sourceChoices: "Finish the choices under Sources first.",
     addingSources: "The sources are being added.",
+    sourceCancelled: "Source review was cancelled.",
+    sourceExpired: "Source review expired.",
   },
 };
 

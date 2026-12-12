@@ -1076,6 +1076,59 @@ describe("jobRefetchInterval", () => {
     );
   });
 
+  it("polls fast while sources are reading or accepting, and parks when source read fails", () => {
+    expect(
+      jobRefetchInterval({ status: { stage: "reading_sources" } }, 0),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval({ status: { stage: "applying_sources" } }, 0),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "awaiting_approval" },
+          job: { metadata: { source_review: { state: "reading" } } },
+        },
+        0,
+      ),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "awaiting_source_review" },
+          job: { metadata: { source_review: { state: "accepting" } } },
+        },
+        0,
+      ),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "source_read_failed" },
+          job: {
+            metadata: {
+              source_review: { state: "needs_repair", failed: true },
+            },
+          },
+        },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "source_needs_repair" },
+          job: {
+            metadata: {
+              source_review: { state: "needs_repair", failed: false },
+            },
+          },
+        },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+  });
+
   it("polls slowly at PARKED_REFETCH_MS while parked for user input", () => {
     expect(
       jobRefetchInterval(

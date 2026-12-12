@@ -30,6 +30,8 @@ from simulate.models import (
 from simulate.services import harness_sources as sources
 from simulate.services.harness_provider import request_organization, request_workspace
 from simulate.services.harness_source_preview import (
+    diagnostic_message,
+    is_failed_source_review,
     public_source_preview,
     safe_diagnostics,
 )
@@ -596,9 +598,7 @@ def _stage(
         reading.update(
             state=State.NEEDS_REPAIR,
             revision=row.revision + 1,
-            preview={
-                "diagnostics": [{"code": code, "severity": "blocking", "span": {}}]
-            },
+            preview={"diagnostics": _error_diagnostics(exc, code)},
         )
         if not isinstance(exc, (HostedHarnessError, PermissionDenied)):
             raise HostedHarnessError(
@@ -617,8 +617,18 @@ def _start_after_commit(dispatch, *args) -> None:
     transaction.on_commit(lambda: dispatch(*args))
 
 
-def _blocking(code: str) -> dict:
-    return {"code": code, "severity": "blocking", "span": {}}
+def _blocking(
+    code: str, *, message: str = "", span: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "code": code,
+        "severity": "blocking",
+        "span": dict(span or {}),
+    }
+    resolved = diagnostic_message(code, message)
+    if resolved:
+        entry["message"] = resolved
+    return entry
 
 
 def _failure_code(exc: Exception) -> tuple[str, bool]:
@@ -630,16 +640,30 @@ def _failure_code(exc: Exception) -> tuple[str, bool]:
     return "source_processor_unavailable", True
 
 
+def _error_diagnostics(exc: Exception, code: str) -> list[dict[str, Any]]:
+    if isinstance(exc, HostedHarnessError) and isinstance(exc.details, dict):
+        existing = safe_diagnostics(list(exc.details.get("diagnostics") or []))
+        if existing:
+            return existing
+    raw_message = exc.message if isinstance(exc, HostedHarnessError) else ""
+    return [_blocking(code, message=raw_message)]
+
+
 def _fail_preparation(
-    review_id, digest: str, code: str, previous: dict, diagnostics=()
+    review_id,
+    digest: str,
+    code: str,
+    previous: dict,
+    diagnostics: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = (),
 ) -> None:
     """Leave the review reviewable with the error, its earlier draft (if any) back in place."""
     preview = previous.get("preview") or {}
-    extra = (
+    sanitized = (
         safe_diagnostics(list(diagnostics))
         if isinstance(diagnostics, (list, tuple))
         else []
     )
+    added = sanitized if sanitized else [_blocking(code)]
     HarnessSourceReview.objects.filter(
         pk=review_id, state=State.READING, staged_digest=digest
     ).update(
@@ -649,11 +673,7 @@ def _fail_preparation(
         **({"basis": previous["basis"]} if "basis" in previous else {}),
         preview={
             **preview,
-            "diagnostics": [
-                *preview.get("diagnostics", []),
-                _blocking(code),
-                *extra,
-            ],
+            "diagnostics": [*preview.get("diagnostics", []), *added],
         },
     )
 
@@ -717,17 +737,12 @@ def process_preparation(review_id, *, retry_available=False) -> None:
         )
         if retryable and retry_available:
             raise
-        diagnostics = (
-            (exc.details or {}).get("diagnostics")
-            if isinstance(exc, HostedHarnessError)
-            else ()
-        )
         _fail_preparation(
             row.id,
             digest,
             code,
             pending.get("previous") or {},
-            diagnostics=diagnostics or (),
+            diagnostics=_error_diagnostics(exc, code),
         )
         if retryable:
             raise
@@ -808,6 +823,8 @@ def _stage_review(
     idempotency_key=None,
     request_digest="",
     schema_repairs=(),
+    *,
+    retry_failed: bool = False,
 ):
     values = {
         "organization_id": owner.organization_id,
@@ -835,18 +852,30 @@ def _stage_review(
                     "The idempotency key already names a different source selection."
                 )
             row = _expire(row)
-            if not (
-                row.state == State.NEEDS_REPAIR
-                and not row.staged_digest
-                and not row.draft_digest
-            ):
+            can_retry = row.state == State.NEEDS_REPAIR and (
+                (not row.staged_digest and not row.draft_digest)
+                or (
+                    retry_failed
+                    and is_failed_source_review(
+                        row.state, row.preview, row.draft_digest
+                    )
+                )
+            )
+            if not can_retry:
                 return row
             claimed = HarnessSourceReview.objects.filter(
                 pk=row.pk,
                 state=State.NEEDS_REPAIR,
                 revision=row.revision,
                 expires_at__gt=timezone.now(),
-            ).update(state=State.READING, revision=row.revision + 1, preview={})
+            ).update(
+                state=State.READING,
+                revision=row.revision + 1,
+                basis=basis,
+                staged_digest="",
+                draft_digest="",
+                preview={},
+            )
             row.refresh_from_db()
             if not claimed:
                 return _expire(row)
@@ -886,6 +915,7 @@ def create_review(
     idempotency_key,
     document_purposes=None,
     schema_repairs=(),
+    retry_failed: bool = False,
 ) -> dict:
     owner = _owner(require_source_scope(request, write=True), scope["id"])
     kind = scope["kind"]
@@ -976,6 +1006,7 @@ def create_review(
                 idempotency_key,
                 digest,
                 schema_repairs,
+                retry_failed=retry_failed,
             )
             if row.state in {State.READING, *_REVIEWABLE} and metadata.get(
                 "source_review_id"
@@ -1518,7 +1549,7 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
     ).first()
     if row is None:
         return False
-    return bool(
+    updated = bool(
         HarnessSourceReview.objects.filter(
             pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
         ).update(
@@ -1528,6 +1559,13 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
             acceptance={"error": code},
         )
     )
+    if updated and row.owner_kind == Owner.BUILD_JOB:
+        from simulate.services.harness_design_review import (
+            reopen_after_sources_refused,
+        )
+
+        reopen_after_sources_refused(row.owner_id, row.id)
+    return updated
 
 
 def dispatch_acceptance(review_id, attempt: str | None) -> bool:
@@ -1583,13 +1621,7 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
         )
         if retryable and retry_available:
             raise
-        failed = _fail_acceptance(row.id, attempt, code)
-        if failed and row.owner_kind == Owner.BUILD_JOB:
-            from simulate.services.harness_design_review import (
-                reopen_after_sources_refused,
-            )
-
-            reopen_after_sources_refused(row.owner_id, row.id)
+        _fail_acceptance(row.id, attempt, code)
         if retryable:
             raise
 

@@ -1058,16 +1058,35 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
                 organization_id=job.organization_id,
                 workspace=job.workspace_id,
             )
-            .values("state", "revision", "draft_digest", "basis__schema_digest")
+            .values(
+                "state",
+                "revision",
+                "draft_digest",
+                "basis__schema_digest",
+                "preview",
+            )
             .first()
         )
         if summary:
+            from simulate.services.harness_source_preview import (
+                blocking_diagnostic_codes,
+                is_applying_source_review,
+                is_failed_source_review,
+            )
+
             metadata["source_review"] = {
                 "id": str(metadata["source_review_id"]),
                 "state": summary["state"],
                 "revision": summary["revision"],
                 "draft_digest": summary["draft_digest"],
                 "schema_digest": summary["basis__schema_digest"],
+                "applying": is_applying_source_review(
+                    summary["state"], summary["preview"], summary["draft_digest"]
+                ),
+                "failed": is_failed_source_review(
+                    summary["state"], summary["preview"], summary["draft_digest"]
+                ),
+                "blocking_codes": blocking_diagnostic_codes(summary["preview"]),
             }
     if isinstance(metadata, dict) and isinstance(metadata.get("design_review"), dict):
         from simulate.services.harness_design_review import has_review_sources
@@ -1247,7 +1266,7 @@ def serialize_job(
     from simulate.services.harness_build_checkpoint import build_input_request_of
     from simulate.services.harness_build_diagnosis import diagnose_build_failure
     from simulate.services.harness_cancel import cancel_status
-    from simulate.services.harness_designs import design_phase
+    from simulate.services.harness_environment import job_stage_for
     from simulate.services.harness_failure_attribution import (
         attribution_enabled,
         public_failure,
@@ -1468,7 +1487,18 @@ def serialize_job(
             "source": job.payload["source"],
             "metadata": public_metadata,
             **(
-                {"source_review": public_metadata["source_review"]}
+                {
+                    "source_review": {
+                        key: public_metadata["source_review"][key]
+                        for key in (
+                            "id",
+                            "state",
+                            "revision",
+                            "draft_digest",
+                            "schema_digest",
+                        )
+                    }
+                }
                 if public_metadata.get("source_review")
                 else {}
             ),
@@ -1491,7 +1521,7 @@ def serialize_job(
         },
         "status": {
             "state": job.state,
-            "stage": design_phase(job) or job.current_stage,
+            "stage": job_stage_for(job),
             "updated_at": job.updated_at.isoformat(),
             "attempt": attempt.attempt_number if attempt else 0,
             "attempt_started_at": attempt.created_at.isoformat() if attempt else None,

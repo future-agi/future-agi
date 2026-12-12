@@ -246,11 +246,23 @@ def _alk_result(response: dict) -> dict:
         "source_relationship_invalid": 422,
         "source_audience_invalid": 422,
     }.get(code, 422)
+    diagnostics = safe_diagnostics(error.get("diagnostics") or [])
+    if not diagnostics:
+        diagnostics = safe_diagnostics(
+            [
+                {
+                    "code": code,
+                    "severity": "blocking",
+                    "message": str(error.get("message") or ""),
+                    "span": {},
+                }
+            ]
+        )
     raise HostedHarnessError(
         code,
         "The source processor could not use these inputs or decisions.",
         status_code=status_code,
-        details={"diagnostics": safe_diagnostics(error.get("diagnostics") or [])},
+        details={"diagnostics": diagnostics},
     )
 
 
@@ -487,6 +499,7 @@ def capture_documents(
                 )
             )
         except S3Error as exc:
+            source_id = f"src_{document.id.hex}"
             if exc.code not in {"NoSuchKey", "NoSuchBucket"}:
                 raise HostedHarnessError(
                     "source_processor_unavailable",
@@ -498,12 +511,37 @@ def capture_documents(
                 "source_content_unavailable",
                 "The uploaded file is unavailable.",
                 status_code=409,
+                details={
+                    "diagnostics": safe_diagnostics(
+                        [
+                            {
+                                "code": "source_content_unavailable",
+                                "severity": "blocking",
+                                "message": "The uploaded file is unavailable.",
+                                "span": {"source_id": source_id},
+                            }
+                        ]
+                    )
+                },
             ) from None
         except (DocumentTextError, UnicodeDecodeError, ValueError):
+            source_id = f"src_{document.id.hex}"
             raise HostedHarnessError(
                 "source_content_unavailable",
                 "An uploaded document could not be prepared.",
                 status_code=422,
+                details={
+                    "diagnostics": safe_diagnostics(
+                        [
+                            {
+                                "code": "source_content_unavailable",
+                                "severity": "blocking",
+                                "message": "An uploaded document could not be prepared.",
+                                "span": {"source_id": source_id},
+                            }
+                        ]
+                    )
+                },
             ) from None
     return tuple(captured)
 
