@@ -189,7 +189,7 @@ export const useCreateAlertMutation = ({
   metricType,
   onSuccessCallback,
   onErrorCallback,
-  reset,
+  reset: _reset,
   handleClose,
   duplicateId,
   notificationMethod,
