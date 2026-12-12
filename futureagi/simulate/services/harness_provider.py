@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from accounts.models import Workspace
     from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
+    from simulate.services.harness_sandbox import HarnessSandboxClient
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
         NegativeControl,
@@ -813,7 +814,8 @@ def _usage_limit_response(exc: Exception) -> Response | None:
         return None
     from tfc.utils.general_methods import GeneralMethods
 
-    return GeneralMethods().usage_limit_response(exc.check_result)
+    response: Response = GeneralMethods().usage_limit_response(exc.check_result)
+    return response
 
 
 def request_organization(request):
@@ -1227,7 +1229,7 @@ def serialize_job(
             else None
         ),
     }
-    runtime = {}
+    runtime: dict[str, Any] = {}
     if attempt:
         if attempt.provider_ref:
             runtime["sandbox_id"] = attempt.provider_ref
@@ -1808,14 +1810,14 @@ def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
         target_field = "assistant_id" if connector == "vapi" else "agent_id"
         target = probe_provider_target(
             connector,
-            (agent.get("config") or {}).get(target_field),
+            str((agent.get("config") or {}).get(target_field) or ""),
             secret_values,
         )
         if target is not None:
             results.append(target)
     if connector == "livekit" and mode == "connect_only":
         target = probe_provider_target(
-            connector, config.get("agent_name"), secret_values
+            connector, str(config.get("agent_name") or ""), secret_values
         )
         if target is not None:
             results.append(target)
@@ -2654,6 +2656,8 @@ def _rerun_credentials_agent(
         if default is None or not own_credential_set(default):
             return None
         parent_id = environment.agent_version_id
+    if parent_id is None:
+        return None
     parent = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
         .filter(
@@ -5040,13 +5044,14 @@ class HostedHarnessProvider:
                     "message": "Hosted rerun could not be scheduled",
                 },
             )
-            TestExecution.no_workspace_objects.filter(
-                id=child.test_execution_id
-            ).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=timezone.now(),
-                error_reason="Hosted rerun could not be scheduled",
-            )
+            if child.test_execution_id is not None:
+                TestExecution.no_workspace_objects.filter(
+                    id=child.test_execution_id
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    completed_at=timezone.now(),
+                    error_reason="Hosted rerun could not be scheduled",
+                )
             raise
         child.refresh_from_db()
         return serialize_job(child)
@@ -5692,7 +5697,7 @@ class HostedHarnessProvider:
             touched = False
             changed: set[str] = set()
             # One change may name many scenarios; each gets its own receipt.
-            spread = []
+            spread: list[dict[str, Any]] = []
             for change in changes:
                 said = change.get("scenarios") or change.get("scenario")
                 # Resolve numbers against stored numbering, not list position.
@@ -5815,10 +5820,10 @@ class HostedHarnessProvider:
                             source_problems,
                         )
 
-                        problems = source_problems(
-                            change.get("value"), require_one=True
-                        )
-                        if problems:
+                        sources = change.get("value")
+                        problems = source_problems(sources, require_one=True)
+                        # No problems means a non-empty list; the check narrows it.
+                        if problems or not isinstance(sources, list):
                             receipts.append(
                                 {
                                     "scenario": name,
@@ -5829,7 +5834,7 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
-                        _store_edited_sources(job, target, change.get("value"))
+                        _store_edited_sources(job, target, sources)
                     if field == "must_pass" and not isinstance(
                         change.get("value"), bool
                     ):
@@ -6437,7 +6442,7 @@ class SandboxHarnessProvider:
 
     name = "sandbox"
 
-    def _client(self):
+    def _client(self) -> HarnessSandboxClient:
         from simulate.services.harness_sandbox import HarnessSandboxClient
 
         return HarnessSandboxClient()

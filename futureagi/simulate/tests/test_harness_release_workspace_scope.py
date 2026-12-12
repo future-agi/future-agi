@@ -6,6 +6,7 @@ import hashlib
 import json
 import uuid
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from rest_framework.test import APIClient
@@ -128,12 +129,16 @@ def _designed(organization, workspace, output, monkeypatch):
             }
         )
     )
-    job = SimpleNamespace(
-        organization=organization,
-        organization_id=organization.id,
-        workspace=workspace,
-        workspace_id=workspace.id,
-        payload={"metadata": {"design": {}}},
+    # Only the fields registration reads; no job row is needed.
+    job = cast(
+        HostedHarnessJob,
+        SimpleNamespace(
+            organization=organization,
+            organization_id=organization.id,
+            workspace=workspace,
+            workspace_id=workspace.id,
+            payload={"metadata": {"design": {}}},
+        ),
     )
     result, failure = harness_designs._register(job, output, attempt)
     assert failure is None, failure
