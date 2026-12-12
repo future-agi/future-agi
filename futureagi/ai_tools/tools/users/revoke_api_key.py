@@ -8,6 +8,11 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
 
+_KEY_NOT_FOUND_CONTENT = "**Not Found:** API key was not found."
+_KEY_UNAVAILABLE_MESSAGE = (
+    "API key not found or you do not have permission to revoke it."
+)
+
 
 class RevokeApiKeyInput(PydanticBaseModel):
     key_id: UUID = Field(description="UUID of the API key to revoke")
@@ -37,18 +42,32 @@ class RevokeApiKeyTool(BaseTool):
 
         org = context.organization
         actor = context.user
+        if (
+            org is None
+            or actor is None
+            or not getattr(actor, "is_authenticated", False)
+        ):
+            return ToolResult.permission_denied(_KEY_UNAVAILABLE_MESSAGE)
+
+        is_admin = is_organization_admin(actor, org)
+        if is_admin:
+            unavailable = ToolResult(
+                content=_KEY_NOT_FOUND_CONTENT,
+                is_error=True,
+                error_code="NOT_FOUND",
+            )
+        else:
+            unavailable = ToolResult.permission_denied(_KEY_UNAVAILABLE_MESSAGE)
 
         try:
             api_key = OrgApiKey.no_workspace_objects.exclude(type="platform_emit").get(
                 id=params.key_id, organization=org
             )
         except OrgApiKey.DoesNotExist:
-            return ToolResult.not_found("API Key", str(params.key_id))
+            return unavailable
 
-        if not can_switch_key(actor, api_key, is_organization_admin(actor, org)):
-            return ToolResult.permission_denied(
-                "Only organization admins or the key's creator can revoke this key."
-            )
+        if not can_switch_key(actor, api_key, is_admin):
+            return unavailable
 
         # A REST delete may commit after the lookup above. Re-read the row under
         # a lock and write only what revoking changes, so a deletion stays.
@@ -59,7 +78,7 @@ class RevokeApiKeyTool(BaseTool):
                 .first()
             )
             if current is None:
-                return ToolResult.not_found("API Key", str(params.key_id))
+                return unavailable
             api_key = current
 
             if not api_key.enabled:
