@@ -1,6 +1,8 @@
 import React from "react";
-import { Box } from "@mui/material";
-import StatusChip from "src/components/custom-status-chip/CustomStatusChip";
+import { Box, ButtonBase, Tooltip } from "@mui/material";
+import { useNavigate } from "react-router-dom";
+import StatusBadge from "src/components/status-badge";
+import { paths } from "src/routes/paths";
 import VersionCellRenderer from "src/sections/workbench/createPrompt/Metrics/CellRenderers/VersionCellRenderer";
 import LabelCellRenderer from "src/sections/workbench/createPrompt/Metrics/CellRenderers/LabelCellRenderer";
 import { interpolateColorTokenBasedOnScore } from "src/utils/utils";
@@ -20,6 +22,7 @@ import {
 import { useNavigationHandlers } from "./useNavigationHandlers";
 
 const CustomTraceRenderer = (params) => {
+  const navigate = useNavigate();
   const column = params.colDef.context?.sourceColumn;
   const colId = column?.id;
   const value = params.value;
@@ -76,14 +79,45 @@ const CustomTraceRenderer = (params) => {
   if (colId === CELL_TYPES.STATUS && value) {
     return (
       <Box paddingX={1.5}>
-        <StatusChip
-          label={value}
-          status={value}
-          // TH-4088: neutral status text on the span list measured below 4.5:1 against the
-          // chip background with the shared `text.disabled` token. Only the span list opts
-          // into the readable token; the trace list and other consumers are unchanged.
-          neutralTextColor={isSpanLevel ? "text.secondary" : undefined}
-        />
+        <StatusBadge label={value} status={value} />
+      </Box>
+    );
+  }
+
+  if (colId === "issues") {
+    const list = Array.isArray(value) ? value : [];
+    if (!list.length) return null;
+    const first = list[0];
+    const countLabel = list.length === 1 ? "1 issue" : `${list.length} issues`;
+    const tooltipText = list
+      .map((iss, idx) => `${idx + 1}. ${iss.title || "Error Feed issue"}`)
+      .join("\n");
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          height: "100%",
+          px: 1,
+        }}
+      >
+        <Tooltip
+          title={<Box sx={{ whiteSpace: "pre-line" }}>{tooltipText}</Box>}
+          arrow
+          placement="top"
+        >
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              if (first?.cluster_id) {
+                navigate(paths.dashboard.errorFeed.detail(first.cluster_id));
+              }
+            }}
+            sx={{ borderRadius: "4px" }}
+          >
+            <StatusBadge role="danger" label={countLabel} size="sm" />
+          </ButtonBase>
+        </Tooltip>
       </Box>
     );
   }

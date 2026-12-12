@@ -44,6 +44,14 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.utils import get_request_organization
+from agentic_eval.core.utils.jinja_utils import (
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
+    bind_spaced_placeholders_as_text,
+    render_variables,
+    replace_placeholders_literally,
+)
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
     ModelListQuerySerializer,
@@ -414,6 +422,18 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                from model_hub.utils.provider_key_probe import (
+                    ProviderKeyValidationError,
+                    validate_provider_api_key,
+                )
+
+                try:
+                    validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
 
             # First try to get the existing key saved at exactly this scope. A
             # workspace save never touches the organization-level key (NULL
@@ -488,6 +508,16 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+        provider = validated_data.get("provider") or instance.provider
+        if (
+            not self._provider_uses_json_config(provider)
+            and "key" in validated_data
+            and validated_data.get("key")
+        ):
+            from model_hub.utils.provider_key_probe import validate_provider_api_key
+
+            validate_provider_api_key(provider, validated_data["key"])
         self.perform_update(serializer)
         return Response(serializer.data)
 
@@ -508,10 +538,14 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=False)
         except _DisallowedProviderKeyFields as refused:
             return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -521,10 +555,14 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def partial_update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=True)
         except _DisallowedProviderKeyFields as refused:
             return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -928,6 +966,40 @@ class TemplateRenderError(ValueError):
         super().__init__(f"Template rendering failed: {category}.")
 
 
+def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
+    """Mustache key lookup over data only: dict keys and list indexes.
+
+    Installed as chevron's key lookup (chevron is used only in this module).
+    Attributes of a value are never read. "." is the current scope. Each
+    scope is tried in turn, as in chevron, and a key found nowhere renders
+    as "". A callable renders as "". 0, 0.0 and False are returned as
+    themselves, and any other falsy value as "".
+    """
+    if key == ".":
+        return scopes[0]
+    for scope in scopes:
+        value = scope
+        for child in key.split("."):
+            if isinstance(value, dict) and child in value:
+                value = value[child]
+            elif (
+                isinstance(value, list) and child.isdigit() and int(child) < len(value)
+            ):
+                value = value[int(child)]
+            else:
+                break
+        else:
+            if callable(value):
+                return ""
+            if isinstance(value, (int, float)) and not value:
+                return value
+            return value or ""
+    return ""
+
+
+chevron.renderer._get_key = _mustache_get_key
+
+
 def render_template(
     template_str: str, context: dict, template_format: str | None = None
 ) -> str:
@@ -957,27 +1029,39 @@ def render_template(
         return render_named_fields(template_str, context)
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
-        return chevron.render(template_str, context)
+        # Keys are looked up as data only (_mustache_get_key). Partials are
+        # not supported, so nothing is read from disk.
+        return str(chevron.render(template_str, context, partials_path=None))
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
-        # Pre-process: handle variable names with spaces (Jinja2 doesn't allow them)
-        import re
-
-        processed = template_str
+        # Names with spaces are not Jinja identifiers. Their values are bound
+        # as render data, so text inside a value is never parsed as template.
         safe_ctx = dict(context)
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", processed)
-        for var_name in raw_vars:
-            stripped = var_name.strip()
-            if " " in stripped and stripped in safe_ctx:
-                processed = processed.replace(
-                    "{{" + var_name + "}}", str(safe_ctx.pop(stripped))
-                )
-                processed = processed.replace(
-                    "{{ " + stripped + " }}", str(context.get(stripped, ""))
-                )
+        try:
+            processed, bindings = bind_spaced_placeholders(
+                template_str, safe_ctx, env=_jinja2_env
+            )
+        except SpacedPlaceholderPositionError as exc:
+            raise ValueError(
+                "A variable whose name contains spaces can only be used on its "
+                "own, as {{Variable Name}}."
+            ) from exc
+        except SpacedPlaceholderUnclassifiableError:
+            # A template Jinja cannot read is sent as plain text with the
+            # values filled in, never compiled. It is held to the same size
+            # as a rendered template.
+            processed, bindings = bind_spaced_placeholders_as_text(
+                template_str, safe_ctx
+            )
+            rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
+            if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+                raise PromptRenderLimitError() from None
+            return rendered
         remaining = _MAX_JINJA_RENDER_CHARS
         chunks = []
-        for chunk in _jinja2_env.from_string(processed).generate(**safe_ctx):
+        for chunk in _jinja2_env.from_string(processed).generate(
+            **render_variables(safe_ctx, bindings, _jinja2_env)
+        ):
             if len(chunk) > remaining:
                 raise PromptRenderLimitError()
             if chunk:

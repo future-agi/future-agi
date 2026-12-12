@@ -182,6 +182,10 @@ type RequestContext struct {
 	// Per-org model fallback chains: model → ordered fallback models.
 	OrgModelFallbacks map[string][]string
 
+	// CallerFallbacks holds ordered per-request fallback models supplied by the
+	// caller via OpenRouter-compatible `models` or `fallbacks` fields.
+	CallerFallbacks []string
+
 	// FallbackModel is the fallback model chosen while the provider was
 	// resolved, before the pre-plugins ran. The pre-plugins check Model, so
 	// Engine.Process applies each plugin's model check to this model as well,
@@ -348,6 +352,7 @@ func (rc *RequestContext) Release() {
 	rc.DecisionResponse = nil
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
+	rc.CallerFallbacks = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
