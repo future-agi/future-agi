@@ -22,10 +22,13 @@ from dataclasses import asdict
 from typing import Any, Callable
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 from django.db.models import Q
 
 from ee.agenthub.cluster_rca import selectors
 from ee.agenthub.cluster_rca.constants import (
+    CLUSTER_RCA_ABSENT_BUCKET_KEYS,
     CLUSTER_RCA_COMPACT_KEEP_RECENT,
     CLUSTER_RCA_CONVERGENCE_DIMS,
     CLUSTER_RCA_CONVERGENCE_GRACE,
@@ -295,6 +298,52 @@ def _rollup_to_list(agg_result: dict, offset: int, limit: int) -> dict:
     }
 
 
+_SCANNER_DEFINING_FIELDS: dict[str, str] = {
+    "scan_issue_category": "issue_category",
+    "scan_issue_group": "issue_group",
+    "scan_issue_fix_layer": "fix_layer",
+}
+
+_CLUSTER_DEFINING_VALID_METRICS: dict[str, tuple[str, ...]] = {
+    "scan_issue_category": ("trace_count", "scan_issue_count"),
+    "scan_issue_group": ("trace_count", "scan_issue_count"),
+    "scan_issue_fix_layer": ("trace_count", "scan_issue_count"),
+    "eval_metric": ("trace_count",),
+}
+
+
+def _is_absent_bucket_key(key: Any) -> bool:
+    """Return True when an aggregate bucket key represents an absent/null value."""
+    if key is None:
+        return True
+    if not isinstance(key, str):
+        return False
+    return key.strip().lower() in CLUSTER_RCA_ABSENT_BUCKET_KEYS
+
+
+def _finalize_aggregate_result(
+    buckets: list[dict[str, Any]],
+    total: int,
+    group_by: str,
+    metric: str,
+) -> dict[str, Any]:
+    """Sort buckets desc, attach pct, and flag single-bucket 100% results."""
+    buckets.sort(key=lambda b: b["count"], reverse=True)
+    for b in buckets:
+        b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
+    result: dict[str, Any] = {
+        "buckets": buckets,
+        "total": total,
+        "group_by": group_by,
+        "metric": metric,
+    }
+    nonzero = [b for b in buckets if (b.get("count") or 0) > 0]
+    if len(nonzero) == 1 and total > 0 and nonzero[0]["pct"] >= 100.0:
+        result["degenerate"] = True
+        result["information"] = "none"
+    return result
+
+
 def _match_snippet(query: str, *fields: Any, window: int = 80) -> str:
     """Find the first occurrence of `query` (case-insensitive) across the
     given fields and return a centered window around it, with ellipses.
@@ -410,6 +459,10 @@ class ClusterAnalysisAgent:
         "trace_session_id": "session",
         "version": "version",
     }
+
+    # Lazily cached TraceErrorGroup row for cluster-defining group_by checks.
+    _cluster_def_key: tuple[str, str] | None = None
+    _cluster_def_group: Any = None
 
     # Optional workspace gate, read before every tool call. None runs ungated.
     _workspace_check: Callable[[], bool] | None = None
@@ -1357,23 +1410,96 @@ class ClusterAnalysisAgent:
                 result["_convergence_signal"] = self._convergence_hint()
         return result
 
-    def _record_dominant_dimension(self, group_by, result: dict) -> None:
+    def _get_cluster_definition(self) -> Any:
+        """Lazily load and cache the cluster row to detect defining fields."""
+        cluster_uuid = getattr(self, "cluster_uuid", None)
+        project_id = getattr(self, "project_id", None)
+        if not cluster_uuid or not project_id:
+            return None
+        cache_key = (str(cluster_uuid), str(project_id))
+        if self._cluster_def_key == cache_key:
+            return self._cluster_def_group
+        try:
+            group = selectors.get_cluster_for_read(str(cluster_uuid), str(project_id))
+        except (
+            DatabaseError,
+            ValidationError,
+            LookupError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ):
+            return None
+        self._cluster_def_key = cache_key
+        self._cluster_def_group = group
+        return group
+
+    def _cluster_defining_group_by_reason(self, group_by: str) -> str | None:
+        """Return an error message if ``group_by`` is the cluster's defining field."""
+        if not group_by or group_by not in _CLUSTER_DEFINING_VALID_METRICS:
+            return None
+        group = self._get_cluster_definition()
+        if group is None:
+            return None
+        source = getattr(group, "source", None)
+        if source == "scanner":
+            field_attr = _SCANNER_DEFINING_FIELDS.get(group_by)
+            if field_attr is not None:
+                raw_val = getattr(group, field_attr, None)
+                val = raw_val.strip() if isinstance(raw_val, str) else ""
+                if val:
+                    return (
+                        f"group_by='{group_by}' defines this cluster (already fixed "
+                        f"at '{val}' across all members). Group by an orthogonal "
+                        "dimension instead (version, span_tool_name, span_status, "
+                        "or attr.<key>)."
+                    )
+        elif source == "eval" and group_by == "eval_metric":
+            cfg = (
+                getattr(group, "eval_config", None)
+                if getattr(group, "eval_config_id", None)
+                else None
+            )
+            cfg_name = getattr(cfg, "name", None) if cfg is not None else None
+            raw_name = cfg_name or getattr(group, "issue_group", None)
+            eval_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            if eval_name:
+                return (
+                    "group_by='eval_metric' defines this eval cluster (already "
+                    f"scoped to eval '{eval_name}'). Grouping by eval_metric only "
+                    "restates which evals run on these traces. Use "
+                    "list(dimension='eval_results') or read(entity='eval_result') "
+                    "for scores and explanations, or aggregate by an orthogonal "
+                    "dimension (version, span_tool_name, span_status, attr.<key>)."
+                )
+        return None
+
+    def _record_dominant_dimension(self, group_by: Any, result: dict) -> None:
         """Remember a dimension on which the cluster collapsed to one value.
 
         A dimension counts as dominant when its top bucket holds
         >= CLUSTER_RCA_DOMINANT_PCT of a non-trivial total — a 1/1=100% split
-        is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL.
+        is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL. Null,
+        empty, or sentinel keys (e.g. ``(no version)``, ``(none)``) represent
+        uniform absence rather than a signal and are excluded, as are fields
+        that define the cluster itself.
         """
-        if not group_by:
+        if not group_by or result.get("is_error"):
+            return
+        group_by_str = str(group_by)
+        if self._cluster_defining_group_by_reason(group_by_str) is not None:
             return
         buckets = result.get("buckets") or []
         total = result.get("total") or 0
         if not buckets or total < CLUSTER_RCA_DOMINANT_MIN_TOTAL:
             return
         top = max(buckets, key=lambda b: b.get("count", 0))
+        key = top.get("key")
+        if _is_absent_bucket_key(key):
+            return
         pct = top.get("pct", 0) or 0
         if pct >= CLUSTER_RCA_DOMINANT_PCT:
-            self._dominant_dims[str(group_by)] = (str(top.get("key")), float(pct))
+            self._dominant_dims[group_by_str] = (str(key), float(pct))
 
     def _convergence_hint(self) -> str:
         """Conclude-now nudge naming the dimensions that already localized the
@@ -1486,15 +1612,34 @@ class ClusterAnalysisAgent:
                   "attr.<key>" → ClickHouse value distribution.
                   eval.* / ann.* / time-bucket group_bys still deferred.
 
-        Returns {buckets: [{key, count, pct}], total, group_by, metric}.
+        Returns {buckets: [{key, count, pct}], total, group_by, metric},
+        plus {degenerate: true, information: "none"} on single-bucket 100%
+        results. Rejects group_by on the field that defines the cluster.
         """
+        return self._run_aggregate(metric, filter, group_by)
 
+    def _run_aggregate(
+        self,
+        metric: str,
+        filter: dict,
+        group_by: str,
+        *,
+        reject_cluster_defining: bool = True,
+    ) -> dict:
         if metric not in ("trace_count", "span_count", "scan_issue_count"):
             return tool_error(
                 ERROR_CODE_INVALID_ARGS,
                 f"metric '{metric}' not wired in v1 (use trace_count | "
                 "span_count | scan_issue_count)",
             )
+
+        if (
+            reject_cluster_defining
+            and metric in _CLUSTER_DEFINING_VALID_METRICS.get(group_by, ())
+        ):
+            reason = self._cluster_defining_group_by_reason(group_by)
+            if reason is not None:
+                return tool_error(ERROR_CODE_INVALID_ARGS, reason)
 
         # Blast radius + attr./eval./column filtering → surviving trace set.
         trace_uuids, err = self._resolve_scoped_trace_uuids(filter)
@@ -1570,16 +1715,7 @@ class ClusterAnalysisAgent:
                 "list(dimension='attribute_keys') shows available keys.)",
             )
 
-        # Sort desc by count, attach pct.
-        buckets.sort(key=lambda b: b["count"], reverse=True)
-        for b in buckets:
-            b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
-        return {
-            "buckets": buckets,
-            "total": total,
-            "group_by": group_by,
-            "metric": metric,
-        }
+        return _finalize_aggregate_result(buckets, total, group_by, metric)
 
     def _agg_trace_count(
         self,
@@ -1717,17 +1853,11 @@ class ClusterAnalysisAgent:
         rows = aggregate_attribute_over_traces(
             self.project_id, trace_uuids, attr_key, distinct_traces=distinct_traces
         )
-        buckets = [{"key": r.value, "count": r.count} for r in rows]
-        total = sum(b["count"] for b in buckets)
-        buckets.sort(key=lambda b: b["count"], reverse=True)
-        for b in buckets:
-            b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
-        return {
-            "buckets": buckets,
-            "total": total,
-            "group_by": group_by_label,
-            "metric": metric,
-        }
+        buckets: list[dict[str, Any]] = [
+            {"key": r.value, "count": r.count} for r in rows
+        ]
+        total = sum(int(b["count"]) for b in buckets)
+        return _finalize_aggregate_result(buckets, total, group_by_label, metric)
 
     def _tool_compare(self, set_a: dict, set_b: dict) -> dict:
         """Compare two trace populations defined by filters.
@@ -2086,19 +2216,21 @@ class ClusterAnalysisAgent:
         self, filter: dict, limit: int, offset: int = 0
     ) -> dict:
         """Distinct scan_issue categories in cluster. Wraps aggregate."""
-        agg = self._tool_aggregate(
+        agg = self._run_aggregate(
             metric="scan_issue_count",
             filter=filter,
             group_by="scan_issue_category",
+            reject_cluster_defining=False,
         )
         return _rollup_to_list(agg, offset, limit)
 
     def _list_fix_layers(self, filter: dict, limit: int, offset: int = 0) -> dict:
         """Distinct fix_layer values across the cluster's scan issues."""
-        agg = self._tool_aggregate(
+        agg = self._run_aggregate(
             metric="scan_issue_count",
             filter=filter,
             group_by="scan_issue_fix_layer",
+            reject_cluster_defining=False,
         )
         return _rollup_to_list(agg, offset, limit)
 

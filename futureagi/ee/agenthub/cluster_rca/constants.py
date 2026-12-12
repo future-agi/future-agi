@@ -37,3 +37,21 @@ CLUSTER_RCA_CONVERGENCE_DIMS = 2  # this many dominant dimensions ⇒ converged
 CLUSTER_RCA_CONVERGENCE_GRACE = (
     3  # turns allowed after convergence (to quote evidence) before a hard stop
 )
+
+# Sentinel / absent bucket keys produced when a field is NULL or unset across
+# members. Uniform absence carries no diagnostic signal and must not count as a
+# dominant dimension for convergence.
+CLUSTER_RCA_ABSENT_BUCKET_KEYS: frozenset[str] = frozenset(
+    {
+        "",
+        "(none)",
+        "(no version)",
+        "(no session)",
+        "(unnamed)",
+        "(empty)",
+        "(null)",
+        "(unknown)",
+        "none",
+        "null",
+    }
+)
