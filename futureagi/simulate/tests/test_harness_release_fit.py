@@ -2570,7 +2570,9 @@ def test_fit_requires_review_only_for_schema_required_fields(
         },
     )
     monkeypatch.setattr(
-        harness_fit, "model_pairing", lambda *args: {world["name"]: agent["name"]}
+        harness_fit,
+        "model_pairing",
+        lambda *args, **kwargs: {world["name"]: agent["name"]},
     )
     monkeypatch.setattr(harness_fit, "_download", lambda key: b"sealed")
     monkeypatch.setattr(harness_fit, "archive_files", lambda archive: {})
