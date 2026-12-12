@@ -1714,7 +1714,7 @@ class AgentccGatewayViewSet(ViewSet):
 
             # If no model specified, try to pick the first available one
             if not model:
-                model = self._pick_default_model(client, org_id=org_id)
+                model = self._pick_default_model(request, org_id=org_id)
                 if not model:
                     return self._gm.bad_request(
                         "No model specified and no providers configured. "
@@ -1805,20 +1805,30 @@ class AgentccGatewayViewSet(ViewSet):
             log_failure(logger, "playground_key_create_failed", e, org_id=org_id)
             return None, None
 
-    def _pick_default_model(self, client, org_id=None):
+    def _pick_default_model(self, request, org_id=None):
         if not org_id:
             return None
         try:
-            cred = AgentccProviderCredential.no_workspace_objects.filter(
-                organization_id=org_id,
-                is_active=True,
-                deleted=False,
-            ).first()
-            if cred and cred.models_list:
-                first = cred.models_list[0]
-                return first if isinstance(first, str) else first.get("name", "")
-        except Exception:
-            pass
+            providers = _providers_in_scope(
+                request,
+                AgentccProviderCredential.no_workspace_objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    deleted=False,
+                ),
+            ).order_by("created_at", "id")
+            for models_list in providers.values_list("models_list", flat=True):
+                if not isinstance(models_list, list):
+                    continue
+                for entry in models_list:
+                    if isinstance(entry, str) and entry:
+                        return entry
+                    if isinstance(entry, dict):
+                        name = entry.get("name", "")
+                        if isinstance(name, str) and name:
+                            return name
+        except DatabaseError as e:
+            log_failure(logger, "playground_default_model_lookup_failed", e)
         return None
 
     # ------------------------------------------------------------------
