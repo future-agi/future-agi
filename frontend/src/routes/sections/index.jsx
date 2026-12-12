@@ -2,7 +2,7 @@ import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
-import { Navigate, useRoutes } from "react-router-dom";
+import { Navigate, useLocation, useRoutes } from "react-router-dom";
 
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
@@ -24,6 +24,21 @@ const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
+
+function ConsoleAliasRedirect() {
+  const location = useLocation();
+  const suffix = location.pathname.replace(/^\/console/, "");
+  return (
+    <Navigate
+      to={{
+        pathname: `/dashboard/console${suffix}`,
+        search: location.search,
+        hash: location.hash,
+      }}
+      replace
+    />
+  );
+}
 
 // ----------------------------------------------------------------------
 
@@ -75,6 +90,14 @@ export default function Router() {
       {
         path: "/sos",
         element: <SOSLoginPage />,
+      },
+      {
+        path: "/console",
+        element: <ConsoleAliasRedirect />,
+      },
+      {
+        path: "/console/*",
+        element: <ConsoleAliasRedirect />,
       },
 
       // MCP OAuth consent (standalone, no dashboard layout, requires auth)
