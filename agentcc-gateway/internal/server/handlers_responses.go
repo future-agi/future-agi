@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -352,9 +353,12 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}
 		namedFailure := responsesFailureType(ev.Name) || streamFailureName(ev.Name)
 		data := ev.Data()
-		if namedFailure || (data != nil && !bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
+		// A completion event names the response it ends, so one without data
+		// is not a control frame.
+		bareCompletion := data == nil && (ev.Name == "response.completed" || ev.Name == "response.incomplete")
+		if namedFailure || bareCompletion || (data != nil && !bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
 			var payload *responsesPayload
-			if err := json.Unmarshal(data, &payload); err != nil || payload == nil {
+			if err := json.Unmarshal(data, &payload); err != nil || payload == nil || !utf8.Valid(data) {
 				if !namedFailure {
 					if ctx.Err() != nil {
 						fail(models.UpstreamRejection(http.StatusOK))
