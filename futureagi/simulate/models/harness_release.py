@@ -26,6 +26,16 @@ class HarnessEnvironmentRelease(BaseModel):
         blank=True,
         related_name="harness_environment_releases",
     )
+    # The workspace a design or customization was built in. Its releases stay there; a release
+    # with no workspace (a system release, or one registered outside any workspace) is
+    # organization-wide.
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="harness_environment_releases",
+    )
     digest = models.CharField(max_length=71)
     name = models.CharField(max_length=255)
     parent = models.ForeignKey(
@@ -61,6 +71,14 @@ class HarnessSuiteRelease(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         Organization,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="harness_suite_releases",
+    )
+    # As `HarnessEnvironmentRelease.workspace`.
+    workspace = models.ForeignKey(
+        Workspace,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
