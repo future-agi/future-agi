@@ -56,6 +56,7 @@ def set_workspace_context(
     organization=_UNSET,
     user=_UNSET,
     no_workspace_access=_UNSET,
+    require_workspace=_UNSET,
 ):
     """Set the per-request context.
 
@@ -74,6 +75,8 @@ def set_workspace_context(
         _current_organization.set(organization)
     if user is not _UNSET:
         _current_user.set(user)
+    if no_workspace_access is _UNSET and require_workspace is not _UNSET:
+        no_workspace_access = require_workspace
     if no_workspace_access is not _UNSET:
         _no_workspace_access.set(no_workspace_access is True)
 

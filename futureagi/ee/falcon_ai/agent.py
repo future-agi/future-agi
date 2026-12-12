@@ -1152,32 +1152,46 @@ class AgentLoop:
         if denial is not None:
             return denial
         try:
-            with authenticated_tool_scope(context):
+            dispatch_context = context
+            if (
+                not getattr(context, "interactive_falcon_socket", False)
+                and not isinstance(tool, MCPToolWrapper)
+                and context.workspace is not None
+                and not workspace_access_allowed(context, context.workspace)
+            ):
+                from dataclasses import replace
+
+                dispatch_context = replace(context, workspace=None)
+            with authenticated_tool_scope(dispatch_context):
                 # Cached socket contexts are not proof of current access. MCP
                 # wrappers retain their own live connector gate and error shape.
                 # Background jobs can carry a user without acting as that user.
                 if getattr(
-                    context, "interactive_falcon_socket", False
+                    dispatch_context, "interactive_falcon_socket", False
                 ) and not isinstance(tool, MCPToolWrapper):
                     # Recheck after turn admission: a tool can deactivate the
                     # cached user while leaving their memberships active.
                     active_user = (
-                        context.user is not None
+                        dispatch_context.user is not None
                         and User.objects.filter(
-                            pk=context.user.pk, is_active=True
+                            pk=dispatch_context.user.pk, is_active=True
                         ).exists()
                     )
                     allowed = active_user and (
-                        workspace_access_allowed(context, context.workspace)
-                        if context.workspace is not None
-                        else acts_in_organization(context.user, context.organization)
+                        workspace_access_allowed(
+                            dispatch_context, dispatch_context.workspace
+                        )
+                        if dispatch_context.workspace is not None
+                        else acts_in_organization(
+                            dispatch_context.user, dispatch_context.organization
+                        )
                     )
                     if not allowed:
                         return ToolResult.error(
                             "Access to this workspace has been revoked.",
                             error_code="workspace_access_revoked",
                         )
-                return tool.run(params, context)
+                return tool.run(params, dispatch_context)
         except Exception as e:
             if background_guard is not None:
                 background_guard.check()

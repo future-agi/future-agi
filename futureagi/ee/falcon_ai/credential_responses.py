@@ -10,7 +10,13 @@ from ee.falcon_ai.credentials import AUTH_REQUIRED, FalconCredentialError
 def credential_auth_required_response():
     # 409 is connector state, not a failure of the user's application session.
     return Response(
-        {"status": False, "message": AUTH_REQUIRED, "code": AUTH_REQUIRED},
+        {
+            "status": False,
+            "type": "conflict_error",
+            "code": AUTH_REQUIRED,
+            "detail": AUTH_REQUIRED,
+            "message": AUTH_REQUIRED,
+        },
         status=status.HTTP_409_CONFLICT,
     )
 

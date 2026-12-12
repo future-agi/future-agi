@@ -178,7 +178,9 @@ class MCPRegistryEntrySerializer(serializers.Serializer):
     description = serializers.CharField(allow_blank=True)
     remote_url = serializers.CharField(allow_blank=True)
     transport = serializers.CharField()
-    source = serializers.ChoiceField(choices=AgentccMCPRegistryEntry.Source.values)
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=AgentccMCPRegistryEntry.Source.values
+    )
     review_status = serializers.ChoiceField(
         choices=AgentccMCPRegistryEntry.ReviewStatus.values
     )

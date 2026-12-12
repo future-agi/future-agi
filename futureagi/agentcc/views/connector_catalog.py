@@ -124,9 +124,9 @@ def _connected_app_ids(organization) -> set[str]:
         )
     except Exception:
         return set()
-    if config_row is None or not isinstance(config_row.config_json, dict):
+    if config_row is None or not isinstance(config_row.mcp, dict):
         return set()
-    mcp_cfg = config_row.config_json.get("mcp")
+    mcp_cfg = config_row.mcp
     if not isinstance(mcp_cfg, dict):
         return set()
     servers = mcp_cfg.get("servers")
@@ -152,7 +152,9 @@ class ConnectorCatalogQuerySerializer(serializers.Serializer):
     tier = serializers.CharField(max_length=32, required=False)
     connected = serializers.ChoiceField(choices=["true", "false"], required=False)
     page = serializers.IntegerField(min_value=1, required=False, default=1)
-    limit = serializers.IntegerField(min_value=1, max_value=200, required=False, default=50)
+    limit = serializers.IntegerField(
+        min_value=1, max_value=200, required=False, default=50
+    )
 
 
 class ConnectorCatalogMetaSerializer(serializers.Serializer):
@@ -231,11 +233,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                 if str(app.get("tier") or "").strip().lower() == tier_filter
                 or any(
                     isinstance(p, dict)
-                    and str(
-                        p.get("tier")
-                        or (p.get("quality") or {}).get("tier")
-                        or ""
-                    )
+                    and str(p.get("tier") or (p.get("quality") or {}).get("tier") or "")
                     .strip()
                     .lower()
                     == tier_filter

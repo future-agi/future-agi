@@ -233,6 +233,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # Resolve workspace. Without one, only organization-wide roles may chat:
         # tools treat a missing workspace as covering the whole organization.
         self.workspace = await self._get_workspace()
+        if self.workspace is None and not await self._has_global_workspace_access():
+            await self._refuse(WORKSPACE_ACCESS_CLOSE_CODE, "no_workspace_access")
+            return
         self.user_group_name = user_socket_group(self.user.id)
         await self.channel_layer.group_add(self.user_group_name, self.channel_name)
         await self.join_member_group(self.organization_id)

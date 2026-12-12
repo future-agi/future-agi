@@ -268,17 +268,10 @@ def _name_conflict(name):
 
 
 def _release_deleted_name(workspace_id, name):
-    """Rename deleted connectors that still hold ``name`` in the workspace.
+    """Rename deleted connectors that still hold ``name`` in the workspace."""
+    from ee.falcon_ai.oauth_registration import release_deleted_connector_name
 
-    A deleted connector keeps its row, and the (workspace, name) unique
-    constraint still counts it. Renaming it lets a new or renamed connector
-    take the name without reviving the old row's credentials or tools.
-    """
-    for old in MCPConnector.all_objects.filter(
-        workspace_id=workspace_id, name=name, deleted=True
-    ):
-        old.name = f"{old.id}:{old.name}"[:100]
-        old.save(update_fields=["name", "updated_at"])
+    release_deleted_connector_name(workspace_id, name)
 
 
 class MCPConnectorListView(FalconAILicenseRequired, FalconCredentialAPIView):
@@ -341,15 +334,20 @@ class MCPConnectorListView(FalconAILicenseRequired, FalconCredentialAPIView):
         if MCPConnector.objects.filter(workspace=workspace, name=data["name"]).exists():
             return _name_conflict(data["name"])
 
-        _release_deleted_name(workspace.id, data["name"])
-
         # A credential header name the address check drops is refused.
-        if is_stripped_endpoint_header(data.get("auth_header_name", "Authorization")):
+        from ee.falcon_ai.outbound import header_name_allowed
+
+        header_name = data.get("auth_header_name", "Authorization")
+        if is_stripped_endpoint_header(header_name) or (
+            header_name and not header_name_allowed(header_name)
+        ):
             return _gm.bad_request(HEADER_NAME_REFUSED)
 
         refusal = _server_address_refusal(data["server_url"])
         if refusal:
             return refusal
+
+        _release_deleted_name(workspace.id, data["name"])
 
         connector = create_connector(
             organization=organization,
@@ -428,11 +426,16 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
             _release_deleted_name(connector.workspace_id, new_name)
 
         # A new credential header name the address check drops is refused.
+        from ee.falcon_ai.outbound import header_name_allowed
+
         header_name = request.validated_data.get("auth_header_name")
         if (
             header_name is not None
             and header_name != connector.auth_header_name
-            and is_stripped_endpoint_header(header_name)
+            and (
+                is_stripped_endpoint_header(header_name)
+                or (header_name and not header_name_allowed(header_name))
+            )
         ):
             return _gm.bad_request(HEADER_NAME_REFUSED)
 
