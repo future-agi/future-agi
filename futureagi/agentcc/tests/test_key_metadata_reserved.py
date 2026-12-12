@@ -80,7 +80,8 @@ class TestCreateKeyReservedMetadata:
             ("allow_policy_override", "true"),
             ("auth_platform_speech", "true"),
             ("key_x", "1"),
-            ("user_id", str(uuid.uuid4())),
+            # A fixed id: pytest-xdist workers must collect the same test ids.
+            ("user_id", "5d0e7c1a-6b8f-4c2e-9a31-7f4d2b6e8c90"),
         ],
     )
     def test_reserved_name_is_rejected(
