@@ -64,7 +64,10 @@ def is_model_in_catalog(
     litellm with the bare name directly. Match those on the trailing path
     segment against the full catalog so non-chat flows are never blocked.
     """
-    from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+    try:
+        from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+    except ImportError:
+        from model_hub._compat.ext_symbols import AVAILABLE_MODELS
 
     manager = LiteLLMModelManager(
         model_name=model_name,

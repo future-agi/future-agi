@@ -5,9 +5,9 @@ legacy ``model_hub_annotations`` + ``Cell.feedback_info['annotation']`` tables.
 After the unified-Score migration, those legacy tables only hold un-migrated
 test data; real annotations live on ``Score`` (``source_type='dataset_row'``).
 
-Returns the same set of DataFrames the legacy SQL produced so the pandas
-aggregation logic in ``AnnotationSummaryView`` (Pearson correlation,
-Fleiss kappa, cosine similarity, etc.) stays untouched.
+Returns the legacy DataFrame shapes plus distinct live-human review counts.
+The view can compute supported inter-rater metrics locally; missing persisted
+judge or semantic agreement is unavailable rather than computed by a service.
 
 Returned dict keys:
 - ``header_data``: per-label aggregates
@@ -23,12 +23,12 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
 import structlog
 
-from model_hub.models.develop_dataset import Row
+from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.models.score import Score
 
 logger = structlog.get_logger(__name__)
@@ -42,10 +42,28 @@ SUPPORTED_TYPES = ("numeric", "star", "categorical", "text")
 NUMERIC_BUCKETS = 8
 
 
-def _scalar_value(value: Any, label_type: str) -> Optional[str]:
+def _scalar_value(value: Any, label_type: str) -> str | None:
     """Extract a string scalar from Score.value JSON, mirroring legacy `cell.value`."""
     if value is None:
         return None
+    if label_type == "categorical":
+        # Preserve lists and legacy scalar selections, always emitting a list
+        # literal for the legacy agreement consumer. Match whole tokens only.
+        selected = value.get("selected", []) if isinstance(value, dict) else value
+        if isinstance(selected, str):
+            import ast
+
+            try:
+                parsed = ast.literal_eval(selected)
+            except (ValueError, SyntaxError):
+                parsed = selected
+            if isinstance(parsed, list):
+                selected = parsed
+        if selected is None:
+            selected = []
+        if not isinstance(selected, list):
+            selected = [selected]
+        return repr([str(item) for item in selected])
     if not isinstance(value, dict):
         return str(value)
     if label_type == "numeric":
@@ -54,20 +72,14 @@ def _scalar_value(value: Any, label_type: str) -> Optional[str]:
     if label_type == "star":
         v = value.get("rating")
         return None if v is None else str(v)
-    if label_type == "categorical":
-        sel = value.get("selected") or []
-        if not isinstance(sel, list):
-            sel = [sel]
-        # Legacy consumer parses with ``ast.literal_eval``; emit a Python list literal.
-        return repr([str(s) for s in sel])
     if label_type == "text":
         return value.get("text")
     return None
 
 
 def _numeric_min_max(
-    label_type: str, settings: Dict[str, Any]
-) -> tuple[Optional[float], Optional[float]]:
+    label_type: str, settings: dict[str, Any]
+) -> tuple[float | None, float | None]:
     """Return (min, max) for numeric histogram bucketing. Star uses 1..no_of_stars."""
     if label_type == "numeric":
         try:
@@ -83,8 +95,8 @@ def _numeric_min_max(
 
 
 def _header_min_max_strings(
-    label_type: str, settings: Dict[str, Any]
-) -> tuple[Optional[str], Optional[str]]:
+    label_type: str, settings: dict[str, Any]
+) -> tuple[str | None, str | None]:
     """Header_data uses string min/max, with min_length/max_length for text."""
     if label_type == "numeric":
         return _str_or_none(settings.get("min")), _str_or_none(settings.get("max"))
@@ -97,11 +109,11 @@ def _header_min_max_strings(
     return None, None
 
 
-def _str_or_none(v: Any) -> Optional[str]:
+def _str_or_none(v: Any) -> str | None:
     return None if v is None else str(v)
 
 
-def _categorical_options(settings: Dict[str, Any]) -> List[str]:
+def _categorical_options(settings: dict[str, Any]) -> list[str]:
     return [
         opt.get("label")
         for opt in (settings.get("options") or [])
@@ -109,7 +121,7 @@ def _categorical_options(settings: Dict[str, Any]) -> List[str]:
     ]
 
 
-def _bucket_edges(min_val: float, max_val: float) -> List[tuple]:
+def _bucket_edges(min_val: float, max_val: float) -> list[tuple]:
     """Return list of ``(bucket_index, bucket_min, bucket_max)`` tuples."""
     if max_val <= min_val:
         return [(1, round(min_val, 2), round(max_val, 2))]
@@ -125,36 +137,48 @@ def _bucket_edges(min_val: float, max_val: float) -> List[tuple]:
 
 
 def get_annotation_summary_data(
-    dataset_id, organization_id=None
-) -> Dict[str, pd.DataFrame]:
-    """Build the 6 DataFrames the AnnotationSummaryView expects, from Score.
+    dataset_id, organization_id=None, row_ids=None
+) -> dict[str, Any]:
+    """Read live human evidence, after the caller has authorized the parent.
 
-    The caller (the view) has already authorized the dataset belongs to
-    ``organization_id``; we re-apply the org filter here as defense-in-depth so
-    a malformed Score row can't leak across orgs through this query.
+    Re-check the redundant tenant links: neither a malformed Score nor a label
+    from another workspace is evidence about this dataset. None means all live
+    rows; an empty row_ids list must remain empty.
     """
-    base_filter = dict(
-        dataset_row__dataset_id=dataset_id,
-        deleted=False,
-        label__deleted=False,
-        # Score has 6 source FKs; explicitly require source_type='dataset_row'
-        # so a row with a stale dataset_row FK but different source_type can't
-        # contaminate the result.
-        source_type="dataset_row",
-    )
+    datasets = Dataset.no_workspace_objects.filter(pk=dataset_id, deleted=False)
     if organization_id is not None:
-        base_filter["organization_id"] = organization_id
+        datasets = datasets.filter(organization_id=organization_id)
+    dataset = datasets.first()
+    population = Row.no_workspace_objects.filter(dataset__in=datasets, deleted=False)
+    if row_ids is not None:
+        population = population.filter(pk__in=row_ids)
 
-    scores = Score.objects.filter(**base_filter).select_related(
-        "label", "annotator", "dataset_row"
-    )
+    scores = Score.no_workspace_objects.none()
+    if dataset is not None:
+        scores = Score.no_workspace_objects.filter(
+            dataset_row__in=population,
+            deleted=False,
+            label__deleted=False,
+            source_type="dataset_row",
+            score_source="human",
+            annotator__isnull=False,
+            organization_id=dataset.organization_id,
+            workspace_id=dataset.workspace_id,
+            label__organization_id=dataset.organization_id,
+            label__workspace_id=dataset.workspace_id,
+        )
+    scores = scores.select_related("label", "annotator", "dataset_row")
+    reviewed_rows = set()
+    reviewers = set()
 
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     # Per-label metadata, keyed by label_id (str).
-    label_meta: Dict[str, Dict[str, Any]] = {}
-    annotator_names: Dict[str, str] = {}
+    label_meta: dict[str, dict[str, Any]] = {}
+    annotator_names: dict[str, str] = {}
 
     for s in scores.iterator():
+        reviewed_rows.add(s.dataset_row_id)
+        reviewers.add(s.annotator_id)
         if not s.label or s.label.type not in SUPPORTED_TYPES:
             continue
         scalar = _scalar_value(s.value, s.label.type)
@@ -188,13 +212,19 @@ def get_annotation_summary_data(
             }
         )
 
+    total_rows = population.count()
     return {
         "header_data": _header_data(rows, label_meta),
         "metric_calc": _metric_calc(rows),
         "graph": _graph(rows, label_meta),
         "heatmap": _heatmap(rows, label_meta),
         "annotator_performance": _annotator_performance(rows, annotator_names),
-        "dataset_annot_summary": _dataset_annot_summary(rows, dataset_id),
+        "dataset_annot_summary": _dataset_annot_summary(rows, dataset_id, total_rows),
+        "review": {
+            "total_rows": total_rows,
+            "reviewed_rows": len(reviewed_rows),
+            "annotators": len(reviewers),
+        },
     }
 
 
@@ -228,12 +258,12 @@ def _header_data(rows, label_meta) -> pd.DataFrame:
 
         numeric_clean = pd.to_numeric(group["value"], errors="coerce").dropna()
 
-        cat_counts: Dict[str, int] = {}
+        cat_counts: dict[str, int] = {}
         if summary_type == "categorical":
             import ast as _ast
 
             options = _categorical_options(settings)
-            counts: Dict[str, int] = defaultdict(int)
+            counts: dict[str, int] = defaultdict(int)
             for raw in group["value"]:
                 if not raw:
                     continue
@@ -399,14 +429,20 @@ def _annotator_performance(rows, annotator_names) -> pd.DataFrame:
     return grouped[columns]
 
 
-def _dataset_annot_summary(rows, dataset_id) -> pd.DataFrame:
+def _dataset_annot_summary(rows, dataset_id, total_rows=None) -> pd.DataFrame:
     """Single-row DataFrame with ``not_deleted_rows`` and ``fully_annotated_rows``.
 
     Adapted from legacy semantics: ``num_required`` becomes the count of
     distinct labels used anywhere in the dataset's Score rows; a row is
     "fully annotated" when it has a Score for every such label.
     """
-    not_deleted = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
+    not_deleted = (
+        total_rows
+        if total_rows is not None
+        else Row.no_workspace_objects.filter(
+            dataset_id=dataset_id, deleted=False
+        ).count()
+    )
 
     if not rows:
         return pd.DataFrame(

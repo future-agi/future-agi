@@ -31,8 +31,11 @@ import logging
 from typing import Any
 
 from django.db import transaction
-from django.db.models import prefetch_related_objects
 
+try:
+    from evaluations.usage_step import log_unreadable_step
+except ImportError:
+    from model_hub._compat.eval_usage_step import log_unreadable_step
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -51,7 +54,6 @@ from model_hub.utils.composite_execution import (
     execute_composite_children_sync,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
-from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +91,17 @@ class CompositeEvaluationRunner:
         self.children: list[CompositeEvalChild] = []
         self.organization = None
         self.workspace = None
+        # Read here, as the single-eval runner reads it: every cell's usage
+        # events are keyed to the workflow run that evaluates it.
+        try:
+            from model_hub.views.eval_runner import _workflow_run
+
+            self._usage_run = _workflow_run()
+        except ImportError:
+            self._usage_run = None
+        except Exception:
+            log_unreadable_step()
+            self._usage_run = None
 
         self._load()
 
@@ -114,27 +127,39 @@ class CompositeEvaluationRunner:
         )
         self.workspace = self.dataset.workspace if self.dataset else None
 
-        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.jury_versions import resolve_jury_runtime
 
-        # Avoid joining the version table on unpinned composites when the switch is off.
-        build_from_version = build_from_version_enabled()
-        child_related = (
-            ("child", "pinned_version") if build_from_version else ("child",)
+        self.template, saved_links, self.jury_version = resolve_jury_runtime(
+            self.user_eval_metric, self.organization, self.workspace
         )
-        self.children = list(
-            CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
-            .select_related(*child_related)
-            .order_by("order")
+        self.jury_run = None
+        self.children = (
+            saved_links
+            if saved_links is not None
+            else list(
+                CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
+                .select_related("child", "pinned_version")
+                .order_by("order")
+            )
         )
         if not self.children:
             raise ValueError(f"Composite template {self.template.id} has no children.")
+        from model_hub.services.external_metrics import (
+            ExternalMetricExecutionError,
+            is_external_template,
+        )
 
-        if not build_from_version:
-            pinned_links = [
-                link for link in self.children if link.pinned_version_id is not None
-            ]
-            if pinned_links:
-                prefetch_related_objects(pinned_links, "pinned_version")
+        external = [
+            child.child.name
+            for child in self.children
+            if is_external_template(child.child)
+        ]
+        if is_external_template(self.template) or external:
+            raise ExternalMetricExecutionError(
+                f"Composite template {self.template.id} includes an external "
+                f"metric ({', '.join(external) or self.template.name}); external "
+                "metrics are scored by the caller and never executed by the server."
+            )
 
     # ------------------------------------------------------------------
     # Column plumbing
@@ -148,6 +173,7 @@ class CompositeEvaluationRunner:
         experiment_dataset=None,
         column: Column | None = None,
         optimize=None,
+        template: EvalTemplate | None = None,
     ) -> dict:
         """Build the result-column config for a composite metric.
 
@@ -159,7 +185,12 @@ class CompositeEvaluationRunner:
         (the cell carries the summary string; individual child values
         live on the child Evaluation rows linked via `parent_evaluation`).
         """
-        template = user_eval_metric.template
+        if template is None:
+            from model_hub.services.jury_versions import resolve_jury_runtime
+
+            template, _, _ = resolve_jury_runtime(
+                user_eval_metric, dataset.organization, dataset.workspace
+            )
         source = SourceChoices.EVALUATION.value
         source_id = str(user_eval_metric.id)
         name = user_eval_metric.name
@@ -192,37 +223,24 @@ class CompositeEvaluationRunner:
             experiment_dataset=self.experiment_dataset,
             column=self.column,
             optimize=self.optimize,
+            template=self.template,
         )
 
-    def _get_or_create_column(self) -> Column:
-        column_config = self._get_column_config()
-        with transaction.atomic():
-            dataset_obj = Dataset.no_workspace_objects.select_for_update().get(
-                id=self.dataset.id
-            )
-            try:
-                column, created = Column.objects.get_or_create(**column_config)
-            except Exception:
-                column = Column.objects.get(
-                    dataset=column_config["dataset"],
-                    source=column_config["source"],
-                    source_id=column_config["source_id"],
-                    deleted=False,
-                )
-                created = False
+    def _get_or_create_column(self, row_ids: list[str] | None = None) -> Column:
+        # Identity is dataset/source/source_id; a saved-version switch retypes
+        # the existing column instead of creating a second one. The retype
+        # resets only the rows this run evaluates (row_ids when row-scoped);
+        # in an experiment it keeps each settled failed-row outcome.
+        from model_hub.services.composite_result_columns import (
+            get_or_create_result_column,
+        )
 
-            if created:
-                if self.experiment_dataset:
-                    column.status = StatusType.RUNNING.value
-                    column.save(update_fields=["status"])
-                    self.experiment_dataset.columns.add(column)
-                else:
-                    order = dataset_obj.column_order or []
-                    order.append(str(column.id))
-                    dataset_obj.column_order = order
-                    dataset_obj.save(update_fields=["column_order"])
-
-        return column
+        return get_or_create_result_column(
+            self._get_column_config(),
+            experiment_dataset=self.experiment_dataset,
+            upstream_column=self.column,
+            row_ids=row_ids,
+        )
 
     # ------------------------------------------------------------------
     # Row mapping resolution
@@ -254,7 +272,14 @@ class CompositeEvaluationRunner:
             eval_template_name=self.template.name,
         )
 
-        return dict(zip(required_field, mapping_values, strict=False))
+        from model_hub.services.jury_dataset_reports import decode_jury_mapping
+
+        mapping = dict(zip(required_field, mapping_values, strict=False))
+        return (
+            decode_jury_mapping(mapping)
+            if (self.template.config or {}).get("jury")
+            else mapping
+        )
 
     # ------------------------------------------------------------------
     # Persistence
@@ -266,12 +291,16 @@ class CompositeEvaluationRunner:
         it via source_id = "{column.id}-sourceid-{user_eval_metric.id}"
         (see develop_dataset.py composite eval creation).
         """
-        return Column.objects.filter(
-            dataset=self.dataset,
-            source=SourceChoices.EVALUATION_REASON.value,
-            source_id=f"{column.id}-sourceid-{self.user_eval_metric.id}",
-            deleted=False,
-        ).first()
+        return (
+            Column.objects.filter(
+                dataset=self.dataset,
+                source=SourceChoices.EVALUATION_REASON.value,
+                source_id=f"{column.id}-sourceid-{self.user_eval_metric.id}",
+                deleted=False,
+            )
+            .order_by("created_at", "id")
+            .first()
+        )
 
     def _write_cell(
         self,
@@ -313,20 +342,47 @@ class CompositeEvaluationRunner:
         if is_user_eval_stopped(self.user_eval_metric_id):
             return
 
-        Cell.objects.update_or_create(
-            dataset=self.dataset,
-            column=column,
-            row=row,
-            defaults={
-                "value_infos": json.dumps(value_infos),
-                "value": cell_value,
-                "status": cell_status,
-            },
+        try:
+            from tfc.temporal.experiments.run_policy import (
+                experiment_write_lock,
+                holds_failed_row_outcome,
+            )
+        except ImportError:
+            from model_hub._compat.run_policy import (
+                experiment_write_lock,
+                holds_failed_row_outcome,
+            )
+
+        experiment_id = (
+            self.experiment_dataset.experiment_id
+            if self.experiment_dataset is not None
+            else None
         )
+        with experiment_write_lock(experiment_id):
+            # A settled failed-row outcome is not replaced by a later pass.
+            if experiment_id and holds_failed_row_outcome(
+                self.dataset, column, row, self.column
+            ):
+                return
+
+            Cell.objects.update_or_create(
+                dataset=self.dataset,
+                column=column,
+                row=row,
+                defaults={
+                    "value_infos": json.dumps(value_infos),
+                    "value": cell_value,
+                    "status": cell_status,
+                },
+            )
 
         # Mirror the composite outcome onto the paired reason cell so its
         # column is never left empty / stuck in a loading state.
-        reason_column = self._get_reason_column(column)
+        reason_column = (
+            self._reason_column
+            if hasattr(self, "_reason_column")
+            else self._get_reason_column(column)
+        )
         if reason_column is None:
             return
 
@@ -385,6 +441,7 @@ class CompositeEvaluationRunner:
             status=StatusChoices.COMPLETED,
             input_data={"row_id": str(row.id)},
             eval_config={
+                **({"jury_run_id": str(self.jury_run.id)} if self.jury_run else {}),
                 "composite": True,
                 "aggregation_enabled": self.template.aggregation_enabled,
                 "aggregation_function": self.template.aggregation_function,
@@ -393,6 +450,11 @@ class CompositeEvaluationRunner:
                 "aggregate_score": outcome.aggregate_score,
                 "aggregate_pass": outcome.aggregate_pass,
                 "summary": outcome.summary,
+                **(
+                    {"jury": outcome.jury_report}
+                    if outcome.jury_report is not None
+                    else {}
+                ),
             },
             reason=outcome.summary or "",
             value=(
@@ -439,12 +501,6 @@ class CompositeEvaluationRunner:
 
         return parent_row
 
-    def _set_metric_status(self, status: str) -> None:
-        # Use update() to bypass UserEvalMetric.save() -> full_clean() FK checks on the version table.
-        if self.user_eval_metric is not None:
-            self.user_eval_metric.status = status
-        UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(status=status)
-
     # ------------------------------------------------------------------
     # Entry point
     # ------------------------------------------------------------------
@@ -462,47 +518,104 @@ class CompositeEvaluationRunner:
             row_ids,
         )
         try:
-            self._set_metric_status(StatusType.RUNNING.value)
+            self.user_eval_metric.status = StatusType.RUNNING.value
+            self.user_eval_metric.save(update_fields=["status"])
 
-            column = self._get_or_create_column()
+            column = self._get_or_create_column(row_ids)
+            with transaction.atomic():
+                dataset = Dataset.no_workspace_objects.select_for_update().get(
+                    id=self.dataset.id
+                )
+                # Renaming then saving can leave active twins. Choose the oldest
+                # identity, with a total order for tied timestamps.
+                reason_column = self._get_reason_column(column)
+                if reason_column is None and (self.user_eval_metric.config or {}).get(
+                    "reason_column"
+                ):
+                    from model_hub.models.choices import DataTypeChoices
+
+                    reason_column = Column.objects.create(
+                        dataset=dataset,
+                        source=SourceChoices.EVALUATION_REASON.value,
+                        source_id=f"{column.id}-sourceid-{self.user_eval_metric.id}",
+                        name=f"{column.name}-reason",
+                        data_type=DataTypeChoices.TEXT.value,
+                    )
+                # Priming and persistence must use this same chosen twin.
+                self._reason_column = reason_column
+                if reason_column is not None and not self.experiment_dataset:
+                    order = list(dataset.column_order or [])
+                    for result_column in (column, reason_column):
+                        if str(result_column.id) not in order:
+                            order.append(str(result_column.id))
+                    dataset.column_order = order
+                    dataset.save(update_fields=["column_order"])
 
             rows_qs = Row.objects.filter(
                 dataset_id=self.dataset.id, deleted=False
             ).select_related("dataset")
             if row_ids:
                 rows_qs = rows_qs.filter(id__in=row_ids)
-            rows = list(rows_qs.order_by("order"))
+            from tfc.temporal.experiments.run_policy import (
+                experiment_write_lock,
+                rows_holding_failed_row_outcomes,
+            )
 
-            # Mark any missing cells as running so the UI has something
-            # to show while we work through the rows. Prime both the
-            # aggregate column and its paired reason column (if any) so
-            # neither side is left in a phantom loading state when the
-            # run finishes.
-            try:
-                from model_hub.views.eval_runner import bulk_update_or_create_cells
-
-                row_ids_list = [r.id for r in rows]
-                running_defaults = {
-                    "value_infos": json.dumps({}),
-                    "value": "",
-                    "status": CellStatus.RUNNING.value,
-                }
-                bulk_update_or_create_cells(
-                    row_ids_list,
-                    column.id,
-                    self.dataset.id,
-                    running_defaults,
-                )
-                reason_column = self._get_reason_column(column)
-                if reason_column is not None:
-                    bulk_update_or_create_cells(
-                        row_ids_list,
-                        reason_column.id,
-                        self.dataset.id,
-                        running_defaults,
+            experiment_id = (
+                self.experiment_dataset.experiment_id
+                if self.experiment_dataset is not None
+                else None
+            )
+            with experiment_write_lock(experiment_id):
+                if experiment_id:
+                    # A row whose failed-row outcome stands is neither reset
+                    # nor re-evaluated while its output is still failed.
+                    rows_qs = rows_qs.exclude(
+                        id__in=rows_holding_failed_row_outcomes(
+                            self.dataset, column, self.column, row_ids=row_ids
+                        )
                     )
-            except Exception:
-                logger.exception("bulk_update_or_create_cells failed — continuing")
+                rows = list(rows_qs.order_by("order"))
+
+                # Mark any missing cells as running so the UI has something
+                # to show while we work through the rows. Prime both the
+                # aggregate column and its paired reason column (if any) so
+                # neither side is left in a phantom loading state when the
+                # run finishes.
+                try:
+                    from model_hub.views.eval_runner import (
+                        bulk_update_or_create_cells,
+                    )
+
+                    row_ids_list = [r.id for r in rows]
+                    running_defaults = {
+                        "value_infos": json.dumps({}),
+                        "value": "",
+                        "status": CellStatus.RUNNING.value,
+                    }
+                    with transaction.atomic():
+                        bulk_update_or_create_cells(
+                            row_ids_list,
+                            column.id,
+                            self.dataset.id,
+                            running_defaults,
+                        )
+                        reason_column = self._reason_column
+                        if reason_column is not None:
+                            bulk_update_or_create_cells(
+                                row_ids_list,
+                                reason_column.id,
+                                self.dataset.id,
+                                running_defaults,
+                            )
+                except Exception:
+                    logger.exception("bulk_update_or_create_cells failed — continuing")
+
+            # shared-edit(F68): open the jury run header for the eligible rows
+            # this run evaluates, after the 3e run-policy lock and cell priming.
+            from model_hub.services.jury_dataset_reports import begin_run
+
+            self.jury_run = begin_run(self, rows)
 
             weight_overrides = self.user_eval_metric.composite_weight_overrides or None
 
@@ -513,24 +626,19 @@ class CompositeEvaluationRunner:
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
-            self._set_metric_status(StatusType.COMPLETED.value)
+            if self.jury_run:
+                self.jury_run.status = StatusChoices.COMPLETED
+                self.jury_run.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(
+                id=self.user_eval_metric_id, status=StatusType.RUNNING.value
+            ).update(status=StatusType.COMPLETED.value)
         except Exception as e:
-            from model_hub.views.utils.evals import failed_evaluation_reason
-
-            # The run's exception text can quote a judge's reply: log the
-            # class and frames, and record the fixed reason.
-            logger.error(
-                "CompositeEvaluationRunner.run_prompt failed: %s",
-                type(e).__name__,
-                extra={"exception_traceback": sanitized_exception_traceback(e)},
-            )
+            logger.exception("CompositeEvaluationRunner.run_prompt failed")
             try:
-                self._set_metric_status(StatusType.ERROR.value)
-            except Exception as status_error:  # noqa: BLE001 - best-effort status write; error re-raised
-                logger.error(
-                    "Failed to mark user_eval_metric as ERROR: %s",
-                    type(status_error).__name__,
-                )
+                self.user_eval_metric.status = StatusType.ERROR.value
+                self.user_eval_metric.save(update_fields=["status"])
+            except Exception:
+                logger.exception("Failed to mark user_eval_metric as ERROR")
             # Flip any still-running composite cells (+ paired reason cells)
             # to ERROR so the UI doesn't leave a loading skeleton behind.
             try:
@@ -540,13 +648,10 @@ class CompositeEvaluationRunner:
 
                 mark_eval_cells_stopped(
                     self.user_eval_metric,
-                    reason=failed_evaluation_reason(e),
+                    reason=str(e)[:500] or "Composite evaluation failed",
                 )
-            except Exception as mark_error:  # noqa: BLE001 - best-effort cell cleanup; error re-raised
-                logger.error(
-                    "Failed to mark composite cells as ERROR: %s",
-                    type(mark_error).__name__,
-                )
+            except Exception:
+                logger.exception("Failed to mark composite cells as ERROR")
             raise e
 
     def _run_single_row(
@@ -579,54 +684,66 @@ class CompositeEvaluationRunner:
                 model=model,
                 source="composite_eval_dataset",
                 weight_overrides=weight_overrides,
+                # Each child is billed once for this cell in this workflow run.
+                usage_step={
+                    "evaluated": (row.id, column.id),
+                    "run": getattr(self, "_usage_run", None),
+                    "evaluator": (getattr(self.user_eval_metric, "id", None),),
+                },
             )
 
             self._write_cell(column, row, outcome)
             self._write_evaluation_rows(row, outcome)
-        except Exception as e:  # noqa: BLE001 - failed row stores the fixed reason; class only
-            from model_hub.views.utils.evals import failed_evaluation_reason
-
-            logger.error(
-                "Composite row %s failed: %s",
-                row.id,
-                type(e).__name__,
-                extra={"exception_traceback": sanitized_exception_traceback(e)},
-            )
+        except Exception as e:
+            logger.exception("Composite row %s failed: %s", row.id, e)
             try:
                 error_payload = json.dumps(
                     {
-                        "error": failed_evaluation_reason(e),
+                        "error": str(e)[:500],
                         "debug_info": (
                             f"Composite evaluation failed for row {row.id}. "
                             "Check child eval configs and input mappings."
                         ),
                     }
                 )
-                Cell.objects.filter(
-                    column=column, row=row, dataset=self.dataset, deleted=False
-                ).update(
-                    status=CellStatus.ERROR.value,
-                    value=error_payload,
+                from tfc.temporal.experiments.run_policy import (
+                    experiment_write_lock,
+                    holds_failed_row_outcome,
                 )
-                # Mirror the failure onto any paired EVALUATION_REASON cell
-                # for this row so the UI doesn't leave a loading skeleton
-                # next to the failed aggregate cell. Reason columns use
-                # source_id = "{eval_column_id}-sourceid-{user_eval_metric_id}".
-                Cell.objects.filter(
-                    row=row,
-                    dataset=self.dataset,
-                    deleted=False,
-                    column__source=SourceChoices.EVALUATION_REASON.value,
-                    column__source_id__endswith=(
-                        f"-sourceid-{self.user_eval_metric.id}"
-                    ),
-                ).update(
-                    status=CellStatus.ERROR.value,
-                    value="Evaluation failed",
-                    value_infos=error_payload,
+
+                experiment_id = (
+                    self.experiment_dataset.experiment_id
+                    if self.experiment_dataset is not None
+                    else None
                 )
-            except Exception as mark_error:  # noqa: BLE001 - error-cell write is best-effort; class only
-                logger.error(
-                    "Failed to mark composite cell as ERROR: %s",
-                    type(mark_error).__name__,
-                )
+                with experiment_write_lock(experiment_id):
+                    # A settled failed-row outcome is not replaced by this error.
+                    if experiment_id and holds_failed_row_outcome(
+                        self.dataset, column, row, self.column
+                    ):
+                        return
+                    Cell.objects.filter(
+                        column=column, row=row, dataset=self.dataset, deleted=False
+                    ).update(
+                        status=CellStatus.ERROR.value,
+                        value=error_payload,
+                    )
+                    # Mirror the failure onto any paired EVALUATION_REASON cell
+                    # for this row so the UI doesn't leave a loading skeleton
+                    # next to the failed aggregate cell. Reason columns use
+                    # source_id = "{eval_column_id}-sourceid-{user_eval_metric_id}".
+                    Cell.objects.filter(
+                        row=row,
+                        dataset=self.dataset,
+                        deleted=False,
+                        column__source=SourceChoices.EVALUATION_REASON.value,
+                        column__source_id__endswith=(
+                            f"-sourceid-{self.user_eval_metric.id}"
+                        ),
+                    ).update(
+                        status=CellStatus.ERROR.value,
+                        value="Evaluation failed",
+                        value_infos=error_payload,
+                    )
+            except Exception:
+                logger.exception("Failed to mark composite cell as ERROR")

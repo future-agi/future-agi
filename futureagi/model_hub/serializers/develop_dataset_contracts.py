@@ -1,7 +1,17 @@
+from django.core.validators import RegexValidator
 from rest_framework import serializers
 
-from model_hub.serializers.contracts import DerivedVariableDetailSerializer
+from model_hub.serializers.contracts import (
+    DATASET_COLUMN_ROLES,
+    DatasetBehaviorRequestSerializer,
+    DerivedVariableDetailSerializer,
+)
+from model_hub.serializers.dataset_row_read import (
+    DatasetRowContextSerializer,
+    DatasetRowReadMetaSerializer,
+)
 from model_hub.serializers.develop_dataset import ColumnSerializer, DatasetSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -18,6 +28,49 @@ class _StrictSerializer(serializers.Serializer):
 class DevelopDatasetMessageResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = serializers.CharField()
+
+
+class AddUserEvalResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    column_id = serializers.UUIDField(allow_null=True)
+
+
+class AddUserEvalResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AddUserEvalResultSerializer()
+
+
+class UserEvalStatusCellsSerializer(serializers.Serializer):
+    total = serializers.IntegerField(min_value=0)
+    passed = serializers.IntegerField(min_value=0)
+    error = serializers.IntegerField(min_value=0)
+    running = serializers.IntegerField(min_value=0)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # The wire key is a Python keyword, matching CellStatus.PASS.value.
+        fields["pass"] = fields.pop("passed")
+        return fields
+
+
+class UserEvalStatusResultSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    cells = UserEvalStatusCellsSerializer()
+    updated_at = serializers.DateTimeField(allow_null=True)
+
+
+class UserEvalStatusResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UserEvalStatusResultSerializer()
+
+
+class DatasetAddRowsResponseSerializer(DevelopDatasetMessageResponseSerializer):
+    created = serializers.IntegerField(
+        required=False, help_text="Rows created. Present for mode=upsert."
+    )
+    updated = serializers.IntegerField(
+        required=False, help_text="Existing rows updated. Present for mode=upsert."
+    )
 
 
 class DatasetCopyResultSerializer(serializers.Serializer):
@@ -43,13 +96,180 @@ class ManualDatasetCreateResponseSerializer(serializers.Serializer):
     result = ManualDatasetCreateResultSerializer()
 
 
-class DatasetListItemSerializer(serializers.Serializer):
+class _DatasetTextField(serializers.CharField):
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
+class _DatasetMetadataPatchField(serializers.JSONField):
+    """Keep input types until the scoped view validates against the locked row."""
+
+    class Meta:
+        swagger_schema_fields = {"type": "object", "x-nullable": False}
+
+    def to_internal_value(self, data):
+        # Do not coerce containers or values. Validation (including top-level
+        # null) happens in merge_metadata, after tenant lookup, so the editor
+        # receives its exact sentence and the key limit uses the current map.
+        return data
+
+
+class _AgentUUIDField(serializers.UUIDField):
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid", value=data)
+        return super().to_internal_value(data)
+
+
+class DatasetSettingsRequestSerializer(
+    _StrictSerializer, DatasetBehaviorRequestSerializer
+):
+    # Deltas, merged under the dataset lock: a stale view can only add or
+    # remove what it names, never detach another writer's attachments.
+    attach_agent_ids = serializers.ListField(
+        child=_AgentUUIDField(),
+        required=False,
+        allow_empty=True,
+        max_length=20,
+        help_text="Graph ids to attach; attached ids are kept.",
+    )
+    detach_agent_ids = serializers.ListField(
+        child=_AgentUUIDField(),
+        required=False,
+        allow_empty=True,
+        max_length=20,
+        help_text="Graph ids to detach; unknown or deleted ids are accepted.",
+    )
+
+    def _unique_agent_ids(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Agent ids must be unique.")
+        return value
+
+    def validate_attach_agent_ids(self, value):
+        return self._unique_agent_ids(value)
+
+    def validate_detach_agent_ids(self, value):
+        return self._unique_agent_ids(value)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        both = set(attrs.get("attach_agent_ids", [])) & set(
+            attrs.get("detach_agent_ids", [])
+        )
+        if both:
+            raise serializers.ValidationError(
+                {
+                    "detach_agent_ids": [
+                        "An agent can't be attached and detached in one save."
+                    ]
+                }
+            )
+        return attrs
+
+    DATASET_CONFIG_KEYS = (
+        *DatasetBehaviorRequestSerializer.DATASET_CONFIG_KEYS,
+        "environment_labels",
+    )
+
+    def validate_dataset_config(self, value):
+        value = super().validate_dataset_config(value)
+        if "environment_labels" in value:
+            labels = serializers.ListField(
+                child=_DatasetTextField(
+                    validators=[
+                        RegexValidator(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+                    ]
+                ),
+                max_length=100,
+            ).run_validation(value["environment_labels"])
+            if len(labels) != len(set(labels)):
+                raise serializers.ValidationError("Environment names must be unique.")
+            value["environment_labels"] = labels
+        return value
+
+    # Keep existing generated client imports when extending the request contract.
+    swagger_retained_serializers = (DatasetBehaviorRequestSerializer,)
+
+    metadata = _DatasetMetadataPatchField(
+        required=False,
+        allow_null=True,  # Preserve explicit null for the view's object error.
+        help_text=(
+            "Merge a flat metadata object. Null values delete keys; omitted or "
+            "empty metadata preserves existing keys. Top-level null is invalid. "
+            "At most 30 resulting keys; text up to 200 characters, finite numbers "
+            "and booleans only."
+        ),
+    )
+    description = _DatasetTextField(required=False, allow_blank=True, max_length=500)
+    tags = serializers.ListField(
+        child=_DatasetTextField(
+            max_length=30,
+            validators=[RegexValidator(r"^[a-z0-9][a-z0-9._-]{0,29}$")],
+        ),
+        required=False,
+        allow_empty=True,
+        max_length=20,
+    )
+
+    def validate_tags(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Tags must be unique.")
+        return value
+
+
+class DatasetDetailsSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    tags = serializers.ListField(child=serializers.CharField())
+    metadata = serializers.DictField(child=serializers.JSONField())
+
+
+class DatasetDetailsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetDetailsSerializer()
+
+
+class DatasetStarRequestSerializer(_StrictSerializer):
+    pass
+
+
+class DatasetStarResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    starred = serializers.BooleanField()
+
+
+class DatasetStarResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetStarResultSerializer()
+
+
+class DatasetAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class DatasetListItemSerializer(DatasetDetailsSerializer):
+    agent_ids = serializers.ListField(child=serializers.UUIDField())
+    agents = DatasetAgentSerializer(many=True)
+    folder = serializers.CharField(allow_blank=True)
+    folder_id = serializers.UUIDField(allow_null=True)
+    starred = serializers.BooleanField()
+    kind = serializers.CharField(required=False)
     number_of_datapoints = serializers.IntegerField()
     number_of_experiments = serializers.IntegerField()
     number_of_optimisations = serializers.IntegerField()
     derived_datasets = serializers.IntegerField()
+    # Metadata stays optional for deployments that explicitly disable it.
+    created_by = serializers.UUIDField(required=False, allow_null=True)
+    created_by_name = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    source = serializers.CharField(required=False)
+    updated_at = serializers.DateTimeField(required=False)
     created_at = serializers.CharField()
     dataset_type = serializers.CharField()
     updated_at = serializers.DateTimeField()
@@ -67,8 +287,22 @@ class DatasetListItemSerializer(serializers.Serializer):
             fields[name] = field
         return fields
 
+    def get_fields(self):  # noqa: F811
+        from tfc.utils.default_on import on_unless_turned_off
+
+        fields = super().get_fields()
+        if not on_unless_turned_off("DATASET_LIST_COLUMNS_ENABLED"):
+            # Preserve validation when metadata is explicitly disabled.
+            for name in ("created_by", "created_by_name", "source", "updated_at"):
+                fields.pop(name)
+        return fields
+
 
 class DatasetListQuerySerializer(_StrictSerializer):
+    folder_path = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    starred = serializers.BooleanField(required=False, default=False)
     search_text = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -102,6 +336,7 @@ class DatasetListResponseSerializer(serializers.Serializer):
 
 
 class DatasetTableMetadataSerializer(serializers.Serializer):
+    counts = serializers.JSONField(required=False)
     dataset_name = serializers.CharField()
     experiment_id = serializers.UUIDField(required=False)
     experiment_name = serializers.CharField(required=False)
@@ -138,6 +373,7 @@ class DatasetTableMetadataSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False
     )
     status = serializers.JSONField(required=False, allow_null=True)
+    counts = serializers.JSONField(required=False)
 
 
 class DatasetTableColumnSerializer(serializers.Serializer):
@@ -158,10 +394,19 @@ class DatasetTableColumnSerializer(serializers.Serializer):
     eval_tag = serializers.ListField(child=serializers.CharField(), default=list)
     metadata = serializers.JSONField()
     choices_map = serializers.JSONField()
+    # A user column's stored role (null: none); generated columns carry none.
+    role = serializers.ChoiceField(
+        choices=DATASET_COLUMN_ROLES, required=False, allow_null=True
+    )
 
 
-class DatasetTableRowSerializer(serializers.Serializer):
+class DatasetTableRowSerializer(DatasetRowContextSerializer):
     row_id = serializers.UUIDField()
+    order = serializers.IntegerField(required=False)
+    row_meta = DatasetRowReadMetaSerializer(required=False)
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": True}
 
 
 class DatasetTableResultSerializer(serializers.Serializer):
@@ -188,8 +433,19 @@ class DatasetRowNavigationSerializer(serializers.Serializer):
 
 
 class DatasetRowDataResultSerializer(serializers.Serializer):
+    class PositionSerializer(serializers.Serializer):
+        index = serializers.IntegerField(min_value=0)
+        total = serializers.IntegerField(min_value=0)
+
+        class Meta:
+            ref_name = "DatasetRowPosition"
+
     next = DatasetRowNavigationSerializer()
-    current = serializers.JSONField()
+    current = DatasetTableRowSerializer(
+        help_text=("The current row also contains dynamic column-UUID cell entries.")
+    )
+    prev = DatasetRowNavigationSerializer(required=False)
+    position = PositionSerializer(required=False)
 
 
 class DatasetRowDataResponseSerializer(serializers.Serializer):
@@ -201,6 +457,17 @@ class DatasetNameItemSerializer(serializers.Serializer):
     dataset_id = serializers.UUIDField()
     name = serializers.CharField()
     model_type = serializers.CharField(required=False, allow_blank=True)
+    row_count = serializers.IntegerField(required=False)
+    kind = serializers.CharField(required=False)
+    environment = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        allow_null=True,
+    )
+    datasetId = serializers.UUIDField(required=False, help_text="Legacy SDK alias")
+    modelType = serializers.CharField(
+        required=False, allow_blank=True, help_text="Legacy SDK alias"
+    )
 
 
 class DatasetNamesResultSerializer(serializers.Serializer):
@@ -377,6 +644,7 @@ class EvalStructureSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     name = serializers.CharField()
     description = serializers.CharField(required=False, allow_blank=True)
+    instance_description = serializers.CharField(required=False, allow_blank=True)
     eval_tags = serializers.ListField(child=serializers.CharField(), required=False)
     template_name = serializers.CharField(required=False)
     required_keys = serializers.ListField(child=serializers.CharField(), required=False)
@@ -456,6 +724,14 @@ class DatasetCreateStartedResultSerializer(serializers.Serializer):
     dataset_model_type = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    datasetId = serializers.UUIDField(required=False, help_text="Legacy SDK alias")
+    datasetName = serializers.CharField(required=False, help_text="Legacy SDK alias")
+    datasetModelType = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        help_text="Legacy SDK alias",
+    )
 
 
 class DatasetCreateStartedResponseSerializer(serializers.Serializer):
@@ -483,6 +759,14 @@ class DatasetCreationProgressResultSerializer(serializers.Serializer):
     is_processing = serializers.BooleanField()
     is_completed = serializers.BooleanField()
     is_failed = serializers.BooleanField()
+    media_dispatch_status = serializers.ChoiceField(
+        choices=["pending", "dispatched", "failed"], required=False, allow_null=True
+    )
+    media_dispatch_attempts = serializers.IntegerField(required=False, min_value=0)
+    media_dispatch_last_error_class = serializers.CharField(
+        required=False, allow_null=True
+    )
+    media_processing_message = serializers.CharField(required=False, allow_null=True)
     original_filename = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
@@ -527,6 +811,11 @@ class SyntheticDatasetCreateStartedResponseSerializer(serializers.Serializer):
 
 
 class SyntheticDatasetConfigPayloadSerializer(serializers.Serializer):
+    reference_row_ids = serializers.ListField(
+        child=serializers.UUIDField(), required=False
+    )
+    generation_mode = serializers.ChoiceField(choices=["append"], required=False)
+    model = serializers.CharField(required=False)
     num_rows = serializers.IntegerField(required=False)
     columns = serializers.ListField(child=serializers.JSONField(), required=False)
     dataset = serializers.JSONField(required=False)

@@ -24,8 +24,23 @@ from model_hub.models.eval_groups import (  # Commented out to avoid circular im
     EvalGroup,
 )
 from tfc.utils.base_model import BaseModel as ModelBaseModel
+from tfc.utils.base_model import NoWorkspaceFilterManager
 
 logger = structlog.get_logger(__name__)
+
+# Evaluator type whose scores the caller (the SDK) computes and uploads as run
+# score_refs. The server never executes it (SRV-5).
+EXTERNAL_EVAL_TYPE = "external"
+# Metric statuses that queue or mark a server-side execution.
+EXECUTING_METRIC_STATUSES = frozenset(
+    {
+        StatusType.NOT_STARTED.value,
+        StatusType.QUEUED.value,
+        StatusType.RUNNING.value,
+        StatusType.EXPERIMENT_EVALUATION.value,
+        StatusType.OPTIMIZATION_EVALUATION.value,
+    }
+)
 
 
 def validate_eval_name(value):
@@ -150,9 +165,20 @@ class EvalTemplate(ModelBaseModel):
     # --- Eval Type ---
     eval_type = models.CharField(
         max_length=10,
-        choices=[("agent", "Agent"), ("llm", "LLM"), ("code", "Code")],
+        choices=[
+            ("agent", "Agent"),
+            ("llm", "LLM"),
+            ("code", "Code"),
+            (EXTERNAL_EVAL_TYPE, "External"),
+            ("dag", "Decision tree"),
+            ("remote", "Remote scorer"),
+        ],
         default="llm",
-        help_text="Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), code (custom code)",
+        help_text=(
+            "Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), "
+            "code (custom code), dag (decision tree), external (scored by the "
+            "caller, e.g. the SDK; never executed by the server)"
+        ),
     )
 
     # --- Permissions ---
@@ -413,12 +439,45 @@ class UserEvalMetric(ModelBaseModel):
         help_text="Pin to a specific template version for runtime.",
     )
 
+    # Dataset evals preselected in the dataset's new experiments ("Use in new
+    # experiments"). Written only by model_hub.services.experiment_defaults.
+    is_experiment_default = models.BooleanField(
+        default=False,
+        help_text="Preselect this dataset eval in the dataset's new experiments.",
+    )
+
     def clean(self):
         super().clean()
+        # An external metric is scored by the caller; refuse every save that
+        # would queue or mark it as executing on the server (SRV-5).
+        if (
+            self.status in EXECUTING_METRIC_STATUSES
+            and self.template_id
+            and self._template_is_external()
+        ):
+            raise DjangoValidationError(
+                {
+                    "status": (
+                        f"External metric {self.name!r} is scored by the caller "
+                        "and is never executed by the server."
+                    )
+                }
+            )
         # try:
         #     UserEvalConfigModel(**self.config)
         # except ValidationError as e:
         #     raise DjangoValidationError(f"Invalid config format: {str(e)}")
+
+    def _template_is_external(self) -> bool:
+        # Use the loaded template when it is the current one (EvaluationRunner
+        # and the workers select_related it); query only when it is not.
+        if UserEvalMetric.template.is_cached(self):
+            template = self.template
+            if template is not None and template.pk == self.template_id:
+                return template.eval_type == EXTERNAL_EVAL_TYPE
+        return EvalTemplate.all_objects.filter(
+            id=self.template_id, eval_type=EXTERNAL_EVAL_TYPE
+        ).exists()
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -554,8 +613,54 @@ class Evaluator(ModelBaseModel):
 # =============================================================================
 
 
+class ImmutableEvalVersionError(Exception):
+    """A content field of a saved EvalTemplateVersion was asked to change."""
+
+
+# Bookkeeping fields of an EvalTemplateVersion: the active-default flag, the
+# soft-delete markers and the modification timestamp. Every other column is
+# the version's content and never changes after the row is created; a content
+# edit is a new version (``EvalTemplateVersion.objects.create_version``).
+EVAL_VERSION_MUTABLE_FIELDS = frozenset(
+    {"is_default", "deleted", "deleted_at", "updated_at"}
+)
+
+
+def _refuse_content_update(model, field_names):
+    changed = sorted(set(field_names) - EVAL_VERSION_MUTABLE_FIELDS)
+    if changed:
+        raise ImmutableEvalVersionError(
+            f"{model.__name__} is an immutable snapshot; refusing to change "
+            f"{', '.join(changed)}. Create a new version instead."
+        )
+
+
+class EvalTemplateVersionQuerySet(models.QuerySet):
+    """Refuses bulk writes to a saved version's content fields."""
+
+    def update(self, **kwargs):
+        _refuse_content_update(self.model, kwargs)
+        return super().update(**kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        _refuse_content_update(self.model, fields)
+        return super().bulk_update(objs, fields, batch_size)
+
+
+class GuardedAllVersionsManager(
+    models.Manager.from_queryset(EvalTemplateVersionQuerySet)
+):
+    """Every version, including soft-deleted ones (also the base manager)."""
+
+
+class GuardedNoWorkspaceVersionManager(NoWorkspaceFilterManager):
+    _queryset_class = EvalTemplateVersionQuerySet
+
+
 class EvalTemplateVersionManager(models.Manager):
     """Custom manager for EvalTemplateVersion with helper methods."""
+
+    _queryset_class = EvalTemplateVersionQuerySet
 
     # Sentinel used to distinguish "caller did not pass this column" from
     # "caller passed None on purpose". When a caller doesn't pass a column,
@@ -587,8 +692,9 @@ class EvalTemplateVersionManager(models.Manager):
         multi_choice=_UNSET,
         created_source=None,
         previous_default_version_id=None,
-        *,
-        make_default: bool = True,
+        restore=False,
+        set_default=_UNSET,
+        make_default=_UNSET,
     ):
         """
         Create a new version for an eval template.
@@ -596,14 +702,29 @@ class EvalTemplateVersionManager(models.Manager):
         Uses select_for_update to prevent race conditions.
 
         Snapshot columns (output_type_normalized, pass_threshold, choice_scores,
-        error_localizer_enabled, eval_tags, choices, multi_choice) default to
-        capturing the current template value at version-creation time. Pass an
-        explicit value to override (e.g. composite versions that don't carry
-        these fields). Pass make_default=False when saving a dataset column's
-        own pinned version so the template's active default version is left
-        unchanged.
+        error_localizer_enabled, eval_tags) default to capturing the current
+        template value at version-creation time. Pass an explicit value to
+        override (e.g. composite versions that don't carry these fields).
+
+        ``restore=True`` marks ``config_snapshot`` as a saved version's
+        snapshot copied by a restore: it is stored as given.
+
+        ``make_default=False`` (or legacy alias ``set_default=False``) creates a
+        non-default version (for example, a dataset column's pinned version)
+        without replacing the template's active default.
         """
-        from django.db import transaction
+        if make_default is not self._UNSET and set_default is not self._UNSET:
+            if bool(make_default) != bool(set_default):
+                raise TypeError(
+                    "create_version() received conflicting values for make_default and set_default"
+                )
+            effective_default = bool(make_default)
+        elif make_default is not self._UNSET:
+            effective_default = bool(make_default)
+        elif set_default is not self._UNSET:
+            effective_default = bool(set_default)
+        else:
+            effective_default = True
 
         # Resolve snapshot columns from template defaults when caller didn't
         # pass them. Done outside the atomic block — these are just attribute
@@ -646,11 +767,15 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
-            if make_default:
+            if effective_default:
                 self.filter(eval_template=eval_template, is_default=True).update(
                     is_default=False
                 )
 
+            # hook(F68): retain the jury definition with each composite version.
+            from model_hub.services.jury_versions import snapshot_jury
+
+            config_snapshot = snapshot_jury(eval_template, config_snapshot, restore)
             version = self.create(
                 eval_template=eval_template,
                 version_number=next_version,
@@ -658,7 +783,7 @@ class EvalTemplateVersionManager(models.Manager):
                 config_snapshot=config_snapshot or {},
                 criteria=criteria or "",
                 model=model or "",
-                is_default=make_default,
+                is_default=effective_default,
                 created_by=user,
                 organization=organization,
                 workspace=workspace,
@@ -869,10 +994,49 @@ class EvalTemplateVersion(ModelBaseModel):
     objects = EvalTemplateVersionManager()
 
     # Keep all_objects for accessing all versions including deleted
-    all_objects = models.Manager()
+    all_objects = GuardedAllVersionsManager()
+    no_workspace_objects = GuardedNoWorkspaceVersionManager()
+
+    def save(self, *args, **kwargs):
+        """Refuse to change the content of a saved version.
+
+        A new row saves freely; an existing row may only change the
+        bookkeeping fields in ``EVAL_VERSION_MUTABLE_FIELDS``.
+        """
+        if not self._state.adding:
+            update_fields = kwargs.get(
+                "update_fields", args[3] if len(args) > 3 else None
+            )
+            if update_fields is not None:
+                _refuse_content_update(type(self), update_fields)
+            else:
+                stored = (
+                    type(self)
+                    ._base_manager.filter(pk=self.pk)
+                    .values(*self._content_field_names())
+                    .first()
+                )
+                if stored is not None:
+                    changed = [
+                        name
+                        for name, value in stored.items()
+                        if getattr(self, name) != value
+                    ]
+                    _refuse_content_update(type(self), changed)
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def _content_field_names(cls):
+        return [
+            f.attname
+            for f in cls._meta.concrete_fields
+            if f.name not in EVAL_VERSION_MUTABLE_FIELDS
+            and f.name not in ("id", "created_at")
+        ]
 
     class Meta:
         db_table = "model_hub_eval_template_version"
+        base_manager_name = "all_objects"
         ordering = ["-version_number"]
         constraints = [
             models.UniqueConstraint(

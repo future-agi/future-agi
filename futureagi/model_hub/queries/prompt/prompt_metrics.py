@@ -17,10 +17,7 @@ from django.db.models.functions import Cast, JSONObject, Round
 from django.utils.dateparse import parse_date, parse_datetime
 
 from model_hub.models.run_prompt import PromptTemplate
-from model_hub.utils.SQL_queries import (
-    MODEL_COST_CALCULATION_SQL,
-    prompt_metrics_cte_base_query,
-)
+from model_hub.utils.SQL_queries import late_span_sql, prompt_metrics_cte_base_query
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
 from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -30,6 +27,11 @@ from tracer.models.observation_span import (
     EvalTargetType,
     ObservationSpan,
 )
+
+try:
+    from tracer.services.eval_quality import pg_scored_q
+except ImportError:
+    from model_hub._compat.eval_quality import pg_scored_q
 from tracer.utils.filters import ColType, FilterEngine
 
 logger = structlog.get_logger(__name__)
@@ -102,7 +104,7 @@ _PROMPT_METRIC_DATETIME_FILTER_IDS = frozenset({"first_used", "last_used"})
 _PROMPT_METRIC_UUID_FILTER_IDS = frozenset({"prompt_label_id"})
 
 _PROMPT_METRIC_SYSTEM_SQL_EXPRESSIONS = {
-    "avg_cost": f"COALESCE(ROUND(AVG({MODEL_COST_CALCULATION_SQL}), 6), 0.0)",
+    "avg_cost": "COALESCE(ROUND(AVG(os.cost)::numeric, 6), 0.0)",
     "avg_latency": "COALESCE(ROUND(AVG(os.latency_ms), 2), 0.0)",
     "avg_input_tokens": "COALESCE(ROUND(AVG(os.prompt_tokens), 2), 0.0)",
     "avg_output_tokens": "COALESCE(ROUND(AVG(os.completion_tokens), 2), 0.0)",
@@ -314,6 +316,7 @@ def _prompt_eval_cte(config):
     base_join = """INNER JOIN base
             ON base.prompt_version_id = os.prompt_version_id
             AND base.prompt_label_id = os.prompt_label_id"""
+    late_where, late_params = late_span_sql("os.id", eval_alias="el")
     common_where = f"""el.custom_eval_config_id = %s
             AND el.deleted = FALSE
             AND el.target_type = '{EvalTargetType.SPAN}'
@@ -321,7 +324,8 @@ def _prompt_eval_cte(config):
             AND el.error = FALSE
             AND el.skipped_reason IS NULL
             AND os.deleted = FALSE
-            AND (el.output_str IS NULL OR el.output_str != 'ERROR')"""
+            AND (el.output_str IS NULL OR el.output_str != 'ERROR')
+            AND {late_where}"""
 
     if choices and output_type == "choices":
         choice_objects = ", ".join(
@@ -335,6 +339,7 @@ def _prompt_eval_cte(config):
         )
         params = [value for choice in choices for value in (choice, choice)]
         params.append(config_id)
+        params.extend(late_params)
         return (
             f"""eval_list_{config_alias} AS (
         SELECT
@@ -373,7 +378,7 @@ def _prompt_eval_cte(config):
         GROUP BY os.prompt_version_id, os.prompt_label_id
     )""",
             f"eval_bool_{config_alias}",
-            [config_id],
+            [config_id, *late_params],
         )
 
     return (
@@ -392,7 +397,7 @@ def _prompt_eval_cte(config):
         GROUP BY os.prompt_version_id, os.prompt_label_id
     )""",
         f"eval_float_{config_alias}",
-        [config_id],
+        [config_id, *late_params],
     )
 
 
@@ -899,7 +904,7 @@ def fetch_prompt_metrics_span_query(
                             observation_span_id=OuterRef("id"),
                             custom_eval_config_id=config.id,
                             target_type=EvalTargetType.SPAN,
-                        )
+                        ).filter(pg_scored_q("observation_span__"))
                     )
                     .annotate(transformed_value=annotation_value)
                     .order_by("-created_at", "-id")

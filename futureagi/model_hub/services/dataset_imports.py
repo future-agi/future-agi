@@ -1,0 +1,1417 @@
+"""Reviewed, bounded imports using the existing generator and Observe batch writer."""
+
+import hashlib
+import json
+import math
+import re
+from datetime import timedelta
+from types import SimpleNamespace
+
+from django.db import transaction
+from django.utils import timezone
+from rest_framework.exceptions import (
+    APIException,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
+
+try:
+    from accounts.omega_rate_window import Window, take, window_key
+except ImportError:
+    from model_hub._compat.omega_rate_window import Window, take, window_key
+from model_hub.models.dataset_imports import DatasetImportJob, DatasetImportSource
+from model_hub.models.dataset_versions import DatasetVersion
+from model_hub.models.develop_dataset import Cell, Row
+from model_hub.services.row_generation import (
+    encode_value,
+    for_dataset,
+    generate_batch,
+    schema_snapshot,
+    valid_value,
+    validate_append_config,
+    validate_schema,
+    writable_columns,
+)
+from model_hub.services.row_generation_sources import (
+    generation_sources,
+    selected_rows,
+    validate_citations,
+)
+from model_hub.throttles import PlatformFeatureThrottled
+from model_hub.utils.workspace_scope import (
+    request_organization,
+    request_workspace,
+    request_workspace_filter,
+    scoped_dataset_queryset,
+    scoped_knowledge_base_queryset,
+)
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
+from tfc.temporal import temporal_activity
+
+MAX_BYTES = 1_000_000
+# Each preview stores up to MAX_BYTES of rows and a generated one calls a model, so
+# one user may start at most PREVIEW_LIMIT previews in any PREVIEW_WINDOW_SECONDS.
+PREVIEW_LIMIT = 30
+PREVIEW_WINDOW_SECONDS = 600
+# Previews never committed are deleted once they are this old.
+PREVIEW_MAX_AGE = timedelta(hours=24)
+PREVIEW_SWEEP_BATCH = 500
+
+
+class ImportConflict(APIException):
+    status_code = 409
+    default_detail = "The import changed. Preview again or use a new request key."
+
+
+class ImportUnavailable(APIException):
+    status_code = 503
+    default_detail = "Import dispatch is unavailable. Retry with the same request key."
+
+
+def _json_default(value):
+    """Encode values commonly returned by database and tracing clients."""
+    isoformat = getattr(value, "isoformat", None)
+    if isoformat is not None:
+        encoded = isoformat()
+        return encoded[:-6] + "Z" if encoded.endswith("+00:00") else encoded
+    return str(value)
+
+
+def plain(value):
+    return json.loads(json.dumps(value, default=_json_default))
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(plain(value), sort_keys=True).encode()).hexdigest()
+
+
+def dataset_for(request, dataset_id, *, lock=False):
+    if not request_workspace(request):
+        raise PermissionDenied("An authorized workspace is required.")
+    queryset = scoped_dataset_queryset(request)
+    if lock:
+        queryset = queryset.select_for_update(of=("self",))
+    dataset = queryset.filter(id=dataset_id).first()
+    if dataset is None:
+        raise NotFound("Dataset not found")
+    return dataset
+
+
+def authorize_source(request, target, source):
+    kind = source["kind"]
+    if kind == "dataset":
+        source_dataset = dataset_for(request, source["dataset_id"])
+        from model_hub.services.dataset_share import access_view
+
+        if not access_view(request, source_dataset)["me"]["perms"]["download"]:
+            raise PermissionDenied("Source dataset download access is required.")
+        if target is not None and source_dataset.pk == target.pk:
+            raise ValidationError("Source and target datasets must differ.")
+        if source.get("row_ids"):
+            found = Row.no_workspace_objects.filter(
+                dataset=source_dataset, deleted=False, id__in=source["row_ids"]
+            ).count()
+            if found != len(set(map(str, source["row_ids"]))):
+                raise NotFound("Source rows not found")
+        return source_dataset
+    if kind in ("traces", "sessions"):
+        # Sessions are read from the same Observe project as traces, so they
+        # share its workspace and organization scoping.
+        from tracer.models.project import Project
+
+        project = Project.no_workspace_objects.filter(
+            request_workspace_filter(request),
+            organization=request_organization(request),
+            id=source["project_id"],
+            deleted=False,
+        ).first()
+        if project is None:
+            raise NotFound("Project not found")
+        return project
+    if source.get("row_ids"):
+        selected_rows(
+            target, writable_columns(target), list(map(str, source["row_ids"]))
+        )
+    if (
+        source.get("kb_id")
+        and not scoped_knowledge_base_queryset(request)
+        .filter(id=source["kb_id"])
+        .exists()
+    ):
+        raise NotFound("Knowledge base not found")
+    return None
+
+
+def _wait_in_words(seconds):
+    if seconds >= 60:
+        minutes = math.ceil(seconds / 60)
+        return "1 minute" if minutes == 1 else f"{minutes} minutes"
+    return "1 second" if seconds == 1 else f"{seconds} seconds"
+
+
+def limit_previews(user):
+    """Count one preview for ``user``; refuse it with a 429 past the limit."""
+    # The shared sliding window the platform-model throttles use.
+    window = Window(
+        window_key("dataset_import_preview", "user", str(user.pk)),
+        PREVIEW_LIMIT,
+        PREVIEW_WINDOW_SECONDS,
+    )
+    decision = take([window])
+    if not decision.allowed:
+        wait = decision.wait_seconds
+        raise PlatformFeatureThrottled(
+            "You have started too many import previews. "
+            f"Try again in {_wait_in_words(wait)}.",
+            wait,
+        )
+
+
+def generation_config(dataset, columns, source):
+    description = (
+        source.get("description")
+        or source.get("instructions")
+        or "Generate new examples like the reference rows."
+    )
+    config = {
+        "generation_mode": "append",
+        "model": source.get("model", ""),
+        "num_rows": source["n"],
+        "columns": [{"name": c.name, "data_type": c.data_type} for c in columns],
+        "dataset": {
+            "description": description,
+            "instructions": source.get("instructions", ""),
+        },
+    }
+    if source["basis"] == "rows":
+        config["reference_row_ids"] = source["row_ids"]
+    elif source["basis"] == "all":
+        ids = list(
+            Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
+            .order_by("order", "id")
+            .values_list("id", flat=True)[:51]
+        )
+        if len(ids) > 50:
+            raise ValidationError(
+                "Select at most 50 saved reference rows instead of all rows."
+            )
+        if not ids:
+            raise ValidationError(
+                "Describe rows to generate or select saved reference rows."
+            )
+        config["reference_row_ids"] = ids
+    elif source["basis"] == "description" and not source.get("description", "").strip():
+        raise ValidationError("Describe the rows to generate.")
+    if source["basis"] == "kb":
+        config["kb_id"] = source["kb_id"]
+    return for_dataset(validate_append_config(config), dataset)
+
+
+def copied_rows(source_dataset, source):
+    columns = writable_columns(source_dataset)
+    rows = Row.no_workspace_objects.filter(
+        dataset=source_dataset, deleted=False
+    ).order_by("order", "id")
+    if source.get("row_ids"):
+        rows = rows.filter(id__in=source["row_ids"])
+    ids = list(rows.values_list("id", flat=True)[:101])
+    if len(ids) > 100:
+        raise ValidationError("Select at most 100 rows per import batch.")
+    cells = Cell.no_workspace_objects.filter(
+        dataset=source_dataset, row_id__in=ids, column__in=columns, deleted=False
+    )
+    values = {}
+    size = 0
+    for row_id, column_id, value in cells.values_list(
+        "row_id", "column_id", "value"
+    ).iterator():
+        size += len((value or "").encode())
+        if size > MAX_BYTES:
+            raise ValidationError("Source rows exceed the import size limit.")
+        values[(row_id, column_id)] = value
+    result = []
+    for row_id in ids:
+        record = {}
+        for column in columns:
+            value = values.get((row_id, column.id))
+            if value is not None and column.data_type in (
+                "json",
+                "array",
+                "boolean",
+                "integer",
+                "float",
+            ):
+                try:
+                    value = json.loads(value)
+                except (ValueError, TypeError):
+                    raise ValidationError(
+                        "Source contains an invalid typed value."
+                    ) from None
+            record[column.name] = value
+        result.append(record)
+    return result
+
+
+def trace_rows(request, project, source):
+    from tracer.services.clickhouse.v2 import get_reader
+
+    try:
+        from tracer.services.dataset_sources import preview_sources
+    except ImportError:
+        from model_hub._compat.dataset_sources import preview_sources
+    try:
+        from tracer.tasks.dataset import _export_span_field_value
+    except ImportError:
+        from model_hub._compat.tracer_dataset_tasks import _export_span_field_value
+    from tracer.views.dataset import _root_span_ids_for_trace_ids
+
+    if source.get("trace_ids"):
+        try:
+            ids = _root_span_ids_for_trace_ids(request, source["trace_ids"], project.id)
+        except ValueError:
+            raise NotFound("Traces not found") from None
+    else:
+        preview = preview_sources(
+            project, {"source_kind": "traces", "failures_only": False}, request=request
+        )
+        if preview["limited"] or len(preview["items"]) > 100:
+            raise ValidationError("Select at most 100 traces per batch.")
+        ids = [item["span_id"] for item in preview["items"]]
+    with get_reader() as reader:
+        spans = reader.export_fields_by_ids(
+            ids,
+            {"input", "output"},
+            project_id=str(project.id),
+            org_id=str(project.organization_id),
+            max_payload_bytes=MAX_BYTES,
+        )
+    if set(spans) != set(ids):
+        raise NotFound("Traces not found")
+    try:
+        from tracer.utils.media_offload import resolve_media
+    except ImportError:
+        from model_hub._compat.media_offload import resolve_media
+
+    # Offloaded media lands in the dataset as data URIs, never as tokens.
+    spans = {id: resolve_media(spans[id], project.pk) for id in ids}
+    return [
+        {
+            field: _export_span_field_value(spans[id], field)
+            for field in ("input", "output")
+        }
+        for id in ids
+    ]
+
+
+# One preview batch, like trace_rows and copied_rows; a commit names at most
+# this many temp ids.
+MAX_SESSIONS = 100
+SESSION_FIELDS = ("session_id", "user_id", "metrics", "turns")
+
+
+def session_rows(request, project, source):
+    """One row per session, from the Observe session export."""
+    try:
+        from tracer.services.dataset_sources import preview_sources
+    except ImportError:
+        from model_hub._compat.dataset_sources import preview_sources
+    try:
+        from tracer.views.dataset import _session_rows_for_request
+    except ImportError:
+        from model_hub._compat.ext_symbols import _session_rows_for_request
+
+    if source.get("session_ids"):
+        ids = list(dict.fromkeys(str(value) for value in source["session_ids"]))
+    else:
+        preview = preview_sources(
+            project,
+            {"source_kind": "sessions", "failures_only": False},
+            request=request,
+        )
+        if preview["limited"]:
+            raise ValidationError(f"Select at most {MAX_SESSIONS} sessions per batch.")
+        ids = list(
+            dict.fromkeys(
+                item["session_id"] for item in preview["items"] if item["session_id"]
+            )
+        )
+    if len(ids) > MAX_SESSIONS:
+        raise ValidationError(f"Select at most {MAX_SESSIONS} sessions per batch.")
+    if not ids:
+        return []
+    try:
+        return _session_rows_for_request(
+            request,
+            {
+                "project": project.id,
+                "session_ids": ids,
+                # Every session field, so the mapping can pick any of them.
+                "mapping_config": [
+                    {"col_name": field, "span_field": field} for field in SESSION_FIELDS
+                ],
+            },
+        )
+    except ValueError as exc:
+        # The export's limits and missing sessions, in its own plain words.
+        raise ValidationError(str(exc)) from None
+
+
+def _session_value(values, column, expected):
+    name = column.name.lower()
+    turns = values.get("turns") or []
+    if name.startswith("expected"):
+        if expected == "production_output" and turns:
+            return turns[-1].get("output")
+        return None
+    if name in ("question", "prompt", "input"):
+        return turns[0].get("input") if turns else None
+    if name in ("response", "output"):
+        return turns[-1].get("output") if turns else None
+    if name in ("conversation", "source_conversation"):
+        # A json column holds an object: the sheet's conversation shape.
+        return {"turns": turns}
+    field = {"session": "session_id", "user": "user_id"}.get(name, name)
+    return values.get(field) if field in SESSION_FIELDS else None
+
+
+def map_rows(rows, columns, data):
+    mapping = {item["target"]: item["from"] for item in data.get("mapping", [])}
+    if len(mapping) != len(data.get("mapping", [])) or set(mapping) - {
+        c.name for c in columns
+    }:
+        raise ValidationError("Mapping must name distinct existing target columns.")
+    result = []
+    for values in rows:
+        record = {}
+        for column in columns:
+            rule = mapping.get(column.name)
+            if rule and rule.get("empty"):
+                value = None
+            elif rule:
+                if rule["field"] not in values:
+                    raise ValidationError("Mapping source field not found.")
+                value = values[rule["field"]]
+            elif data["source"]["kind"] == "traces":
+                field = {
+                    "question": "input",
+                    "prompt": "input",
+                    "input": "input",
+                    "response": "output",
+                    "output": "output",
+                }.get(column.name.lower())
+                if column.name.lower().startswith("expected"):
+                    field = (
+                        "output" if data["expected"] == "production_output" else None
+                    )
+                value = values.get(field)
+            elif data["source"]["kind"] == "sessions":
+                value = _session_value(values, column, data["expected"])
+            else:
+                value = values.get(column.name)
+            # Source clients may return native dates, decimals, and UUIDs;
+            # normalize them before validation and before storing preview JSON.
+            if value is not None:
+                value = plain(value)
+            if value is not None and not valid_value(value, column.data_type):
+                if column.data_type == "text" and data["source"]["kind"] in (
+                    "traces",
+                    "sessions",
+                ):
+                    value = json.dumps(value, ensure_ascii=False, default=_json_default)
+                else:
+                    raise ValidationError(
+                        f'Value does not match column "{column.name}".'
+                    )
+            record[column.name] = value
+        result.append(record)
+    if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_BYTES:
+        raise ValidationError("Rows exceed the import size limit.")
+    return result
+
+
+# ---- match_rows: attach traces to rows that already exist --------------------------
+
+BASIS = ["description", "rows", "all", "kb"]
+MATCH_MAX_ITEMS = 5000
+MATCH_MAX_ROWS = 10000
+MATCH_LISTED = 50
+MATCH_WINDOWS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
+TRACE_FIELDS = ("input", "output", "trace_id", "span_id", "session_id", "metadata")
+
+
+def _condition_holds(condition, metadata):
+    found = metadata.get(condition["key"])
+    found = "" if found is None else str(found)
+    wanted = condition.get("value", "")
+    if condition["op"] == "=":
+        return found == wanted
+    if condition["op"] == "≠":
+        return found != wanted
+    return wanted in found
+
+
+def trace_match_items(request, project, source):
+    """The root span of each trace the source selects: id, input, metadata, session.
+
+    One bounded read of the project's own spans; a source that selects more than
+    MATCH_MAX_ITEMS traces is refused, never cut short."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    filters = source.get("filters") or {}
+    since = timezone.now() - MATCH_WINDOWS[filters.get("window", "7d")]
+    where = [
+        "project_id = %(project)s",
+        "org_id = %(org)s",
+        "parent_span_id = ''",
+        "is_deleted = 0",
+    ]
+    params = {"project": str(project.id), "org": str(project.organization_id)}
+    if source.get("trace_ids"):
+        where.append("trace_id IN %(trace_ids)s")
+        params["trace_ids"] = tuple(str(value) for value in source["trace_ids"])
+    else:
+        where.append("start_time >= %(since)s")
+        params["since"] = since
+    if source.get("project_version"):
+        where.append("project_version_id = %(version)s")
+        params["version"] = str(source["project_version"])
+    with get_reader() as reader:
+        rows = reader._client.query(
+            "SELECT id, trace_id, input, toJSONString(metadata), "
+            "toString(trace_session_id), start_time FROM spans FINAL WHERE "
+            + " AND ".join(where)
+            + " ORDER BY start_time, id LIMIT %(limit)s",
+            parameters={**params, "limit": MATCH_MAX_ITEMS + 1},
+        ).result_rows
+    if len(rows) > MATCH_MAX_ITEMS:
+        raise ValidationError(
+            f"More than {MATCH_MAX_ITEMS} traces match. Narrow the window or the filters."
+        )
+    items = []
+    for span_id, trace_id, text, metadata, session_id, started in rows:
+        try:
+            metadata = json.loads(metadata) if metadata else {}
+        except ValueError:
+            metadata = {}
+        items.append(
+            {
+                "trace_id": str(trace_id),
+                "span_id": str(span_id),
+                "input": text,
+                "metadata": metadata if isinstance(metadata, dict) else {},
+                "session_id": session_id
+                if session_id not in (None, "", "NULL")
+                else None,
+                "start_time": started.isoformat()
+                if hasattr(started, "isoformat")
+                else str(started),
+            }
+        )
+    conditions = filters.get("conditions") or []
+    return [
+        item
+        for item in items
+        if all(_condition_holds(c, item["metadata"]) for c in conditions)
+    ]
+
+
+def _live_rows(dataset):
+    rows = list(
+        Row.no_workspace_objects.filter(dataset=dataset, deleted=False).order_by(
+            "order", "id"
+        )[: MATCH_MAX_ROWS + 1]
+    )
+    if len(rows) > MATCH_MAX_ROWS:
+        raise ValidationError(f"Matching supports at most {MATCH_MAX_ROWS} rows.")
+    return rows
+
+
+def _row_keys(dataset, rows, match, columns):
+    """row key -> rows holding it, by the match rule."""
+    keys = {}
+    if match["by"] == "metadata":
+        for row in rows:
+            keys.setdefault(str(row.id), []).append(row)
+        return keys
+    column = next((c for c in columns if c.name == match["column"]), None)
+    if column is None:
+        raise ValidationError({"match": "The match column is not in the target."})
+    values = dict(
+        Cell.no_workspace_objects.filter(
+            dataset=dataset, column=column, row__in=rows, deleted=False
+        ).values_list("row_id", "value")
+    )
+    for row in rows:
+        value = values.get(row.id)
+        if value is not None and str(value).strip():
+            keys.setdefault(str(value).strip(), []).append(row)
+    return keys
+
+
+def _item_key(item, match):
+    if match["by"] == "metadata":
+        value = item["metadata"].get(match["key"])
+    elif match["by"] == "input":
+        value = item["input"]
+    else:
+        value = item["session_id"]
+    return None if value is None or not str(value).strip() else str(value).strip()
+
+
+def _trace_value(item, field):
+    if field == "metadata":
+        return json.dumps(item["metadata"], ensure_ascii=False)
+    return item.get(field)
+
+
+def match_rows(dataset, columns, items, data, project):
+    """Which row each trace belongs to. Never a guess: a trace whose key names no
+    row, or more than one, is listed as unmatched; a row with more traces than
+    ``max_trials`` keeps the latest ones and the summary counts the others."""
+    match = data["match"]
+    max_trials = data.get("max_trials", 1)
+    rows = _live_rows(dataset)
+    keys = _row_keys(dataset, rows, match, columns)
+    names = {c.name: c for c in columns}
+    mapping = {m["target"]: m["from"] for m in data.get("mapping", [])}
+    if len(mapping) != len(data.get("mapping", [])) or set(mapping) - set(names):
+        raise ValidationError("Mapping must name distinct existing target columns.")
+    per_row, unmatched = {}, []
+    for item in sorted(items, key=lambda i: (i["start_time"], i["span_id"])):
+        found = keys.get(_item_key(item, match) or "", [])
+        if len(found) != 1:
+            unmatched.append(item["trace_id"])
+            continue
+        per_row.setdefault(found[0].id, []).append(item)
+    out, superseded = [], 0
+    by_id = {row.id: row for row in rows}
+    for index, (row_id, traces) in enumerate(per_row.items()):
+        kept = traces[-max_trials:]
+        superseded += len(traces) - len(kept)
+        cells = {}
+        for target, rule in mapping.items():
+            if rule.get("empty"):
+                value = None
+            else:
+                if rule["field"] not in TRACE_FIELDS:
+                    raise ValidationError("Mapping source field not found.")
+                value = _trace_value(kept[-1], rule["field"])
+            kind = names[target].data_type
+            if value is not None and not valid_value(value, kind):
+                if kind != "text":
+                    raise ValidationError(f'Value does not match column "{target}".')
+                value = json.dumps(value, ensure_ascii=False, default=_json_default)
+            cells[target] = value
+        out.append(
+            {
+                "temp_id": str(index),
+                "status": "match",
+                "row_id": str(row_id),
+                "row_label": f"Row {by_id[row_id].order + 1}",
+                "cells": cells,
+                "traces": [
+                    {
+                        "trace_id": t["trace_id"],
+                        "span_id": t["span_id"],
+                        "project_id": str(project.id),
+                        "start_time": t["start_time"],
+                    }
+                    for t in kept
+                ],
+            }
+        )
+    open_rows = [row for row in rows if row.id not in per_row]
+    summary = {
+        "matched": len(out),
+        "unmatched_rows": len(open_rows),
+        "unmatched_row_ids": [str(r.id) for r in open_rows[:MATCH_LISTED]],
+        "unmatched_row_labels": [
+            f"Row {r.order + 1}" for r in open_rows[:MATCH_LISTED]
+        ],
+        "unmatched_items": {
+            "count": len(unmatched),
+            "listed": unmatched[:MATCH_LISTED],
+        },
+        "rows_with_more_than_trials": sum(
+            1 for traces in per_row.values() if len(traces) > max_trials
+        ),
+        "superseded_traces": superseded,
+        "add": 0,
+        "skip_duplicates": superseded,
+        "needs_review": len(out),
+        "rejected": len(unmatched),
+    }
+    return out, summary
+
+
+def prepare_match_preview(request, dataset, project, data, source_record):
+    columns = writable_columns(dataset)
+    if len(columns) > 100:
+        raise ValidationError("Choose a target with 1 to 100 writable columns.")
+    snapshot = plain(schema_snapshot(columns))
+    column_result = [
+        {"id": str(c.id), "name": c.name, "data_type": c.data_type} for c in columns
+    ]
+    if data["estimate_only"]:
+        return {"columns": column_result, "estimate": None, "supported_basis": BASIS}
+    wanted = data["match"].get("column")
+    if wanted and wanted not in {c.name for c in columns}:
+        raise ValidationError({"match": "The match column is not in the target."})
+    traces = trace_match_items(request, project, data["source"])
+    items, summary = match_rows(dataset, columns, traces, data, project)
+    job = DatasetImportJob.objects.create(
+        dataset=dataset,
+        workspace=request_workspace(request),
+        user=request.user,
+        source=source_record,
+        config=plain(data),
+        snapshot=snapshot,
+        items=items,
+        total=len(items),
+    )
+    return {
+        "preview_id": str(job.id),
+        "items": items,
+        "columns": column_result,
+        "total": len(items),
+        "summary": summary,
+    }
+
+
+def _trace_links(row, new_links):
+    from model_hub.services.dataset_row_state import user_metadata
+
+    have = user_metadata(row.metadata or {}).get("traces") or []
+    seen = {link.get("trace_id") for link in have if isinstance(link, dict)}
+    return list(have) + [link for link in new_links if link["trace_id"] not in seen]
+
+
+def write_matches(request, dataset, items, columns):
+    """Write each matched row's trace links and mapped cells. A versioned grid
+    takes them through the version save path, like a person's edit; any other
+    grid is written in place. Nothing is created or deleted."""
+    from model_hub.services.dataset_row_state import user_metadata
+
+    ids = [item["row_id"] for item in items]
+    rows = {
+        str(row.id): row
+        for row in Row.no_workspace_objects.select_for_update().filter(
+            dataset=dataset, deleted=False, id__in=ids
+        )
+    }
+    if set(ids) - set(rows):
+        raise ImportConflict()
+    by_name = {c.name: c for c in columns}
+    latest = (
+        DatasetVersion.objects.filter(dataset=dataset)
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    if latest is not None:
+        from model_hub.services.dataset_version_save import SaveError, save_version
+
+        operations = []
+        for item in items:
+            row = rows[item["row_id"]]
+            operations.append(
+                {
+                    "op": "set_row_metadata",
+                    "row_id": item["row_id"],
+                    "metadata": {"traces": _trace_links(row, item["traces"])},
+                }
+            )
+            for name, value in item["cells"].items():
+                operations.append(
+                    {
+                        "op": "update_cell",
+                        "row_id": item["row_id"],
+                        "column_id": str(by_name[name].id),
+                        "value": value,
+                        "source": {"kind": "trace_match"},
+                    }
+                )
+        try:
+            save_version(
+                request,
+                dataset.id,
+                {
+                    "base_version_id": latest.id,
+                    "description": f"Matched traces to {len(items)} "
+                    + ("row" if len(items) == 1 else "rows"),
+                    "operations": operations,
+                },
+            )
+        except SaveError as error:
+            if error.status == 409:
+                raise ImportConflict() from None
+            if error.message == "There are no changes to save.":
+                return len(items)
+            raise ValidationError(
+                error.message if isinstance(error.message, str) else "Save failed."
+            ) from None
+        return len(items)
+    for item in items:
+        row = rows[item["row_id"]]
+        metadata = dict(row.metadata or {})
+        metadata["metadata"] = {
+            **user_metadata(metadata),
+            "traces": _trace_links(row, item["traces"]),
+        }
+        row.metadata = metadata
+        row.save(update_fields=["metadata"])
+        for name, value in item["cells"].items():
+            column = by_name[name]
+            encoded = None if value is None else encode_value(value, column.data_type)
+            if not Cell.no_workspace_objects.filter(row=row, column=column).update(
+                value=encoded, deleted=False
+            ):
+                Cell.no_workspace_objects.create(
+                    dataset=dataset, row=row, column=column, value=encoded
+                )
+    return len(items)
+
+
+# ---- a new dataset as the target ------------------------------------------------------
+
+
+def _new_columns(origin, source):
+    """The columns a new dataset gets: the source's, or the ones named by column_map."""
+    columns = writable_columns(origin)
+    if any(
+        c.data_type
+        not in {"text", "integer", "float", "boolean", "json", "array", "datetime"}
+        for c in columns
+    ):
+        raise ValidationError("Source contains unsupported import column types.")
+    chosen = source.get("column_map")
+    if chosen is None:
+        return [(c, c.name) for c in columns]
+    by_name = {c.name: c for c in columns}
+    if set(chosen) - set(by_name):
+        raise ValidationError("column_map names a column the source does not have.")
+    pairs = [(by_name[name], new.strip()) for name, new in chosen.items()]
+    new_names = [new for _, new in pairs]
+    if not all(new_names) or len(set(new_names)) != len(new_names):
+        raise ValidationError("New column names must be distinct and not empty.")
+    return pairs
+
+
+def _check_new_name(request, name):
+    from model_hub.validators.dataset_validators import validate_dataset_name_unique
+
+    validate_dataset_name_unique(name, request_organization(request))
+
+
+def prepare_new_target_preview(request, data):
+    if not request_workspace(request):
+        raise PermissionDenied("An authorized workspace is required.")
+    name = data["target"]["new"]["name"]
+    _check_new_name(request, name)
+    origin = authorize_source(request, None, data["source"])
+    pairs = _new_columns(origin, data["source"])
+    if not pairs or len(pairs) > 100:
+        raise ValidationError("Choose 1 to 100 columns to copy.")
+    column_result = [{"name": new, "data_type": c.data_type} for c, new in pairs]
+    v1 = {
+        "name": name,
+        "rows": 0,
+        "columns": len(pairs),
+        "note": "Imported from a dataset",
+    }
+    if data["estimate_only"]:
+        return {
+            "columns": column_result,
+            "estimate": None,
+            "supported_basis": BASIS,
+            "v1": v1,
+        }
+    records = copied_rows(origin, data["source"])
+    rows = [{new: record[c.name] for c, new in pairs} for record in records]
+    items = [
+        {"temp_id": str(index), "status": "new", "cells": row}
+        for index, row in enumerate(rows)
+    ]
+    v1["rows"] = len(items)
+    job = DatasetImportJob.objects.create(
+        dataset=None,
+        workspace=request_workspace(request),
+        user=request.user,
+        config=plain(data),
+        snapshot=plain([(new, c.data_type) for c, new in pairs]),
+        items=items,
+        total=len(items),
+    )
+    return {
+        "preview_id": str(job.id),
+        "items": items,
+        "columns": column_result,
+        "total": len(items),
+        "v1": v1,
+        "summary": {
+            "add": len(items),
+            "skip_duplicates": 0,
+            "needs_review": len(items),
+            "rejected": 0,
+        },
+    }
+
+
+def _admit_new_dataset(request, rows):
+    """The plan limits the manual create path applies to a new dataset and its rows."""
+    from model_hub.views import develop_dataset as views
+    from model_hub.views.utils.dataset_limit import dataset_add_refusal
+
+    guard = views.log_and_deduct_cost_for_resource_request
+    if guard is None:
+        return
+    organization, workspace = request_organization(request), request_workspace(request)
+    entry = guard(
+        organization,
+        api_call_type=views.APICallTypeChoices.DATASET_ADD.value,
+        workspace=workspace,
+    )
+    if dataset_add_refusal(entry) is not None:
+        raise PlatformFeatureThrottled(
+            "The dataset limit of this plan is reached. Nothing was created.", 0
+        )
+    entry.status = views.APICallStatusChoices.SUCCESS.value
+    entry.save()
+    if rows:
+        entry = guard(
+            organization,
+            api_call_type=views.APICallTypeChoices.ROW_ADD.value,
+            config={"total_rows": rows},
+            workspace=workspace,
+        )
+        if (
+            entry is None
+            or entry.status == views.APICallStatusChoices.RESOURCE_LIMIT.value
+        ):
+            raise PlatformFeatureThrottled(views.ROW_LIMIT_REACHED_MESSAGE, 0)
+        entry.status = views.APICallStatusChoices.SUCCESS.value
+        entry.save()
+
+
+def commit_new_target(request, data):
+    """Create the dataset and write the previewed rows into it in one transaction."""
+    from model_hub.views.datasets.create.blank_grid import create_blank_grid
+
+    workspace = request_workspace(request)
+    if not workspace:
+        raise PermissionDenied("An authorized workspace is required.")
+    with transaction.atomic():
+        mine = DatasetImportJob.objects.select_for_update().filter(
+            workspace=workspace, user=request.user, config__target__new__isnull=False
+        )
+        job = mine.filter(id=data["preview_id"]).first()
+        if job is None:
+            raise NotFound("Preview not found")
+        fingerprint = digest(data)
+        existing = mine.filter(idempotency_key=data["idempotency_key"]).first()
+        if existing and (existing.pk != job.pk or existing.fingerprint != fingerprint):
+            raise ImportConflict()
+        if job.state != "preview":
+            if job.fingerprint != fingerprint:
+                raise ImportConflict()
+            return describe_job(job)
+        preview_data = {
+            k: v
+            for k, v in data.items()
+            if k not in ("preview_id", "idempotency_key", "temp_ids", "edits")
+        }
+        preview_data["op"] = "preview"
+        if plain(preview_data) != job.config:
+            raise ImportConflict()
+        names = {name for name, _ in job.snapshot}
+        selected = data.get("temp_ids", [item["temp_id"] for item in job.items])
+        allowed = {item["temp_id"] for item in job.items}
+        if (
+            len(set(selected)) != len(selected)
+            or set(selected) - allowed
+            or set(data.get("edits", {})) - set(selected)
+        ):
+            raise ValidationError(
+                "Selection contains unknown or repeated preview rows."
+            )
+        items = [item for item in job.items if item["temp_id"] in selected]
+        for item in items:
+            edits = data.get("edits", {}).get(item["temp_id"], {})
+            if set(edits) - names:
+                raise ValidationError("Edit contains unknown columns.")
+            item["cells"].update(edits)
+        name = data["target"]["new"]["name"]
+        _check_new_name(request, name)
+        authorize_source(request, None, job.config["source"])
+        _admit_new_dataset(request, len(items))
+        dataset = create_blank_grid(
+            name=name,
+            organization=request_organization(request),
+            workspace=workspace,
+            user=request.user,
+            row_count=0,
+            columns=[{"name": n, "type": kind} for n, kind in job.snapshot],
+        )
+        columns = writable_columns(dataset)
+        # Validates edited values against the new columns without remapping them.
+        for item in items:
+            for column in columns:
+                value = item["cells"].get(column.name)
+                if value is not None and not valid_value(value, column.data_type):
+                    raise ValidationError(
+                        f'Value does not match column "{column.name}".'
+                    )
+        write_rows(dataset, items, columns)
+        job.dataset, job.items, job.total = dataset, items, len(items)
+        job.idempotency_key, job.fingerprint = data["idempotency_key"], fingerprint
+        job.state, job.done, job.error = "done", len(items), None
+        job.result = {
+            "dataset_id": str(dataset.id),
+            "dataset_name": dataset.name,
+            "rows_created": len(items),
+            "added": len(items),
+        }
+        job.save()
+    return describe_job(job)
+
+
+# ---- kb_refresh: add the knowledge-base passages the dataset does not cite yet -----------
+
+KB_CITATION = re.compile(r"^kb:([0-9a-fA-F-]{36})/")
+
+
+def _cited_knowledge_bases(dataset, columns):
+    citation = next((c for c in columns if c.name == "citation"), None)
+    if citation is None:
+        return []
+    found = []
+    for value in Cell.no_workspace_objects.filter(
+        dataset=dataset, column=citation, deleted=False
+    ).values_list("value", flat=True):
+        match = KB_CITATION.match(value or "")
+        if match and match.group(1).lower() not in found:
+            found.append(match.group(1).lower())
+    return found
+
+
+def refresh_rows(request, dataset, columns, source):
+    kinds = {c.name: c.data_type for c in columns}
+    if kinds.get("context") != "text" or kinds.get("citation") != "text":
+        raise ValidationError(
+            "Knowledge-base refresh needs text columns named context and citation."
+        )
+    kb_ids = (
+        [str(source["kb_id"])]
+        if source.get("kb_id")
+        else _cited_knowledge_bases(dataset, columns)
+    )
+    if not kb_ids:
+        raise ValidationError(
+            "This dataset cites no knowledge base. Add rows from one first."
+        )
+    cited = set(
+        Cell.no_workspace_objects.filter(
+            dataset=dataset,
+            column__name="citation",
+            column__deleted=False,
+            deleted=False,
+        ).values_list("value", flat=True)
+    )
+    rows = []
+    for kb_id in kb_ids:
+        sources = generation_sources(request, dataset, columns, {"kb_id": kb_id})
+        for passage in sources.get("passages", []):
+            if passage["citation"] in cited:
+                continue
+            cited.add(passage["citation"])
+            rows.append({"context": passage["text"], "citation": passage["citation"]})
+    return rows
+
+
+def prepare_preview(request, data, *, source_record=None):
+    if "new" in data["target"]:
+        return prepare_new_target_preview(request, data)
+    dataset = dataset_for(request, data["target"]["dataset_id"])
+    source = data["source"]
+    origin = authorize_source(request, dataset, source)
+    if data.get("shape") == "match_rows":
+        return prepare_match_preview(request, dataset, origin, data, source_record)
+    columns = writable_columns(dataset)
+    if not columns or len(columns) > 100:
+        raise ValidationError("Choose a target with 1 to 100 writable columns.")
+    if any(
+        c.data_type
+        not in {"text", "integer", "float", "boolean", "json", "array", "datetime"}
+        for c in columns
+    ):
+        raise ValidationError("Target contains unsupported import column types.")
+    column_result = [
+        {"id": str(c.id), "name": c.name, "data_type": c.data_type} for c in columns
+    ]
+    snapshot = plain(schema_snapshot(columns))
+    if data["estimate_only"]:
+        return {
+            "columns": column_result,
+            "estimate": None,
+            "supported_basis": BASIS,
+        }
+    if source.get("mode") == "kb_refresh":
+        rows = refresh_rows(request, dataset, columns, source)
+    elif source["kind"] == "generate":
+        config = generation_config(dataset, columns, source)
+        validate_schema(columns, config)
+        sources = generation_sources(request, dataset, columns, config)
+        rows = generate_batch(request, dataset, config, sources)
+        validate_citations(rows, sources)
+    elif source["kind"] == "dataset":
+        rows = copied_rows(origin, source)
+    elif source["kind"] == "sessions":
+        rows = session_rows(request, origin, source)
+    else:
+        rows = trace_rows(request, origin, source)
+    if source.get("mode") != "kb_refresh":
+        rows = map_rows(rows, columns, data)
+    else:
+        # Only the two columns a passage fills; every other cell stays empty.
+        rows = [{c.name: row.get(c.name) for c in columns} for row in rows]
+    items = [
+        {"temp_id": str(index), "status": "new", "cells": row}
+        for index, row in enumerate(rows)
+    ]
+    job = DatasetImportJob.objects.create(
+        dataset=dataset,
+        workspace=request_workspace(request),
+        user=request.user,
+        source=source_record,
+        config=plain(data),
+        snapshot=snapshot,
+        items=items,
+        total=len(items),
+    )
+    return {
+        "preview_id": str(job.id),
+        "items": items,
+        "columns": column_result,
+        "total": len(items),
+        "summary": {
+            "add": len(items),
+            "skip_duplicates": 0,
+            "needs_review": len(items),
+            "rejected": 0,
+        },
+    }
+
+
+def describe_job(job):
+    return {
+        "job_id": str(job.id),
+        "state": job.state,
+        "dataset_id": str(job.dataset_id),
+        "done": job.done,
+        "total": job.total,
+        "result": job.result,
+        "error": job.error,
+    }
+
+
+def jobs_for(request):
+    if not request_workspace(request):
+        raise PermissionDenied("An authorized workspace is required.")
+    return DatasetImportJob.objects.filter(
+        dataset__in=scoped_dataset_queryset(request),
+        workspace=request_workspace(request),
+    )
+
+
+def dispatch(job):
+    if job.state not in ("queued", "failed"):
+        return
+    try:
+        run_import_job.delay(str(job.id))
+    except Exception:
+        # The durable queued record survives a broker failure. The same commit
+        # or refresh key re-dispatches it, without ever creating another batch.
+        raise ImportUnavailable() from None
+
+
+def commit_preview(request, data, *, dispatch_now=True):
+    if "new" in data["target"]:
+        return commit_new_target(request, data)
+    with transaction.atomic():
+        dataset = dataset_for(request, data["target"]["dataset_id"], lock=True)
+        authorize_source(request, dataset, data["source"])
+        job = (
+            jobs_for(request)
+            .select_for_update()
+            .filter(id=data["preview_id"], dataset=dataset)
+            .first()
+        )
+        if job is None:
+            raise NotFound("Preview not found")
+        fingerprint = digest(data)
+        existing = DatasetImportJob.objects.filter(
+            dataset=dataset, idempotency_key=data["idempotency_key"]
+        ).first()
+        if existing and (existing.pk != job.pk or existing.fingerprint != fingerprint):
+            raise ImportConflict()
+        if job.state != "preview":
+            if job.fingerprint != fingerprint:
+                raise ImportConflict()
+        else:
+            preview_data = {
+                k: v
+                for k, v in data.items()
+                if k not in ("preview_id", "idempotency_key", "temp_ids", "edits")
+            }
+            preview_data["op"] = "preview"
+            if plain(preview_data) != job.config:
+                raise ImportConflict()
+            if plain(schema_snapshot(writable_columns(dataset))) != job.snapshot:
+                raise ImportConflict()
+            selected = data.get("temp_ids", [item["temp_id"] for item in job.items])
+            allowed = {item["temp_id"] for item in job.items}
+            if (
+                len(set(selected)) != len(selected)
+                or set(selected) - allowed
+                or set(data.get("edits", {})) - set(selected)
+            ):
+                raise ValidationError(
+                    "Selection contains unknown or repeated preview rows."
+                )
+            items = [item for item in job.items if item["temp_id"] in selected]
+            columns = writable_columns(dataset)
+            names = {c.name for c in columns}
+            if data.get("shape") == "match_rows" and data.get("edits"):
+                raise ValidationError("A match cannot be edited before import.")
+            for item in items:
+                edits = data.get("edits", {}).get(item["temp_id"], {})
+                if set(edits) - names:
+                    raise ValidationError("Edit contains unknown columns.")
+                item["cells"].update(edits)
+            if data.get("shape") != "match_rows":
+                # Validates edited values without remapping them a second time.
+                map_rows(
+                    [item["cells"] for item in items],
+                    columns,
+                    {"source": {"kind": "dataset"}},
+                )
+            if data["source"].get("kb_id") and data.get("edits"):
+                raise ValidationError(
+                    "Grounded previews cannot be edited before import."
+                )
+            job.items, job.total = items, len(items)
+            job.idempotency_key, job.fingerprint, job.state = (
+                data["idempotency_key"],
+                fingerprint,
+                "queued",
+            )
+            job.save()
+    if dispatch_now:
+        dispatch(job)
+    return describe_job(job)
+
+
+def write_rows(dataset, items, columns):
+    # Reuse the existing atomic import/copy writer, not a second Row/Cell writer.
+    try:
+        from tracer.views.dataset import create_new_session_cells
+    except ImportError:
+        from model_hub._compat.ext_symbols import create_new_session_cells
+
+    encoded = [
+        {
+            c.name: None
+            if item["cells"][c.name] is None
+            else encode_value(item["cells"][c.name], c.data_type)
+            for c in columns
+        }
+        for item in items
+    ]
+    create_new_session_cells(
+        encoded, dataset, [{"column": c, "span_field": c.name} for c in columns]
+    )
+
+
+def execute_import_job(job_id):
+    try:
+        with transaction.atomic():
+            job = DatasetImportJob.objects.select_related(
+                "dataset__organization", "workspace", "user"
+            ).get(id=job_id)
+            from model_hub.models.develop_dataset import Dataset
+
+            Dataset.no_workspace_objects.select_for_update().get(id=job.dataset_id)
+            job = DatasetImportJob.objects.select_for_update().get(id=job_id)
+            if job.state == "done":
+                return job.result
+            if job.state not in ("queued", "failed"):
+                raise ValidationError("Import is not committed.")
+            request = SimpleNamespace(
+                user=job.user,
+                organization=job.dataset.organization,
+                workspace=job.workspace,
+            )
+            set_workspace_context(
+                workspace=job.workspace,
+                organization=job.dataset.organization,
+                user=job.user,
+            )
+            if not job.user.is_active or not job.user.can_write_to_workspace(
+                job.workspace
+            ):
+                raise PermissionDenied("Workspace access revoked.")
+            dataset = dataset_for(request, job.dataset_id, lock=True)
+            from model_hub.services.dataset_share import access_view
+
+            if not access_view(request, dataset)["me"]["perms"]["edit"]:
+                raise PermissionDenied("Dataset edit access revoked.")
+            authorize_source(request, dataset, job.config["source"])
+            columns = writable_columns(dataset)
+            if plain(schema_snapshot(columns)) != job.snapshot:
+                raise ImportConflict()
+            if job.config.get("shape") == "match_rows":
+                updated = write_matches(request, dataset, job.items, columns)
+                job.result = {
+                    "dataset_id": str(dataset.id),
+                    "rows_created": 0,
+                    "added": 0,
+                    "rows_updated": updated,
+                    "matched": updated,
+                }
+            else:
+                write_rows(dataset, job.items, columns)
+                job.result = {
+                    "dataset_id": str(dataset.id),
+                    "rows_created": job.total,
+                    "added": job.total,
+                }
+            job.state, job.done, job.error = "done", job.total, None
+            job.save(update_fields=["state", "done", "result", "error"])
+            return job.result
+    except Exception:
+        DatasetImportJob.objects.filter(id=job_id).exclude(
+            state__in=["done", "preview"]
+        ).update(
+            state="failed",
+            done=0,
+            error="Import failed. Retry with the same request key.",
+        )
+        raise
+    finally:
+        clear_workspace_context()
+
+
+@temporal_activity(max_retries=3, time_limit=600, queue="tasks_l")
+def run_import_job(job_id):
+    return execute_import_job(job_id)
+
+
+def delete_stale_previews(now=None):
+    """Delete previews older than PREVIEW_MAX_AGE that were never committed."""
+    cutoff = (now or timezone.now()) - PREVIEW_MAX_AGE
+    deleted = 0
+    while True:
+        with transaction.atomic():
+            # Skip a preview a commit holds locked; the lock keeps the rest in
+            # "preview" until they are deleted.
+            ids = list(
+                DatasetImportJob.objects.select_for_update(skip_locked=True)
+                .filter(state="preview", created_at__lt=cutoff)
+                .values_list("id", flat=True)[:PREVIEW_SWEEP_BATCH]
+            )
+            if not ids:
+                return deleted
+            DatasetImportJob.objects.filter(id__in=ids).delete()
+        deleted += len(ids)
+        if len(ids) < PREVIEW_SWEEP_BATCH:
+            return deleted
+
+
+@temporal_activity(time_limit=300, queue="default")
+def sweep_stale_import_previews():
+    return delete_stale_previews()
+
+
+@temporal_activity(max_retries=3, retry_delay=300, time_limit=1800, queue="default")
+def sweep_import_image_slots():
+    """Delete the stored objects and claims of imported image slots whose
+    dataset, row or column is gone (import_image_slots.sweep_orphaned_slots).
+    """
+    from model_hub.services.import_image_slots import (
+        SWEEP_FAILURES,
+        sweep_orphaned_slots,
+    )
+
+    totals = sweep_orphaned_slots()
+    failed = {r: n for r, n in totals["kept"].items() if r in SWEEP_FAILURES}
+    if failed:
+        # Everything else was swept; fail so the retry policy runs it again
+        # soon rather than at the next hourly run.
+        raise RuntimeError(f"import image slot sweep left claims: {failed}")
+    return totals
+
+
+def source_for(request, dataset_id, source_id=None):
+    dataset = dataset_for(request, dataset_id)
+    sources = DatasetImportSource.objects.filter(dataset=dataset)
+    if source_id is None:
+        return dataset, sources
+    source = sources.filter(pk=source_id).first()
+    if source is None:
+        raise NotFound("Source not found")
+    authorize_source(request, dataset, source.config["source"])
+    return dataset, source
+
+
+def describe_source(source):
+    return {
+        "id": str(source.id),
+        "name": source.name,
+        "import": source.config,
+        "window": source.window,
+        "on_refresh": source.on_refresh,
+        "paused": source.paused,
+    }
+
+
+def refresh_source(request, dataset_id, source_id, key):
+    with transaction.atomic():
+        dataset = dataset_for(request, dataset_id, lock=True)
+        _, source = source_for(request, dataset_id, source_id)
+        if source.paused:
+            raise ImportConflict("Resume this source before refreshing.")
+        existing = (
+            jobs_for(request).filter(dataset=dataset, idempotency_key=key).first()
+        )
+        if existing:
+            if existing.source_id != source.id:
+                raise ImportConflict()
+        else:
+            # A refresh starts a new preview, so it takes from the same per-user
+            # budget as an import preview; a same-key retry starts none.
+            limit_previews(request.user)
+            preview = prepare_preview(request, source.config, source_record=source)
+            data = {
+                **source.config,
+                "op": "commit",
+                "preview_id": preview["preview_id"],
+                "idempotency_key": str(key),
+            }
+            # Dispatch only after the source refresh transaction has committed.
+            transaction.on_commit(
+                lambda: dispatch(DatasetImportJob.objects.get(id=preview["preview_id"]))
+            )
+            return commit_preview_without_dispatch(request, data)
+    dispatch(existing)
+    return describe_job(existing)
+
+
+def commit_preview_without_dispatch(request, data):
+    return commit_preview(request, data, dispatch_now=False)

@@ -8,6 +8,11 @@ from django.db.models import Q
 
 from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+
+try:
+    from evaluations.usage_step import activity_workflow_run, step_event_id
+except ImportError:
+    from model_hub._compat.eval_usage_step import activity_workflow_run, step_event_id
 from model_hub.models.choices import AnnotationTypeChoices, CellStatus, StatusType
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -240,6 +245,7 @@ class AutoAnnotation:
                 if not usage_check.allowed:
                     raise ValueError(usage_check.reason or "Usage limit exceeded")
 
+            workflow_run = activity_workflow_run()
             for _index, row in enumerate(rows):
                 if (
                     self.annotation_label.type
@@ -387,8 +393,22 @@ class AutoAnnotation:
                             and UsageEvent is not None
                             and BillingEventType is not None
                         ):
+                            step_id = step_event_id(
+                                {
+                                    "evaluated": row.id,
+                                    "run": workflow_run,
+                                    "evaluator": (
+                                        "auto_annotation",
+                                        self.annotation.id,
+                                        self.annotation_label.id,
+                                    ),
+                                }
+                                if workflow_run
+                                else None
+                            )
                             emit(
                                 UsageEvent(
+                                    **({"event_id": step_id} if step_id else {}),
                                     org_id=str(org.id),
                                     event_type=BillingEventType.AUTO_ANNOTATION,
                                     amount=credits,

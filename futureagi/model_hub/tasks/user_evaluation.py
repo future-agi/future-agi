@@ -4,9 +4,6 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from accounts.models import workspace
-from accounts.models.workspace import Workspace
-from agentic_eval.core.utils.functions import detect_input_type
 from django.db import (
     InterfaceError,
     OperationalError,
@@ -16,8 +13,54 @@ from django.db import (
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models.workspace import Workspace
+from agentic_eval.core.utils.functions import detect_input_type
+from analytics.utils import (
+    MixpanelEvents,
+    MixpanelSources,
+    get_mixpanel_properties,
+    track_mixpanel_event,
+)
+from evaluations.engine.instance import resolve_pass_threshold
+
+try:
+    from evaluations.engine.instance import charged_model_for_metric
+except ImportError:
+    from model_hub._compat.ext_symbols import charged_model_for_metric
+from model_hub.models.choices import CellStatus, ModelChoices, SourceChoices, StatusType
+from model_hub.models.develop_dataset import Cell, Column, Row
+from model_hub.models.error_localizer_model import (
+    ErrorLocalizerSource,
+    ErrorLocalizerStatus,
+    ErrorLocalizerTask,
+)
+from model_hub.models.evals_metric import (
+    EXTERNAL_EVAL_TYPE,
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
+from model_hub.models.evaluation import Evaluation
+from model_hub.models.run_prompt import RunPrompter
+from model_hub.services.error_localizer_service import should_run_error_localizer
 from model_hub.services.localization_errors import LocalizationFailure
+from model_hub.utils.api_log_config import parse_api_log_config
+from model_hub.views.develop_optimiser import DevelopOptimizer
+from model_hub.views.eval_runner import EvaluationRunner
+from model_hub.views.experiment_runner import ExperimentRunner
+from sdk.utils.helpers import _get_api_call_type
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.temporal import temporal_activity
+
+# Not used in this module, but imported from it (test_user_evaluation_tasks.py
+# TestDistributedTrackerUsage); kept as part of the module's surface.
+from tfc.utils.distributed_locks import distributed_lock_manager  # noqa: F401
+
+# Distributed state management for tracking running evaluations across instances
+from tfc.utils.distributed_state import evaluation_tracker
+from tfc.utils.error_codes import get_error_for_api_status
 from tfc.utils.media_tools import MediaToolUnavailable
+from tracer.models.observation_span import EvalLogger
 
 logger = structlog.get_logger(__name__)
 try:
@@ -27,41 +70,6 @@ except ImportError:
     from tfc.ee_stub import _ee_activity_stub
 
     ErrorLocalizer = _ee_activity_stub("ErrorLocalizer")
-from analytics.utils import (
-    MixpanelEvents,
-    MixpanelSources,
-    get_mixpanel_properties,
-    track_mixpanel_event,
-)
-from evaluations.engine.instance import resolve_pass_threshold
-from model_hub.models.choices import CellStatus, ModelChoices, SourceChoices, StatusType
-from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.error_localizer_model import (
-    ErrorLocalizerSource,
-    ErrorLocalizerStatus,
-    ErrorLocalizerTask,
-)
-from model_hub.models.evals_metric import (
-    EvalTemplate,
-    EvalTemplateVersion,
-    UserEvalMetric,
-)
-from model_hub.models.evaluation import Evaluation
-from model_hub.models.run_prompt import RunPrompter
-from model_hub.services.error_localizer_service import should_run_error_localizer
-from model_hub.utils.api_log_config import parse_api_log_config
-from model_hub.views.develop_optimiser import DevelopOptimizer
-from model_hub.views.eval_runner import EvaluationRunner
-from model_hub.views.experiment_runner import ExperimentRunner
-from sdk.utils.helpers import _get_api_call_type
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.temporal import temporal_activity
-from tfc.utils.distributed_locks import distributed_lock_manager
-
-# Distributed state management for tracking running evaluations across instances
-from tfc.utils.distributed_state import evaluation_tracker
-from tfc.utils.error_codes import get_error_for_api_status
-from tracer.models.observation_span import EvalLogger
 
 if TYPE_CHECKING:
     from simulate.models.eval_config import SimulateEvalConfig
@@ -83,12 +91,23 @@ except ImportError:
     refund_cost_for_api_call = None
 
 
-def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
+def _mark_cells_usage_limit_error(
+    user_eval_metric,
+    usage_check,
+    row_ids=None,
+    *,
+    prepare_result_columns=False,
+    result_column_ids=None,
+):
     """Write ERROR cells for this eval when a pre-check fails.
 
     Used for credit/usage denials and OSS agent-eval entitlement blocks.
     Pre-checks often fail *before* EvaluationRunner creates RUNNING cells, so
-    we must upsert ERROR cells for every dataset row — not only flip RUNNING.
+    we must upsert ERROR cells, not only flip RUNNING. An explicit row scope
+    limits the write; omitted row_ids retains the dataset-wide behavior.
+    Only ordinary selected dataset runs opt into preparing result columns.
+    Explicit result_column_ids retain the caller's identities (including
+    optimization feedback), without creating columns or changing grid order.
     Otherwise the UI shows empty columns instead of the same error treatment
     as other eval failures.
 
@@ -100,20 +119,103 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
 
         from model_hub.views.eval_runner import bulk_update_or_create_cells
 
+        dataset_id = user_eval_metric.dataset_id
+        if not dataset_id:
+            return
+        preserve_completed = row_ids is None
+        rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+        if row_ids is not None:
+            rows = rows.filter(id__in=row_ids)
+        row_ids = list(rows.values_list("id", flat=True))
+        if not row_ids:
+            return
+
+        if (
+            prepare_result_columns
+            and not preserve_completed
+            and result_column_ids is None
+        ):
+            # A selected first run can be refused before any result columns exist.
+            # Prepare identities only; never reset another row's evidence.
+            from model_hub.models.develop_dataset import Dataset
+            from model_hub.utils.eval_result_columns import (
+                infer_eval_result_column_data_type,
+            )
+
+            with transaction.atomic():
+                dataset = Dataset.no_workspace_objects.select_for_update().get(
+                    id=dataset_id,
+                    organization_id=user_eval_metric.organization_id,
+                    deleted=False,
+                )
+                score = (
+                    Column.objects.filter(
+                        dataset=dataset,
+                        source=SourceChoices.EVALUATION.value,
+                        source_id=str(user_eval_metric.id),
+                        deleted=False,
+                    )
+                    .order_by("created_at", "id")
+                    .first()
+                )
+                if score is None:
+                    score = Column.objects.create(
+                        dataset=dataset,
+                        source=SourceChoices.EVALUATION.value,
+                        source_id=str(user_eval_metric.id),
+                        name=user_eval_metric.name,
+                        data_type=infer_eval_result_column_data_type(
+                            user_eval_metric.template
+                        ),
+                    )
+                result_columns = [score]
+                if (user_eval_metric.config or {}).get("reason_column"):
+                    reasons = Column.objects.filter(
+                        dataset=dataset,
+                        source=SourceChoices.EVALUATION_REASON.value,
+                        source_id=f"{score.id}-sourceid-{user_eval_metric.id}",
+                        deleted=False,
+                    )
+                    reason = reasons.order_by("created_at", "id").first()
+                    if reason is None:
+                        reason = Column.objects.create(
+                            dataset=dataset,
+                            source=SourceChoices.EVALUATION_REASON.value,
+                            source_id=f"{score.id}-sourceid-{user_eval_metric.id}",
+                            name=f"{score.name}-reason",
+                            data_type="text",
+                        )
+                    result_columns.append(reason)
+                order = list(dataset.column_order or [])
+                for column in result_columns:
+                    if str(column.id) not in order:
+                        order.append(str(column.id))
+                dataset.column_order = order
+                dataset.save(update_fields=["column_order"])
+
         # Dataset evals: Column.source_id == uem.id, source = 'evaluation'.
         # Experiment evals: one column per (prompt_config, dataset snapshot,
         # uem) with source = 'experiment_evaluation' and
         # source_id like '{...}-sourceid-{uem.id}'. We need to catch both.
-        eval_columns = Column.objects.filter(
-            Q(source=SourceChoices.EVALUATION.value, source_id=str(user_eval_metric.id))
-            | Q(
-                source=SourceChoices.EXPERIMENT_EVALUATION.value,
+        column_scope = Q(
+            source=SourceChoices.EVALUATION.value, source_id=str(user_eval_metric.id)
+        ) | Q(
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id__endswith=f"-sourceid-{user_eval_metric.id}",
+        )
+        if result_column_ids is not None:
+            column_scope |= Q(
+                source=SourceChoices.OPTIMISATION_EVALUATION.value,
                 source_id__endswith=f"-sourceid-{user_eval_metric.id}",
-            ),
+            )
+        eval_columns = Column.objects.filter(
+            column_scope,
             dataset_id=user_eval_metric.dataset_id,
             dataset__organization_id=user_eval_metric.organization_id,
             deleted=False,
         )
+        if result_column_ids is not None:
+            eval_columns = eval_columns.filter(id__in=result_column_ids)
         eval_column_ids = list(eval_columns.values_list("id", flat=True))
         if not eval_column_ids:
             return
@@ -121,27 +223,21 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
         # Reason columns only exist for dataset evals. Experiments render
         # reason inline inside the eval cell's value_infos, so there is no
         # separate experiment_evaluation_reason column source.
-        reason_column_ids = list(
-            Column.objects.filter(
-                source=SourceChoices.EVALUATION_REASON.value,
-                source_id__endswith=f"-sourceid-{user_eval_metric.id}",
-                dataset_id=user_eval_metric.dataset_id,
-                dataset__organization_id=user_eval_metric.organization_id,
-                deleted=False,
-            ).values_list("id", flat=True)
+        reason_columns = Column.objects.filter(
+            source=SourceChoices.EVALUATION_REASON.value,
+            source_id__endswith=f"-sourceid-{user_eval_metric.id}",
+            dataset_id=user_eval_metric.dataset_id,
+            dataset__organization_id=user_eval_metric.organization_id,
+            deleted=False,
         )
-
-        dataset_id = user_eval_metric.dataset_id
-        if not dataset_id:
-            return
-
-        row_ids = list(
-            Row.objects.filter(dataset_id=dataset_id, deleted=False).values_list(
-                "id", flat=True
+        if result_column_ids is not None:
+            reason_columns = reason_columns.filter(
+                source_id__in=[
+                    f"{column_id}-sourceid-{user_eval_metric.id}"
+                    for column_id in eval_column_ids
+                ]
             )
-        )
-        if not row_ids:
-            return
+        reason_column_ids = list(reason_columns.values_list("id", flat=True))
 
         upgrade_cta = None
         cta = getattr(usage_check, "upgrade_cta", None)
@@ -173,7 +269,7 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
                 dataset_id,
                 new_values,
                 user_eval_metric_id=str(user_eval_metric.id),
-                skip_completed=True,
+                skip_completed=preserve_completed,
                 preserve_existing_value=column_id in eval_column_id_set,
             )
             updated += u
@@ -288,15 +384,11 @@ def process_single_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
-    from sdk.utils.helpers import _without_unconfigured_jev_label
 
-    column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
-    # Can only remove the Jev label from what the column gives.
-    api_call_type = _without_unconfigured_jev_label(
-        _get_api_call_type(column_model),
-        column_model,
-        user_eval_metric.template,
-        user_eval_metric.config,
+    # Limit-checked as the model that runs (a live pin's model, else the
+    # metric's own model as before).
+    api_call_type = _get_api_call_type(
+        charged_model_for_metric(user_eval_metric) or ModelChoices.TURING_LARGE.value
     )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
@@ -465,20 +557,12 @@ def process_experiment_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
-    from sdk.utils.helpers import _without_unconfigured_jev_label
 
-    column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
-    if user_eval_metric.template.template_type == "composite":
-        # A composite's children choose their own models and are each checked when they run.
-        api_call_type = _get_api_call_type(column_model)
-    else:
-        # Can only remove the Jev label from what the column gives.
-        api_call_type = _without_unconfigured_jev_label(
-            _get_api_call_type(column_model),
-            column_model,
-            user_eval_metric.template,
-            user_eval_metric.config,
-        )
+    # Limit-checked as the model that runs (a live pin's model, else the
+    # metric's own model as before).
+    api_call_type = _get_api_call_type(
+        charged_model_for_metric(user_eval_metric) or ModelChoices.TURING_LARGE.value
+    )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
@@ -552,14 +636,24 @@ def process_experiment_evaluation(user_eval_metric):
 def execute_evaluation():
     close_old_connections()
     try:
-        # Get evaluations that need to be processed - single ORM call
+        # Get evaluations that need to be processed - single ORM call.
+        # External metrics are scored by the caller and never run here,
+        # even if some bulk .update() set an executing status on one.
+        # Experiment evaluations are left to their experiment's run; only an
+        # experiment without a snapshot (which has no such run) is run here.
         all_evaluations = list(
             UserEvalMetric.objects.filter(
-                status__in=[
-                    StatusType.NOT_STARTED.value,
-                    StatusType.EXPERIMENT_EVALUATION.value,
-                    StatusType.OPTIMIZATION_EVALUATION.value,
-                ]
+                ~Q(template__eval_type=EXTERNAL_EVAL_TYPE),
+                Q(
+                    status__in=[
+                        StatusType.NOT_STARTED.value,
+                        StatusType.OPTIMIZATION_EVALUATION.value,
+                    ]
+                )
+                | (
+                    Q(status=StatusType.EXPERIMENT_EVALUATION.value)
+                    & ~Q(experiments_evaluation_ids__snapshot_dataset__isnull=False)
+                ),
             ).all()[:30]
         )
 
@@ -567,11 +661,15 @@ def execute_evaluation():
             logger.info("No evaluations to process")
             return
 
-        # Update status for all evaluations
-        all_eval_ids = [eval.id for eval in all_evaluations]
-        UserEvalMetric.objects.filter(id__in=all_eval_ids).update(
-            status=StatusType.RUNNING.value
-        )
+        # Claim each evaluation only while it still has the status it was read
+        # with: a stop that lands between the read and the claim keeps it.
+        all_evaluations = [
+            eval
+            for eval in all_evaluations
+            if UserEvalMetric.objects.filter(id=eval.id, status=eval.status).update(
+                status=StatusType.RUNNING.value
+            )
+        ]
 
         # Prepare data for processing - check status directly
         evaluations_to_process = []
@@ -600,6 +698,24 @@ def execute_evaluation():
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def process_evaluation_single_task(evaluation):
     close_old_connections()
+
+    if evaluation.get("type") == "summary_run":
+        from model_hub.services.experiment_summary import process_summary_result
+
+        try:
+            return process_summary_result(evaluation["result_id"])
+        finally:
+            close_old_connections()
+
+    if evaluation.get("type") == "stored_run":
+        from model_hub.services.external_run_evaluations import (
+            process_stored_run_evaluation,
+        )
+
+        try:
+            return process_stored_run_evaluation(evaluation["run_id"])
+        finally:
+            close_old_connections()
 
     from evaluations.engine.version_switch import build_from_version_enabled
 
@@ -641,47 +757,34 @@ def process_evaluation_single_task(evaluation):
 
 @temporal_activity(time_limit=3600, queue="default")
 def error_localizer_task():
-    """
-    Celery task to run error localization on evaluation results.
-    Processes all pending tasks concurrently using multithreading.
-    """
+    """Dispatch a batch of pending localizations and retry unacknowledged charges."""
     logger.info("Starting error localization task")
     try:
-        # Get the IDs of the pending tasks
-        pending_task_ids = list(
-            ErrorLocalizerTask.objects.filter(
+        try:
+            _task_localizer_drain_outbox()
+        except Exception:
+            # A delayed receipt must not hold up unrelated pending work.
+            logger.exception("error_localizer_outbox_retry_failed")
+        # Capture the generation with the pending row. Never re-read its UUID
+        # after claiming by id: a refresh reuses the row with different inputs.
+        pending_tasks = (
+            ErrorLocalizerTask.objects.using("default")
+            .filter(
+                status=ErrorLocalizerStatus.PENDING,
+            )
+            .only("id", "source", "metadata")[:50]
+        )
+        for task in pending_tasks:
+            execution_id = _stored_usage_event_id(task)
+            claim = _task_localizer_row(task).filter(
                 status=ErrorLocalizerStatus.PENDING
-            ).values_list("id", flat=True)[:50]
-        )
-
-        if not pending_task_ids:
-            logger.info("No pending error localization tasks found")
-            return
-
-        # Update the status of all pending tasks to RUNNING
-        ErrorLocalizerTask.objects.filter(id__in=pending_task_ids).update(
-            status=ErrorLocalizerStatus.RUNNING
-        )
-
-        # Fetch the pending tasks for processing
-        pending_tasks = ErrorLocalizerTask.objects.filter(id__in=pending_task_ids)
-
-        # Process tasks concurrently
-        # with ThreadPoolExecutor(max_workers=10) as executor:
-        #     futures = []
-        #     for pending_task in pending_tasks:
-        #         futures.append(executor.submit(process_single_error_localization, pending_task.id))
-
-        #     # Wait for all futures to complete
-        #     for future in as_completed(futures):
-        #         try:
-        #             future.result()
-        #         except Exception as e:
-        #             logger.error(f"Error in processing task: {str(e)}")
-
-        for pending_task in pending_tasks:
-            pending_task.mark_as_running()
-            process_single_error_localization.apply_async(args=(pending_task.id,))
+            )
+            if not claim.update(status=ErrorLocalizerStatus.RUNNING):
+                continue
+            args = (task.id,)
+            if task.source == ErrorLocalizerSource.OBSERVE:
+                args = (task.id, execution_id)
+            process_single_error_localization.apply_async(args=args)
 
     except Exception as e:
         logger.error(f"Error in error_localizer_task: {str(e)}")
@@ -1117,6 +1220,38 @@ def _resolve_span_localization_workspace(
     return target_workspace
 
 
+def _task_localizer_metadata(entry):
+    """Persist the owning execution, not the primary run's transient log id."""
+    if not entry.eval_task_id:
+        return {}
+    from tracer.services.eval_tasks.entries import writing_onto_entry
+
+    try:
+        from tracer.services.eval_tasks.entries import engine_entry_run
+    except ImportError:
+        from model_hub._compat.ext_symbols import engine_entry_run
+
+    run = engine_entry_run()
+    if run is None or run[0] != str(entry.id):
+        with writing_onto_entry(
+            str(entry.id),
+            config_hash=entry.config_hash,
+            output_metadata=entry.output_metadata,
+        ):
+            run = engine_entry_run()
+    event_id = str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"eval-task-localizer:{entry.eval_task_id}:{run[0]}:{run[1]}",
+        )
+    )
+    return {
+        "eval_task_id": str(entry.eval_task_id),
+        "eval_entry_id": str(entry.id),
+        _USAGE_EVENT_ID: event_id,
+    }
+
+
 def _create_or_refresh_span_localization(
     *,
     eval_template: EvalTemplate,
@@ -1148,6 +1283,25 @@ def _create_or_refresh_span_localization(
     )
 
     pass_threshold = resolve_pass_threshold(eval_template, eval_config)
+    cost_metadata = _task_localizer_metadata(eval_logger)
+    if cost_metadata:
+        # Input-type detection deliberately runs outside the transaction. While
+        # it was in flight the primary may have advanced and queued new inputs.
+        # Compare persisted snapshots, not the ambient run's final config hash:
+        # mark_terminal writes that hash after this trigger returns.
+        current = (
+            EvalLogger.objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(
+                pk=eval_logger.pk,
+                updated_at=eval_logger.updated_at,
+            )
+            .first()
+        )
+        if current is None or _task_localizer_current_metadata(
+            current
+        ) != _task_localizer_current_metadata(eval_logger):
+            return
 
     if task_exists:
         workspace_scope = Q(workspace=target_workspace)
@@ -1156,7 +1310,7 @@ def _create_or_refresh_span_localization(
             # Adopt only this organization's legacy rows into its default.
             workspace_scope |= Q(workspace__isnull=True)
         try:
-            task = ErrorLocalizerTask.objects.get(
+            task = ErrorLocalizerTask.objects.select_for_update(of=("self",)).get(
                 workspace_scope,
                 source_id=eval_logger.id,
                 source=ErrorLocalizerSource.OBSERVE,
@@ -1173,7 +1327,26 @@ def _create_or_refresh_span_localization(
             return
         task.workspace = target_workspace
         metadata = task.metadata or {}
-        metadata.update({"log_id": str(log_id), "pass_threshold": pass_threshold})
+        if (
+            cost_metadata
+            and metadata.get(_USAGE_EVENT_ID) == cost_metadata[_USAGE_EVENT_ID]
+            and task.status == ErrorLocalizerStatus.RUNNING
+        ):
+            return  # An activity already owns this execution's paid call.
+        if (
+            cost_metadata
+            and metadata.get(_USAGE_EVENT_ID) != cost_metadata[_USAGE_EVENT_ID]
+        ):
+            task.error_analysis = {}
+            task.selected_input_key = None
+            metadata.pop("_localizer_settlement", None)
+        metadata.update(
+            {
+                "log_id": str(log_id) if log_id else None,
+                "pass_threshold": pass_threshold,
+                **cost_metadata,
+            }
+        )
         task.eval_result = value
         task.eval_explanation = eval_explanation
         task.input_data = input_data_dict
@@ -1197,7 +1370,11 @@ def _create_or_refresh_span_localization(
             eval_explanation=eval_explanation,
             rule_prompt=rule_prompt,
             organization=project.organization,
-            metadata={"log_id": log_id, "pass_threshold": pass_threshold},
+            metadata={
+                "log_id": log_id,
+                "pass_threshold": pass_threshold,
+                **cost_metadata,
+            },
             workspace=target_workspace,
             status=initial_status,
             error_message=error_message,
@@ -1234,9 +1411,17 @@ def trigger_error_localization_for_standalone(evaluation: Evaluation):
             or evaluation.eval_template.description
         )
 
+        # A Choices result's resolved value ({"score", "choice"}) carries the
+        # score the binding's choice score override gave the label; the raw
+        # data holds only the label, which the worker's gate would re-score
+        # with the template's map. The other triggers store the value too.
+        eval_result = (
+            evaluation.value if isinstance(evaluation.value, dict) else evaluation.data
+        )
+
         # Validate required fields before creating task
         initial_status, error_message = _validate_error_localizer_fields(
-            rule_prompt, evaluation.input_data, evaluation.data
+            rule_prompt, evaluation.input_data, eval_result
         )
 
         error_localizer_task = ErrorLocalizerTask.objects.create(
@@ -1246,7 +1431,7 @@ def trigger_error_localization_for_standalone(evaluation: Evaluation):
             input_data=evaluation.input_data,
             input_keys=input_keys,
             input_types=input_types,
-            eval_result=evaluation.data,
+            eval_result=eval_result,
             eval_explanation=evaluation.reason,
             rule_prompt=rule_prompt,
             organization=evaluation.organization,
@@ -1270,6 +1455,29 @@ def trigger_error_localization_for_standalone(evaluation: Evaluation):
         )
 
 
+# The task metadata key that holds the usage event id of the task's
+# localization.
+_USAGE_EVENT_ID = "usage_event_id"
+
+
+def _usage_event_metadata(usage_event_id: str | None) -> dict:
+    """The task's metadata entry for ``usage_event_id``, the id the evaluation
+    step that made the task keyed its localization to; nothing when it has
+    none, so the localization gets a fresh event id and is billed."""
+    return {_USAGE_EVENT_ID: usage_event_id} if usage_event_id else {}
+
+
+def _stored_usage_event_id(task: ErrorLocalizerTask) -> str | None:
+    """The usage event id the task's localization emits under: the one stored
+    when the task was made. A localization of the task that runs again in the
+    same evaluation run (a retry of the evaluation or of the localization)
+    emits the same id and is billed once. None when the task holds none; the
+    localization then gets a fresh event id and is billed."""
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    value = metadata.get(_USAGE_EVENT_ID)
+    return value if isinstance(value, str) and value else None
+
+
 def trigger_error_localization_for_playground(
     eval_template: EvalTemplate,
     log: "APICallLog",
@@ -1277,6 +1485,7 @@ def trigger_error_localization_for_playground(
     mapping: dict,
     eval_explanation: str,
     eval_config: dict | None = None,
+    usage_event_id: str | None = None,
 ) -> None:
     try:
         """
@@ -1317,6 +1526,8 @@ def trigger_error_localization_for_playground(
             task.error_message = error_message
             metadata = task.metadata or {}
             metadata.update({"pass_threshold": pass_threshold})
+            metadata.pop(_USAGE_EVENT_ID, None)
+            metadata.update(_usage_event_metadata(usage_event_id))
             task.metadata = metadata
         except ErrorLocalizerTask.DoesNotExist:
             task = ErrorLocalizerTask(
@@ -1333,7 +1544,10 @@ def trigger_error_localization_for_playground(
                 workspace=workspace,
                 status=initial_status,
                 error_message=error_message,
-                metadata={"pass_threshold": pass_threshold},
+                metadata={
+                    "pass_threshold": pass_threshold,
+                    **_usage_event_metadata(usage_event_id),
+                },
             )
 
         task.save()
@@ -1350,6 +1564,7 @@ def trigger_error_localization_for_simulate(
     mapping: dict,
     eval_explanation: str,
     log_id: str | None = None,
+    usage_event_id: str | None = None,
 ) -> None:
     try:
         """
@@ -1429,6 +1644,9 @@ def trigger_error_localization_for_simulate(
                     "eval_config_id": str(eval_config.id),
                     "simulation_audio": simulation_audio,
                     "pass_threshold": resolve_pass_threshold(eval_template, config),
+                    # Each evaluation replaces the metadata: a rerun stores
+                    # its own run's key, and an unknown run stores none.
+                    **_usage_event_metadata(usage_event_id),
                 },
                 "status": initial_status,
                 "error_message": error_message,
@@ -1442,219 +1660,724 @@ def trigger_error_localization_for_simulate(
         logger.error(f"Error in trigger_error_localization_for_simulate: {str(e)}")
 
 
-# Error localization launches a Claude Agent SDK subprocess and can make several
-# model/tool turns.  Treat it as XL work so a burst of failed evals cannot launch
-# hundreds of SDK sessions on the high-concurrency ``tasks_s`` worker.
-@temporal_activity(time_limit=3600, queue="tasks_xl", rate_limit="100/s")
-def process_single_error_localization(task_id):
-    """
-    Process a single error localization task.
+def _task_localizer_row(task):
+    """Select only the observed generation, including an unstamped legacy row."""
+    row = ErrorLocalizerTask.objects.using("default").filter(pk=task.pk)
+    if task.source == ErrorLocalizerSource.OBSERVE:
+        execution_id = _stored_usage_event_id(task)
+        if execution_id:
+            row = row.filter(metadata__usage_event_id=execution_id)
+        else:
+            # Never let a legacy worker update a row that has since been stamped.
+            row = row.filter(metadata=task.metadata)
+    return row
+
+
+def _task_localizer_write(task, method, *args, **kwargs):
+    """Fence model state transitions without holding locks during paid work."""
+    if task.source == ErrorLocalizerSource.OBSERVE:
+        with transaction.atomic(using="default"):
+            # exists() selects a constant, dropping the table from Django's
+            # FOR UPDATE OF clause. Select the PK to lock only this row.
+            row = _task_localizer_row(task).select_for_update(of=("self",))
+            if row.values_list("pk", flat=True).first() is None:
+                return False
+            method(*args, **kwargs)
+    else:
+        method(*args, **kwargs)
+    return True
+
+
+def _task_localizer_current_metadata(entry):
+    # Admission/publication compare against the current primary, not a matching
+    # entry id in an ambient engine context left by a synchronous caller.
+    from tracer.services.eval_tasks.entries import writing_onto_entry
+
+    with writing_onto_entry(
+        str(entry.id),
+        config_hash=entry.config_hash,
+        output_metadata=entry.output_metadata,
+    ):
+        return _task_localizer_metadata(entry)
+
+
+def _task_localizer_gate(task, expected_execution_id):
+    """Recheck the owning task immediately before this asynchronous paid step."""
+    if task.source != ErrorLocalizerSource.OBSERVE:
+        return None, None
+    from tracer.models.eval_task import EvalTask
+
+    try:
+        from tracer.services.eval_tasks.gates import spend_gate, upstream_gate
+    except ImportError:
+        from model_hub._compat.eval_tasks_gates import spend_gate, upstream_gate
+
+    try:
+        entry = EvalLogger.objects.using("default").get(id=task.source_id)
+    except EvalLogger.DoesNotExist:
+        return None, "localization entry missing"
+    metadata = task.metadata or {}
+    if not entry.eval_task_id and not metadata.get("eval_task_id"):
+        return None, None
+    owner = (metadata.get("eval_task_id"), metadata.get("eval_entry_id"))
+    if owner != (str(entry.eval_task_id), str(task.source_id)):
+        return None, "localization ownership mismatch"
+    if (
+        not expected_execution_id
+        or _stored_usage_event_id(task) != expected_execution_id
+        or not _task_localizer_row(task).exists()
+    ):
+        return None, "localization execution mismatch"
+    if (
+        _task_localizer_current_metadata(entry).get(_USAGE_EVENT_ID)
+        != expected_execution_id
+    ):
+        # The primary publishes the new config_hash in mark_terminal, *after*
+        # scheduling localization. Defer until the comparison is conclusive.
+        if entry.status == "running":
+            return None, "primary execution not finalized"
+        return None, "localization execution mismatch"
+    try:
+        owning_task = (
+            EvalTask.objects.using("default").select_related("project").get(id=owner[0])
+        )
+    except EvalTask.DoesNotExist:
+        return None, "localization owning task missing"
+    if str(owning_task.project.organization_id) != str(task.organization_id):
+        return None, "localization ownership mismatch"
+    workspace_id = owning_task.project.workspace_id
+    if task.workspace_id is None:
+        # Historical localizations had no workspace. Only the same org's
+        # active default can adopt them, never a different task workspace.
+        try:
+            workspace = Workspace.objects.using("default").get(
+                organization_id=task.organization_id,
+                is_default=True,
+                is_active=True,
+            )
+        except Workspace.DoesNotExist:
+            return None, "localization ownership mismatch"
+        if workspace_id is not None and str(workspace_id) != str(workspace.id):
+            return None, "localization ownership mismatch"
+        task.workspace = workspace
+        if not _task_localizer_write(task, task.save, update_fields=["workspace"]):
+            return None, "localization execution mismatch"
+    if workspace_id is not None and str(workspace_id) != str(task.workspace_id):
+        return None, "localization ownership mismatch"
+    if owning_task.status in {"paused", "failed", "deleted"}:
+        return None, "owning task is not active"
+    from temporalio import activity
+
+    try:
+        from tracer.services.eval_tasks.gates import MAX_UPSTREAM_ATTEMPTS
+    except ImportError:
+        from model_hub._compat.eval_tasks_gates import MAX_UPSTREAM_ATTEMPTS
+
+    # Direct callers have no retry scheduler; finish the wait as a skip there.
+    attempt = (
+        activity.info().attempt if activity.in_activity() else MAX_UPSTREAM_ATTEMPTS
+    )
+    reason = upstream_gate(owning_task, entry, attempt=attempt) or spend_gate(
+        owning_task
+    )
+    return owner, reason
+
+
+def _task_localizer_publish_results(task, error_analysis, selected_input_key):
+    """Merge result keys on the primary only while this execution is current."""
+    from django.db.models import F, Func, JSONField, Value
+    from django.db.models.functions import Coalesce
+
+    with transaction.atomic(using="default"):
+        try:
+            entry = (
+                EvalLogger.objects.using("default")
+                .select_for_update(of=("self",))
+                .get(id=task.source_id)
+            )
+        except EvalLogger.DoesNotExist:
+            return False
+        if entry.eval_task_id or (task.metadata or {}).get("eval_task_id"):
+            if _task_localizer_current_metadata(entry).get(
+                _USAGE_EVENT_ID
+            ) != _stored_usage_event_id(task):
+                return False
+        EvalLogger.objects.using("default").filter(id=entry.id).update(
+            output_metadata=Func(
+                Coalesce(F("output_metadata"), Value({}, output_field=JSONField())),
+                Value(
+                    {
+                        "error_analysis": error_analysis,
+                        "selected_input_key": selected_input_key,
+                        "input_types": task.input_types,
+                        "input_data": task.input_data,
+                    },
+                    output_field=JSONField(),
+                ),
+                function="",
+                template="(%(expressions)s)",
+                arg_joiner=" || ",
+                output_field=JSONField(),
+            ),
+        )
+    return True
+
+
+def _task_localizer_cost(localizer):
+    """Use the same reported cost fallback for billing and the task ledger."""
+    reported = None
+    for obj in (
+        localizer,
+        getattr(localizer, "llm", None),
+        getattr(getattr(localizer, "error_agent", None), "llm", None),
+    ):
+        cost = getattr(obj, "cost", None)
+        if isinstance(cost, dict) and cost.get("total_cost") is not None:
+            reported = cost
+            if cost["total_cost"]:
+                return cost
+    return reported
+
+
+def _task_localizer_saved_outcome(task):
+    if task.source == ErrorLocalizerSource.OBSERVE:
+        receipt = (task.metadata or {}).get("_localizer_settlement")
+        if receipt and receipt["event_id"] == _stored_usage_event_id(task):
+            return receipt["outcome"]
+    return None
+
+
+def _task_localizer_amount(localizer, *, task_owned=True):
+    from decimal import Decimal, InvalidOperation
+
+    cost = _task_localizer_cost(localizer) or {}
+    if task_owned and "requests" in cost:
+        if "usage_complete" in cost:
+            if cost["usage_complete"] is not True:
+                return None
+        else:
+            # Older SDK reports zero-filled missing counters. Only one request
+            # with both counters positive is unambiguous without the new flag.
+            usage = cost.get("token_usage") or {}
+            if cost["requests"] != 1 or not all(
+                type(usage.get(key)) is int and usage[key] > 0
+                for key in ("prompt_tokens", "completion_tokens")
+            ):
+                return None
+    try:
+        amount = Decimal(str(cost["total_cost"]))
+        if amount.is_finite() and 0 <= amount < Decimal("1e12"):
+            return amount
+    except (KeyError, ValueError, InvalidOperation):
+        pass
+    return None
+
+
+def _task_localizer_event(task, localizer, amount):
+    """Snapshot the event ID, occurrence time, raw USD and optional telemetry.
+
+    Absence of `amount` means this intent has *not* yet been priced in credits.
+    Previously persisted (priced) payloads need no conversion.
     """
     try:
-        close_old_connections()
-        task = ErrorLocalizerTask.objects.get(id=task_id)
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.utils.event_properties import llm_usage_properties
+    except ImportError:
+        return None  # OSS has no billing event, but still keeps task USD.
+    try:
+        tokens = llm_usage_properties(getattr(localizer, "error_agent", None))
+    except Exception:
+        tokens = {}  # Optional telemetry cannot invalidate the raw charge.
+    event_id = _stored_usage_event_id(task)
+    return UsageEvent(
+        **({"event_id": event_id} if event_id else {}),
+        org_id=str(task.organization_id),
+        event_type=BillingEventType.ERROR_LOCALIZER,
+        properties={
+            "source": "error_localizer",
+            "source_id": str(task.id),
+            "raw_cost_usd": str(amount),
+            **tokens,
+        },
+    ).model_dump(mode="json", exclude={"amount"})
 
-        should_run, reason = should_run_error_localizer(
-            task.eval_result,
-            task.eval_template,
-            runtime_threshold=(task.metadata or {}).get("pass_threshold"),
-        )
-        if not should_run:
-            logger.info(
-                "error_localizer_skipped",
-                task_id=str(task.id),
-                source=str(task.source),
-                source_id=str(task.source_id),
-                eval_template_id=(
-                    str(task.eval_template_id) if task.eval_template_id else None
-                ),
-                reason=reason,
-            )
-            task.mark_as_skipped(reason)
-            return
 
-        # Make sure the task is marked as running
-        if task.status != ErrorLocalizerStatus.RUNNING:
-            task.mark_as_running()
+def _task_localizer_price(payload):
+    from decimal import Decimal
 
-        if not task.workspace:
-            task.workspace = Workspace.objects.get(
-                organization=task.organization, is_default=True, is_active=True
-            )
-        # Pre-check: enforce free tier limits
-        try:
-            from ee.usage.services.metering import check_usage
-        except ImportError:
-            check_usage = None
+    from ee.usage.services.config import BillingConfig
 
-        if check_usage is not None:
-            usage_check = check_usage(
-                str(task.organization.id), APICallTypeChoices.ERROR_LOCALIZER.value
-            )
-            if not usage_check.allowed:
-                if task:
-                    task.mark_as_failed(usage_check.reason or "Usage limit exceeded")
-                raise ValueError(usage_check.reason or "Usage limit exceeded")
+    raw = Decimal(payload["properties"]["raw_cost_usd"])
+    return {**payload, "amount": BillingConfig.get().calculate_ai_credits(raw)}
 
-        # Log and deduct cost for error localization
-        if log_and_deduct_cost_for_api_request is not None:
-            api_call_log_row = log_and_deduct_cost_for_api_request(
-                organization=task.organization,
-                api_call_type=APICallTypeChoices.ERROR_LOCALIZER.value,
-                workspace=task.workspace,
-                source="error_localizer",
-                source_id=str(task.id),
-                config={
-                    "reference_id": str(task.source_id),
-                    "error_localizer_task_id": str(task.id),
-                },
-            )
 
-            if not api_call_log_row:
-                logger.error("API call not allowed : Error validating the api call.")
-                task.mark_as_failed(
-                    "API call not allowed : Error validating the api call."
-                )
-                raise ValueError(
-                    "API call not allowed : Error validating the api call."
-                )
-
-            if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
-                error_message = get_error_for_api_status(api_call_log_row.status)
-                task.mark_as_failed(error_message)
-                return
-
-        try:
-            localizer = ErrorLocalizer(
-                eval_name=task.eval_template.name,
-                choices=task.eval_template.choices or [],
-                rule_prompt=task.rule_prompt,
-                input=task.input_data,
-                input_type=task.input_types,
-                evaluation_result=task.eval_result,
-                evaluation_explanation=task.eval_explanation,
-                simulation_audio=(
-                    (task.metadata or {}).get("simulation_audio") or {}
-                    if task.source == ErrorLocalizerSource.SIMULATE
-                    and "audio" in (task.input_types or {}).values()
-                    else None
-                ),
-            )
-            localizer.gateway_metadata = {
-                "organization_id": str(task.organization_id),
-                "workspace_id": str(task.workspace_id),
-                "error_localizer_task_id": str(task.id),
-            }
-
-            result = localizer.localize_errors()
-        except Exception as e:
-            # SDK exceptions can contain prompts or provider bodies. Persist only
-            # our typed reason, and never attach the raw exception to diagnostics.
-            failure_code = (
-                e.code.value
-                if isinstance(e, LocalizationFailure)
-                else e.code
-                if isinstance(e, MediaToolUnavailable)
-                else "unexpected_error"
-            )
-            logger.error(
-                "error_localizer_failed",
-                task_id=str(task.id),
-                source_id=str(task.source_id),
-                failure_code=failure_code,
-                error_type=type(e).__name__,
-            )
-            reason = f"Error localization failed ({failure_code})."
-            if isinstance(e, MediaToolUnavailable):
-                # Our own text (tool, feature, image to use); no case content.
-                reason = f"{reason} {e}"
-            task.mark_as_failed(reason)
-            if refund_cost_for_api_call is not None:
-                refund_cost_for_api_call(api_call_log_row)
-            return
-
-        error_analysis = result.analysis
-        selected_input_key = result.selected_key
-
-        if not error_analysis:
-            skip_reason = (
-                result.skip_reason or "Error localization did not produce any results."
-            )
-            logger.warning(
-                "error_localizer_empty_results",
-                source_id=str(task.source_id),
-                reason=skip_reason,
-            )
-            task.mark_as_skipped(skip_reason)
-            if refund_cost_for_api_call is not None:
-                refund_cost_for_api_call(api_call_log_row)
-            return
-
-        # Update the task with the results
-        task.mark_as_completed(error_analysis, selected_input_key)
-        if not _has_localized_segments(error_analysis):
-            task.error_message = (
-                "No part of the input could be pinned as the cause of this failure."
-            )
-            task.save(update_fields=["error_message"])
-        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
+def _task_localizer_legacy_log(api_call_log_row, refund, failed):
+    if refund:
+        if refund_cost_for_api_call is not None:
+            return refund_cost_for_api_call(api_call_log_row)
+    elif api_call_log_row is not None:
+        api_call_log_row.status = (
+            APICallStatusChoices.ERROR if failed else APICallStatusChoices.SUCCESS
+        ).value
         api_call_log_row.save(update_fields=["status", "updated_at"])
 
-        # Dual-write: emit usage event for new billing system (cost-based)
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.config import BillingConfig
-            except ImportError:
-                BillingConfig = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-            try:
-                from ee.usage.utils.event_properties import llm_usage_properties
-            except ImportError:
-                llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost", 0)
-            if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost", 0)
-            if not actual_cost:
-                error_agent = getattr(localizer, "error_agent", None)
-                error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost", 0)
-            if BillingConfig is not None:
-                credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+def _task_localizer_deliver(task_id):
+    """Acknowledge each legacy write atomically, and freeze credits before emit.
 
-            if (
-                emit is not None
-                and UsageEvent is not None
-                and BillingEventType is not None
-            ):
-                emit(
-                    UsageEvent(
-                        org_id=str(task.organization.id),
-                        event_type=BillingEventType.ERROR_LOCALIZER,
-                        amount=credits,
-                        properties={
-                            "source": "error_localizer",
-                            "source_id": str(task.id),
-                            "raw_cost_usd": str(actual_cost),
-                            **llm_usage_properties(
-                                getattr(localizer, "error_agent", None)
-                            ),
-                        },
+    emit() swallows stream failures. Only a consumer receipt retires an event;
+    replay uses the exact priced payload, independently of generation/status.
+    """
+    from django.conf import settings
+
+    rows = ErrorLocalizerTask.all_objects.using("default")
+    due = rows.filter(pk=task_id, metadata___localizer_retry_at__lte=int(time.time()))
+    sending = []
+    with transaction.atomic(using="default"):
+        task = due.select_for_update(of=("self",)).first()
+        if task is None:
+            return
+        metadata = dict(task.metadata)
+        legacy = metadata.pop("_localizer_legacy", {})
+        for event_id, intent in list(legacy.items()):
+            try:
+                with transaction.atomic(using="default"):
+                    log = APICallLog.objects.using("default").get(
+                        pk=intent["pk"], organization_id=task.organization_id
                     )
+                    result = _task_localizer_legacy_log(
+                        log, intent["refund"], intent["failed"]
+                    )
+                    if intent["refund"] and log.deducted_cost > 0 and result is None:
+                        # The legacy refunder swallows exceptions and returns None.
+                        raise RuntimeError("localizer refund not written")
+                del legacy[event_id]
+            except Exception:
+                logger.exception(
+                    "error_localizer_legacy_delivery_failed", event_id=event_id
                 )
+
+        pending = metadata.pop("_localizer_outbox", {})
+        if pending and settings.USAGE_EVENTS_ENABLED:
+            from ee.usage.models.usage import UsageEventLog
+
+            confirmed = (
+                UsageEventLog.objects.using("default")
+                .filter(
+                    organization_id=task.organization_id,
+                    event_id__in=pending,
+                )
+                .values_list("event_id", flat=True)
+            )
+            for event_id in confirmed:
+                pending.pop(str(event_id), None)
+            for event_id, payload in pending.items():
+                if "amount" not in payload:
+                    try:
+                        with transaction.atomic(using="default"):
+                            payload = _task_localizer_price(payload)
+                    except Exception:
+                        logger.exception(
+                            "error_localizer_pricing_failed", event_id=event_id
+                        )
+                        continue
+                    pending[event_id] = payload
+                sending.append(payload)
+        if legacy:
+            metadata["_localizer_legacy"] = legacy
+        if pending:
+            metadata["_localizer_outbox"] = pending
+        if pending or legacy:
+            metadata["_localizer_retry_at"] = int(time.time()) + 300
+        else:
+            del metadata["_localizer_retry_at"]
+        rows.filter(pk=task_id).update(metadata=metadata)
+
+    if sending:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+
+        for payload in sending:
+            emit(UsageEvent(**payload))
+
+
+def _task_localizer_drain_outbox():
+    due = ErrorLocalizerTask.all_objects.using("default").filter(
+        metadata___localizer_retry_at__lte=int(time.time())
+    )
+    for task_id in due.order_by("metadata___localizer_retry_at", "id").values_list(
+        "id", flat=True
+    )[:50]:
+        _task_localizer_deliver(task_id)
+
+
+def _task_localizer_deliver_ownerless(
+    task, api_call_log_row, localizer, amount, refund
+):
+    """Non-task actions keep their historical status-before-billing ordering."""
+    _task_localizer_legacy_log(api_call_log_row, refund, failed=False)
+    if not refund:
+        try:
+            from ee.usage.schemas.events import UsageEvent
+            from ee.usage.services.emitter import emit
+
+            payload = _task_localizer_event(task, localizer, amount or 0)
+            if payload is not None:
+                emit(UsageEvent(**_task_localizer_price(payload)))
         except Exception:
-            pass  # Metering failure must not break the action
+            logger.warning("error_localizer_metering_failed", task_id=str(task.id))
+
+
+def _task_localizer_queue_refund(task, api_call_log_row):
+    """Durably queue the refund of a debit whose paid work never dispatched."""
+    if api_call_log_row is None:
+        return
+    try:
+        with transaction.atomic(using="default"):
+            rows = ErrorLocalizerTask.all_objects.using("default")
+            locked = rows.select_for_update(of=("self",)).get(pk=task.pk)
+            metadata = dict(locked.metadata or {})
+            # Keyed per debit: never collides with a settlement intent.
+            metadata.setdefault("_localizer_legacy", {})[
+                f"refund:{api_call_log_row.pk}"
+            ] = {
+                "pk": str(api_call_log_row.pk),
+                "refund": True,
+                "failed": False,
+            }
+            metadata["_localizer_retry_at"] = int(time.time())
+            rows.filter(pk=task.pk).update(metadata=metadata)
+    except Exception:
+        logger.exception("error_localizer_refund_intent_failed", task_id=str(task.pk))
+        # Without a durable intent, at least attempt the refund now.
+        _task_localizer_legacy_log(api_call_log_row, refund=True, failed=False)
+        return
+    try:
+        _task_localizer_deliver(task.pk)
+    except Exception:
+        logger.exception("error_localizer_refund_delivery_failed", task_id=str(task.pk))
+
+
+def _task_localizer_settle(
+    task, owner, localizer, outcome, amount, refund, api_call_log_row
+):
+    """Commit the terminal decision, USD and delivery intents together, before
+    doing anything that would require replaying the provider if it failed.
+    """
+    if owner is None:
+        # Transient worker data, never stored as a settlement receipt.
+        return {**outcome, "_ownerless_delivery": (localizer, amount, refund)}
+
+    from django.conf import settings
+
+    try:
+        from tracer.models.eval_task import EvalTaskCost
+    except ImportError:
+        from model_hub._compat.ext_symbols import EvalTaskCost
+    try:
+        from tracer.services.eval_tasks.costs import record_eval_cost
+    except ImportError:
+        from model_hub._compat.eval_tasks_costs import record_eval_cost
+
+    event_id = _stored_usage_event_id(task)
+    with transaction.atomic(using="default", durable=True):
+        locked = (
+            ErrorLocalizerTask.all_objects.using("default")
+            .select_for_update(of=("self",))
+            .get(pk=task.pk)
+        )
+        current = _stored_usage_event_id(locked) == event_id
+        receipt = _task_localizer_saved_outcome(locked) if current else None
+        if receipt is not None:
+            return receipt
+        # A late duplicate must not bill its differing amount, even after a
+        # newer generation has replaced the result receipt on this shared row.
+        if (
+            EvalTaskCost.objects.using("default")
+            .filter(billable_run_id=event_id)
+            .exists()
+        ):
+            return {
+                "status": "failed",
+                "reason": "Localization already accounted; result unavailable.",
+            }
+        record_eval_cost({"total_cost": amount}, billable_run_id=event_id, owner=owner)
+        metadata = dict(locked.metadata or {})
+        event = None
+        if settings.USAGE_EVENTS_ENABLED and not refund and amount is not None:
+            event = _task_localizer_event(task, localizer, amount)
+            if event is not None:
+                metadata.setdefault("_localizer_outbox", {})[event_id] = event
+        if api_call_log_row is not None:
+            metadata.setdefault("_localizer_legacy", {})[event_id] = {
+                "pk": str(api_call_log_row.pk),
+                "refund": refund,
+                "failed": outcome["status"] == "failed",
+            }
+        if api_call_log_row is not None or event is not None:
+            metadata["_localizer_retry_at"] = int(time.time())
+        if current:
+            metadata["_localizer_settlement"] = {
+                "event_id": event_id,
+                "outcome": outcome,
+            }
+        ErrorLocalizerTask.all_objects.using("default").filter(pk=task.pk).update(
+            metadata=metadata
+        )
+
+    if api_call_log_row is not None or event is not None:
+        try:
+            _task_localizer_deliver(task.pk)
+        except Exception:
+            logger.exception(
+                "error_localizer_outbox_delivery_failed", event_id=event_id
+            )
+    return outcome
+
+
+def _task_localizer_run(task, cost_owner, api_call_log_row):
+    localizer = None
+    try:
+        localizer = ErrorLocalizer(
+            eval_name=task.eval_template.name,
+            choices=task.eval_template.choices or [],
+            rule_prompt=task.rule_prompt,
+            input=task.input_data,
+            input_type=task.input_types,
+            evaluation_result=task.eval_result,
+            evaluation_explanation=task.eval_explanation,
+            simulation_audio=(
+                (task.metadata or {}).get("simulation_audio") or {}
+                if task.source == ErrorLocalizerSource.SIMULATE
+                and "audio" in (task.input_types or {}).values()
+                else None
+            ),
+        )
+        localizer.gateway_metadata = {
+            "organization_id": str(task.organization_id),
+            "workspace_id": str(task.workspace_id),
+            "error_localizer_task_id": str(task.id),
+        }
+
+    except Exception as exc:
+        return _task_localizer_failure(
+            task, cost_owner, localizer, exc, api_call_log_row
+        )
+
+    if cost_owner is not None:
+        # Usage checks, the legacy debit, and evaluator setup can all take
+        # time. Recheck both generations at the last point before paid work.
+        entry = EvalLogger.objects.using("default").filter(pk=task.source_id).first()
+        if (
+            entry is None
+            or _task_localizer_current_metadata(entry).get(_USAGE_EVENT_ID)
+            != _stored_usage_event_id(task)
+            or not _task_localizer_row(task).exists()
+        ):
+            _task_localizer_queue_refund(task, api_call_log_row)
+            return {"status": "skipped", "reason": "localization execution mismatch"}
+
+    try:
+        result = localizer.localize_errors()
+    except Exception as exc:
+        return _task_localizer_failure(
+            task, cost_owner, localizer, exc, api_call_log_row
+        )
+
+    if not result.analysis:
+        outcome = {
+            "status": "skipped",
+            "reason": result.skip_reason
+            or "Error localization did not produce any results.",
+        }
+        return _task_localizer_settle(
+            task, cost_owner, localizer, outcome, 0, True, api_call_log_row
+        )
+    outcome = {
+        "status": "completed",
+        "analysis": result.analysis,
+        "key": result.selected_key,
+    }
+    return _task_localizer_settle(
+        task,
+        cost_owner,
+        localizer,
+        outcome,
+        _task_localizer_amount(localizer, task_owned=cost_owner is not None),
+        False,
+        api_call_log_row,
+    )
+
+
+def _task_localizer_failure(task, cost_owner, localizer, exc, api_call_log_row):
+    failure_code = (
+        exc.code.value
+        if isinstance(exc, LocalizationFailure)
+        else exc.code
+        if isinstance(exc, MediaToolUnavailable)
+        else "unexpected_error"
+    )
+    logger.error(
+        "error_localizer_failed",
+        task_id=str(task.id),
+        source_id=str(task.source_id),
+        failure_code=failure_code,
+        error_type=type(exc).__name__,
+    )
+    reason = f"Error localization failed ({failure_code})."
+    if isinstance(exc, MediaToolUnavailable):
+        # Our own text (tool, feature, image to use); no case content.
+        reason = f"{reason} {exc}"
+    outcome = {"status": "failed", "reason": reason}
+    # A turn or budget cap terminates paid work. Other failed/refunded
+    # actions, including construction errors, incur no customer charge.
+    refund = cost_owner is None or failure_code not in {"max_turns", "budget_exhausted"}
+    amount = 0 if refund else _task_localizer_amount(localizer)
+    return _task_localizer_settle(
+        task, cost_owner, localizer, outcome, amount, refund, api_call_log_row
+    )
+
+
+@temporal_activity(time_limit=3600, queue="tasks_xl", rate_limit="100/s")
+def process_single_error_localization(task_id, expected_execution_id=None):
+    """Process only the execution carried by the dispatched Observe activity."""
+    from tfc.routers import force_primary
+
+    try:
+        close_old_connections()
+        with force_primary():
+            task = ErrorLocalizerTask.objects.get(id=task_id)
+        if (
+            task.source == ErrorLocalizerSource.OBSERVE
+            and _stored_usage_event_id(task) != expected_execution_id
+        ):
+            # A queued (possibly unversioned) activity cannot adopt a refresh.
+            return
+
+        def write(method, *args, **kwargs):
+            return _task_localizer_write(task, method, *args, **kwargs)
+
+        api_call_log_row = None
+
+        outcome = _task_localizer_saved_outcome(task)
+        if outcome is None:
+            should_run, reason = should_run_error_localizer(
+                task.eval_result,
+                task.eval_template,
+                runtime_threshold=(task.metadata or {}).get("pass_threshold"),
+            )
+            if not should_run:
+                logger.info(
+                    "error_localizer_skipped",
+                    task_id=str(task.id),
+                    source=str(task.source),
+                    source_id=str(task.source_id),
+                    eval_template_id=(
+                        str(task.eval_template_id) if task.eval_template_id else None
+                    ),
+                    reason=reason,
+                )
+                write(task.mark_as_skipped, reason)
+                return
+
+            cost_owner, gate_reason = _task_localizer_gate(task, expected_execution_id)
+            if gate_reason:
+                if gate_reason == "primary execution not finalized":
+                    _task_localizer_row(task).filter(
+                        status=ErrorLocalizerStatus.RUNNING
+                    ).update(
+                        status=ErrorLocalizerStatus.PENDING,
+                    )
+                else:
+                    write(task.mark_as_skipped, gate_reason)
+                return
+
+            # Make sure the task is marked as running
+            if task.status != ErrorLocalizerStatus.RUNNING:
+                if not write(task.mark_as_running):
+                    return
+
+            if not task.workspace:
+                task.workspace = Workspace.objects.get(
+                    organization=task.organization, is_default=True, is_active=True
+                )
+            # Pre-check: enforce free tier limits
+            try:
+                from ee.usage.services.metering import check_usage
+            except ImportError:
+                check_usage = None
+
+            if check_usage is not None:
+                usage_check = check_usage(
+                    str(task.organization.id), APICallTypeChoices.ERROR_LOCALIZER.value
+                )
+                if not usage_check.allowed:
+                    if task:
+                        write(
+                            task.mark_as_failed,
+                            usage_check.reason or "Usage limit exceeded",
+                        )
+                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+
+            # Log and deduct cost for error localization
+            if log_and_deduct_cost_for_api_request is not None:
+                api_call_log_row = log_and_deduct_cost_for_api_request(
+                    organization=task.organization,
+                    api_call_type=APICallTypeChoices.ERROR_LOCALIZER.value,
+                    workspace=task.workspace,
+                    source="error_localizer",
+                    source_id=str(task.id),
+                    config={
+                        "reference_id": str(task.source_id),
+                        "error_localizer_task_id": str(task.id),
+                    },
+                )
+
+                if not api_call_log_row:
+                    logger.error(
+                        "API call not allowed : Error validating the api call."
+                    )
+                    write(
+                        task.mark_as_failed,
+                        "API call not allowed : Error validating the api call.",
+                    )
+                    raise ValueError(
+                        "API call not allowed : Error validating the api call."
+                    )
+
+                if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
+                    error_message = get_error_for_api_status(api_call_log_row.status)
+                    write(task.mark_as_failed, error_message)
+                    return
+
+            outcome = _task_localizer_run(task, cost_owner, api_call_log_row)
+
+        if outcome["status"] == "completed":
+            error_analysis = outcome["analysis"]
+            selected_input_key = outcome["key"]
+            fenced = write(task.mark_as_completed, error_analysis, selected_input_key)
+            if fenced and not _has_localized_segments(error_analysis):
+                task.error_message = (
+                    "No part of the input could be pinned as the cause of this failure."
+                )
+                fenced = write(task.save, update_fields=["error_message"])
+        else:
+            mark = (
+                task.mark_as_failed
+                if outcome["status"] == "failed"
+                else task.mark_as_skipped
+            )
+            fenced = write(mark, outcome["reason"])
+
+        # Ownerless intents are never persisted and a lost fence is not retried,
+        # so deliver the decided debit/refund and usage event now.
+        if "_ownerless_delivery" in outcome:
+            _task_localizer_deliver_ownerless(
+                task, api_call_log_row, *outcome["_ownerless_delivery"]
+            )
+        if not fenced or outcome["status"] != "completed":
+            return
 
         logger.info(f"Error Localization task {task.id} completed")
 
@@ -1699,30 +2422,16 @@ def process_single_error_localization(task_id):
                 logger.error(f"Error in updating cell metadata: {str(e)}")
                 if refund_cost_for_api_call is not None:
                     refund_cost_for_api_call(api_call_log_row)
-                task.mark_as_failed(str(e))
+                write(task.mark_as_failed, str(e))
 
         elif task.source == ErrorLocalizerSource.OBSERVE:
             try:
-                # Primary: the result may have been written or re-scored a
-                # moment ago, and this merge saves its metadata back whole.
-                eval_logger = EvalLogger.objects.using("default").get(id=task.source_id)
-                output_metadata = eval_logger.output_metadata or {}
-                output_metadata.update(
-                    {
-                        "error_analysis": error_analysis,
-                        "selected_input_key": selected_input_key,
-                        "input_types": task.input_types,
-                        "input_data": task.input_data,
-                    }
-                )
-
-                eval_logger.output_metadata = output_metadata
-                # Primary: save() validates the result's config (full_clean),
-                # which a lagging replica may not have when the eval is new.
-                from tfc.routers import force_primary
-
-                with force_primary():
-                    eval_logger.save(update_fields=["output_metadata"])
+                if not _task_localizer_publish_results(
+                    task, error_analysis, selected_input_key
+                ):
+                    # The charge still belongs to the originating run, but its
+                    # analysis must not be published onto a newer source run.
+                    return
 
                 metadata = task.metadata
                 if metadata.get("log_id", None) and APICallLog is not None:
@@ -1742,12 +2451,14 @@ def process_single_error_localization(task_id):
 
             except Exception as e:
                 logger.error(f"Error in updating span metadata: {str(e)}")
+                if _task_localizer_saved_outcome(task) is not None or (
+                    task.metadata or {}
+                ).get("eval_task_id"):
+                    # Retry result delivery, not payment or the provider call.
+                    raise
                 if refund_cost_for_api_call is not None:
                     refund_cost_for_api_call(api_call_log_row)
-                # Observe shows this reason to users; keep driver/DB text in logs.
-                task.mark_as_failed(
-                    "Error localization finished but its result could not be saved."
-                )
+                write(task.mark_as_failed, str(e))
 
         elif task.source == ErrorLocalizerSource.PLAYGROUND:
             try:
@@ -1767,6 +2478,6 @@ def process_single_error_localization(task_id):
                 logger.exception(f"Error in updating log config: {str(e)}")
                 if refund_cost_for_api_call is not None:
                     refund_cost_for_api_call(api_call_log_row)
-                task.mark_as_failed(str(e))
+                write(task.mark_as_failed, str(e))
     finally:
         close_old_connections()

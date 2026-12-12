@@ -8,9 +8,6 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from tfc.utils.base_viewset import no_workspace_q
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -20,17 +17,22 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportMessageResponseSerializer,
 )
+from model_hub.services.huggingface_access import HubAccessTokenNeeded
+from model_hub.services.huggingface_capability import (
+    HUGGINGFACE_IMPORT_UNAVAILABLE,
+    huggingface_import_available,
+)
+from model_hub.services.huggingface_revision import import_revision
 from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
-from model_hub.views.utils.hugginface import process_huggingface_dataset
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -42,6 +44,9 @@ except ImportError:
     log_and_deduct_cost_for_resource_request = None
 
 
+logger = structlog.get_logger(__name__)
+
+
 def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
@@ -49,8 +54,12 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        # Every workspace for an organization Admin or Owner, else none.
-        return no_workspace_q(request)
+        try:
+            from tfc.utils.workspace_scope import empty_workspace_filter
+        except ImportError:
+            from model_hub._compat.workspace_scope import empty_workspace_filter
+
+        return empty_workspace_filter()
     if getattr(workspace, "is_default", False):
         return (
             Q(**{field_name: workspace})
@@ -87,12 +96,15 @@ class AddRowsFromHuggingFaceView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, dataset_id, *args, **kwargs):
+        if not huggingface_import_available():
+            return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
         try:
             data = request.validated_data
             num_rows = data.get("num_rows")
             dataset_name = data.get("huggingface_dataset_name")
             config_name = data.get("huggingface_dataset_config")
             split = data.get("huggingface_dataset_split")
+            revision = data.get("revision")
 
             # Validate required fields (matching UI Zod schema)
             if not config_name or not str(config_name).strip():
@@ -106,17 +118,29 @@ class AddRowsFromHuggingFaceView(APIView):
             organization = _request_organization(request)
 
             try:
+                if revision:
+                    revision, config_name, num_rows = import_revision(
+                        dataset_name,
+                        config_name,
+                        split,
+                        organization.id,
+                        revision,
+                        num_rows,
+                    )
                 first_row = load_hf_dataset_with_retries(
                     dataset_name,
                     config_name,
                     split,
                     str(organization.id),
                     streaming=False,
+                    **({"revision": revision} if revision else {}),
                 )
                 if not first_row:
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_PREVIEW_DATASET")
                     )
+            except HubAccessTokenNeeded as e:
+                return self._gm.bad_request(str(e))
             except Exception as e:
                 logger.exception(
                     f"huggingface: Error in previewing the dataset: {str(e)}"
@@ -142,7 +166,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 if num_rows
                 else int(
                     CreateDatasetFromHuggingFaceView()
-                    .get_huggingface_dataset_info(dataset_name, split)
+                    .get_huggingface_dataset_info(dataset_name, split, organization.id)
                     .get("num_rows", 0)
                 )
             )
@@ -260,6 +284,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     new_rows_count,
                     column_order,
                     rows,
+                    *([revision] if revision else []),
                 ),
                 queue="tasks_l",
             )
@@ -288,6 +313,8 @@ class AddRowsFromHuggingFaceView(APIView):
                 {"message": f"{new_rows_count} Row(s) imported Succesfully"}
             )
 
+        except HubAccessTokenNeeded as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             traceback.print_exc()
             logger.exception(

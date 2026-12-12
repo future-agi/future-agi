@@ -6,7 +6,6 @@ following the same patterns as simulate.utils.agent_prompt_optimiser.
 """
 
 from collections import defaultdict
-from typing import Optional
 
 import structlog
 from django.db import transaction
@@ -59,6 +58,10 @@ OPTIMIZATION_RUN_TABLE_CONFIG = [
 ]
 
 OPTIMIZER_PARAMETER_LABELS = {
+    "execution_model_name": {
+        "label": "Execution Model",
+        "description": "Model used to execute the baseline and candidate prompts",
+    },
     "num_variations": {
         "label": "Number of Variations",
         "description": "Number of prompt variations to generate",
@@ -179,12 +182,12 @@ def get_dataset_optimization_steps(optimization_run_id: str) -> list[dict]:
 
 
 def update_dataset_optimization_step(
-    steps: Optional[list[dict]],
+    steps: list[dict] | None,
     step_number: int,
-    status: Optional[str] = None,
-    name: Optional[str] = None,
-    description: Optional[str] = None,
-    error: Optional[str] = None,
+    status: str | None = None,
+    name: str | None = None,
+    description: str | None = None,
+    error: str | None = None,
 ) -> None:
     """
     Helper to update dataset optimization step status.
@@ -489,7 +492,7 @@ def store_optimization_results(
     )
 
 
-def calculate_percentage_point_change(value: float, baseline: float) -> Optional[float]:
+def calculate_percentage_point_change(value: float, baseline: float) -> float | None:
     """Calculate absolute percentage point change from baseline.
 
     Scores are in [0.0, 1.0], so this returns the difference in percentage
@@ -719,7 +722,7 @@ def get_optimization_graph_data(optimization_run: OptimizeDataset) -> dict:
 
 def get_best_trial(
     optimization_run: OptimizeDataset,
-) -> Optional[DatasetOptimizationTrial]:
+) -> DatasetOptimizationTrial | None:
     """
     Get the best performing trial for an optimization run.
     """

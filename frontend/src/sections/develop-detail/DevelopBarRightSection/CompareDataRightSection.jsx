@@ -17,6 +17,7 @@ import ColumnMenu from "./ColumnMenu";
 import { useDevelopDetailContext } from "src/pages/dashboard/Develop/Context/DevelopDetailContext";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import usePhone from "src/sections/common/ux/usePhone";
 
 const CompareDataRightSection = ({
   columns = [],
@@ -35,6 +36,9 @@ const CompareDataRightSection = ({
   const prevColumnKeyRef = useRef(null);
   const { diffMode, handleToggleDiffMode } = useDevelopDetailContext();
   const { role } = useAuthContext();
+  const phone = usePhone();
+  // Phone: tighter dividers so the controls fit one 390 px line.
+  const dividerSx = { mx: phone ? "6px" : "12px", maxHeight: "30px" };
 
   useEffect(() => {
     const temp = [];
@@ -167,14 +171,25 @@ const CompareDataRightSection = ({
 
   return (
     <Box
+      data-compare-toolbar=""
       display="flex"
       alignItems="center"
       sx={{
         height: "30px",
+        // Phone: the toolbar wraps inside the screen instead of overflowing.
+        ...(phone && {
+          height: "auto",
+          minHeight: "30px",
+          flexWrap: "wrap",
+          rowGap: "8px",
+          maxWidth: "100%",
+        }),
       }}
     >
       <IconButton
         size="small"
+        aria-label="Choose columns"
+        onClick={handleColumnClick}
         sx={{
           color: "text.secondary",
         }}
@@ -186,16 +201,11 @@ const CompareDataRightSection = ({
             cursor: "pointer",
           }}
           ref={columnButtonRef}
-          onClick={handleColumnClick}
-          alt="?"
+          alt=""
           src="/icons/datasets/flowbite_column-outline .svg"
         />
       </IconButton>
-      <Divider
-        orientation="vertical"
-        flexItem
-        sx={{ mx: "12px", maxHeight: "30px" }}
-      />
+      <Divider orientation="vertical" flexItem sx={dividerSx} />
       <Box sx={{ display: "flex", alignItems: "center" }}>
         <Switch
           size="small"
@@ -222,11 +232,7 @@ const CompareDataRightSection = ({
         </CustomTooltip>
       </Box>
 
-      <Divider
-        orientation="vertical"
-        flexItem
-        sx={{ mx: "12px", maxHeight: "30px" }}
-      />
+      <Divider orientation="vertical" flexItem sx={dividerSx} />
       <Button
         variant="contained"
         color="primary"
@@ -243,18 +249,15 @@ const CompareDataRightSection = ({
         Evaluate
       </Button>
 
-      <Divider
-        orientation="vertical"
-        flexItem
-        sx={{ mx: "12px", maxHeight: "30px" }}
-      />
+      <Divider orientation="vertical" flexItem sx={dividerSx} />
 
       <IconButton
         size="small"
+        aria-label="Download comparison"
         sx={{
           color: "text.secondary",
         }}
-        onClick={handleDownloadCompareDataset}
+        onClick={() => handleDownloadCompareDataset()}
       >
         <Iconify icon="solar:download-minimalistic-linear" />
       </IconButton>

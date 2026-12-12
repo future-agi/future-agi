@@ -15,6 +15,15 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
         "collectstatic",
+        # Counts evaluations whose organization does not fit their owner (reads only).
+        "count_eval_version_org_stamps",
+        # Counts the phone agents configured with the partner phone target:
+        # reads only, writes nothing, prints counts only.
+        "count_partner_phone_target_agents",
+        # Counts stored model configurations that hold a reference value, like
+        # api_secrets status: reads only, writes nothing.
+        "count_platform_value_configs",
+        "deployment_status",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
         # names reset_password); each writes only the account it is given,
@@ -25,11 +34,11 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "reset_password",
         # Operator CLI for Omega product rollout grants and org/workspace
         # admission (audited, requires --actor / --by superuser).
+        "omega_hub_maintainer",
         "omega_rollout",
         # Lists the staff accounts the admin code step would refuse, before
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
-        "omega_hub_maintainer",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -51,11 +60,56 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 # mutation hooks during AppConfig initialization.
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
+        # API secrets at rest (READINESS L03): `api_secrets backfill` seals the
+        # plaintext a rolling deploy left behind; `api_secrets status` (counts
+        # only) is admitted anywhere by guarded_management_command.
+        "api_secrets",
+        # Reversible retirement is a dedicated bootstrap/operator action.
+        "retire_org_keys_733",
+        # Gateway (agentcc) repair and report commands. The deploy runs
+        # agentcc_check_key_org (a dry-run report; --fix repairs the keys it
+        # lists). The managed-credit operations run the ledger, upstream-key
+        # and ledger-export commands; agentcc_managed_upstream_keys reaches the
+        # live OpenRouter API only with its own three switches (--live among
+        # them). agentcc_scrub_request_log_credentials runs once after the
+        # release that masks credential headers (a dry-run report of the keys
+        # to rotate; --apply masks the stored rows).
+        "agentcc_check_key_org",
+        "agentcc_console_run_signer_keys",
+        "hosted_gateway_migrate",
+        # Post-migration, guarded release DDL for the first prism 0108 body.
+        "update_safety_0108",
+        "agentcc_export_ledger",
+        # Read-only inventory; only --repair --apply repairs policy scope.
+        "agentcc_find_scoped_guardrail_policies",
+        "agentcc_managed_credits",
+        "agentcc_managed_upstream_keys",
+        "agentcc_scrub_request_log_credentials",
+        # Read only: the update's stop check that every request-log index
+        # agentcc 0031 adds is present and valid.
+        "agentcc_check_request_log_indexes",
+        # RF19: reports (--check), finishes (--encrypt) or, only with
+        # --to-legacy --confirm, reverses the encryption of model-hub keys at
+        # rest that migration 0125 does.
+        "model_hub_keys_at_rest",
+        # OME-194: re-encrypts stored integration credentials under the newest
+        # INTEGRATION_ENCRYPTION_KEYS / INTEGRATION_ENCRYPTION_KEY entry.
+        "integrations_reencrypt",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # Stamps the project of trace session queue items that migration 0140
+        # left empty because a ClickHouse lookup failed; safe to run again.
+        "rebackfill_queueitem_session_project",
+        # Re-mirror from Postgres what the analytics database missed: traces
+        # (ch25_backfill_traces, idempotent) and spans (ch25_backfill,
+        # resumable; it skips the windows it has already copied). ch25_validate
+        # then compares the two databases and writes nothing to either.
+        "ch25_backfill",
+        "ch25_backfill_traces",
+        "ch25_validate",
         "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
@@ -64,7 +118,6 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "createcachetable",
         "drop_legacy_observation_span",
         "harness_versions_backfill",
-        "integrations_reencrypt",
         "migrate",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
@@ -78,7 +131,15 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "requeue_budget_grouping",
         "requeue_failed_grouping",
         "requeue_investigations",
-        "register_harness_release",
+        # Clears the stop on demo seeds that stopped after a lasting failure.
+        "restart_demo_seeding",
+        # Records one organization's demo seed request (the sign-up seed's),
+        # once; ./bin/install runs it for the admin it creates or finds, and an
+        # operator can run it by hand (INSTALLATION.md, "Seed the demo
+        # workspace").
+        "seed_demo_workspace",
+        # Operator repair of seeded demo rows nobody changed, run by hand only.
+        "replace_unedited_demo_rows",
         "register_temporal_schedules",
         "reconcile_oss_upgrade_data",
         "seed_system_evals",
@@ -95,6 +156,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
+        "agentcc_mcp_migrate_secrets",
         "purge_sql_results",
         "erase_metric_data",
         # Cloud receiver only: records one telemetry activation step.
@@ -254,6 +316,9 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
         return search_attribute_registration_authorized(argv)
 
     command = _management_command(argv)
+    if command == "retire_org_keys_733":
+        # Unlike developer commands, retirement never uses the local-mode bypass.
+        return operator_startup_mutation_authorized(argv)
     explicit_local_mode = (
         os.getenv("NO_STARTUP_DB_MUTATIONS") == "false"
         and not hosted_startup_environment()
@@ -316,6 +381,21 @@ def guarded_management_command(argv: list[str]) -> str | None:
         argv[argv.index(command) + 1 :]
     ):
         return None
+    if command == "retire_org_keys_733":
+        options = set(argv[argv.index(command) + 1 :])
+        if "--dry-run" in options and options <= {"--dry-run", "--reverse"}:
+            return None
+    if command == "replace_unedited_demo_rows":
+        # The bare dry run prints the counts only: it locks no row and writes
+        # nothing. Only this closed form, like the dry run above.
+        if argv[argv.index(command) + 1 :] == ["--dry-run"]:
+            return None
+    if command == "agentcc_check_catalog_refs":
+        # The catalog_ref report's counts: one read-only transaction (SET
+        # TRANSACTION READ ONLY), integer counts only. Only this closed form;
+        # the form that lists org and server ids stays refused at startup.
+        if argv[argv.index(command) + 1 :] == ["--counts-only"]:
+            return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this
         # closed check-only form, not arbitrary options containing --check.
@@ -332,6 +412,21 @@ def guarded_management_command(argv: list[str]) -> str | None:
         options = set(argv[argv.index(command) + 1 :])
         required = {"--check", "--dry-run"}
         if required <= options <= required | {"--noinput", "--no-input"}:
+            return None
+    if command == "api_secrets" and argv[argv.index(command) + 1 :] == ["status"]:
+        # Counts storage forms and writes nothing; the runbook's post-deploy check.
+        return None
+    if command == "agentcc_mcp_migrate_secrets":
+        # The secret-migration check in the deploy step reads config versions
+        # and writes nothing: only this closed form, as for the two checks
+        # above. The migration itself is an operator command.
+        if argv[argv.index(command) + 1 :] == ["--check"]:
+            return None
+    if command == "agentcc_console_run_signer_keys":
+        # Listing active/revoked console-run signer keys (no arguments) is
+        # read-only and writes nothing; --add and --revoke remain operator
+        # commands authorized via OPERATOR_STARTUP_MUTATION_COMMANDS.
+        if not argv[argv.index(command) + 1 :]:
             return None
     return command
 
@@ -418,6 +513,13 @@ class ModelHubConfig(AppConfig):
                     sender=self,
                     dispatch_uid="model_hub_seed_default_prompt_labels",
                 )
+        # RF19: every Django process (backend, Celery and Temporal workers,
+        # management commands) names a malformed INTEGRATION_ENCRYPTION_KEY
+        # once at startup; model-hub keys stay in the old encoding until it is
+        # fixed. Reads settings only.
+        from model_hub.services import key_at_rest
+
+        key_at_rest.warn_at_startup()
         logger.info("Mutation-free startup; no implicit seed or schema setup")
         from evaluations.engine.version_switch import log_eval_version_switch_state
 
