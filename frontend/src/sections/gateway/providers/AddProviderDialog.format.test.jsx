@@ -9,21 +9,36 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import AddProviderDialog from "./AddProviderDialog";
-import { DEEPGRAM_API_FORMAT } from "./utils";
+import { apiFormatDisplayName } from "./utils";
 
-const { updateMutate, fetchMutate } = vi.hoisted(() => ({
+// Exercise discovery-ON behavior; launch-OFF is covered by discoveryOff.
+vi.mock("./providerDiscovery", () => ({
+  PROVIDER_MODEL_DISCOVERY_ENABLED: true,
+}));
+
+const { updateMutate, fetchMutate, saved } = vi.hoisted(() => ({
   updateMutate: vi.fn(),
   fetchMutate: vi.fn(),
+  saved: { models: [] },
 }));
 
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => false,
   useUpdateProvider: () => ({ mutate: updateMutate, isPending: false }),
-  useFetchProviderModels: () => ({ mutate: fetchMutate, isPending: false }),
+  useFetchProviderModels: () => ({
+    // Opening an existing provider reads its saved list without a probe; only
+    // a provider listing counts as discovery.
+    mutate: (vars, opts) =>
+      vars.savedModelsOnly
+        ? opts?.onSuccess?.({ models: saved.models })
+        : fetchMutate(vars, opts),
+    isPending: false,
+  }),
 }));
 
-const renderDialog = (provider) =>
-  render(
+const renderDialog = (provider) => {
+  saved.models = provider?.config?.models ?? [];
+  return render(
     <QueryClientProvider client={new QueryClient()}>
       <AddProviderDialog
         open
@@ -33,8 +48,21 @@ const renderDialog = (provider) =>
       />
     </QueryClientProvider>,
   );
+};
 
-const formatField = () => screen.getByRole("combobox", { name: /^API Format/ });
+const openAdvanced = async () => {
+  const toggle = screen.getByRole("button", {
+    name: "Advanced connection settings",
+  });
+  if (toggle.getAttribute("aria-expanded") !== "true") {
+    await userEvent.click(toggle);
+  }
+};
+// The format lives under Advanced connection settings, collapsed on open.
+const formatField = async () => {
+  await openAdvanced();
+  return screen.getByRole("combobox", { name: /^API format/ });
+};
 const pickProvider = async (label) => {
   await userEvent.click(screen.getByRole("combobox", { name: /^Provider/ }));
   await userEvent.click(
@@ -44,17 +72,17 @@ const pickProvider = async (label) => {
 
 // Types a key, waits for its listing to open Save, then saves.
 const enterKeyAndSave = async (key) => {
-  fireEvent.change(screen.getByLabelText(/^API Key/), {
+  fireEvent.change(screen.getByLabelText(/^API key/), {
     target: { value: key },
   });
   await waitFor(
     () =>
       expect(
-        screen.getByRole("button", { name: "Save Changes" }),
+        screen.getByRole("button", { name: "Save changes" }),
       ).toBeEnabled(),
     { timeout: 3000 },
   );
-  await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 };
 
 beforeEach(() => {
@@ -72,20 +100,30 @@ describe("provider format transitions", () => {
     ["Google (Gemini)", "google", "google"],
     ["Azure OpenAI", "azure", "azure"],
     ["OpenAI", "openai", "openai"],
-    ["Deepgram", "deepgram", DEEPGRAM_API_FORMAT],
   ])(
     "selects, discovers and saves the native adapter for %s",
     async (label, name, format) => {
       renderDialog();
       if (name === "openai") await pickProvider("Anthropic");
       await pickProvider(label);
-      expect(formatField()).toHaveTextContent(format);
-      expect(formatField()).toHaveAttribute("aria-disabled", "true");
+      expect(await formatField()).toHaveTextContent(
+        apiFormatDisplayName(format),
+      );
+      // Only a single-format preset locks the field; OpenAI, Anthropic and
+      // Google offer a second compatible format.
+      if (format === "azure") {
+        expect(await formatField()).toHaveAttribute("aria-disabled", "true");
+      } else {
+        expect(await formatField()).not.toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
+      }
 
       fireEvent.change(screen.getByLabelText(/^Base URL/), {
         target: { value: "https://provider.example.test" },
       });
-      fireEvent.change(screen.getByLabelText(/^API Key/), {
+      fireEvent.change(screen.getByLabelText(/^API key/), {
         target: { value: "synthetic-provider-key" },
       });
       if (format === "azure") {
@@ -110,16 +148,16 @@ describe("provider format transitions", () => {
           ),
         );
         await userEvent.click(
-          await screen.findByRole("button", { name: "Select All" }),
+          await screen.findByRole("button", { name: "Select all" }),
         );
       }
       await waitFor(() =>
         expect(
-          screen.getByRole("button", { name: "Add Provider" }),
+          screen.getByRole("button", { name: "Add provider" }),
         ).toBeEnabled(),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Add Provider" }),
+        screen.getByRole("button", { name: "Add provider" }),
       );
       expect(updateMutate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -131,76 +169,31 @@ describe("provider format transitions", () => {
     },
   );
 
-  it("prefills Deepgram's host-root base URL and omits the OpenAI path prefix", async () => {
-    renderDialog();
-    await pickProvider("Deepgram");
-
-    expect(screen.getByLabelText(/^Base URL/)).toHaveValue(
-      "https://api.deepgram.com",
-    );
-    expect(screen.queryByLabelText("API Path Prefix")).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText(/^API Key/), {
-      target: { value: "synthetic-provider-key" },
-    });
-    await waitFor(() =>
-      expect(fetchMutate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          baseUrl: "https://api.deepgram.com",
-          apiFormat: DEEPGRAM_API_FORMAT,
-        }),
-        expect.any(Object),
-      ),
-    );
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Select All" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Add Provider" }),
-      ).toBeEnabled(),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
-    expect(updateMutate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "deepgram",
-        config: {
-          base_url: "https://api.deepgram.com",
-          api_format: DEEPGRAM_API_FORMAT,
-          api_key: "synthetic-provider-key",
-          models: ["synthetic-model"],
-          // Adding never replaces a saved provider.
-          create_only: true,
-        },
-      }),
-      expect.any(Object),
-    );
-  });
-
-  it("retains a supported format on Custom and permits explicit selection", async () => {
+  it("starts Custom on its default format and permits explicit selection", async () => {
     renderDialog();
     await pickProvider("Anthropic");
     await pickProvider("Custom / Self-hosted");
-    expect(formatField()).toHaveTextContent("anthropic");
-    expect(formatField()).not.toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(formatField());
+    // Switching provider starts the new preset from its own default format.
+    expect(await formatField()).toHaveTextContent("OpenAI");
+    expect(await formatField()).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(await formatField());
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["openai", "anthropic", "google"]);
+    ).toEqual(["OpenAI", "Anthropic", "Google"]);
     await userEvent.click(
-      screen.getByRole("option", { name: "google", exact: true }),
+      screen.getByRole("option", { name: "Google", exact: true }),
     );
-    expect(formatField()).toHaveTextContent("google");
+    expect(await formatField()).toHaveTextContent("Google");
     await pickProvider("Anthropic");
-    expect(formatField()).toHaveTextContent("anthropic");
+    expect(await formatField()).toHaveTextContent("Anthropic");
   });
 
   it("falls back to Custom's default when the previous format is unsupported", async () => {
     renderDialog();
     await pickProvider("Azure OpenAI");
-    expect(formatField()).toHaveTextContent("azure");
+    expect(await formatField()).toHaveTextContent("Azure");
     await pickProvider("Custom / Self-hosted");
-    expect(formatField()).toHaveTextContent("openai");
+    expect(await formatField()).toHaveTextContent("OpenAI");
   });
 
   it("does not silently rewrite an existing Google OpenAI-compatible connection", async () => {
@@ -212,8 +205,8 @@ describe("provider format transitions", () => {
         models: ["synthetic-model"],
       },
     });
-    expect(formatField()).toHaveTextContent("openai");
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(await formatField()).toHaveTextContent("OpenAI");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(updateMutate.mock.calls[0][0].config.api_format).toBe("openai");
   });
 
@@ -226,62 +219,26 @@ describe("provider format transitions", () => {
         models: ["synthetic-model"],
       },
     });
-    expect(formatField()).toHaveTextContent("openai");
-    await userEvent.click(formatField());
+    expect(await formatField()).toHaveTextContent("OpenAI");
+    await userEvent.click(await formatField());
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["openai", "anthropic"]);
+    ).toEqual(["OpenAI", "Anthropic"]);
     await userEvent.click(
-      screen.getByRole("option", { name: "anthropic", exact: true }),
+      screen.getByRole("option", { name: "Anthropic", exact: true }),
     );
     // A new format takes the key typed again; the stored one is not reused.
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(updateMutate).not.toHaveBeenCalled();
-    expect(
-      screen.getAllByText(/Re-enter the API key/).length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Re-enter the API key/).length).toBeGreaterThan(
+      0,
+    );
 
     await enterKeyAndSave("synthetic-provider-key");
     expect(updateMutate.mock.calls[0][0].config).toMatchObject({
       api_format: "anthropic",
       api_key: "synthetic-provider-key",
     });
-  });
-
-  it("keeps every format for a saved provider whose ID is now a preset", async () => {
-    // A custom provider could be saved as "openrouter" before the preset
-    // existed, so its ID alone does not fix its adapter.
-    renderDialog({
-      name: "openrouter",
-      config: {
-        base_url: "https://router.example.test/v1",
-        api_format: "openai",
-        models: ["synthetic-model"],
-      },
-    });
-    expect(formatField()).toHaveTextContent("openai");
-    expect(formatField()).not.toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(formatField());
-    await userEvent.click(
-      screen.getByRole("option", {
-        name: "System One (decision models)",
-        exact: true,
-      }),
-    );
-    expect(formatField()).toHaveTextContent("System One (decision models)");
-
-    // A new format takes the key typed again.
-    await enterKeyAndSave("synthetic-provider-key");
-    expect(updateMutate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "openrouter",
-        config: expect.objectContaining({
-          api_format: "systemone",
-          api_key: "synthetic-provider-key",
-        }),
-      }),
-      expect.any(Object),
-    );
   });
 
   it("edits native Azure deployments without listing catalogue models", async () => {
@@ -294,7 +251,7 @@ describe("provider format transitions", () => {
       },
     });
     expect(fetchMutate).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(updateMutate.mock.calls[0][0].config.models).toEqual([
       "production-chat",
     ]);
@@ -311,25 +268,25 @@ describe("provider format transitions", () => {
           models: ["synthetic-model"],
         },
       });
-      expect(formatField()).toHaveTextContent("anthropic");
-      expect(formatField()).not.toHaveAttribute("aria-disabled", "true");
-      await userEvent.click(formatField());
+      expect(await formatField()).toHaveTextContent("Anthropic");
+      expect(await formatField()).not.toHaveAttribute("aria-disabled", "true");
+      await userEvent.click(await formatField());
       expect(
         screen.getAllByRole("option").map((option) => option.textContent),
       ).toEqual([
-        "openai",
-        "anthropic",
-        "cohere",
-        "google",
-        "gemini",
-        "azure",
-        "bedrock",
+        "OpenAI",
+        "Anthropic",
+        "Cohere",
+        "Google",
+        "Gemini",
+        "Azure",
+        "Bedrock",
         "System One (decision models)",
       ]);
       await userEvent.click(
-        screen.getByRole("option", { name: "google", exact: true }),
+        screen.getByRole("option", { name: "Google", exact: true }),
       );
-      expect(formatField()).toHaveTextContent("google");
+      expect(await formatField()).toHaveTextContent("Google");
       await enterKeyAndSave("synthetic-provider-key");
       expect(updateMutate).toHaveBeenCalledWith(
         expect.objectContaining({

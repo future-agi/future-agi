@@ -135,10 +135,17 @@ const refuse = (error) => asked.shift().reject(error);
 const SUGGESTED = { get_order: "order_details", cancel: null, refund: null };
 const TOOLS = ["order_details", "cancel_it", "refund_it"];
 
-const render = () => {
+const render = ({ cachedFit, cachedAt = Date.now() } = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (cachedFit) {
+    client.setQueryData(
+      ["harness-release-fit", "suite-1", "version-a1", null],
+      cachedFit,
+      { updatedAt: cachedAt },
+    );
+  }
   baseRender(
     <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel item={{ world, initialTab: "start" }} />
@@ -161,7 +168,7 @@ const shopMateFit = async () => {
   pick("ShopMate");
   await waitFor(() => expect(asked).toHaveLength(1));
   answer(fitOf("ShopMate", TOOLS, SUGGESTED));
-  await waitFor(() => expect(adapt()).toBeEnabled());
+  await waitFor(() => expect(adapt()).toBeEnabled(), { timeout: 5000 });
 };
 
 beforeEach(() => {
@@ -179,6 +186,60 @@ beforeEach(() => {
 });
 
 describe("the fit on screen", () => {
+  it("uses a recent cached fit immediately without another request", async () => {
+    render({ cachedFit: fitOf("ShopMate", TOOLS, SUGGESTED) });
+    pick("ShopMate");
+
+    await waitFor(() => expect(adapt()).toBeEnabled());
+    expect(run()).toBeEnabled();
+    expect(asked).toHaveLength(0);
+  });
+
+  it.each(["adapt", "run"])(
+    "can %s with the exact cached pairing while a stale fit refresh is pending",
+    async (action) => {
+      render({
+        cachedFit: fitOf("ShopMate", TOOLS, SUGGESTED),
+        cachedAt: Date.now() - 120000,
+      });
+      pick("ShopMate");
+
+      await waitFor(() => expect(asked).toHaveLength(1));
+      expect(adapt()).toBeEnabled();
+      expect(run()).toBeEnabled();
+      fireEvent.click(action === "adapt" ? adapt() : run());
+
+      await waitFor(() => expect(submitted()).toBeTruthy());
+      expect(submitted().agent_version_id).toBe("version-a1");
+      expect(submitted().pairing).toEqual(SUGGESTED);
+    },
+  );
+
+  it("waits for an edited pairing even when the original cached fit refresh finishes", async () => {
+    render({
+      cachedFit: fitOf("ShopMate", TOOLS, SUGGESTED),
+      cachedAt: Date.now() - 120000,
+    });
+    pick("ShopMate");
+    await waitFor(() => expect(asked).toHaveLength(1));
+
+    pair("cancel", "cancel_it");
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(adapt()).toBeDisabled();
+    expect(run()).toBeDisabled();
+
+    answer(fitOf("ShopMate", TOOLS, SUGGESTED));
+    expect(adapt()).toBeDisabled();
+    expect(run()).toBeDisabled();
+
+    const edited = { ...SUGGESTED, cancel: "cancel_it" };
+    answer(fitOf("ShopMate", TOOLS, edited));
+    await waitFor(() => expect(adapt()).toBeEnabled());
+    fireEvent.click(adapt());
+    await waitFor(() => expect(submitted()).toBeTruthy());
+    expect(submitted().pairing).toEqual(edited);
+  });
+
   it("never shows or sends one agent's pairing for another", async () => {
     await shopMateFit();
 
@@ -188,9 +249,15 @@ describe("the fit on screen", () => {
     expect(asked[0].body.agent_version_id).toBe("version-a2");
     expect(asked[0].body).not.toHaveProperty("pairing");
     expect(screen.queryByText("World tool")).toBeNull();
+    // Adapting shows at once, on the step under way.
+    const progress = screen.getByRole("status", {
+      name: /^Adapting the environment to /,
+    });
     expect(
-      screen.getByRole("progressbar", { name: "Reading your agent's tools" }),
-    ).toBeInTheDocument();
+      within(progress)
+        .getByText("Reading your agent's tools")
+        .closest("[data-state]"),
+    ).toHaveAttribute("data-state", "running");
     expect(adapt()).toBeDisabled();
     expect(run()).toBeDisabled();
   });

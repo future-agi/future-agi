@@ -31,6 +31,7 @@ from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
+from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfig
 from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
@@ -481,18 +482,33 @@ def _transform_guardrails(
     raw_checks = guardrails_data.get("checks")
     rules = guardrails_data.get("rules")
 
-    # Checks as list (from guardrail_sync — merged policies)
+    # Checks as list (from guardrail_sync — merged policies).
+    # When org-wide rules also exist in guardrails["rules"], combine them so
+    # global policy checks never drop standalone org-wide rules.
     if isinstance(raw_checks, list) and raw_checks:
+        combined_list = list(raw_checks)
+        if isinstance(rules, list) and rules:
+            policy_canonical = {
+                _RULE_TO_REGISTRY.get(r.get("name", ""), r.get("name", ""))
+                for r in raw_checks
+                if isinstance(r, dict)
+            }
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    continue
+                reg = _RULE_TO_REGISTRY.get(rule.get("name", ""), rule.get("name", ""))
+                if reg not in policy_canonical:
+                    combined_list.append(rule)
         _refuse_colliding_checks(
-            (rule.get("name") for rule in raw_checks if isinstance(rule, dict)),
+            (rule.get("name") for rule in combined_list if isinstance(rule, dict)),
             refuse_collisions,
         )
         # Inject decrypted guardrail credentials (replaces __encrypted__ sentinels)
-        _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
+        _inject_guardrail_credentials(combined_list, org_id, policies=policies)
 
         list_groups: dict[str, list[dict[str, Any]]] = {}
         list_spellings: dict[str, list[str]] = {}
-        for rule in raw_checks:
+        for rule in combined_list:
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
             list_spellings.setdefault(registry_name, []).append(rule_name)
@@ -610,11 +626,57 @@ def _transform_guardrails(
     return result
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def _normalize_url(url):
     """Strip trailing slash and lowercase scheme+host for comparison."""
     if not url or not isinstance(url, str):
         return ""
     return url.strip().rstrip("/").lower()
+
+
+def _urls_match_local(url_a, url_b) -> bool:
+    """Return True when two URLs match, treating loopback host aliases as equal.
+
+    Self-hosted stacks frequently run Django with BASE_URL=http://localhost:8000
+    and the Go gateway with FI_BASE_URL=http://127.0.0.1:8000. Treating
+    localhost / 127.0.0.1 / ::1 with matching scheme, port, and path as the
+    same local platform origin prevents false mismatches (OME-1802).
+    """
+    norm_a = _normalize_url(url_a)
+    norm_b = _normalize_url(url_b)
+    if not norm_a or not norm_b:
+        return False
+    if norm_a == norm_b:
+        return True
+    try:
+        from urllib.parse import urlsplit
+
+        pa = urlsplit(norm_a)
+        pb = urlsplit(norm_b)
+        if pa.scheme != pb.scheme or pa.path.rstrip("/") != pb.path.rstrip("/"):
+            return False
+        default_port = 443 if pa.scheme == "https" else 80
+        port_a = pa.port or default_port
+        port_b = pb.port or default_port
+        if port_a != port_b:
+            return False
+        host_a = (pa.hostname or "").lower()
+        host_b = (pb.hostname or "").lower()
+        return host_a in _LOOPBACK_HOSTS and host_b in _LOOPBACK_HOSTS
+    except ValueError:
+        return False
+
+
+def _platform_eval_base_url() -> str:
+    """Return the operator-preferred eval base URL for local Future AGI checks."""
+    import os
+
+    env_base = (os.environ.get("FI_BASE_URL") or "").strip()
+    if env_base:
+        return env_base
+    return str(getattr(django_settings, "BASE_URL", "") or "").strip()
 
 
 _FI_EVAL_PROVIDERS = (None, "", "futureagi")
@@ -665,12 +727,18 @@ def _inject_fi_credentials(checks, org_id):
         return
 
     cfg.setdefault("call_type", "protect")
-    cfg.setdefault("base_url", django_settings.BASE_URL)
+    platform_base = _platform_eval_base_url()
+    if not str(cfg.get("base_url") or "").strip() and platform_base:
+        cfg["base_url"] = platform_base
     fi_check["config"] = cfg
 
-    targets_local_platform = _normalize_url(cfg.get("base_url")) == _normalize_url(
-        django_settings.BASE_URL
-    )
+    targets_local_platform = _urls_match_local(
+        cfg.get("base_url"), django_settings.BASE_URL
+    ) or _urls_match_local(cfg.get("base_url"), platform_base)
+    if targets_local_platform and platform_base:
+        # Align loopback aliases (e.g. localhost vs 127.0.0.1) to the operator's
+        # FI_BASE_URL so gateway service-auth origin checks always match.
+        cfg["base_url"] = platform_base
     if not targets_local_platform:
         logger.info(
             "fi_credentials_skipped_cross_env",
@@ -1543,12 +1611,128 @@ def _transport_key_configs(org_id, payload, key_policies):
     return _serialize_org_payload(org_id, payload)
 
 
+_VALID_LOG_STORAGE_MODES = frozenset({"off", "raw_050", "observe_100"})
+_ENTITLEMENT_LOG_STORAGE_FEATURES = (
+    "gateway_log_storage_mode",
+    "gateway_logs_storage_mode",
+    "gateway_log_storage_enabled",
+)
+
+
+def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
+    """Resolve the org's gateway_log_storage_mode for config push / ZDR checks.
+
+    Checks ``OrganizationRetentionPolicy`` (when installed), then
+    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``.
+    Fails closed to ``"off"`` on lookup error.
+    """
+    try:
+        try:
+            from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+        except ImportError:
+            OrganizationRetentionPolicy = None
+
+        if OrganizationRetentionPolicy is not None:
+            mode = (
+                OrganizationRetentionPolicy.objects.filter(
+                    organization_id=org_id,
+                    data_type="gateway_logs",
+                    deleted=False,
+                )
+                .values_list("gateway_log_storage_mode", flat=True)
+                .first()
+            )
+            if mode is not None:
+                normalized = str(mode).strip().lower()
+                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+
+        entitlement_model: Any = None
+        try:
+            from ee.usage.models.usage import PlanEntitlement
+
+            entitlement_model = PlanEntitlement
+        except ImportError:
+            pass
+
+        if entitlement_model is not None:
+            ent = (
+                entitlement_model.objects.filter(
+                    organization_id=org_id,
+                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    deleted=False,
+                )
+                .only("value_int", "value_bool")
+                .first()
+            )
+            if ent is not None:
+                if ent.value_bool is False or ent.value_int == 0:
+                    return "off"
+                if ent.value_int == 2:
+                    return "observe_100"
+                if ent.value_bool is True or ent.value_int == 1:
+                    return "raw_050"
+
+        if isinstance(privacy, dict):
+            raw_mode = privacy.get("gateway_log_storage_mode") or privacy.get(
+                "gatewayLogStorageMode"
+            )
+            if raw_mode is not None:
+                normalized = str(raw_mode).strip().lower()
+                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+
+        return "raw_050"
+    except Exception:
+        logger.exception(
+            "gateway_log_storage_mode_config_push_lookup_failed",
+            org_id=str(org_id),
+        )
+        return "off"
+
+
+def _privacy_payload(org_id, privacy):
+    """Return org privacy config, augmenting gateway_log_storage_mode when
+    supported by the gateway contract."""
+    has_mode_field = "gateway_log_storage_mode" in GatewayPrivacyConfig.model_fields
+    if not has_mode_field:
+        if not isinstance(privacy, dict):
+            return privacy
+        if (
+            "gateway_log_storage_mode" not in privacy
+            and "gatewayLogStorageMode" not in privacy
+        ):
+            return privacy
+        cleaned = {
+            k: v
+            for k, v in privacy.items()
+            if k not in ("gateway_log_storage_mode", "gatewayLogStorageMode")
+        }
+        return cleaned or None
+    result = dict(privacy) if isinstance(privacy, dict) else {}
+    result["gateway_log_storage_mode"] = resolve_org_log_storage_mode(org_id, privacy)
+    return result
+
+
+def _load_metadata_properties(org_id):
+    from agentcc.models.custom_property import AgentccCustomPropertySchema
+
+    try:
+        org_id = str(uuid.UUID(str(org_id)))
+    except ValueError:
+        return []
+    return list(
+        AgentccCustomPropertySchema.no_workspace_objects.filter(
+            organization_id=org_id, deleted=False, project__isnull=True
+        ).values("name", "property_type", "required", "allowed_values")
+    )
+
+
 def _build_payload(org_id, config, *, refuse_collisions=False):
     """Build the config payload for the gateway, assembling providers from credentials.
 
     A save passes ``refuse_collisions`` so a guardrails section naming one check
     twice is refused; stored data is built with the colliding entries merged.
     """
+    properties = _load_metadata_properties(org_id)
     policies = _load_guardrail_policies(org_id)
     guardrails = _transform_guardrails(
         config.guardrails,
@@ -1560,6 +1744,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
     if key_policies:
         guardrails = {**(guardrails or {"checks": {}}), "key_policies": key_policies}
     payload = {
+        "metadata_schema": {"properties": properties},
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
         # config.routing stays as saved; active policies apply only here.
@@ -1572,7 +1757,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
-        "privacy": config.privacy,
+        "privacy": _privacy_payload(org_id, config.privacy),
         "tool_policy": config.tool_policy,
         "mcp": config.mcp,
         "a2a": config.a2a,
@@ -2070,6 +2255,17 @@ def delete_org_config(org_id):
     except Exception as e:
         logger.warning("config_delete_error", org_id=org_id, **error_log_fields(e))
         return False
+
+
+def push_active_org_config(org_id):
+    """Push the org's active AgentccOrgConfig (or a minimal default carrying
+    current retention/privacy settings) to the gateway."""
+    active = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True, deleted=False
+    ).first()
+    if active is None:
+        active = AgentccOrgConfig(organization_id=org_id, version=0)
+    return push_org_config(str(org_id), active)
 
 
 def push_all_org_configs():
