@@ -4810,14 +4810,20 @@ def _require_ready(
     reader = reading_environment(
         runtime.agent_version_id,
         organization_id=runtime.organization_id,
+        workspace_id=runtime.workspace_id,
         exclude_job_id=job_id,
     )
     if reader is not None:
+        where = (
+            f'the environment "{reader["name"]}"'
+            if reader["name"]
+            else "another environment in your organization"
+        )
         raise HostedHarnessError(
             "version_not_ready",
-            f"{_runtime_label(runtime)} is still being read for the environment"
-            f' "{reader["name"]}", so nothing was built. Build again once the read'
-            " finishes; it usually takes a few minutes.",
+            f"{_runtime_label(runtime)} is still being read for {where}, so nothing"
+            " was built. Build again once the read finishes; it usually takes a few"
+            " minutes.",
             status_code=409,
             details={
                 "preflight_status": runtime.preflight_status,

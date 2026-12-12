@@ -610,6 +610,64 @@ def test_a_reading_environment_does_not_refuse_its_own_bind(
     assert refused.value.code == "version_not_ready"
 
 
+def test_a_reading_in_another_workspace_refuses_without_naming_it(
+    client,
+    auth_client,
+    workspace,
+    other_workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production, name="Other team read")
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        workspace=other_workspace
+    )
+    assert workspace.is_default and not other_workspace.is_default
+    assert production.workspace_id == workspace.id
+    assert _side_row(production.id).workspace_id == workspace.id
+    started = gates.start.call_count
+    hidden = {"id": None, "name": None}
+
+    refused = _post(
+        client, workspace, _creation(agent, agent_version_id=str(production.id))
+    )
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert (
+        "is still being read for another environment in your organization, so"
+        " nothing was built" in body["message"]
+    )
+    assert "Other team read" not in body["message"]
+    assert body["reading_environment"] == hidden
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    assert gates.start.call_count == started
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert preflight["ok"] is False
+    assert version_check["status"] == "in_progress"
+    assert (
+        "is still being read for another environment in your organization. Wait"
+        in version_check["message"]
+    )
+    assert "Other team read" not in version_check["message"]
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["reading_environment"] == hidden
+    listed = auth_client.get(f"/simulate/agent-definitions/{agent.id}/versions/").json()
+    row = next(one for one in listed["results"] if one["id"] == str(production.id))
+    assert row["reading_environment"] == hidden
+
+
 def test_a_reading_in_another_organization_neither_refuses_nor_shows(
     client,
     auth_client,

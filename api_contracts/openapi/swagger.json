@@ -140656,13 +140656,15 @@
           "title": "Id",
           "type": "string",
           "readOnly": true,
-          "minLength": 1
+          "minLength": 1,
+          "x-nullable": true
         },
         "name": {
           "title": "Name",
           "type": "string",
           "readOnly": true,
-          "minLength": 1
+          "minLength": 1,
+          "x-nullable": true
         }
       },
       "x-nullable": true
