@@ -6580,6 +6580,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             project_id
             and validated_data.get("include_skill_links")
             and page_number == 0
+            # A cursor resets page_number, but clients read the hint only from
+            # visible page zero. Once the published prefix fills that page,
+            # later continuations would only repeat the project-wide scan.
+            and (cursor_state is None or cursor_state.seen_rows < page_size)
         ):
             from tracer.services.clickhouse.client import ClickHouseClient
 
