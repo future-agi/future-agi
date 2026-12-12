@@ -130,6 +130,10 @@ func newK2ConstructionFixture(t *testing.T, runtimeSet bool, app, ref, mode, suf
 	t.Helper()
 	f := &k2ConstructionFixture{}
 	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/agentcc/internal/mcp/tool-price-cards/" {
+			http.NotFound(w, r)
+			return
+		}
 		f.fetches.Add(1)
 		if r.URL.Path != credentials.UpstreamTokenPath {
 			http.Error(w, "bad synthetic token path", 400)

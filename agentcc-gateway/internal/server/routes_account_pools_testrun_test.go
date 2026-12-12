@@ -171,14 +171,21 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 		t.Fatalf("pinned own account = %d; body=%s", w.Code, w.Body.String())
 	}
 
-	// A provider the gateway can't set up is reported as such, not as an
-	// unreachable provider. (The test cache only knows xai.)
+	// Anthropic subscription OAuth is refused at account creation.
 	w = do("alice", http.MethodPost, "/v1/account-pools", `{"provider":"anthropic","label":"Alice Claude","auth_type":"oauth2",`+
 		`"scope":"personal","oauth_access_token":"`+rawKey+`","models":["claude-pool-test"]}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("create anthropic = %d; body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("create anthropic oauth = %d, want 400; body=%s", w.Code, w.Body.String())
 	}
-	w = do("alice", http.MethodPost, "/v1/account-pools/test", `{"model":"anthropic/claude-pool-test","prompt":"ping"}`)
+
+	// A provider the gateway can't set up is reported as such, not as an
+	// unreachable provider. (The test cache only knows xai.)
+	w = do("alice", http.MethodPost, "/v1/account-pools", `{"provider":"gemini","label":"Alice Gemini","auth_type":"oauth2",`+
+		`"scope":"personal","oauth_access_token":"`+rawKey+`","models":["gemini-pool-test"]}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create gemini = %d; body=%s", w.Code, w.Body.String())
+	}
+	w = do("alice", http.MethodPost, "/v1/account-pools/test", `{"model":"gemini/gemini-pool-test","prompt":"ping"}`)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "provider_setup_failed") {
 		t.Fatalf("unbuildable provider = %d, want 502 provider_setup_failed; body=%s", w.Code, w.Body.String())
 	}

@@ -50,5 +50,6 @@ func NativeHTTPError(status int, body []byte) *models.APIError {
 	}
 	e.Type = privacy.RedactCredentials(e.Type, ProviderRedacted)
 	e.Code = privacy.RedactCredentials(e.Code, ProviderRedacted)
+	e.MarkUpstreamRejection()
 	return e
 }

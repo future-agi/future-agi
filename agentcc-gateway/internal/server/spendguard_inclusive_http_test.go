@@ -40,13 +40,13 @@ func TestSpendGuardInclusiveHTTP(t *testing.T) {
 		reason      string
 		router      bool
 	}{
-		{"minute-356", 356, true, http.StatusTooManyRequests, "request_exceeds_minute_cap", false},
-		{"minute-357", 357, true, http.StatusOK, "", false},
-		{"hour-356", 357, true, http.StatusTooManyRequests, "request_exceeds_hour_cap", false},
-		{"fresh-org-25", 357, false, http.StatusTooManyRequests, "new_org_daily_cap", false},
-		{"router-minute-356", 356, true, http.StatusForbidden, "", true},
-		{"router-minute-357", 357, true, http.StatusForbidden, "", true},
-		{"router-fresh-org-25", 357, false, http.StatusForbidden, "", true},
+		{"minute-339", 339, true, http.StatusTooManyRequests, "request_exceeds_minute_cap", false},
+		{"minute-340", 340, true, http.StatusOK, "", false},
+		{"hour-339", 340, true, http.StatusTooManyRequests, "request_exceeds_hour_cap", false},
+		{"fresh-org-25", 340, false, http.StatusTooManyRequests, "new_org_daily_cap", false},
+		{"router-minute-339", 339, true, http.StatusForbidden, "", true},
+		{"router-minute-340", 340, true, http.StatusForbidden, "", true},
+		{"router-fresh-org-25", 340, false, http.StatusForbidden, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, owner, _ := cat2OperatorGateway(t, true)
@@ -57,9 +57,9 @@ func TestSpendGuardInclusiveHTTP(t *testing.T) {
 			}
 			prefix := fmt.Sprintf("test:cat2-sg:%d:", time.Now().UnixNano())
 			store := redisstate.NewSpendGuardStore(r7AgentRedis(t, prefix), prefix)
-			hour := 3570.0
-			if tc.name == "hour-356" {
-				hour = 356
+			hour := 3400.0
+			if tc.name == "hour-339" {
+				hour = 339
 			}
 			guard := spendguard.NewGuard(store, config.SpendGuardConfig{
 				MaxUSDPerMinute: tc.minute, MaxUSDPerHour: hour, NewOrgDailyCapUSD: 25,
@@ -84,7 +84,7 @@ func TestSpendGuardInclusiveHTTP(t *testing.T) {
 				return v
 			})
 			cost := costplugin.New(true, h.ModelDB, g.tenants, nil)
-			cost.SetManagedMarkup(5)
+			cost.SetManagedMarkup(0)
 			cost.SetPricer(costplugin.NewPricer(h.ModelDB, func() models.PriceLookup { return h.Deps().Prices }))
 			if !(cost.Priority() < sg.Priority() && sg.Priority() < g.credits.Priority()) {
 				t.Fatal("production order must be cost, spendguard, credits")
@@ -141,8 +141,8 @@ func TestSpendGuardInclusiveHTTP(t *testing.T) {
 					t.Errorf("in-flight credit hold=%d want exact bound=%d", held.Load(), unionSpendBound)
 				}
 				after, err := owner.Account(context.Background(), "org-m")
-				if err != nil || after.HeldMicros != 0 || after.SpentMicros-before.SpentMicros != 11 || len(owner.Outbox("org-m")) != beforeEvents+1 {
-					t.Errorf("settlement differs from exact 11-micro single debit: %+v error=%v", after, err)
+				if err != nil || after.HeldMicros != 0 || after.SpentMicros-before.SpentMicros != 10 || len(owner.Outbox("org-m")) != beforeEvents+1 {
+					t.Errorf("settlement differs from exact 10-micro single debit: %+v error=%v", after, err)
 				}
 				return
 			}

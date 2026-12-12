@@ -95,7 +95,7 @@ func mixedHTTPRecovery(t *testing.T, surface string, stream, reverse bool) {
 		if e == nil {
 			e = ae
 		}
-		recovered <- result{billed: acct.SpentMicros, want: unresolvedHold + 53, err: e}
+		recovered <- result{billed: acct.SpentMicros, want: unresolvedHold + 50, err: e}
 		r601Response("0.0000095", stream)(w, r, model)
 	})
 	g.managed.streamWith.Store(&answer)
@@ -108,7 +108,7 @@ func mixedHTTPRecovery(t *testing.T, surface string, stream, reverse bool) {
 			t.Fatal(got.err)
 		}
 		if got.billed != got.want {
-			t.Fatalf("real HTTP mixed recovery waived first attempt: billed=%d want=%d (unresolved full hold plus 53-micro prior charge), status=%d calls=%d", got.billed, got.want, status, g.managed.calls())
+			t.Fatalf("real HTTP mixed recovery waived first attempt: billed=%d want=%d (unresolved full hold plus 50-micro prior charge), status=%d calls=%d", got.billed, got.want, status, g.managed.calls())
 		}
 	default:
 		t.Fatalf("inclusive fallback not dispatched: status=%d calls=%d", status, g.managed.calls())

@@ -39,9 +39,8 @@ func rounded(r *big.Rat) (int64, error) {
 	return n.Int64(), nil
 }
 
-// Charge rounds upstream USD to whole micros, then rounds the one 5% fee.
-// In particular 0.0000095 -> upstream 10 -> billed 11, not 10. No component
-// prices are added to an inclusive upstream total.
+// Charge rounds upstream USD to whole micros at strict 0% pass-through.
+// No component prices are added to an inclusive upstream total.
 func Charge(usd string) (upstream, billed int64, err error) {
 	r, err := decimal(usd)
 	if err != nil {
@@ -55,6 +54,5 @@ func chargeRat(usd *big.Rat) (upstream, billed int64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	billed, err = rounded(new(big.Rat).Mul(big.NewRat(upstream, 1), big.NewRat(105, 100)))
-	return upstream, billed, err
+	return upstream, upstream, nil
 }

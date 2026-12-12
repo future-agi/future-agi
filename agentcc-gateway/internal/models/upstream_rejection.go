@@ -45,6 +45,15 @@ func UpstreamRejection(upstreamStatus int) *APIError {
 	}
 }
 
+// MarkUpstreamRejection marks an APIError constructed from a real provider
+// HTTP rejection so InspectedUpstreamRejection can reconstruct a sanitized
+// gateway-owned refusal without leaking the provider response body.
+func (e *APIError) MarkUpstreamRejection() {
+	if e != nil {
+		e.upstreamRejection = true
+	}
+}
+
 // InspectedUpstreamRejection reconstructs a gateway-mapped rejection from
 // numeric statuses only. A failed Responses body may have arrived over HTTP 200.
 func (e *APIError) InspectedUpstreamRejection() *APIError {

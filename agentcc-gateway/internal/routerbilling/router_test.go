@@ -30,23 +30,23 @@ func TestRouterExactMicrosPerID(t *testing.T) {
 	for _, id := range routers {
 		t.Run(id, func(t *testing.T) {
 			p := testPlan(t, id)
-			if p.HoldMicros() != 11 {
-				t.Fatalf("two-stage hold = %d, want 11", p.HoldMicros())
+			if p.HoldMicros() != 10 {
+				t.Fatalf("pass-through hold = %d, want 10", p.HoldMicros())
 			}
 			for _, tc := range []struct {
 				name, cost          string
 				upstream, billed    int64
 				pending, quarantine bool
 			}{
-				{"half-micro", "0.0000095", 10, 11, false, false},
+				{"half-micro", "0.0000095", 10, 10, false, false},
 				{"below-half-micro", "0.00000949999999999999999", 9, 9, false, false},
 				{"zero", "0", 0, 0, false, false},
-				{"missing", "", 10, 11, true, true},
-				{"null", "null", 10, 11, true, true},
-				{"negative", "-0.001", 10, 11, true, true},
-				{"invalid", `"free"`, 10, 11, true, true},
-				{"overflow", "1e99", 10, 11, true, true},
-				{"over-hold", "0.0001", 100, 105, false, true},
+				{"missing", "", 10, 10, true, true},
+				{"null", "null", 10, 10, true, true},
+				{"negative", "-0.001", 10, 10, true, true},
+				{"invalid", `"free"`, 10, 10, true, true},
+				{"overflow", "1e99", 10, 10, true, true},
+				{"over-hold", "0.0001", 100, 100, false, true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					d, err := Decide("request.1", p, testGeneration(), tc.cost, true)
@@ -72,17 +72,17 @@ func TestRouterHoldMaximumAndCap(t *testing.T) {
 		{ID: "output", Prompt: "0", Completion: "0.0002"},
 		{ID: "cache", Prompt: "0.00001", Completion: "0", CacheWrite: "0.0003"},
 	}
-	p, err := Bound(routers[0], "snapshot", false, universe, Caps{InputTokens: 2, MaxTokens: 1, N: 1}, 630)
-	if err != nil || p.HoldMicros() != 630 || p.MaximizingCard() != "cache" {
+	p, err := Bound(routers[0], "snapshot", false, universe, Caps{InputTokens: 2, MaxTokens: 1, N: 1}, 600)
+	if err != nil || p.HoldMicros() != 600 || p.MaximizingCard() != "cache" {
 		t.Fatalf("plan=%+v err=%v", p, err)
 	}
 	universe[2].CacheWrite = "0"
-	if p.HoldMicros() != 630 {
+	if p.HoldMicros() != 600 {
 		t.Fatal("plan changed after catalogue mutation")
 	}
-	_, err = Bound(routers[0], "snapshot", false, []Candidate{{ID: "x", Prompt: "0", Completion: "0.0000095"}}, Caps{MaxTokens: 1, N: 1}, 10)
+	_, err = Bound(routers[0], "snapshot", false, []Candidate{{ID: "x", Prompt: "0", Completion: "0.0000095"}}, Caps{MaxTokens: 1, N: 1}, 9)
 	if !errors.Is(err, ErrBound) {
-		t.Fatal("cap must refuse, not truncate an 11-micro hold to 10")
+		t.Fatal("cap must refuse, not truncate a 10-micro hold to 9")
 	}
 }
 
@@ -171,11 +171,11 @@ func TestRouterReconcilePerID(t *testing.T) {
 			refund := &fakeRefund{}
 			for i := 0; i < 2; i++ {
 				r, err := Reconcile(context.Background(), p, client, refund)
-				if err != nil || r.ActualBilledMicros != 4 || r.RefundMicros != 7 || r.ShortfallMicros != 0 || len(r.Quarantine) != 1 {
+				if err != nil || r.ActualBilledMicros != 4 || r.RefundMicros != 6 || r.ShortfallMicros != 0 || len(r.Quarantine) != 1 {
 					t.Fatalf("resolution=%+v err=%v", r, err)
 				}
 			}
-			if refund.credited != 7 || client.calls[0] != "gen-synthetic" {
+			if refund.credited != 6 || client.calls[0] != "gen-synthetic" {
 				t.Fatal("refund duplicated or lookup not bound to upstream generation")
 			}
 		})
@@ -188,7 +188,7 @@ func TestRouterReconcileWaitsForWholeRequest(t *testing.T) {
 	second := first
 	second.AttemptID, second.Generation.ID = "request.2", "gen-2"
 	projection := testProjection(t, first, second)
-	if projection.Record.BilledMicros != 22 || len(projection.Record.Attempts) != 2 {
+	if projection.Record.BilledMicros != 20 || len(projection.Record.Attempts) != 2 {
 		t.Fatal("request projection is not one aggregate spend")
 	}
 	client := &fakeUpstream{rows: map[string]GenerationCost{"gen-synthetic": {ID: "gen-synthetic", ServedModel: "test/served", CostDecimal: "0"}}}
@@ -198,7 +198,7 @@ func TestRouterReconcileWaitsForWholeRequest(t *testing.T) {
 	}
 	client.rows["gen-2"] = GenerationCost{ID: "gen-2", ServedModel: "test/served", CostDecimal: "0.000001"}
 	r, err := Reconcile(context.Background(), projection, client, refund)
-	if err != nil || r.RefundMicros != 21 || refund.credited != 21 {
+	if err != nil || r.RefundMicros != 19 || refund.credited != 19 {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -209,7 +209,7 @@ func TestRouterLateOverHoldRecordsShortfall(t *testing.T) {
 	client := &fakeUpstream{rows: map[string]GenerationCost{"gen-synthetic": {ID: "gen-synthetic", ServedModel: "test/served", CostDecimal: "0.0001"}}}
 	refund := &fakeRefund{}
 	r, err := Reconcile(context.Background(), p, client, refund)
-	if err != nil || r.ShortfallMicros != 94 || r.RefundMicros != 0 || refund.calls != 0 || len(r.Quarantine) != 1 {
+	if err != nil || r.ShortfallMicros != 90 || r.RefundMicros != 0 || refund.calls != 0 || len(r.Quarantine) != 1 {
 		t.Fatalf("late overshoot must not silently disappear or create another spend: %+v %v", r, err)
 	}
 }

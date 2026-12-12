@@ -27,7 +27,7 @@ func Project(base billing.Settlement, decisions []Decision) (Projection, error) 
 	base.Attempts = append([]billing.AttemptSummary(nil), base.Attempts...)
 	base.BilledMicros, base.UpstreamMicros, base.MarkupMicros = 0, 0, 0
 	base.UsageEstimated = false
-	base.Kind, base.GenerationID, base.MarkupBps = billing.KindSpend, base.RequestID, 500
+	base.Kind, base.GenerationID, base.MarkupBps = billing.KindSpend, base.RequestID, 0
 	seen := make(map[string]bool, len(decisions))
 	var held int64
 	for i, d := range decisions {

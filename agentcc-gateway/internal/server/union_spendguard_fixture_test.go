@@ -9,12 +9,12 @@ import (
 )
 
 const unionSpendModel = "google/gemini-3-pro-image-preview"
-const unionSpendBound int64 = 356_126_400
+const unionSpendBound int64 = 339_168_000
 
 // An explicitly SYNTHETIC price fixture on a supported non-router image model.
 // It is not a live-price claim or a router renamed to evade 746g. The independent
-// exact oracle is (1,000,000*0.0003 + 65,536*0.0005 + 64*0.1)*1.05 USD.
-// Keep the old 356/357 USD decision boundaries without re-enabling routers.
+// exact oracle is (1,000,000*0.0003 + 65,536*0.0005 + 64*0.1) USD at 0% pass-through.
+// Keep the 339/340 USD decision boundaries without re-enabling routers.
 func unionSpendFixture(t *testing.T, g *managedTestGateway) {
 	t.Helper()
 	all, install := installBundledCatalogue(t)

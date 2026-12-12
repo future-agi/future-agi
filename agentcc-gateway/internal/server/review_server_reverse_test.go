@@ -21,7 +21,7 @@ func TestTokenToInclusiveFallbackControl(t *testing.T) {
 			store := redisstate.NewManagedCreditStore(client, prefix)
 			g.ledger = creditsplugin.NewOrgLedger(store)
 			g.credits.SetOrgLedger(g.ledger, true)
-			g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 5, RequireCredits: true})
+			g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 0, RequireCredits: true})
 			if _, e := store.Grant(context.Background(), "org-m", billing.GrantPush{GrantedTotalMicros: 2000000000, Version: 1}); e != nil {
 				t.Fatal(e)
 			}
@@ -38,7 +38,7 @@ func TestTokenToInclusiveFallbackControl(t *testing.T) {
 			code := sendBillabilityBody(t, g, "/v1/chat/completions", body)
 			rows, _ := client.Redis().XRange(context.Background(), prefix+"mc:{org-m}:outbox", "-", "+").Result()
 			acct, _ := store.Account(context.Background(), "org-m")
-			if code != 200 || g.managed.lastModel() != fallback || acct.HeldMicros != 0 || acct.SpentMicros != 11 || len(rows) != 1 {
+			if code != 200 || g.managed.lastModel() != fallback || acct.HeldMicros != 0 || acct.SpentMicros != 10 || len(rows) != 1 {
 				t.Fatalf("control failed status=%d calls=%d final=%q acct=%+v rows=%v", code, g.managed.calls(), g.managed.lastModel(), acct, rows)
 			}
 		})

@@ -94,8 +94,8 @@ func known(u Unit) bool {
 }
 
 // Admit rejects missing, negative or unknown quotes and bounds, including an
-// all-zero paid card. The hold covers the full rounded upstream amount plus the
-// 500 bps fee, with ceiling rounding. It is never a token-only estimate.
+// all-zero paid card. The hold covers the full rounded upstream amount at
+// strict 0% pass-through, with ceiling rounding. It is never a token-only estimate.
 func Admit(card Card, request BoundRequest) (*Plan, error) {
 	if card.Identity.Model == "" || card.Identity.Endpoint == "" || card.Identity.Snapshot == "" || card.Contract == "" || card.Identity != request.Identity {
 		return nil, fmt.Errorf("missing or mismatched admitted identity/contract")
