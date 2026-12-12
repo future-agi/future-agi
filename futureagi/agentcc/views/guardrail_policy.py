@@ -213,6 +213,20 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             else:
                 if not isinstance(project_ids, list):
                     return self._gm.bad_request({"project_ids": ["Must be a list"]})
+                # Project assignment clears the key list. Validate that transition
+                # exactly as a partial update before replacing either list.
+                if instance.applied_keys:
+                    transition = AgentccGuardrailPolicySerializer(
+                        instance,
+                        data={
+                            "scope": AgentccGuardrailPolicy.SCOPE_PROJECT,
+                            "applied_keys": [],
+                        },
+                        partial=True,
+                        context=self._serializer_context(request, org),
+                    )
+                    if not transition.is_valid():
+                        return self._gm.bad_request(transition.errors)
                 from agentcc.models.project import AgentccProject
 
                 valid_projects = {
