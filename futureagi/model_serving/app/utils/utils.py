@@ -165,8 +165,10 @@ def download_audio_from_url(
 
             elif 500 <= response.status_code < 600:
                 logger.error(
-                    f"Server error (status {response.status_code}). "
-                    f"Attempt {attempt + 1}/{max_retries}."
+                    "audio_download_server_error",
+                    status_code=response.status_code,
+                    attempt=attempt + 1,
+                    max_retries=max_retries,
                 )
                 _remaining_budget(deadline)
                 if attempt + 1 < max_retries:

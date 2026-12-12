@@ -93,6 +93,7 @@ def _fake_upstream(
     response = Mock()
     response.status = status
     response.headers = urllib3.HTTPHeaderDict(headers or {})
+
     def _stream(_size: int = 65536, decode_content: bool = True):
         return iter([body] if body else [])
 
