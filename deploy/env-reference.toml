@@ -2988,6 +2988,18 @@ nothing. Change what they are derived from instead, or use a
     text = "Only the bootstrap jobs change the database schema."
 
     [[part.section.row]]
+    keys = ["STARTUP_DB_MUTATION_MODE"]
+    default = "fixed (`operator` on the bootstrap process only)"
+    setups = ["S", "D"]
+    text = "Set only on the Standalone `[program:bootstrap]` process (never service-wide on `app`, API, workers, or `docker compose exec`) so bootstrap migrations run when `ENV_TYPE=production`."
+
+    [[part.section.row]]
+    keys = ["FI_BOOTSTRAP_MAX_RETRIES"]
+    default = "`5`"
+    setups = ["S"]
+    text = "Maximum consecutive Standalone bootstrap attempts before `[program:bootstrap]` logs `[bootstrap] FAILED:` and stops retrying."
+
+    [[part.section.row]]
     keys = ["FI_EMBEDDED_TEMPORAL_WORKER", "TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT"]
     default = "fixed"
     setups = ["S"]
