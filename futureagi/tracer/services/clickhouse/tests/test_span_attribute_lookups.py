@@ -158,7 +158,7 @@ class TestFormerRawExecuteLookups:
             4,
         )
 
-        result = spans_by_eval_attribute_call_execution_ids(["call-1"])
+        result = spans_by_eval_attribute_call_execution_ids("proj-1", ["call-1"])
 
         assert result["call-1"][0]["id"] == "s1"
         assert_guarded_read(mock_ch, max_result_rows=100_000)
@@ -180,6 +180,7 @@ _TRACE_KEYED_READS = [
     (scoped_trace_ids, (["t1"], [])),
     (aggregate_attribute_over_traces, (["t1"], "region")),
     (trace_ids_with_simulator_call_execution_id, (["t1"],)),
+    (spans_by_eval_attribute_call_execution_ids, (["call-1"],)),
 ]
 
 
@@ -208,6 +209,17 @@ class TestTraceKeyedReadsArePinnedToAProject:
         assert "project_id = %(pid)s" in query
         assert "is_deleted = 0" in query
         assert params == {"pid": "proj-2", "trace_ids": ["t1"]}
+
+    def test_eval_attribute_lookup_is_pinned_to_the_project(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+
+        spans_by_eval_attribute_call_execution_ids("proj-2", ["call-1"])
+
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "project_id = %(pid)s" in query
+        assert "is_deleted = 0" in query
+        assert "attributes_extra" in query
+        assert params == {"pid": "proj-2", "ids": ["call-1"]}
 
     @pytest.mark.parametrize("missing", [None, "", "  "])
     @pytest.mark.parametrize(
