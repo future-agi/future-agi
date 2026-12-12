@@ -18,9 +18,10 @@ type GuardrailResult struct {
 	PolicyID    string  `json:"policy_id,omitempty"`
 	PolicyName  string  `json:"policy_name,omitempty"`
 	PolicyScope string  `json:"policy_scope,omitempty"`
-	Mode        string  `json:"mode,omitempty"`
-	Outcome     string  `json:"outcome,omitempty"`
-	WouldAction string  `json:"would_action,omitempty"`
+	Mode                  string  `json:"mode,omitempty"`
+	Outcome               string  `json:"outcome,omitempty"`
+	WouldAction           string  `json:"would_action,omitempty"`
+	WorkingInputRewritten bool    `json:"-"`
 }
 
 // TraceSnapshot is an immutable copy of RequestContext fields needed by
@@ -140,6 +141,12 @@ type RequestContext struct {
 
 	// Guardrail results — populated by the guardrails plugin with triggered checks.
 	GuardrailResults []GuardrailResult
+
+	// GuardrailRedactedValues holds original values replaced by an active
+	// input remediator during this request so native wire commits can verify
+	// none survive in the serialized bytes. Never logged or echoed; cleared
+	// before returning to the pool.
+	GuardrailRedactedValues []string `json:"-"`
 
 	// GuardrailSnapshot holds the org guardrail snapshots (config, org checks
 	// and key policies, under one revision per org) this request uses. The
@@ -354,6 +361,8 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
+	clear(rc.GuardrailRedactedValues)
+	rc.GuardrailRedactedValues = rc.GuardrailRedactedValues[:0]
 	rc.GuardrailSnapshot = nil
 	rc.RequestHeaders = nil
 	rc.TranslationDrops = nil

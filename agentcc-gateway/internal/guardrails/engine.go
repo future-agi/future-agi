@@ -1,7 +1,9 @@
 package guardrails
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -169,12 +171,18 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 			continue
 		}
 
+		workingRewritten := !input.InspectionOnly && checkResult.InputRewritten && effectiveAction != ActionBlock
+		if workingRewritten && len(checkResult.RedactedValues) > 0 {
+			result.RedactedValues = append(result.RedactedValues, checkResult.RedactedValues...)
+		}
+
 		tg := TriggeredGuardrail{
-			Name:      rule.guardrail.Name(),
-			Score:     checkResult.Score,
-			Threshold: effectiveThreshold,
-			Action:    effectiveAction,
-			Message:   checkResult.Message,
+			Name:                  rule.guardrail.Name(),
+			Score:                 checkResult.Score,
+			Threshold:             effectiveThreshold,
+			Action:                effectiveAction,
+			Message:               checkResult.Message,
+			WorkingInputRewritten: workingRewritten,
 		}
 		result.Triggered = append(result.Triggered, tg)
 
@@ -200,14 +208,26 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 }
 
 func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput) *CheckResult {
-	if input.InspectionOnly {
-		// Static remediators must not modify the shared projection either: org
-		// and key policies run after them against the same actual wire input.
+	mutates := mutatesInput(rule.guardrail)
+	target := input
+	var beforeRequest, beforeResponse []byte
+	if input.InspectionOnly || mutates {
+		// Isolate mutations on a private snapshot so timed-out/failed checks
+		// never partially mutate the shared input, and inspection-only views
+		// stay immutable.
 		owned, err := cloneCheckInput(input)
 		if err != nil {
 			return e.handleError(rule, err)
 		}
-		input = owned
+		if mutates {
+			if owned.Request != nil {
+				beforeRequest, _ = json.Marshal(owned.Request.Messages)
+			}
+			if owned.Response != nil {
+				beforeResponse, _ = json.Marshal(owned.Response.Choices)
+			}
+		}
+		target = owned
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
@@ -229,7 +249,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := rule.guardrail.Check(checkCtx, input)
+		cr := rule.guardrail.Check(checkCtx, target)
 		ch <- result{cr: cr}
 	}()
 
@@ -247,7 +267,23 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 	if res.err != nil {
 		return e.handleError(rule, res.err)
 	}
-	if input.InspectionOnly && mutatesInput(rule.guardrail) && res.cr != nil && !res.cr.Pass {
+	if mutates && res.cr != nil {
+		if input.Request != nil && target.Request != nil {
+			after, _ := json.Marshal(target.Request.Messages)
+			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeRequest, after)
+			if !input.InspectionOnly {
+				input.Request.Messages = target.Request.Messages
+			}
+		}
+		if input.Response != nil && target.Response != nil {
+			after, _ := json.Marshal(target.Response.Choices)
+			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeResponse, after)
+			if !input.InspectionOnly {
+				input.Response.Choices = target.Response.Choices
+			}
+		}
+	}
+	if input.InspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
 		res.cr.Message += passThroughNote
 	}
 	return res.cr

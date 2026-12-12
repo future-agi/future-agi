@@ -349,6 +349,10 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		))
 	}
 
+	if len(result.RedactedValues) > 0 {
+		rc.GuardrailRedactedValues = append(rc.GuardrailRedactedValues, result.RedactedValues...)
+	}
+
 	// Apply metadata for non-blocking triggers.
 	if len(result.Triggered) > 0 {
 		p.applyMetadata(rc, result)
@@ -491,10 +495,14 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 		action = ActionLog
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
+	workingRewritten := cr.InputRewritten && action != ActionBlock
+	if workingRewritten && len(cr.RedactedValues) > 0 {
+		result.RedactedValues = append(result.RedactedValues, cr.RedactedValues...)
+	}
 	result.Triggered = append(result.Triggered, TriggeredGuardrail{
 		Name: c.name, Score: cr.Score, Threshold: threshold, Action: action,
 		Message: message, PolicyName: "Organization guardrails", PolicyScope: "org",
-		Mode: "enforce", Outcome: outcome,
+		Mode: "enforce", Outcome: outcome, WorkingInputRewritten: workingRewritten,
 	})
 
 	switch action {
@@ -740,6 +748,9 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		))
 	}
 
+	if len(result.RedactedValues) > 0 {
+		rc.GuardrailRedactedValues = append(rc.GuardrailRedactedValues, result.RedactedValues...)
+	}
 	p.applyMetadata(rc, result)
 	return pipeline.ResultContinue()
 }
@@ -776,7 +787,7 @@ func storeGuardrailResults(rc *models.RequestContext, result *PipelineResult) {
 			Action:    actionString(tg.Action),
 			Message:   tg.Message, PolicyID: tg.PolicyID, PolicyName: tg.PolicyName,
 			PolicyScope: tg.PolicyScope, Mode: tg.Mode, Outcome: tg.Outcome,
-			WouldAction: tg.WouldAction,
+			WouldAction: tg.WouldAction, WorkingInputRewritten: tg.WorkingInputRewritten,
 		})
 	}
 }

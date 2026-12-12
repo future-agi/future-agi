@@ -306,8 +306,16 @@ func TestRuntimeR5NativeRemediationHTTP(t *testing.T) {
 				wantMessages, _ := json.Marshal([]models.Message{{Role: "user", Content: json.RawMessage(`"Contact [REDACTED:email]"`)}})
 				gotMessages, _ := json.Marshal(view.Messages)
 				runtimeR5EqualJSON(t, gotMessages, wantMessages)
-				if count == 1 && !bytes.Contains(calls[0], []byte("sample@example.com")) {
-					t.Fatal("legacy projection remediation changed the native wire body")
+				if count == 1 {
+					if route.name == "completion" {
+						if !bytes.Contains(calls[0], []byte("sample@example.com")) {
+							t.Fatal("legacy completion projection remediation changed the native wire body")
+						}
+					} else {
+						if bytes.Contains(calls[0], []byte("sample@example.com")) || !bytes.Contains(calls[0], []byte("[REDACTED:email]")) {
+							t.Fatalf("native %s wire body was not redacted: %s", route.name, calls[0])
+						}
+					}
 				}
 			})
 		}

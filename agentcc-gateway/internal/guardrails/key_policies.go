@@ -362,8 +362,28 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 		Name: c.name, Score: cr.Score, Threshold: threshold, Action: action, Message: message,
 		PolicyID: pol.ID, PolicyName: pol.Name, PolicyScope: "key", Mode: map[bool]string{true: "monitor", false: "enforce"}[monitor],
 		Outcome: outcome, WouldAction: wouldAction,
+		WorkingInputRewritten: !monitor && cr.InputRewritten && action != ActionBlock && rc.Request != nil && !rc.GuardrailInspectionOnly,
 	})
 	if !monitor && action == ActionWarn {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", c.name, cr.Message))
+	}
+}
+
+// SettleNativeInputRewrite updates recorded guardrail audit rows after a native
+// route attempts to commit working-input edits onto the serialized wire body.
+// Only rows recorded from an actual working-input rewrite (WorkingInputRewritten)
+// are promoted to "redacted", and only when committed is true (after the
+// final-body scan passes). Read-only and inspection-only rows are never marked
+// "redacted"; contradictory pass-through wording is removed in both outcomes.
+func SettleNativeInputRewrite(rc *models.RequestContext, committed bool) {
+	if rc == nil {
+		return
+	}
+	for i := range rc.GuardrailResults {
+		row := &rc.GuardrailResults[i]
+		row.Message = strings.TrimSuffix(row.Message, passThroughNote)
+		if committed && row.WorkingInputRewritten {
+			row.Outcome = "redacted"
+		}
 	}
 }

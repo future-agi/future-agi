@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ResponsesRequest represents an OpenAI Responses API request (POST /v1/responses).
 type ResponsesRequest struct {
@@ -37,15 +40,8 @@ func (r *ResponsesRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	known := map[string]bool{
-		"model": true, "input": true, "instructions": true, "tools": true,
-		"previous_response_id": true, "stream": true, "temperature": true,
-		"top_p": true, "max_output_tokens": true, "store": true,
-		"metadata": true, "user": true,
-	}
-
 	for k, v := range raw {
-		if !known[k] {
+		if !isKnownResponsesField(k) {
 			if r.Extra == nil {
 				r.Extra = make(map[string]json.RawMessage)
 			}
@@ -54,6 +50,20 @@ func (r *ResponsesRequest) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+func isKnownResponsesField(key string) bool {
+	for _, name := range []string{
+		"model", "input", "instructions", "tools",
+		"previous_response_id", "stream", "temperature",
+		"top_p", "max_output_tokens", "store",
+		"metadata", "user",
+	} {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // MarshalJSON implements custom marshaling to include extra fields.

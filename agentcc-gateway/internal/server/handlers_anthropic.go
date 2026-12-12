@@ -375,6 +375,11 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if oldKey, ok, err := findKeyFold(request, "model"); err != nil {
+		return nil, err
+	} else if ok && oldKey != "model" {
+		delete(request, oldKey)
+	}
 	request["model"] = encodedModel
 	return json.Marshal(request)
 }
@@ -382,10 +387,16 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 // ─── Native pass-through helpers (unchanged from original) ───────────────────
 
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
+	beforeMsgs := snapshotGuardrailMessages(rc.GuardrailRequest)
 	var respBody []byte
 	var rejection *models.APIError
 
 	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		committedBody, commitErr := commitAnthropicGuardrailInput(body, rc, beforeMsgs)
+		if commitErr != nil {
+			return commitErr
+		}
+		body = committedBody
 		var statusCode int
 		var callErr error
 		respBody, statusCode, callErr = ap.CreateAnthropicMessage(ctx, body, headers)
@@ -473,11 +484,17 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 }
 
 func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
+	beforeMsgs := snapshotGuardrailMessages(rc.GuardrailRequest)
 	var stream io.ReadCloser
 	var rejection *models.APIError
 
 	// Post-plugins wait for the close, when the counts are known.
 	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		committedBody, commitErr := commitAnthropicGuardrailInput(body, rc, beforeMsgs)
+		if commitErr != nil {
+			return commitErr
+		}
+		body = committedBody
 		var statusCode int
 		var callErr error
 		stream, statusCode, callErr = ap.StreamAnthropicMessage(ctx, body, headers)

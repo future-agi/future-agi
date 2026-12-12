@@ -207,10 +207,17 @@ func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResu
 
 	// Build details.
 	detailList := make([]interface{}, len(detections))
+	var redactedValues []string
+	if g.remediation != RemediationBlock {
+		redactedValues = make([]string, 0, len(detections))
+	}
 	for i, d := range detections {
 		displayed := d.Value
 		if g.remediation != RemediationBlock {
 			displayed = remediate(d.Value, d.EntityType, g.remediation)
+			if d.Value != "" {
+				redactedValues = append(redactedValues, d.Value)
+			}
 		}
 		detailList[i] = map[string]interface{}{
 			"type":  d.EntityType,
@@ -224,9 +231,10 @@ func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResu
 	msg := fmt.Sprintf("Detected PII: %s (%d entities)", strings.Join(types, ", "), len(detections))
 
 	return &guardrails.CheckResult{
-		Pass:    false,
-		Score:   score,
-		Message: msg,
+		Pass:           false,
+		Score:          score,
+		Message:        msg,
+		RedactedValues: redactedValues,
 		Details: map[string]interface{}{
 			"entities_found": len(detections),
 			"detections":     detailList,
