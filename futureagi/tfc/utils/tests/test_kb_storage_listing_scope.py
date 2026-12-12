@@ -1,6 +1,7 @@
 """Knowledge base storage listing is scoped to the caller's organization."""
 
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -30,6 +31,7 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     restored_workspace_context,
 )
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage import get_file_from_s3
 from tracer.models.project import Project
 
@@ -175,10 +177,15 @@ def test_get_file_from_s3_lists_files_for_owned_knowledge_bases(kb_tenants):
 
     for kb, org_id, ws_id in cases:
         client = _make_storage_client(kb.id)
-        expected_url = f"https://storage.test/knowledge-base/{kb.id}/doc.pdf"
+        expected_key = f"knowledge-base/{kb.id}/doc.pdf"
+        expected_url = f"https://storage.test/{expected_key}?X-Amz-Signature=sig"
         with (
             patch("tfc.utils.storage.get_storage_client", return_value=client),
-            patch("tfc.utils.storage.get_object_url", return_value=expected_url),
+            patch(
+                "tfc.utils.storage.get_presigned_object_url",
+                return_value=expected_url,
+            ) as presign,
+            patch("tfc.utils.storage.get_object_url") as plain_url,
         ):
             urls = get_file_from_s3(
                 str(kb.id),
@@ -186,7 +193,12 @@ def test_get_file_from_s3_lists_files_for_owned_knowledge_bases(kb_tenants):
                 workspace_id=str(ws_id) if ws_id else None,
             )
 
-        assert urls == [expected_url]
+        # Each file comes back as its object key and a short-lived signed URL.
+        assert urls == [(expected_key, expected_url)]
+        presign.assert_called_once_with(
+            UPLOAD_BUCKET_NAME, expected_key, expires=timedelta(hours=1)
+        )
+        plain_url.assert_not_called()
         client.list_objects.assert_called_once()
         _, call_kwargs = client.list_objects.call_args
         assert call_kwargs["prefix"] == f"knowledge-base/{kb.id}/"
@@ -429,11 +441,15 @@ def test_auto_annotate_passes_tenant_scope_to_deterministic_agent(kb_tenants):
 def test_get_file_from_s3_logs_unresolved_kb_ids_only(kb_tenants):
     kb = kb_tenants.kb_a_default
     client = _make_storage_client(kb.id)
-    expected_url = f"https://storage.test/knowledge-base/{kb.id}/doc.pdf"
+    expected_key = f"knowledge-base/{kb.id}/doc.pdf"
+    expected_url = f"https://storage.test/{expected_key}?X-Amz-Signature=sig"
     with (
         capture_logs() as logs,
         patch("tfc.utils.storage.get_storage_client", return_value=client),
-        patch("tfc.utils.storage.get_object_url", return_value=expected_url),
+        patch(
+            "tfc.utils.storage.get_presigned_object_url",
+            return_value=expected_url,
+        ),
     ):
         foreign_urls = get_file_from_s3(
             str(kb_tenants.kb_b.id),
@@ -457,7 +473,7 @@ def test_get_file_from_s3_logs_unresolved_kb_ids_only(kb_tenants):
             organization_id=str(kb_tenants.org_a.id),
             workspace_id=str(kb_tenants.ws_a_default.id),
         )
-        assert owned_urls == [expected_url]
+        assert owned_urls == [(expected_key, expected_url)]
 
     warnings = [
         entry for entry in logs if entry["event"] == "knowledge_base_scope_unresolved"

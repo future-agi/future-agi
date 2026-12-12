@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db.models import QuerySet
@@ -39,11 +40,34 @@ _PRIVATE_URL_QUERY_SIGNATURES = (
 _INLINE_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 
 
+def _private_object_path(lowered_url: str) -> bool:
+    """True when the URL addresses an object under a private prefix.
+
+    The object key starts the path (``/<prefix>...``) or follows the upload
+    bucket (``/<bucket>/<prefix>...``). App routes and other sites whose path
+    only contains a prefix further along (``/model-hub/knowledge-base/...``)
+    are not storage objects and do not match.
+    """
+    try:
+        path = urlsplit(lowered_url).path
+    except ValueError:
+        # A URL that cannot be parsed is matched on its text, as before.
+        return any(prefix.lower() in lowered_url for prefix in PRIVATE_PREFIXES)
+    bucket_path = f"/{UPLOAD_BUCKET_NAME.lower()}/" if UPLOAD_BUCKET_NAME else None
+    for private_prefix in PRIVATE_PREFIXES:
+        lowered_prefix = private_prefix.lower()
+        if path.startswith(f"/{lowered_prefix}"):
+            return True
+        if bucket_path and path.startswith(f"{bucket_path}{lowered_prefix}"):
+            return True
+    return False
+
+
 def _is_private_storage_url(value: str) -> bool:
     lowered = value.lower()
     if not lowered.startswith(("http://", "https://")):
         return False
-    if any(prefix.lower() in lowered for prefix in PRIVATE_PREFIXES):
+    if _private_object_path(lowered):
         return True
     return any(sig in lowered for sig in _PRIVATE_URL_QUERY_SIGNATURES)
 

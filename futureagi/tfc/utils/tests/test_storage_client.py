@@ -570,6 +570,8 @@ ADDED_PRIVATE_PREFIXES = (
     "environment-source-snapshots/",
     "harness-design-documents/",
     "harness-trial-media/",
+    # Knowledge base files, read through short-lived signed URLs.
+    "knowledge-base/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {
