@@ -5,7 +5,6 @@ from io import BytesIO
 import av
 import structlog
 import urllib3
-
 from app.utils import outbound_guard
 from app.utils.outbound_guard import (
     AUDIO_FETCH_TIMEOUT_SECONDS,
