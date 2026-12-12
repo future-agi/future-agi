@@ -1,7 +1,8 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { useConnectAvailability } from "src/api/agents/agentConnect";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
@@ -11,35 +12,59 @@ import {
   FOLDER_KIND,
   uploadTitleFor,
 } from "src/sections/agent-playground/connect/uploadKind";
-import SideDrawer from "../../components/SideDrawer";
 import ConnectSection from "../ConnectSection";
+import { PANEL_SX } from "../drawerStyles";
 
 export const READY_CONNECT_PARAM = "connectReady";
 
-// Reuse the persisted connection forms from Agents, keeping this world's
-// picker mounted underneath. The URL also brings GitHub OAuth back here.
+// Reuse the persisted connection forms from Agents inline inside the host
+// drawer, keeping the world's picker mounted underneath. The URL also brings
+// GitHub OAuth back here.
 export default function ReadyAgentConnectSidebar({
   worldId,
   modality,
   onConnected,
+  onBusyChange,
 }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const requestedSource = params.get(READY_CONNECT_PARAM);
-  // Retain the form during the exit slide instead of flashing the source picker.
-  const [lastSource, setLastSource] = useState(requestedSource);
-  useEffect(() => {
-    if (requestedSource) setLastSource(requestedSource);
-  }, [requestedSource]);
-  const source = requestedSource || lastSource;
+  const source = requestedSource;
   const [busy, setBusy] = useState(false);
   const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
+  const busyRef = useRef(false);
+  const onBusyChangeRef = useRef(onBusyChange);
+  useEffect(() => {
+    onBusyChangeRef.current = onBusyChange;
+  }, [onBusyChange]);
+  const handleBusyChange = useCallback((next) => {
+    const flag = Boolean(next);
+    busyRef.current = flag;
+    setBusy(flag);
+    onBusyChangeRef.current?.(flag);
+  }, []);
+  useEffect(() => {
+    if (!requestedSource && busyRef.current) {
+      busyRef.current = false;
+      setBusy(false);
+      onBusyChangeRef.current?.(false);
+    }
+  }, [requestedSource]);
+  useEffect(
+    () => () => {
+      if (busyRef.current) {
+        busyRef.current = false;
+        onBusyChangeRef.current?.(false);
+      }
+    },
+    [],
+  );
   const { data, isPending, isError } = useConnectAvailability();
   const readingEnabled = data?.readingEnabled === true;
   const allowed =
     modality === "voice"
       ? ["github", "upload", "retell", "vapi"]
-      : ["github", "upload", "retell"];
+      : ["github", "upload", "retell", "chat_endpoint"];
   const items = AGENT_CONNECT_ITEMS.filter(
     (item) =>
       allowed.includes(item.id) &&
@@ -63,97 +88,109 @@ export default function ReadyAgentConnectSidebar({
     );
   };
   const connected = (saved) => {
+    handleBusyChange(false);
     onConnected(typeof saved === "string" ? saved : saved.id);
     changeSource(null);
   };
+
+  if (!requestedSource) return null;
+
   const draftKey = `ready.connect.${worldId}.${source}`;
   const returnParams = new URLSearchParams(params);
   returnParams.delete("github");
-  const common = { onConnected: connected, onBusyChange: setBusy };
+  const common = { onConnected: connected, onBusyChange: handleBusyChange };
   return (
-    <SideDrawer
-      overlay
-      open={!!requestedSource}
-      onClose={() => {
-        if (!busy) changeSource(null);
-      }}
-      width={960}
-    >
-      <Stack sx={{ height: "100%", minHeight: 0 }}>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={2}
-          sx={{
-            px: 2.5,
-            py: 2,
-            pr: 6,
-            borderBottom: "1px solid",
-            borderColor: "divider",
+    <Stack sx={{ ...PANEL_SX, overflow: "hidden" }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        sx={{
+          px: 2,
+          py: 1.5,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        {opened && (
+          <Button
+            size="small"
+            color="inherit"
+            disabled={busy}
+            onClick={() => changeSource("new")}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+          >
+            Back
+          </Button>
+        )}
+        <Typography sx={{ typography: "s1", fontWeight: 500, flex: 1 }}>
+          {opened?.id === "upload"
+            ? uploadTitleFor(uploadKind)
+            : opened?.name || "Connect a new agent"}
+        </Typography>
+        <IconButton
+          aria-label="Close"
+          size="small"
+          disabled={busy}
+          onClick={() => {
+            if (!busy) changeSource(null);
           }}
+          sx={{ color: "text.secondary" }}
         >
-          {opened && (
-            <Button disabled={busy} onClick={() => changeSource("new")}>
-              Back
-            </Button>
-          )}
-          <Typography sx={{ typography: "m2", fontWeight: 600 }}>
-            {opened?.id === "upload"
-              ? uploadTitleFor(uploadKind)
-              : opened?.name || "Connect a new agent"}
-          </Typography>
-        </Stack>
-        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-          {opened?.id === "github" ? (
-            <GitHubConnectFlow
-              {...common}
-              draftKey={draftKey}
-              returnTo={`${location.pathname}?${returnParams}`}
-              outcome={params.get("github") || undefined}
-            />
-          ) : opened?.id === "upload" ? (
-            <UploadConnectFlow
-              {...common}
-              draftKey={draftKey}
-              onSourceKind={setUploadKind}
-            />
-          ) : opened ? (
-            <PlatformConnectFlow
-              key={source}
-              {...common}
-              platform={source}
-              modality={modality}
-            />
-          ) : (
-            <Box sx={{ p: 2.5 }}>
-              <ConnectSection
-                head={false}
-                items={items}
-                onPick={(item) => changeSource(item.id)}
-                availabilityNote={
-                  isPending
-                    ? "Checking code connection availability…"
-                    : isError
-                      ? "Couldn't check code connection availability."
-                      : !readingEnabled
-                        ? "Code connections aren't available in this workspace."
-                        : null
-                }
-                uploadSlot={({ item, onPick }) => (
-                  <Button sx={{ m: 2 }} onClick={() => onPick(item)}>
-                    Upload a folder
-                  </Button>
-                )}
-              />
-            </Box>
-          )}
-        </Box>
+          <Iconify icon="solar:close-linear" width={18} />
+        </IconButton>
       </Stack>
-    </SideDrawer>
+      <Box>
+        {opened?.id === "github" ? (
+          <GitHubConnectFlow
+            {...common}
+            draftKey={draftKey}
+            returnTo={`${location.pathname}?${returnParams}`}
+            outcome={params.get("github") || undefined}
+          />
+        ) : opened?.id === "upload" ? (
+          <UploadConnectFlow
+            {...common}
+            draftKey={draftKey}
+            onSourceKind={setUploadKind}
+          />
+        ) : opened ? (
+          <PlatformConnectFlow
+            key={source}
+            {...common}
+            platform={source}
+            modality={modality}
+          />
+        ) : (
+          <Box sx={{ p: 2 }}>
+            <ConnectSection
+              head={false}
+              items={items}
+              onPick={(item) => changeSource(item.id)}
+              availabilityNote={
+                isPending
+                  ? "Checking code connection availability…"
+                  : isError
+                    ? "Couldn't check code connection availability."
+                    : !readingEnabled
+                      ? "Code connections aren't available in this workspace."
+                      : null
+              }
+              uploadSlot={({ item, onPick }) => (
+                <Button sx={{ m: 2 }} onClick={() => onPick(item)}>
+                  Upload a folder
+                </Button>
+              )}
+            />
+          </Box>
+        )}
+      </Box>
+    </Stack>
   );
 }
 ReadyAgentConnectSidebar.propTypes = {
   worldId: PropTypes.string.isRequired,
   modality: PropTypes.oneOf(["voice", "text"]).isRequired,
   onConnected: PropTypes.func.isRequired,
+  onBusyChange: PropTypes.func,
 };

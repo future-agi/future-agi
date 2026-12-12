@@ -354,6 +354,16 @@ const ALL_CATALOG_ITEMS = [
     setup: { panel: "phone", flush: true },
   },
   {
+    id: "chat_endpoint",
+    tab: "other",
+    name: "Chat endpoint",
+    next: "Connect an HTTP or OpenAI-compatible chat URL · Chat",
+    icon: "solar:chat-round-dots-linear",
+    keywords: "http https openai chat url endpoint api self-hosted",
+    channels: ["chat"],
+    setup: { panel: "chat_endpoint", title: "Chat endpoint", flush: true },
+  },
+  {
     id: "cua_endpoint",
     tab: "other",
     name: "Remote CUA endpoint",
@@ -362,6 +372,17 @@ const ALL_CATALOG_ITEMS = [
     keywords: "cua browser desktop remote endpoint https computer use",
     channels: ["chat"],
     setup: { panel: "cuaEndpoint", title: "Remote CUA endpoint" },
+  },
+  {
+    id: "url_to_gym",
+    tab: "other",
+    name: "Website URL (URL-to-Gym)",
+    next: "Capture a live website into a sealed, RL-ready offline environment",
+    icon: "solar:global-linear",
+    keywords: "website url gym capture replay hybrid clone browser cua",
+    // Builds an environment from a website URL rather than connecting an external agent.
+    channels: [],
+    setup: { panel: "urlToGym", title: "Website URL (URL-to-Gym)" },
   },
   closed(
     "sierra",
@@ -407,7 +428,9 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "chat_endpoint",
   "cua_endpoint",
+  "url_to_gym",
 ]);
 
 export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>
