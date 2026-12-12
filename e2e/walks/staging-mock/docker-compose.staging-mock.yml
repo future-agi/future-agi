@@ -1,0 +1,41 @@
+# Walk overlay for the staging mock connectors (e2e/walks/staging-mock/README.md).
+# Standalone stack, gateway profile mcp, selection W08 (upstream OAuth on).
+# It makes the Standalone stack look like staging does for the two mock apps:
+#   - the app (gateway and Django in one container) is told the staging flag
+#     (WALK_ALLOW_TEST_CONNECTORS, default 1; empty to run it unset) and mounts the
+#     staging catalog (e2e/.mcp/catalog, the profile's own mount, filled by
+#     scripts/connector-catalog/build-staging-mock.sh);
+#   - `mcp-mock` (11.88.0.13, mcp.e2e-public.test, the profile's service name)
+#     becomes a TLS reverse proxy that maps ONLY /_mock-connectors/* and the two
+#     path-inserted well-known documents to `connector-mock`, as staging's
+#     ingress does; everything else is 404;
+#   - `connector-mock` is the staging service: the mock image in staging mode,
+#     plain HTTP on :8080, no published port.
+# Nothing here is under deploy/: the flag is set by this test overlay only.
+services:
+  app:
+    environment:
+      AGENTCC_ALLOW_TEST_CONNECTORS: "${WALK_ALLOW_TEST_CONNECTORS-1}"
+  mcp-mock: !override
+    image: nginx:1.27-alpine
+    pull_policy: if_not_present
+    depends_on: [connector-mock]
+    volumes:
+      - ./e2e/walks/staging-mock/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${WALK_TLS_DIR:?set WALK_TLS_DIR to the directory gen-cert.sh wrote}:/tls:ro
+    networks:
+      e2e-public:
+        ipv4_address: 11.88.0.13
+        aliases: [mcp.e2e-public.test]
+    restart: "no"
+  connector-mock:
+    image: futureagi/agentcc-mcpmock:e2e-local
+    pull_policy: never
+    environment:
+      MCPMOCK_PUBLIC_BASE: https://mcp.e2e-public.test:8443/_mock-connectors
+      # The product's sign-in callback is on the API's origin, not the mock's,
+      # so the walk names it, as a staging deploy does for its API host.
+      MCPMOCK_REDIRECT_ORIGINS: ${E2E_API_ORIGINS:-http://localhost:8100,http://localhost:8000}
+    networks:
+      e2e-public:
+    restart: "no"

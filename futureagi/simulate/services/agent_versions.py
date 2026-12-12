@@ -101,7 +101,7 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
 ) -> dict[str, Any]:
-    chat = connector == "retell_chat"
+    chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
         config[_TARGET_KEYS[connector]] = target
@@ -109,10 +109,12 @@ def connected_payload(
         config.update(agent_name=target, livekit_url=livekit_url)
     elif connector == "phone":
         config["phone_number"] = target
+    elif connector in ("http", "chat_endpoint"):
+        config["url"] = target
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
-    if connector in _CONFIGURED_KINDS:
+    if connector in _CONFIGURED_KINDS or connector in ("http", "chat_endpoint"):
         config["target_system_prompt"] = prompt
     payload: dict[str, Any] = {
         "connector": connector,
@@ -1610,8 +1612,21 @@ def build_preflight(
             " Agents page. Connect the agent to make a version that can be built",
         )
     else:
+        from simulate.services.harness_design_review import reading_environment
+
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        if ready:
+        reader = (
+            reading_environment(version.id, organization_id=version.organization_id)
+            if ready
+            else None
+        )
+        if reader is not None:
+            version_status = "in_progress"
+            version_message = (
+                f'{label} is still being read for the environment "{reader["name"]}".'
+                " Wait for the read to finish before building."
+            )
+        elif ready:
             version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:

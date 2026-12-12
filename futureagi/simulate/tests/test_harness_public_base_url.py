@@ -442,13 +442,16 @@ def test_preview_run_marks_unrunnable_without_public_https_callback_url(
 
 
 def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings):
-    """Self-hosted installs with an HTTPS FI_API_PUBLIC_URL report runnable=True."""
+    """Self-hosted installs with an HTTPS FI_API_PUBLIC_URL and configured sandbox report runnable=True."""
     from simulate.services.harness_versioning.run_warnings import preview_run
 
     settings.HARNESS_PUBLIC_BASE_URL = ""
     settings.CLOUD_DEPLOYMENT = ""
     settings.FI_API_PUBLIC_URL = "https://api.selfhost.example"
     settings.BASE_URL = "http://localhost:8000"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.DAYTONA_API_KEY = "test-sandbox-key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-snapshot-v1"
 
     fake_env = SimpleNamespace(
         id="11111111-1111-1111-1111-111111111111",
@@ -458,6 +461,7 @@ def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings):
     )
 
     with (
+        patch("importlib.util.find_spec", return_value=object()),
         patch(
             "simulate.services.harness_versioning.run_warnings.resolve_run_pins",
             return_value=None,
@@ -501,3 +505,107 @@ def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings):
     assert plan["runnable"] is True
     assert plan["blocked_code"] is None
     assert plan["warnings"] == []
+
+
+def test_preview_run_blocks_when_https_set_but_sandbox_unconfigured_no_raw_env_vars(
+    settings,
+):
+    """Setting HTTPS callback without sandbox credentials still blocks preview_run with product copy."""
+    from simulate.services.harness_versioning.run_warnings import preview_run
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://api.selfhost.example"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.DAYTONA_API_KEY = ""
+    settings.ALK_DAYTONA_SNAPSHOT = ""
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+
+    fake_env = SimpleNamespace(
+        id="11111111-1111-1111-1111-111111111111",
+        scenario_registrations=SimpleNamespace(
+            exclude=lambda **_kw: SimpleNamespace(count=lambda: 1)
+        ),
+    )
+
+    with (
+        patch("importlib.util.find_spec", return_value=object()),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.resolve_run_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.refuse_unpaired_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_releases.composition_of",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_tool_reach.run_verdict",
+            return_value={
+                "blocked_tools": [],
+                "runnable": True,
+                "blocked_code": None,
+                "held_back": 0,
+            },
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings._readiness_blocked",
+            return_value=0,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.run_warnings",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            return_value="chat",
+        ),
+        patch(
+            "simulate.selectors.run_cost.estimate_run",
+            return_value={"available": False, "reason": "no_history"},
+        ),
+    ):
+        plan = preview_run(fake_env, scenario_keys=["s1"])
+
+    assert plan["runnable"] is False
+    assert plan["blocked_code"] == "all_cases_blocked"
+    codes = [w["code"] for w in plan["warnings"]]
+    assert "sandbox_provider_not_configured" in codes
+    for w in plan["warnings"]:
+        assert "DAYTONA_API_KEY" not in w["message"]
+        assert "ALK_DAYTONA_" not in w["message"]
+        assert "HARNESS_PUBLIC_BASE_URL" not in w["message"]
+        assert w["details"]["docs_path"] == "/docs/self-hosting/configuration/reference"
+
+
+def test_hosted_harness_gateway_sandbox_errors_omit_raw_env_vars(settings):
+    """HostedHarnessGateway maps missing sandbox SDK/credentials to clean product copy."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.services.hosted_sandbox.base import (
+        SandboxProviderConfigurationError,
+        SandboxProviderUnavailableError,
+    )
+
+    with patch(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+        side_effect=SandboxProviderConfigurationError(
+            "DAYTONA_API_KEY and either ALK_DAYTONA_SNAPSHOT or ALK_DAYTONA_DOCKERFILE are required"
+        ),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            HostedHarnessGateway(require_provider=True)
+    assert exc_info.value.code == "sandbox_provider_not_configured"
+    assert "DAYTONA_API_KEY" not in exc_info.value.message
+    assert "ALK_DAYTONA_" not in exc_info.value.message
+
+    with patch(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+        side_effect=SandboxProviderUnavailableError("Daytona", "daytona"),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            HostedHarnessGateway(require_provider=True)
+    assert exc_info.value.code == "sandbox_sdk_missing"
+    assert "EXTRAS=sandbox" not in exc_info.value.message
+    assert "Dockerfile.oss" not in exc_info.value.message

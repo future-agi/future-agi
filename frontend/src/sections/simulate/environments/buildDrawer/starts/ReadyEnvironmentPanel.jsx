@@ -58,7 +58,7 @@ import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
 import AdaptProgress from "./AdaptProgress";
 import { adaptSteps } from "./adaptSteps";
-import { useAdaptedVersion, useFit } from "./useAgentFit";
+import { useAdaptedVersion, useFit, versionNotReadyText } from "./useAgentFit";
 import BuildSourceFields from "../forms/shared/BuildSourceFields";
 import useBuildSources from "../forms/shared/useBuildSources";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
@@ -399,10 +399,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   // The pairing the person changed for this version (null: the suggestion).
   const [edited, setEdited] = useState({ versionId: null, pairing: null });
   const versionId = agent ? version?.id || null : null;
+  const notReady = agent ? versionNotReadyText(version) : null;
   const pairing = edited.versionId === versionId ? edited.pairing : null;
   const fitQuery = useFit({
     suiteId: suite.id,
-    agentVersionId: versionId,
+    agentVersionId: notReady ? null : versionId,
     pairing,
   });
   // The rows show the person's pairing at once; the count follows it.
@@ -503,11 +504,13 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         ? { adapting: true }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.reading || !fit
-            ? { adapting: true }
-            : fitQuery.error
-              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-              : null;
+          : notReady
+            ? { text: notReady }
+            : fitQuery.reading || !fit
+              ? { adapting: true }
+              : fitQuery.error
+                ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
+                : null;
   // While the environment is adapted to the agent: each step as it goes, and the one that
   // failed and why.
   const adaptStepsShown = blocked?.adapting

@@ -89,7 +89,7 @@ class ImageEmbeddingModel(ModelServing):
                 except Exception as e:
                     logger.error(f"Error processing base64 image: {e}")
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
-            # Handle image URL (SSRF-validated, no redirects, bounded size)
+            # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
                 try:
                     from app.utils.utils import (
@@ -241,7 +241,7 @@ class ImageTextEmbeddingModel(ModelServing):
                 except Exception as e:
                     logger.error(f"Error processing base64 image: {e}")
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
-            # Handle image URL (SSRF-validated, no redirects, bounded size)
+            # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
                 try:
                     from app.utils.utils import (

@@ -1,6 +1,7 @@
 """r2b credential refusal boundaries and confidential-client recovery."""
 
 import asyncio
+import json
 import secrets
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
@@ -24,6 +25,18 @@ from ee.falcon_ai.tests.test_oauth_at_rest_preflight import (
 pytestmark = pytest.mark.django_db
 connector = support.connector
 AUTH_REQUIRED = "CONNECTOR_AUTH_REQUIRED"
+
+
+def _mock_stream_response(payload: dict):
+    resp = Mock()
+    resp.status_code = 200
+    resp.headers = {"content-type": "application/json"}
+    resp.iter_bytes.return_value = [json.dumps(payload).encode("utf-8")]
+    resp.raise_for_status = Mock()
+    cm = Mock()
+    cm.__enter__ = Mock(return_value=resp)
+    cm.__exit__ = Mock(return_value=False)
+    return cm
 
 
 def request_for(user, connector, method="post", data=None):
@@ -170,9 +183,8 @@ def test_authenticate_replaces_unreadable_registration_and_callback_works(
         == ("" if public_replacement else secret),
         "replacement secret not stored",
     )
-    token_response = Mock()
-    token_response.json.return_value = {"access_token": secrets.token_urlsafe(32)}
-    with patch.object(httpx.Client, "post", return_value=token_response) as post:
+    token_stream = _mock_stream_response({"access_token": secrets.token_urlsafe(32)})
+    with patch.object(httpx.Client, "stream", return_value=token_stream) as post:
         oauth_client.exchange_code_for_tokens(
             stored, "test-code", "https://app.example.invalid/cb"
         )
@@ -204,11 +216,12 @@ def test_readable_registration_is_reused(connector):
 def test_replica_loaded_object_credential_writes_use_write_alias(connector, operation):
     alias = router.db_for_write(type(connector))
     connector._state.db = "r2b_forbidden_replica"
-    token_response = Mock()
-    token_response.json.return_value = {
-        "access_token": "test-access",
-        "refresh_token": "test-refresh",
-    }
+    token_stream = _mock_stream_response(
+        {
+            "access_token": "test-access",
+            "refresh_token": "test-refresh",
+        }
+    )
     connector.oauth_client_secret = encrypt_token("test-client-secret")
     connector.oauth_refresh_token = encrypt_token("test-refresh")
     connector.save(using=alias)
@@ -223,7 +236,7 @@ def test_replica_loaded_object_credential_writes_use_write_alias(connector, oper
                 "client_secret": "test-secret",
             },
         ),
-        patch.object(httpx.Client, "post", return_value=token_response),
+        patch.object(httpx.Client, "stream", return_value=token_stream),
     ):
         if operation == "authorization":
             oauth_client.build_authorization_url(

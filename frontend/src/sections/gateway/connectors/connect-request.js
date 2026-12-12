@@ -85,12 +85,20 @@ function hostIsIP(host) {
   return last.startsWith("0x") || /^[0-9]+$/.test(last);
 }
 
-function hostProblem(part, value, rest) {
+export function hostProblem(part, value, rest) {
   const hosts = part.hosts || [];
+  const hostMatch = part.host_match || part.hostMatch || "";
+  const selfHosted = hostMatch === "self_hosted";
   const example =
-    part.placeholder || (hosts[0] ? `https://<your name>.${hosts[0]}` : "");
-  const offDomain =
-    part.host_match === "subdomain"
+    part.placeholder ||
+    (selfHosted
+      ? "https://instance.your-company.com"
+      : hosts[0]
+        ? `https://<your name>.${hosts[0]}`
+        : "");
+  const offDomain = selfHosted
+    ? `Enter your own instance URL, such as ${example}.`
+    : hostMatch === "subdomain"
       ? `Enter your own address under ${hosts.join(" or ")}, such as ${example}.`
       : `Enter an address on ${hosts.join(" or ")}.`;
   if (!value.startsWith("https://")) return "Start the address with https://.";
@@ -117,7 +125,14 @@ function hostProblem(part, value, rest) {
   if (!host.split(".").every((label) => HOST_LABEL.test(label))) {
     return "Use only letters, digits, hyphens and dots in the host.";
   }
-  if (!hosts.some((h) => host === h || host.endsWith(`.${h}`))) {
+  if (selfHosted) {
+    if (!host.includes(".")) {
+      return "Enter a fully qualified domain name for your self-hosted instance.";
+    }
+    if (isBlockedSelfHostedTarget(host)) {
+      return "Enter your own instance URL, not a public demo, sandbox, or placeholder host.";
+    }
+  } else if (!hosts.some((h) => host === h || host.endsWith(`.${h}`))) {
     return offDomain;
   }
   if (!HOST_PATH.test(path)) {
@@ -132,9 +147,46 @@ function hostProblem(part, value, rest) {
   if (rest && slash >= 0) {
     return "Enter the address with no path or trailing slash.";
   }
-  if (part.host_match === "exact" && !hosts.includes(host)) return offDomain;
-  if (part.host_match === "subdomain" && hosts.includes(host)) return offDomain;
+  if (!selfHosted && hostMatch === "exact" && !hosts.includes(host)) {
+    return offDomain;
+  }
+  if (!selfHosted && hostMatch === "subdomain" && hosts.includes(host)) {
+    return offDomain;
+  }
   return null;
+}
+
+const BLOCKED_SELF_HOSTED_HOSTS = new Set([
+  "moodledemo.net",
+  "ci.jenkins.io",
+  "meta.discourse.org",
+  "dev.coder.com",
+  "registry.goharbor.io",
+  "try.access.worldpay.com",
+  "codeberg.org",
+]);
+
+function isBlockedSelfHostedTarget(host) {
+  if (
+    host === "localhost" ||
+    host.endsWith(".test") ||
+    host.endsWith(".invalid") ||
+    host.endsWith(".localhost")
+  ) {
+    return false;
+  }
+  if (BLOCKED_SELF_HOSTED_HOSTS.has(host) || host.endsWith(".moodledemo.net")) {
+    return true;
+  }
+  return host.split(".").some(
+    (label) =>
+      label === "demo" ||
+      label === "sandbox" ||
+      label === "example" ||
+      label.startsWith("demo-") ||
+      label.startsWith("sandbox-") ||
+      label.startsWith("your-"),
+  );
 }
 
 // The drawer always starts with "Connected to <App>." When there is a
