@@ -202,7 +202,7 @@ describe("Use with my agent", () => {
     render();
     expect(
       screen.getByText(
-        "Your agent's code is still being read",
+        /Your agent's code is still being read/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
