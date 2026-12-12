@@ -33,7 +33,9 @@ class AdmissionCapLedgerUnavailable(OrgConfigRejected):
     def response(self):
         return Response(
             {
+                "type": self.code,
                 "code": self.code,
+                "detail": LEDGER_REQUIRED_MESSAGE,
                 "message": LEDGER_REQUIRED_MESSAGE,
                 "ledger_status": self.ledger_status,
             },

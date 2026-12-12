@@ -6,12 +6,23 @@ at most two chunks; closing a response cancels the upstream task.
 """
 
 import asyncio
+import os
 import queue
+import ssl
 import threading
 import time
 from contextlib import contextmanager
 
 import httpx
+
+
+def _gateway_tls_verify() -> ssl.SSLContext | bool:
+    """Honor SSL_CERT_FILE/SSL_CERT_DIR when trust_env=False disables proxy env."""
+    cafile = os.environ.get("SSL_CERT_FILE")
+    capath = os.environ.get("SSL_CERT_DIR")
+    if cafile or capath:
+        return ssl.create_default_context(cafile=cafile or None, capath=capath or None)
+    return True
 
 
 class Exchange:
@@ -37,6 +48,7 @@ class Exchange:
             timeout=max(0.001, self.deadline - time.monotonic()),
             follow_redirects=False,
             trust_env=False,
+            verify=_gateway_tls_verify(),
         ) as client:
             for attempt in range(2):
                 # Signing and retries happen inside the single overall budget.
