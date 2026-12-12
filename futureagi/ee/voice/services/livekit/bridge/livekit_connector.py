@@ -38,17 +38,17 @@ _FIXED_LIVEKIT_CONNECT_ERROR = (
 )
 
 
+class _NoRedirectClientSession(aiohttp.ClientSession):
+    """aiohttp session that refuses HTTP 3xx redirects."""
+
+    async def _request(self, method, str_or_url, *args, **kwargs):
+        kwargs["allow_redirects"] = False
+        return await super()._request(method, str_or_url, *args, **kwargs)
+
+
 def _no_redirect_session() -> aiohttp.ClientSession:
     """Create an aiohttp session that refuses HTTP 3xx redirects."""
-    session = aiohttp.ClientSession()
-    orig_request = session._request
-
-    async def _request_no_redirects(method, str_or_url, *args, **kwargs):
-        kwargs["allow_redirects"] = False
-        return await orig_request(method, str_or_url, *args, **kwargs)
-
-    session._request = _request_no_redirects
-    return session
+    return _NoRedirectClientSession()
 
 
 class LiveKitBridgeConnector(ProviderConnector):
@@ -120,15 +120,11 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
             await self._lkapi.room.create_room(room_request)
             logger.info("lk_connector.room_created room=%s", self._room_name)
-        except Exception as e:
-            logger.error(
-                "lk_connector.room_create_failed room=%s err=%s",
-                self._room_name,
-                e,
-            )
+        except Exception:  # noqa: BLE001 - external LiveKit RPC boundary
+            logger.exception("lk_connector.room_create_failed room=%s", self._room_name)
             try:
                 await self._lkapi.aclose()
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort cleanup
                 pass
             self._lkapi = None
             raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
@@ -153,11 +149,9 @@ class LiveKitBridgeConnector(ProviderConnector):
                 self._room_name,
                 getattr(dispatch, "id", "?"),
             )
-        except Exception as e:
-            logger.error(
-                "lk_connector.agent_dispatch_failed agent=%s err=%s",
-                self._agent_name,
-                e,
+        except Exception:  # noqa: BLE001 - external LiveKit RPC boundary
+            logger.exception(
+                "lk_connector.agent_dispatch_failed agent=%s", self._agent_name
             )
             raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
 

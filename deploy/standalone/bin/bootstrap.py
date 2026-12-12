@@ -131,7 +131,6 @@ LLM_PROVIDERS = (
 )
 
 _phase = "starting"
-_failure_detail = ""
 _placeholder = None
 
 
@@ -156,8 +155,6 @@ def write_status(phase: str) -> None:
         "phase": phase,
         "message": PHASES[phase],
     }
-    if _failure_detail:
-        payload["detail"] = _failure_detail
     try:
         RUN_DIR.mkdir(parents=True, exist_ok=True)
         tmp = STATUS_FILE.with_suffix(".tmp")
@@ -168,32 +165,29 @@ def write_status(phase: str) -> None:
         pass
 
 
-def set_phase(phase: str, detail: str = "") -> None:
-    global _phase, _failure_detail
+def set_phase(phase: str) -> None:
+    global _phase
     _phase = phase
-    _failure_detail = detail
     write_status(phase)
 
 
 class _StartingHandler(BaseHTTPRequestHandler):
     """Answers every request on the API port with a JSON 503 while the
     bootstrap runs, so clients see "starting" instead of connection refused.
-    Surfaces explicit operator configuration errors (e.g. ImproperlyConfigured)
-    without printing secrets."""
+    Says nothing but the phase: no error text, no configuration."""
 
     server_version = "futureagi"
     sys_version = ""
 
     def _reply(self, body: bool = True) -> None:
-        body_obj = {
-            "status": "starting",
-            "phase": _phase,
-            "message": f"Future AGI is starting: {PHASES[_phase]}.",
-            "retry_after_seconds": 5,
-        }
-        if _failure_detail:
-            body_obj["detail"] = _failure_detail
-        payload = json.dumps(body_obj).encode()
+        payload = json.dumps(
+            {
+                "status": "starting",
+                "phase": _phase,
+                "message": f"Future AGI is starting: {PHASES[_phase]}.",
+                "retry_after_seconds": 5,
+            }
+        ).encode()
         self.send_response(503)
         self.send_header("Content-Type", "application/json")
         self.send_header("Retry-After", "5")
@@ -738,28 +732,19 @@ if __name__ == "__main__":
     # CommandError; like this script's own, its message says what to do.
     from django.core.management.base import CommandError
 
-    try:
-        from django.core.exceptions import ImproperlyConfigured
-    except ImportError:
-        config_errors = (BootstrapError, CommandError)
-    else:
-        config_errors = (BootstrapError, CommandError, ImproperlyConfigured)
-
     attempt_started_at = time.time()
     show_summary_once()
     _placeholder = start_placeholder()
-    failure_detail = ""
     try:
         main()
-    except config_errors as exc:
-        failure_detail = str(exc)
+    except (BootstrapError, CommandError) as exc:
         log(f"FAILED: {exc}")
     except (Exception, SystemExit):
         traceback.print_exc()
     else:
         hand_over(boot_started_at(attempt_started_at))
     # The placeholder keeps answering "starting" through the back-off.
-    set_phase("retrying", detail=failure_detail)
+    set_phase("retrying")
     log(f"retrying in {RETRY_DELAY_SECONDS}s")
     time.sleep(RETRY_DELAY_SECONDS)
     sys.exit(1)

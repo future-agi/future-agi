@@ -1,52 +1,6 @@
-import importlib.util
-import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _load_bootstrap():
-    spec = importlib.util.spec_from_file_location(
-        "standalone_bootstrap_under_test",
-        ROOT / "deploy" / "standalone" / "bin" / "bootstrap.py",
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_bootstrap_starting_handler_surfaces_config_failure_detail():
-    bootstrap = _load_bootstrap()
-    bootstrap.set_phase(
-        "retrying",
-        detail="WEBHOOK_SECRET_TEST must be configured when running in test mode.",
-    )
-
-    captured = {}
-
-    class DummyHandler(bootstrap._StartingHandler):
-        def __init__(self):
-            self.headers_sent = []
-            self.wfile = self
-
-        def send_response(self, code):
-            captured["status"] = code
-
-        def send_header(self, k, v):
-            self.headers_sent.append((k, v))
-
-        def end_headers(self):
-            pass
-
-        def write(self, data):
-            captured["body"] = data
-
-    DummyHandler()._reply(body=True)
-
-    assert captured["status"] == 503
-    payload = json.loads(captured["body"].decode("utf-8"))
-    assert payload["phase"] == "retrying"
-    assert "WEBHOOK_SECRET_TEST" in payload["detail"]
 
 
 def test_bin_install_provisions_sql_workbench_principal():

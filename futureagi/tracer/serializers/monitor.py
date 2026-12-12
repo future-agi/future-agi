@@ -112,6 +112,12 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     notification_emails = serializers.ListField(
         child=serializers.EmailField(), required=False, allow_empty=True
     )
+    slack_webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+    webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
 
     class Meta:
         model = UserAlertMonitor

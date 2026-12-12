@@ -2230,6 +2230,7 @@ GRPC_FRAMEWORK = {
     ],
 }
 
+
 # WebAuthn / Passkeys
 def _normalize_webauthn_origin(raw_url: str) -> str:
     raw = (raw_url or "").strip().rstrip("/")
@@ -2268,9 +2269,7 @@ def _resolve_webauthn_settings():
     return rp_id, primary_origin, allowed
 
 
-WEBAUTHN_RP_ID, WEBAUTHN_ORIGIN, WEBAUTHN_ALLOWED_ORIGINS = (
-    _resolve_webauthn_settings()
-)
+WEBAUTHN_RP_ID, WEBAUTHN_ORIGIN, WEBAUTHN_ALLOWED_ORIGINS = _resolve_webauthn_settings()
 WEBAUTHN_RP_NAME = os.getenv("WEBAUTHN_RP_NAME", "FutureAGI")
 
 # 2FA challenge token TTLs (seconds)

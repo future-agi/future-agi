@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from ee.voice.services.livekit.bridge.livekit_connector import (
@@ -72,24 +73,16 @@ async def test_dispatch_failure_returns_fixed_message_without_url_or_raw_error()
 
 @pytest.mark.asyncio
 async def test_no_redirect_session_forces_allow_redirects_false():
-    session = _no_redirect_session()
     captured = {}
 
-    async def fake_request(method, url, *args, **kwargs):
+    async def fake_request(self, method, url, *args, **kwargs):
         captured.update(kwargs)
         return MagicMock(status=302)
 
-    # Wrap the underlying request after capturing our override behavior
+    session = _no_redirect_session()
     try:
-        with patch.object(
-            type(session), "_request", new=fake_request
-        ):
-            # Re-create to bind wrapper around patched base method
-            wrapped = _no_redirect_session()
-            try:
-                await wrapped._request("GET", "https://example.com", allow_redirects=True)
-            finally:
-                await wrapped.close()
+        with patch.object(aiohttp.ClientSession, "_request", new=fake_request):
+            await session._request("GET", "https://example.com", allow_redirects=True)
     finally:
         await session.close()
 

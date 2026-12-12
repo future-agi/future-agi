@@ -1,7 +1,6 @@
-import importlib
-
 import pytest
 from cryptography.fernet import Fernet
+from django.core.management import call_command
 from django.db import connection
 from django.test import override_settings
 
@@ -11,10 +10,6 @@ from tracer.models.monitor import (
     ComparisonOperatorChoices,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
-)
-
-migration_0153 = importlib.import_module(
-    "tracer.migrations.0153_encrypt_monitor_webhook_urls"
 )
 
 
@@ -53,7 +48,7 @@ def test_monitor_webhooks_encrypted_at_rest_and_migrated():
         assert reloaded.slack_webhook_url == slack_url
         assert reloaded.webhook_url == hook_url
 
-        # Simulate a legacy pre-fix plaintext row and run the data migration
+        # Simulate a legacy pre-fix plaintext row and run the backfill command
         legacy_slack = "https://slack.example.test/webhook/legacy-plain"
         with connection.cursor() as cursor:
             cursor.execute(
@@ -61,9 +56,7 @@ def test_monitor_webhooks_encrypted_at_rest_and_migrated():
                 [legacy_slack, str(monitor.id)],
             )
 
-        from django.apps import apps
-
-        migration_0153.encrypt_existing_monitor_webhooks(apps, None)
+        call_command("encrypt_monitor_webhooks")
 
         with connection.cursor() as cursor:
             cursor.execute(
