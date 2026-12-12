@@ -119,7 +119,9 @@ def preview(monkeypatch):
     # Binding validation also reads the persisted template-model fallback.
     template = SimpleNamespace(config={}, model=None)
     get_template = Mock(return_value=template)
-    monkeypatch.setattr(playground, "_get_accessible_eval_template", get_template)
+    monkeypatch.setattr(
+        playground, "_get_accessible_eval_template_for_request", get_template
+    )
     run_eval = Mock(
         return_value={
             "output": "Passed",

@@ -196,7 +196,9 @@ def playground_post(auth_client, monkeypatch):
     """Post to the playground for a call; returns the response and the judge."""
     template = SimpleNamespace(config={}, model=None)
     monkeypatch.setattr(
-        playground, "_get_accessible_eval_template", lambda *a, **k: template
+        playground,
+        "_get_accessible_eval_template_for_request",
+        lambda *a, **k: template,
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     run_eval = Mock(

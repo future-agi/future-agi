@@ -65,7 +65,9 @@ def preview(monkeypatch):
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     template = SimpleNamespace(config={}, model=None)
     monkeypatch.setattr(
-        playground, "_get_accessible_eval_template", Mock(return_value=template)
+        playground,
+        "_get_accessible_eval_template_for_request",
+        Mock(return_value=template),
     )
     run_eval = Mock(
         return_value={

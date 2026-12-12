@@ -17,7 +17,7 @@ from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
 pytestmark = pytest.mark.django_db
 MAPPING_PATHS = {"input": "traces.0.input"}
-_accessible_template = playground._get_accessible_eval_template
+_accessible_template = playground._get_accessible_eval_template_for_request
 
 
 @pytest.fixture
@@ -62,7 +62,9 @@ def preview(auth_client, monkeypatch):
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     template = SimpleNamespace(config={}, model=None)
     monkeypatch.setattr(
-        playground, "_get_accessible_eval_template", lambda *a, **k: template
+        playground,
+        "_get_accessible_eval_template_for_request",
+        lambda *a, **k: template,
     )
     run_eval = Mock(
         return_value={
@@ -169,7 +171,7 @@ def test_other_org_template_is_refused_before_session_mapping(
         config={},
     )
     monkeypatch.setattr(
-        playground, "_get_accessible_eval_template", _accessible_template
+        playground, "_get_accessible_eval_template_for_request", _accessible_template
     )
     preview.session_in(own)
 

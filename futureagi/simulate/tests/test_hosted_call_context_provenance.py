@@ -72,7 +72,7 @@ def test_a_harness_key_sent_in_a_playground_mapping_gets_the_prompt_it_got_befor
 ):
     monkeypatch.setattr(
         playground,
-        "_get_accessible_eval_template",
+        "_get_accessible_eval_template_for_request",
         lambda *a, **k: SimpleNamespace(config={}, model=None),
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
@@ -271,7 +271,7 @@ def test_an_unticked_eval_in_the_playground_gets_the_call_as_on_dev(
     call = CallExecution.objects.filter(test_execution_id=run.test_execution_id).first()
     monkeypatch.setattr(
         playground,
-        "_get_accessible_eval_template",
+        "_get_accessible_eval_template_for_request",
         lambda *a, **k: SimpleNamespace(config={}, model=None, eval_type="agent"),
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)

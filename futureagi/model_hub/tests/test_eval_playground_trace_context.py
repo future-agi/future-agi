@@ -36,7 +36,9 @@ def projects(organization, workspace):
 def preview(auth_client, monkeypatch):
     template = SimpleNamespace(config={}, model=None)
     monkeypatch.setattr(
-        playground, "_get_accessible_eval_template", lambda *a, **k: template
+        playground,
+        "_get_accessible_eval_template_for_request",
+        lambda *a, **k: template,
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     run_eval = Mock(
