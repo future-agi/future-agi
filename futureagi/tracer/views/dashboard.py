@@ -140,6 +140,7 @@ from tracer.services.clickhouse.v2.property_catalog.reader import (
 )
 from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
     CurrentDefinitionSource,
+    eval_template_scope_q,
     system_property_value_adapter,
 )
 from tracer.services.clickhouse.v2.property_catalog.value_cursor import (
@@ -193,6 +194,7 @@ from tracer.utils.property_registry import (
     parse_property_registry_id,
 )
 from tracer.utils.workspace_scope import (
+    get_request_organization,
     project_queryset_for_request,
     project_workspace_scope_q,
 )
@@ -4620,8 +4622,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 try:
 
                     def eval_config_queryset():
+                        workspace = getattr(request, "workspace", None) or getattr(
+                            getattr(request, "user", None), "workspace", None
+                        )
                         return CustomEvalConfig.no_workspace_objects.filter(
                             project_workspace_scope_q(request),
+                            eval_template_scope_q(
+                                get_request_organization(request),
+                                workspace,
+                                prefix="eval_template__",
+                            ),
                             project__deleted=False,
                             eval_template__deleted=False,
                         )
@@ -6048,6 +6058,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                 def eval_config_queryset():
                     return SimulateEvalConfig.all_objects.filter(
+                        eval_template_scope_q(
+                            request.workspace.organization_id,
+                            request.workspace,
+                            prefix="eval_template__",
+                        ),
                         run_test__organization_id=request.workspace.organization_id,
                         run_test__workspace=request.workspace,
                         run_test__deleted=False,
