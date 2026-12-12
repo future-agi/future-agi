@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -423,3 +424,58 @@ def test_auto_annotate_passes_tenant_scope_to_deterministic_agent(kb_tenants):
         organization_id=str(kb_tenants.org_a.id),
         workspace_id=str(kb_tenants.ws_a_default.id),
     )
+
+
+def test_get_file_from_s3_logs_unresolved_kb_ids_only(kb_tenants):
+    kb = kb_tenants.kb_a_default
+    client = _make_storage_client(kb.id)
+    expected_url = f"https://storage.test/knowledge-base/{kb.id}/doc.pdf"
+    with (
+        capture_logs() as logs,
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch("tfc.utils.storage.get_object_url", return_value=expected_url),
+    ):
+        foreign_urls = get_file_from_s3(
+            str(kb_tenants.kb_b.id),
+            organization_id=str(kb_tenants.org_a.id),
+            workspace_id=str(kb_tenants.ws_a_default.id),
+        )
+        assert foreign_urls == []
+
+        no_org_urls = get_file_from_s3(str(kb.id), organization_id=None)
+        assert no_org_urls == []
+
+        empty_urls = get_file_from_s3(
+            "",
+            organization_id=str(kb_tenants.org_a.id),
+            workspace_id=str(kb_tenants.ws_a_default.id),
+        )
+        assert empty_urls == []
+
+        owned_urls = get_file_from_s3(
+            str(kb.id),
+            organization_id=str(kb_tenants.org_a.id),
+            workspace_id=str(kb_tenants.ws_a_default.id),
+        )
+        assert owned_urls == [expected_url]
+
+    warnings = [
+        entry
+        for entry in logs
+        if entry["event"] == "knowledge_base_scope_unresolved"
+    ]
+    assert warnings == [
+        {
+            "event": "knowledge_base_scope_unresolved",
+            "log_level": "warning",
+            "kb_id": str(kb_tenants.kb_b.id),
+            "has_org": True,
+        },
+        {
+            "event": "knowledge_base_scope_unresolved",
+            "log_level": "warning",
+            "kb_id": str(kb.id),
+            "has_org": False,
+        },
+    ]
+    assert kb_tenants.kb_b.name not in str(warnings)

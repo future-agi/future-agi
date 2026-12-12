@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -197,13 +198,16 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     fake_llm._get_completion_content.return_value = "score"
     chat_history = {"input": "question", "output": "answer"}
 
-    foreign_client = _storage_client_for(org_kbs.kb_b.id)
+    # Patch get_file_from_s3 to raise so removing the ownership pre-check in
+    # EvalTextLLM triggers the KBIndexer fallback and fails this test.
     indexer = Mock()
+    indexer.get_data_subset_kb_id.return_value = []
     with (
+        capture_logs() as logs,
         patch(
-            "tfc.utils.storage.get_storage_client",
-            return_value=foreign_client,
-        ) as get_cli,
+            "ee.agenthub.text_eval_agent.eval_text_llm.get_file_from_s3",
+            side_effect=ValueError("storage unavailable"),
+        ) as get_files,
         patch("model_hub.utils.kb_indexer.KBIndexer", return_value=indexer) as idx,
     ):
         agent = EvalTextLLM(
@@ -220,12 +224,53 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
         )
         unscoped.generate_cot_response("Evaluate", chat_history, "Plan", [])
 
-    get_cli.assert_not_called()
-    foreign_client.list_objects.assert_not_called()
+    get_files.assert_not_called()
     idx.assert_not_called()
     indexer.get_data_subset_kb_id.assert_not_called()
 
-    # Owned KB proceeds to list the organization's KB prefix.
+    warnings = [
+        entry
+        for entry in logs
+        if entry["event"] == "knowledge_base_scope_unresolved"
+    ]
+    assert warnings == [
+        {
+            "event": "knowledge_base_scope_unresolved",
+            "log_level": "warning",
+            "kb_id": str(org_kbs.kb_b.id),
+            "has_org": True,
+        },
+        {
+            "event": "knowledge_base_scope_unresolved",
+            "log_level": "warning",
+            "kb_id": str(org_kbs.kb_a.id),
+            "has_org": False,
+        },
+    ]
+
+    # Owned KB falls back to KBIndexer with the owned id when S3 listing fails.
+    with (
+        patch(
+            "ee.agenthub.text_eval_agent.eval_text_llm.get_file_from_s3",
+            side_effect=ValueError("storage unavailable"),
+        ) as own_get_files,
+        patch("model_hub.utils.kb_indexer.KBIndexer", return_value=indexer) as idx2,
+    ):
+        owned_fallback = EvalTextLLM(
+            llm=fake_llm,
+            knowledge_base_id=str(org_kbs.kb_a.id),
+            organization_id=str(org_kbs.org_a.id),
+            workspace_id=str(org_kbs.ws_a.id),
+        )
+        owned_fallback.generate_cot_response("Evaluate", chat_history, "Plan", [])
+
+    own_get_files.assert_called_once()
+    idx2.assert_called_once_with()
+    indexer.get_data_subset_kb_id.assert_called_once()
+    _, fallback_kb_id = indexer.get_data_subset_kb_id.call_args[0]
+    assert fallback_kb_id == str(org_kbs.kb_a.id)
+
+    # Owned KB proceeds to list the organization's KB prefix when S3 succeeds.
     own_client = Mock()
     own_client.bucket_exists.return_value = True
     own_client.list_objects.return_value = []
