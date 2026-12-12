@@ -201,6 +201,7 @@ import type {
   AgentccBlocklistApi,
   AgentccBlocklistsList200,
   AgentccBlocklistsListParams,
+  AgentccConnectorsCatalogListParams,
   AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
@@ -220,6 +221,7 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
@@ -313,6 +315,8 @@ import type {
   BulkCreateScoresResponseApi,
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
+  BulkExportCreateApi,
+  BulkExportStatusApi,
   BulkRedeliverRequestApi,
   BulkRemoveItemsApi,
   BulkReviewItemsRequestApi,
@@ -379,6 +383,8 @@ import type {
   ConfigPlanListResponseApi,
   ConfigPlanResponseApi,
   ConnectedAgentResponseApi,
+  ConnectorCatalogAppResponseApi,
+  ConnectorCatalogListResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
@@ -519,6 +525,7 @@ import type {
   DynamicColumnMessageResponseApi,
   EditRunPromptColumnApi,
   EmailUnsubscribeRequestApi,
+  EmbeddingProjectionApiResponseApi,
   EmbeddingsResponseApi,
   EmptyRequestApi,
   EndpointCreateRequestApi,
@@ -632,6 +639,12 @@ import type {
   ExperimentWorkflowResponseApi,
   ExperimentsTableApi,
   ExperimentsTableUpdateApi,
+  ExportConnectionResultApi,
+  ExportConnectionTestApi,
+  ExportScheduleListApi,
+  ExportSchedulePatchApi,
+  ExportScheduleReadApi,
+  ExportScheduleWriteApi,
   ExtractEntitiesRequestApi,
   ExtractJsonColumnRequestApi,
   FailingCasesResponseApi,
@@ -1036,6 +1049,11 @@ import type {
   MCPOAuthTokenErrorResponseApi,
   MCPOAuthTokenRequestApi,
   MCPOAuthTokenResponseApi,
+  MCPRegistryCreateRequestApi,
+  MCPRegistryDeleteResponseApi,
+  MCPRegistryListResponseApi,
+  MCPRegistryPatchRequestApi,
+  MCPRegistryResponseApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -1246,10 +1264,20 @@ import type {
   ObservationAttributeListResponseApi,
   ObservationSpanApi,
   ObservationSpanDetailResponseApi,
+  ObserveCommentCountsResponseApi,
+  ObserveCommentCreateApi,
+  ObserveCommentDeleteResponseApi,
+  ObserveCommentListResponseApi,
+  ObserveCommentResponseApi,
+  ObserveCommentsCountsParams,
+  ObserveCommentsListParams,
   ObserveDatasetApi,
   ObserveGraphDataErrorResponseApi,
   ObserveGraphDataRequestApi,
   ObserveGraphDataResponseApi,
+  ObserveMediaCollectorRequestApi,
+  ObserveMediaCollectorResponseApi,
+  ObserveMediaUrlResponseApi,
   OmegaHubInternalCheckerClaimCreateBody,
   OmegaHubInternalCheckerJobsContextCreateBody,
   OmegaHubInternalCheckerJobsHeartbeatCreateBody,
@@ -1317,6 +1345,9 @@ import type {
   OrganizationSwitchResponseApi,
   OrganizationUpdateRequestApi,
   OrganizationUpdateResponseApi,
+  OtlpForwardingReadApi,
+  OtlpForwardingTestResultApi,
+  OtlpForwardingWriteApi,
   OverviewApiResponseApi,
   PIIEntitiesResponseApi,
   PageDepthExceededErrorApi,
@@ -2043,6 +2074,7 @@ import type {
   TraceVoiceCallListResponseApi,
   TracerAlertsListParams,
   TracerAlertsOptionsListParams,
+  TracerBulkExportsListParams,
   TracerChartsFetchGraphParams,
   TracerCustomEvalConfigList200,
   TracerCustomEvalConfigListCustomEvalConfigs200,
@@ -2069,6 +2101,7 @@ import type {
   TracerDerivedMetricsSnapshotsReadParams,
   TracerDerivedMetricsTrendParams,
   TracerDerivedMetricsUnitValuesParams,
+  TracerEmbeddingProjectionListParams,
   TracerEvalTaskGetEvalDetailsParams,
   TracerEvalTaskGetEvalTaskLogs200,
   TracerEvalTaskGetEvalTaskLogsParams,
@@ -2080,6 +2113,7 @@ import type {
   TracerEvalTaskPauseEvalTaskParams,
   TracerEvalTaskSamplingAuditParams,
   TracerEvalTaskUnpauseEvalTaskParams,
+  TracerExportSchedulesListParams,
   TracerFeedIssuesListParams,
   TracerFeedIssuesOverviewListParams,
   TracerFeedIssuesReadParams,
@@ -2130,6 +2164,8 @@ import type {
   TracerProjectProjectSdkCode200,
   TracerProjectProjectSdkCodeParams,
   TracerProjectReadParams,
+  TracerProjectRunSummaryBatchParams,
+  TracerProjectRunSummaryReadParams,
   TracerProjectVersionGetProjectVersionIds200,
   TracerProjectVersionGetProjectVersionIdsParams,
   TracerProjectVersionGetRunInsights200,
@@ -2138,6 +2174,8 @@ import type {
   TracerProjectVersionListParams,
   TracerProjectVersionListRuns200,
   TracerProjectVersionListRunsParams,
+  TracerRunSummaryBatchResponseApi,
+  TracerRunSummaryResponseApi,
   TracerSavedSqlQueryDeleteParams,
   TracerSavedSqlQueryListParams,
   TracerSavedSqlQueryReadParams,
@@ -21770,9 +21808,14 @@ export type falconAiMcpConnectorsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsPartialUpdateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409>;
 };
 
 export type falconAiMcpConnectorsPartialUpdateResponseSuccess =
@@ -21782,6 +21825,7 @@ export type falconAiMcpConnectorsPartialUpdateResponseSuccess =
 export type falconAiMcpConnectorsPartialUpdateResponseError = (
   | falconAiMcpConnectorsPartialUpdateResponse403
   | falconAiMcpConnectorsPartialUpdateResponse404
+  | falconAiMcpConnectorsPartialUpdateResponse409
   | falconAiMcpConnectorsPartialUpdateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21887,6 +21931,11 @@ export type falconAiMcpConnectorsAuthenticateCreateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsAuthenticateCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsAuthenticateCreateResponse502 = {
   data: FalconErrorResponseApi;
   status: 502;
@@ -21894,7 +21943,7 @@ export type falconAiMcpConnectorsAuthenticateCreateResponse502 = {
 
 export type falconAiMcpConnectorsAuthenticateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsAuthenticateCreateResponseSuccess =
@@ -21904,6 +21953,7 @@ export type falconAiMcpConnectorsAuthenticateCreateResponseSuccess =
 export type falconAiMcpConnectorsAuthenticateCreateResponseError = (
   | falconAiMcpConnectorsAuthenticateCreateResponse403
   | falconAiMcpConnectorsAuthenticateCreateResponse404
+  | falconAiMcpConnectorsAuthenticateCreateResponse409
   | falconAiMcpConnectorsAuthenticateCreateResponse502
   | falconAiMcpConnectorsAuthenticateCreateResponseDefault
 ) & {
@@ -21956,6 +22006,11 @@ export type falconAiMcpConnectorsDiscoverCreateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsDiscoverCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsDiscoverCreateResponse502 = {
   data: FalconErrorResponseApi;
   status: 502;
@@ -21963,7 +22018,7 @@ export type falconAiMcpConnectorsDiscoverCreateResponse502 = {
 
 export type falconAiMcpConnectorsDiscoverCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsDiscoverCreateResponseSuccess =
@@ -21973,6 +22028,7 @@ export type falconAiMcpConnectorsDiscoverCreateResponseSuccess =
 export type falconAiMcpConnectorsDiscoverCreateResponseError = (
   | falconAiMcpConnectorsDiscoverCreateResponse403
   | falconAiMcpConnectorsDiscoverCreateResponse404
+  | falconAiMcpConnectorsDiscoverCreateResponse409
   | falconAiMcpConnectorsDiscoverCreateResponse502
   | falconAiMcpConnectorsDiscoverCreateResponseDefault
 ) & {
@@ -22018,6 +22074,11 @@ export type falconAiMcpConnectorsOauthCallbackListResponse400 = {
   status: 400;
 };
 
+export type falconAiMcpConnectorsOauthCallbackListResponse409 = {
+  data: string;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsOauthCallbackListResponse502 = {
   data: string;
   status: 502;
@@ -22025,7 +22086,7 @@ export type falconAiMcpConnectorsOauthCallbackListResponse502 = {
 
 export type falconAiMcpConnectorsOauthCallbackListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsOauthCallbackListResponseSuccess =
@@ -22034,6 +22095,7 @@ export type falconAiMcpConnectorsOauthCallbackListResponseSuccess =
   };
 export type falconAiMcpConnectorsOauthCallbackListResponseError = (
   | falconAiMcpConnectorsOauthCallbackListResponse400
+  | falconAiMcpConnectorsOauthCallbackListResponse409
   | falconAiMcpConnectorsOauthCallbackListResponse502
   | falconAiMcpConnectorsOauthCallbackListResponseDefault
 ) & {
@@ -22105,6 +22167,11 @@ export type falconAiMcpConnectorsTestCreateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsTestCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsTestCreateResponse502 = {
   data: FalconErrorResponseApi;
   status: 502;
@@ -22112,7 +22179,7 @@ export type falconAiMcpConnectorsTestCreateResponse502 = {
 
 export type falconAiMcpConnectorsTestCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsTestCreateResponseSuccess =
@@ -22122,6 +22189,7 @@ export type falconAiMcpConnectorsTestCreateResponseSuccess =
 export type falconAiMcpConnectorsTestCreateResponseError = (
   | falconAiMcpConnectorsTestCreateResponse403
   | falconAiMcpConnectorsTestCreateResponse404
+  | falconAiMcpConnectorsTestCreateResponse409
   | falconAiMcpConnectorsTestCreateResponse502
   | falconAiMcpConnectorsTestCreateResponseDefault
 ) & {
@@ -139269,6 +139337,2387 @@ export const workspaceConfigStateList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsCatalogListResponse200 = {
+  data: ConnectorCatalogListResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsCatalogListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsCatalogListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsCatalogListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsCatalogListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsCatalogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsCatalogListResponseSuccess =
+  agentccConnectorsCatalogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsCatalogListResponseError = (
+  | agentccConnectorsCatalogListResponse400
+  | agentccConnectorsCatalogListResponse401
+  | agentccConnectorsCatalogListResponse403
+  | agentccConnectorsCatalogListResponse404
+  | agentccConnectorsCatalogListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsCatalogListResponse =
+  | agentccConnectorsCatalogListResponseSuccess
+  | agentccConnectorsCatalogListResponseError;
+
+export const getAgentccConnectorsCatalogListUrl = (
+  params?: AgentccConnectorsCatalogListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/connectors/catalog/?${stringifiedParams}`
+    : `/agentcc/connectors/catalog/`;
+};
+
+export const agentccConnectorsCatalogList = async (
+  params?: AgentccConnectorsCatalogListParams,
+  options?: RequestInit,
+): Promise<agentccConnectorsCatalogListResponse> => {
+  return apiMutator<agentccConnectorsCatalogListResponse>(
+    getAgentccConnectorsCatalogListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsCatalogReadResponse200 = {
+  data: ConnectorCatalogAppResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsCatalogReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsCatalogReadResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsCatalogReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsCatalogReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsCatalogReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsCatalogReadResponseSuccess =
+  agentccConnectorsCatalogReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsCatalogReadResponseError = (
+  | agentccConnectorsCatalogReadResponse400
+  | agentccConnectorsCatalogReadResponse401
+  | agentccConnectorsCatalogReadResponse403
+  | agentccConnectorsCatalogReadResponse404
+  | agentccConnectorsCatalogReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsCatalogReadResponse =
+  | agentccConnectorsCatalogReadResponseSuccess
+  | agentccConnectorsCatalogReadResponseError;
+
+export const getAgentccConnectorsCatalogReadUrl = (appId: string) => {
+  return `/agentcc/connectors/catalog/${appId}/`;
+};
+
+export const agentccConnectorsCatalogRead = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsCatalogReadResponse> => {
+  return apiMutator<agentccConnectorsCatalogReadResponse>(
+    getAgentccConnectorsCatalogReadUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRegistryListResponse200 = {
+  data: MCPRegistryListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccMcpRegistryListResponseSuccess =
+  agentccMcpRegistryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryListResponseError = (
+  | agentccMcpRegistryListResponse400
+  | agentccMcpRegistryListResponse401
+  | agentccMcpRegistryListResponse403
+  | agentccMcpRegistryListResponse404
+  | agentccMcpRegistryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryListResponse =
+  | agentccMcpRegistryListResponseSuccess
+  | agentccMcpRegistryListResponseError;
+
+export const getAgentccMcpRegistryListUrl = (
+  params?: AgentccMcpRegistryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp-registry/?${stringifiedParams}`
+    : `/agentcc/mcp-registry/`;
+};
+
+export const agentccMcpRegistryList = async (
+  params?: AgentccMcpRegistryListParams,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryListResponse> => {
+  return apiMutator<agentccMcpRegistryListResponse>(
+    getAgentccMcpRegistryListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRegistryCreateResponse201 = {
+  data: MCPRegistryResponseApi;
+  status: 201;
+};
+
+export type agentccMcpRegistryCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRegistryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRegistryCreateResponseSuccess =
+  agentccMcpRegistryCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryCreateResponseError = (
+  | agentccMcpRegistryCreateResponse400
+  | agentccMcpRegistryCreateResponse401
+  | agentccMcpRegistryCreateResponse403
+  | agentccMcpRegistryCreateResponse404
+  | agentccMcpRegistryCreateResponse409
+  | agentccMcpRegistryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryCreateResponse =
+  | agentccMcpRegistryCreateResponseSuccess
+  | agentccMcpRegistryCreateResponseError;
+
+export const getAgentccMcpRegistryCreateUrl = () => {
+  return `/agentcc/mcp-registry/`;
+};
+
+export const agentccMcpRegistryCreate = async (
+  mCPRegistryCreateRequestApi: MCPRegistryCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryCreateResponse> => {
+  return apiMutator<agentccMcpRegistryCreateResponse>(
+    getAgentccMcpRegistryCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPRegistryCreateRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRegistryReadResponse200 = {
+  data: MCPRegistryResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryReadResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccMcpRegistryReadResponseSuccess =
+  agentccMcpRegistryReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryReadResponseError = (
+  | agentccMcpRegistryReadResponse400
+  | agentccMcpRegistryReadResponse401
+  | agentccMcpRegistryReadResponse403
+  | agentccMcpRegistryReadResponse404
+  | agentccMcpRegistryReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryReadResponse =
+  | agentccMcpRegistryReadResponseSuccess
+  | agentccMcpRegistryReadResponseError;
+
+export const getAgentccMcpRegistryReadUrl = (entryId: string) => {
+  return `/agentcc/mcp-registry/${entryId}/`;
+};
+
+export const agentccMcpRegistryRead = async (
+  entryId: string,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryReadResponse> => {
+  return apiMutator<agentccMcpRegistryReadResponse>(
+    getAgentccMcpRegistryReadUrl(entryId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRegistryPartialUpdateResponse200 = {
+  data: MCPRegistryResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRegistryPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRegistryPartialUpdateResponseSuccess =
+  agentccMcpRegistryPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryPartialUpdateResponseError = (
+  | agentccMcpRegistryPartialUpdateResponse400
+  | agentccMcpRegistryPartialUpdateResponse401
+  | agentccMcpRegistryPartialUpdateResponse403
+  | agentccMcpRegistryPartialUpdateResponse404
+  | agentccMcpRegistryPartialUpdateResponse409
+  | agentccMcpRegistryPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse =
+  | agentccMcpRegistryPartialUpdateResponseSuccess
+  | agentccMcpRegistryPartialUpdateResponseError;
+
+export const getAgentccMcpRegistryPartialUpdateUrl = (entryId: string) => {
+  return `/agentcc/mcp-registry/${entryId}/`;
+};
+
+export const agentccMcpRegistryPartialUpdate = async (
+  entryId: string,
+  mCPRegistryPatchRequestApi: MCPRegistryPatchRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryPartialUpdateResponse> => {
+  return apiMutator<agentccMcpRegistryPartialUpdateResponse>(
+    getAgentccMcpRegistryPartialUpdateUrl(entryId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPRegistryPatchRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRegistryDeleteResponse200 = {
+  data: MCPRegistryDeleteResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryDeleteResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccMcpRegistryDeleteResponseSuccess =
+  agentccMcpRegistryDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryDeleteResponseError = (
+  | agentccMcpRegistryDeleteResponse400
+  | agentccMcpRegistryDeleteResponse401
+  | agentccMcpRegistryDeleteResponse403
+  | agentccMcpRegistryDeleteResponse404
+  | agentccMcpRegistryDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryDeleteResponse =
+  | agentccMcpRegistryDeleteResponseSuccess
+  | agentccMcpRegistryDeleteResponseError;
+
+export const getAgentccMcpRegistryDeleteUrl = (entryId: string) => {
+  return `/agentcc/mcp-registry/${entryId}/`;
+};
+
+export const agentccMcpRegistryDelete = async (
+  entryId: string,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryDeleteResponse> => {
+  return apiMutator<agentccMcpRegistryDeleteResponse>(
+    getAgentccMcpRegistryDeleteUrl(entryId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type tracerBulkExportsListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type tracerBulkExportsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type tracerBulkExportsListResponseSuccess =
+  tracerBulkExportsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsListResponseError =
+  tracerBulkExportsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerBulkExportsListResponse =
+  | tracerBulkExportsListResponseSuccess
+  | tracerBulkExportsListResponseError;
+
+export const getTracerBulkExportsListUrl = (
+  params: TracerBulkExportsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/bulk-exports/?${stringifiedParams}`
+    : `/tracer/bulk-exports/`;
+};
+
+export const tracerBulkExportsList = async (
+  params: TracerBulkExportsListParams,
+  options?: RequestInit,
+): Promise<tracerBulkExportsListResponse> => {
+  return apiMutator<tracerBulkExportsListResponse>(
+    getTracerBulkExportsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerBulkExportsCreateResponse202 = {
+  data: BulkExportStatusApi;
+  status: 202;
+};
+
+export type tracerBulkExportsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerBulkExportsCreateResponseSuccess =
+  tracerBulkExportsCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsCreateResponseError = (
+  | tracerBulkExportsCreateResponse400
+  | tracerBulkExportsCreateResponse401
+  | tracerBulkExportsCreateResponse403
+  | tracerBulkExportsCreateResponse404
+  | tracerBulkExportsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsCreateResponse =
+  | tracerBulkExportsCreateResponseSuccess
+  | tracerBulkExportsCreateResponseError;
+
+export const getTracerBulkExportsCreateUrl = () => {
+  return `/tracer/bulk-exports/`;
+};
+
+export const tracerBulkExportsCreate = async (
+  bulkExportCreateApi: BulkExportCreateApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsCreateResponse> => {
+  return apiMutator<tracerBulkExportsCreateResponse>(
+    getTracerBulkExportsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkExportCreateApi),
+    },
+  );
+};
+
+export type tracerBulkExportsReadResponse200 = {
+  data: BulkExportStatusApi;
+  status: 200;
+};
+
+export type tracerBulkExportsReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsReadResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerBulkExportsReadResponseSuccess =
+  tracerBulkExportsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsReadResponseError = (
+  | tracerBulkExportsReadResponse400
+  | tracerBulkExportsReadResponse401
+  | tracerBulkExportsReadResponse403
+  | tracerBulkExportsReadResponse404
+  | tracerBulkExportsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsReadResponse =
+  | tracerBulkExportsReadResponseSuccess
+  | tracerBulkExportsReadResponseError;
+
+export const getTracerBulkExportsReadUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/`;
+};
+
+export const tracerBulkExportsRead = async (
+  jobId: string,
+  options?: RequestInit,
+): Promise<tracerBulkExportsReadResponse> => {
+  return apiMutator<tracerBulkExportsReadResponse>(
+    getTracerBulkExportsReadUrl(jobId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerEmbeddingProjectionListResponse200 = {
+  data: EmbeddingProjectionApiResponseApi;
+  status: 200;
+};
+
+export type tracerEmbeddingProjectionListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerEmbeddingProjectionListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerEmbeddingProjectionListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerEmbeddingProjectionListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerEmbeddingProjectionListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerEmbeddingProjectionListResponseSuccess =
+  tracerEmbeddingProjectionListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerEmbeddingProjectionListResponseError = (
+  | tracerEmbeddingProjectionListResponse400
+  | tracerEmbeddingProjectionListResponse401
+  | tracerEmbeddingProjectionListResponse403
+  | tracerEmbeddingProjectionListResponse404
+  | tracerEmbeddingProjectionListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerEmbeddingProjectionListResponse =
+  | tracerEmbeddingProjectionListResponseSuccess
+  | tracerEmbeddingProjectionListResponseError;
+
+export const getTracerEmbeddingProjectionListUrl = (
+  params: TracerEmbeddingProjectionListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/embedding-projection/?${stringifiedParams}`
+    : `/tracer/embedding-projection/`;
+};
+
+export const tracerEmbeddingProjectionList = async (
+  params: TracerEmbeddingProjectionListParams,
+  options?: RequestInit,
+): Promise<tracerEmbeddingProjectionListResponse> => {
+  return apiMutator<tracerEmbeddingProjectionListResponse>(
+    getTracerEmbeddingProjectionListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerEvalTaskDatasetSourceCreateResponse201 = {
+  data: void;
+  status: 201;
+};
+
+export type tracerEvalTaskDatasetSourceCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type tracerEvalTaskDatasetSourceCreateResponseSuccess =
+  tracerEvalTaskDatasetSourceCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerEvalTaskDatasetSourceCreateResponseError =
+  tracerEvalTaskDatasetSourceCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerEvalTaskDatasetSourceCreateResponse =
+  | tracerEvalTaskDatasetSourceCreateResponseSuccess
+  | tracerEvalTaskDatasetSourceCreateResponseError;
+
+export const getTracerEvalTaskDatasetSourceCreateUrl = () => {
+  return `/tracer/eval-task/dataset-source/`;
+};
+
+/**
+ * Create a dataset-sourced EvalTask or attach a dataset to an existing task.
+ */
+export const tracerEvalTaskDatasetSourceCreate = async (
+  options?: RequestInit,
+): Promise<tracerEvalTaskDatasetSourceCreateResponse> => {
+  return apiMutator<tracerEvalTaskDatasetSourceCreateResponse>(
+    getTracerEvalTaskDatasetSourceCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export type tracerEvalTaskDatasetProgressListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type tracerEvalTaskDatasetProgressListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type tracerEvalTaskDatasetProgressListResponseSuccess =
+  tracerEvalTaskDatasetProgressListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerEvalTaskDatasetProgressListResponseError =
+  tracerEvalTaskDatasetProgressListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerEvalTaskDatasetProgressListResponse =
+  | tracerEvalTaskDatasetProgressListResponseSuccess
+  | tracerEvalTaskDatasetProgressListResponseError;
+
+export const getTracerEvalTaskDatasetProgressListUrl = (taskId: string) => {
+  return `/tracer/eval-task/${taskId}/dataset-progress/`;
+};
+
+/**
+ * Return live dataset scoring progress for a tenant-scoped EvalTask.
+ */
+export const tracerEvalTaskDatasetProgressList = async (
+  taskId: string,
+  options?: RequestInit,
+): Promise<tracerEvalTaskDatasetProgressListResponse> => {
+  return apiMutator<tracerEvalTaskDatasetProgressListResponse>(
+    getTracerEvalTaskDatasetProgressListUrl(taskId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerEvalTaskDatasetRunCreateResponse201 = {
+  data: void;
+  status: 201;
+};
+
+export type tracerEvalTaskDatasetRunCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type tracerEvalTaskDatasetRunCreateResponseSuccess =
+  tracerEvalTaskDatasetRunCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerEvalTaskDatasetRunCreateResponseError =
+  tracerEvalTaskDatasetRunCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerEvalTaskDatasetRunCreateResponse =
+  | tracerEvalTaskDatasetRunCreateResponseSuccess
+  | tracerEvalTaskDatasetRunCreateResponseError;
+
+export const getTracerEvalTaskDatasetRunCreateUrl = (taskId: string) => {
+  return `/tracer/eval-task/${taskId}/dataset-run/`;
+};
+
+/**
+ * Trigger idempotent row scoring for a dataset-sourced EvalTask.
+ */
+export const tracerEvalTaskDatasetRunCreate = async (
+  taskId: string,
+  options?: RequestInit,
+): Promise<tracerEvalTaskDatasetRunCreateResponse> => {
+  return apiMutator<tracerEvalTaskDatasetRunCreateResponse>(
+    getTracerEvalTaskDatasetRunCreateUrl(taskId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export type tracerExportSchedulesListResponse200 = {
+  data: ExportScheduleListApi;
+  status: 200;
+};
+
+export type tracerExportSchedulesListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerExportSchedulesListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerExportSchedulesListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerExportSchedulesListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerExportSchedulesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerExportSchedulesListResponseSuccess =
+  tracerExportSchedulesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerExportSchedulesListResponseError = (
+  | tracerExportSchedulesListResponse400
+  | tracerExportSchedulesListResponse401
+  | tracerExportSchedulesListResponse403
+  | tracerExportSchedulesListResponse404
+  | tracerExportSchedulesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerExportSchedulesListResponse =
+  | tracerExportSchedulesListResponseSuccess
+  | tracerExportSchedulesListResponseError;
+
+export const getTracerExportSchedulesListUrl = (
+  params: TracerExportSchedulesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/export-schedules/?${stringifiedParams}`
+    : `/tracer/export-schedules/`;
+};
+
+export const tracerExportSchedulesList = async (
+  params: TracerExportSchedulesListParams,
+  options?: RequestInit,
+): Promise<tracerExportSchedulesListResponse> => {
+  return apiMutator<tracerExportSchedulesListResponse>(
+    getTracerExportSchedulesListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerExportSchedulesCreateResponse201 = {
+  data: ExportScheduleReadApi;
+  status: 201;
+};
+
+export type tracerExportSchedulesCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerExportSchedulesCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerExportSchedulesCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerExportSchedulesCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerExportSchedulesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerExportSchedulesCreateResponseSuccess =
+  tracerExportSchedulesCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerExportSchedulesCreateResponseError = (
+  | tracerExportSchedulesCreateResponse400
+  | tracerExportSchedulesCreateResponse401
+  | tracerExportSchedulesCreateResponse403
+  | tracerExportSchedulesCreateResponse404
+  | tracerExportSchedulesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerExportSchedulesCreateResponse =
+  | tracerExportSchedulesCreateResponseSuccess
+  | tracerExportSchedulesCreateResponseError;
+
+export const getTracerExportSchedulesCreateUrl = () => {
+  return `/tracer/export-schedules/`;
+};
+
+export const tracerExportSchedulesCreate = async (
+  exportScheduleWriteApi: ExportScheduleWriteApi,
+  options?: RequestInit,
+): Promise<tracerExportSchedulesCreateResponse> => {
+  return apiMutator<tracerExportSchedulesCreateResponse>(
+    getTracerExportSchedulesCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(exportScheduleWriteApi),
+    },
+  );
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponse200 = {
+  data: ExportConnectionResultApi;
+  status: 200;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponseSuccess =
+  tracerExportSchedulesTestConnectionCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerExportSchedulesTestConnectionCreateResponseError = (
+  | tracerExportSchedulesTestConnectionCreateResponse400
+  | tracerExportSchedulesTestConnectionCreateResponse401
+  | tracerExportSchedulesTestConnectionCreateResponse403
+  | tracerExportSchedulesTestConnectionCreateResponse404
+  | tracerExportSchedulesTestConnectionCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerExportSchedulesTestConnectionCreateResponse =
+  | tracerExportSchedulesTestConnectionCreateResponseSuccess
+  | tracerExportSchedulesTestConnectionCreateResponseError;
+
+export const getTracerExportSchedulesTestConnectionCreateUrl = () => {
+  return `/tracer/export-schedules/test-connection/`;
+};
+
+/**
+ * Check warehouse credentials before saving; returns only safe messages.
+ */
+export const tracerExportSchedulesTestConnectionCreate = async (
+  exportConnectionTestApi: ExportConnectionTestApi,
+  options?: RequestInit,
+): Promise<tracerExportSchedulesTestConnectionCreateResponse> => {
+  return apiMutator<tracerExportSchedulesTestConnectionCreateResponse>(
+    getTracerExportSchedulesTestConnectionCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(exportConnectionTestApi),
+    },
+  );
+};
+
+export type tracerExportSchedulesReadResponse200 = {
+  data: ExportScheduleReadApi;
+  status: 200;
+};
+
+export type tracerExportSchedulesReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerExportSchedulesReadResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerExportSchedulesReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerExportSchedulesReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerExportSchedulesReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerExportSchedulesReadResponseSuccess =
+  tracerExportSchedulesReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerExportSchedulesReadResponseError = (
+  | tracerExportSchedulesReadResponse400
+  | tracerExportSchedulesReadResponse401
+  | tracerExportSchedulesReadResponse403
+  | tracerExportSchedulesReadResponse404
+  | tracerExportSchedulesReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerExportSchedulesReadResponse =
+  | tracerExportSchedulesReadResponseSuccess
+  | tracerExportSchedulesReadResponseError;
+
+export const getTracerExportSchedulesReadUrl = (scheduleId: string) => {
+  return `/tracer/export-schedules/${scheduleId}/`;
+};
+
+export const tracerExportSchedulesRead = async (
+  scheduleId: string,
+  options?: RequestInit,
+): Promise<tracerExportSchedulesReadResponse> => {
+  return apiMutator<tracerExportSchedulesReadResponse>(
+    getTracerExportSchedulesReadUrl(scheduleId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerExportSchedulesPartialUpdateResponse200 = {
+  data: ExportScheduleReadApi;
+  status: 200;
+};
+
+export type tracerExportSchedulesPartialUpdateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerExportSchedulesPartialUpdateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerExportSchedulesPartialUpdateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerExportSchedulesPartialUpdateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerExportSchedulesPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type tracerExportSchedulesPartialUpdateResponseSuccess =
+  tracerExportSchedulesPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerExportSchedulesPartialUpdateResponseError = (
+  | tracerExportSchedulesPartialUpdateResponse400
+  | tracerExportSchedulesPartialUpdateResponse401
+  | tracerExportSchedulesPartialUpdateResponse403
+  | tracerExportSchedulesPartialUpdateResponse404
+  | tracerExportSchedulesPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerExportSchedulesPartialUpdateResponse =
+  | tracerExportSchedulesPartialUpdateResponseSuccess
+  | tracerExportSchedulesPartialUpdateResponseError;
+
+export const getTracerExportSchedulesPartialUpdateUrl = (
+  scheduleId: string,
+) => {
+  return `/tracer/export-schedules/${scheduleId}/`;
+};
+
+export const tracerExportSchedulesPartialUpdate = async (
+  scheduleId: string,
+  exportSchedulePatchApi: ExportSchedulePatchApi,
+  options?: RequestInit,
+): Promise<tracerExportSchedulesPartialUpdateResponse> => {
+  return apiMutator<tracerExportSchedulesPartialUpdateResponse>(
+    getTracerExportSchedulesPartialUpdateUrl(scheduleId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(exportSchedulePatchApi),
+    },
+  );
+};
+
+export type tracerExportSchedulesDeleteResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerExportSchedulesDeleteResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerExportSchedulesDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerExportSchedulesDeleteResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerExportSchedulesDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 400 | 401 | 403 | 404>;
+};
+export type tracerExportSchedulesDeleteResponseError = (
+  | tracerExportSchedulesDeleteResponse400
+  | tracerExportSchedulesDeleteResponse401
+  | tracerExportSchedulesDeleteResponse403
+  | tracerExportSchedulesDeleteResponse404
+  | tracerExportSchedulesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerExportSchedulesDeleteResponse =
+  tracerExportSchedulesDeleteResponseError;
+
+export const getTracerExportSchedulesDeleteUrl = (scheduleId: string) => {
+  return `/tracer/export-schedules/${scheduleId}/`;
+};
+
+export const tracerExportSchedulesDelete = async (
+  scheduleId: string,
+  options?: RequestInit,
+): Promise<tracerExportSchedulesDeleteResponse> => {
+  return apiMutator<tracerExportSchedulesDeleteResponse>(
+    getTracerExportSchedulesDeleteUrl(scheduleId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type observeMediaCollectorStoreResponse200 = {
+  data: ObserveMediaCollectorResponseApi;
+  status: 200;
+};
+
+export type observeMediaCollectorStoreResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type observeMediaCollectorStoreResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type observeMediaCollectorStoreResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type observeMediaCollectorStoreResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type observeMediaCollectorStoreResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type observeMediaCollectorStoreResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type observeMediaCollectorStoreResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type observeMediaCollectorStoreResponseSuccess =
+  observeMediaCollectorStoreResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type observeMediaCollectorStoreResponseError = (
+  | observeMediaCollectorStoreResponse400
+  | observeMediaCollectorStoreResponse401
+  | observeMediaCollectorStoreResponse403
+  | observeMediaCollectorStoreResponse404
+  | observeMediaCollectorStoreResponse409
+  | observeMediaCollectorStoreResponse503
+  | observeMediaCollectorStoreResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type observeMediaCollectorStoreResponse =
+  | observeMediaCollectorStoreResponseSuccess
+  | observeMediaCollectorStoreResponseError;
+
+export const getObserveMediaCollectorStoreUrl = () => {
+  return `/tracer/internal/observe-media/`;
+};
+
+export const observeMediaCollectorStore = async (
+  observeMediaCollectorRequestApi: ObserveMediaCollectorRequestApi,
+  options?: RequestInit,
+): Promise<observeMediaCollectorStoreResponse> => {
+  return apiMutator<observeMediaCollectorStoreResponse>(
+    getObserveMediaCollectorStoreUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(observeMediaCollectorRequestApi),
+    },
+  );
+};
+
+export type observeCommentsListResponse200 = {
+  data: ObserveCommentListResponseApi;
+  status: 200;
+};
+
+export type observeCommentsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type observeCommentsListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type observeCommentsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type observeCommentsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type observeCommentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type observeCommentsListResponseSuccess =
+  observeCommentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type observeCommentsListResponseError = (
+  | observeCommentsListResponse400
+  | observeCommentsListResponse401
+  | observeCommentsListResponse403
+  | observeCommentsListResponse404
+  | observeCommentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type observeCommentsListResponse =
+  | observeCommentsListResponseSuccess
+  | observeCommentsListResponseError;
+
+export const getObserveCommentsListUrl = (
+  params: ObserveCommentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/observe-comments/?${stringifiedParams}`
+    : `/tracer/observe-comments/`;
+};
+
+export const observeCommentsList = async (
+  params: ObserveCommentsListParams,
+  options?: RequestInit,
+): Promise<observeCommentsListResponse> => {
+  return apiMutator<observeCommentsListResponse>(
+    getObserveCommentsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type observeCommentsCreateResponse201 = {
+  data: ObserveCommentResponseApi;
+  status: 201;
+};
+
+export type observeCommentsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type observeCommentsCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type observeCommentsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type observeCommentsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type observeCommentsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404>;
+};
+
+export type observeCommentsCreateResponseSuccess =
+  observeCommentsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type observeCommentsCreateResponseError = (
+  | observeCommentsCreateResponse400
+  | observeCommentsCreateResponse401
+  | observeCommentsCreateResponse403
+  | observeCommentsCreateResponse404
+  | observeCommentsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type observeCommentsCreateResponse =
+  | observeCommentsCreateResponseSuccess
+  | observeCommentsCreateResponseError;
+
+export const getObserveCommentsCreateUrl = () => {
+  return `/tracer/observe-comments/`;
+};
+
+export const observeCommentsCreate = async (
+  observeCommentCreateApi: ObserveCommentCreateApi,
+  options?: RequestInit,
+): Promise<observeCommentsCreateResponse> => {
+  return apiMutator<observeCommentsCreateResponse>(
+    getObserveCommentsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(observeCommentCreateApi),
+    },
+  );
+};
+
+export type observeCommentsCountsResponse200 = {
+  data: ObserveCommentCountsResponseApi;
+  status: 200;
+};
+
+export type observeCommentsCountsResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type observeCommentsCountsResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type observeCommentsCountsResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type observeCommentsCountsResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type observeCommentsCountsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type observeCommentsCountsResponseSuccess =
+  observeCommentsCountsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type observeCommentsCountsResponseError = (
+  | observeCommentsCountsResponse400
+  | observeCommentsCountsResponse401
+  | observeCommentsCountsResponse403
+  | observeCommentsCountsResponse404
+  | observeCommentsCountsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type observeCommentsCountsResponse =
+  | observeCommentsCountsResponseSuccess
+  | observeCommentsCountsResponseError;
+
+export const getObserveCommentsCountsUrl = (
+  params: ObserveCommentsCountsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/observe-comments/counts/?${stringifiedParams}`
+    : `/tracer/observe-comments/counts/`;
+};
+
+export const observeCommentsCounts = async (
+  params: ObserveCommentsCountsParams,
+  options?: RequestInit,
+): Promise<observeCommentsCountsResponse> => {
+  return apiMutator<observeCommentsCountsResponse>(
+    getObserveCommentsCountsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type observeCommentsDeleteResponse200 = {
+  data: ObserveCommentDeleteResponseApi;
+  status: 200;
+};
+
+export type observeCommentsDeleteResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type observeCommentsDeleteResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type observeCommentsDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type observeCommentsDeleteResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type observeCommentsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type observeCommentsDeleteResponseSuccess =
+  observeCommentsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type observeCommentsDeleteResponseError = (
+  | observeCommentsDeleteResponse400
+  | observeCommentsDeleteResponse401
+  | observeCommentsDeleteResponse403
+  | observeCommentsDeleteResponse404
+  | observeCommentsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type observeCommentsDeleteResponse =
+  | observeCommentsDeleteResponseSuccess
+  | observeCommentsDeleteResponseError;
+
+export const getObserveCommentsDeleteUrl = (commentId: string) => {
+  return `/tracer/observe-comments/${commentId}/`;
+};
+
+export const observeCommentsDelete = async (
+  commentId: string,
+  options?: RequestInit,
+): Promise<observeCommentsDeleteResponse> => {
+  return apiMutator<observeCommentsDeleteResponse>(
+    getObserveCommentsDeleteUrl(commentId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type observeMediaUrlResponse200 = {
+  data: ObserveMediaUrlResponseApi;
+  status: 200;
+};
+
+export type observeMediaUrlResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type observeMediaUrlResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type observeMediaUrlResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type observeMediaUrlResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404>;
+};
+
+export type observeMediaUrlResponseSuccess = observeMediaUrlResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type observeMediaUrlResponseError = (
+  | observeMediaUrlResponse401
+  | observeMediaUrlResponse403
+  | observeMediaUrlResponse404
+  | observeMediaUrlResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type observeMediaUrlResponse =
+  | observeMediaUrlResponseSuccess
+  | observeMediaUrlResponseError;
+
+export const getObserveMediaUrlUrl = (mediaId: string) => {
+  return `/tracer/observe-media/${mediaId}/url/`;
+};
+
+export const observeMediaUrl = async (
+  mediaId: string,
+  options?: RequestInit,
+): Promise<observeMediaUrlResponse> => {
+  return apiMutator<observeMediaUrlResponse>(getObserveMediaUrlUrl(mediaId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type tracerProjectRunSummaryBatchResponse200 = {
+  data: TracerRunSummaryBatchResponseApi;
+  status: 200;
+};
+
+export type tracerProjectRunSummaryBatchResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectRunSummaryBatchResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectRunSummaryBatchResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerProjectRunSummaryBatchResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerProjectRunSummaryBatchResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
+};
+
+export type tracerProjectRunSummaryBatchResponseSuccess =
+  tracerProjectRunSummaryBatchResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerProjectRunSummaryBatchResponseError = (
+  | tracerProjectRunSummaryBatchResponse400
+  | tracerProjectRunSummaryBatchResponse404
+  | tracerProjectRunSummaryBatchResponse500
+  | tracerProjectRunSummaryBatchResponse503
+  | tracerProjectRunSummaryBatchResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectRunSummaryBatchResponse =
+  | tracerProjectRunSummaryBatchResponseSuccess
+  | tracerProjectRunSummaryBatchResponseError;
+
+export const getTracerProjectRunSummaryBatchUrl = (
+  params?: TracerProjectRunSummaryBatchParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/project/run-summary/?${stringifiedParams}`
+    : `/tracer/project/run-summary/`;
+};
+
+export const tracerProjectRunSummaryBatch = async (
+  params?: TracerProjectRunSummaryBatchParams,
+  options?: RequestInit,
+): Promise<tracerProjectRunSummaryBatchResponse> => {
+  return apiMutator<tracerProjectRunSummaryBatchResponse>(
+    getTracerProjectRunSummaryBatchUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerProjectOtlpForwardingListResponse200 = {
+  data: OtlpForwardingReadApi;
+  status: 200;
+};
+
+export type tracerProjectOtlpForwardingListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectOtlpForwardingListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerProjectOtlpForwardingListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerProjectOtlpForwardingListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectOtlpForwardingListResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerProjectOtlpForwardingListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type tracerProjectOtlpForwardingListResponseSuccess =
+  tracerProjectOtlpForwardingListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerProjectOtlpForwardingListResponseError = (
+  | tracerProjectOtlpForwardingListResponse400
+  | tracerProjectOtlpForwardingListResponse401
+  | tracerProjectOtlpForwardingListResponse403
+  | tracerProjectOtlpForwardingListResponse404
+  | tracerProjectOtlpForwardingListResponse429
+  | tracerProjectOtlpForwardingListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectOtlpForwardingListResponse =
+  | tracerProjectOtlpForwardingListResponseSuccess
+  | tracerProjectOtlpForwardingListResponseError;
+
+export const getTracerProjectOtlpForwardingListUrl = (projectId: string) => {
+  return `/tracer/project/${projectId}/otlp-forwarding/`;
+};
+
+export const tracerProjectOtlpForwardingList = async (
+  projectId: string,
+  options?: RequestInit,
+): Promise<tracerProjectOtlpForwardingListResponse> => {
+  return apiMutator<tracerProjectOtlpForwardingListResponse>(
+    getTracerProjectOtlpForwardingListUrl(projectId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse200 = {
+  data: OtlpForwardingReadApi;
+  status: 200;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponseSuccess =
+  tracerProjectOtlpForwardingUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerProjectOtlpForwardingUpdateResponseError = (
+  | tracerProjectOtlpForwardingUpdateResponse400
+  | tracerProjectOtlpForwardingUpdateResponse401
+  | tracerProjectOtlpForwardingUpdateResponse403
+  | tracerProjectOtlpForwardingUpdateResponse404
+  | tracerProjectOtlpForwardingUpdateResponse429
+  | tracerProjectOtlpForwardingUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectOtlpForwardingUpdateResponse =
+  | tracerProjectOtlpForwardingUpdateResponseSuccess
+  | tracerProjectOtlpForwardingUpdateResponseError;
+
+export const getTracerProjectOtlpForwardingUpdateUrl = (projectId: string) => {
+  return `/tracer/project/${projectId}/otlp-forwarding/`;
+};
+
+export const tracerProjectOtlpForwardingUpdate = async (
+  projectId: string,
+  otlpForwardingWriteApi: OtlpForwardingWriteApi,
+  options?: RequestInit,
+): Promise<tracerProjectOtlpForwardingUpdateResponse> => {
+  return apiMutator<tracerProjectOtlpForwardingUpdateResponse>(
+    getTracerProjectOtlpForwardingUpdateUrl(projectId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(otlpForwardingWriteApi),
+    },
+  );
+};
+
+export type tracerProjectOtlpForwardingDeleteResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectOtlpForwardingDeleteResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerProjectOtlpForwardingDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerProjectOtlpForwardingDeleteResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectOtlpForwardingDeleteResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerProjectOtlpForwardingDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 400 | 401 | 403 | 404 | 429>;
+};
+export type tracerProjectOtlpForwardingDeleteResponseError = (
+  | tracerProjectOtlpForwardingDeleteResponse400
+  | tracerProjectOtlpForwardingDeleteResponse401
+  | tracerProjectOtlpForwardingDeleteResponse403
+  | tracerProjectOtlpForwardingDeleteResponse404
+  | tracerProjectOtlpForwardingDeleteResponse429
+  | tracerProjectOtlpForwardingDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectOtlpForwardingDeleteResponse =
+  tracerProjectOtlpForwardingDeleteResponseError;
+
+export const getTracerProjectOtlpForwardingDeleteUrl = (projectId: string) => {
+  return `/tracer/project/${projectId}/otlp-forwarding/`;
+};
+
+export const tracerProjectOtlpForwardingDelete = async (
+  projectId: string,
+  options?: RequestInit,
+): Promise<tracerProjectOtlpForwardingDeleteResponse> => {
+  return apiMutator<tracerProjectOtlpForwardingDeleteResponse>(
+    getTracerProjectOtlpForwardingDeleteUrl(projectId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse200 = {
+  data: OtlpForwardingTestResultApi;
+  status: 200;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponseSuccess =
+  tracerProjectOtlpForwardingTestCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerProjectOtlpForwardingTestCreateResponseError = (
+  | tracerProjectOtlpForwardingTestCreateResponse400
+  | tracerProjectOtlpForwardingTestCreateResponse401
+  | tracerProjectOtlpForwardingTestCreateResponse403
+  | tracerProjectOtlpForwardingTestCreateResponse404
+  | tracerProjectOtlpForwardingTestCreateResponse429
+  | tracerProjectOtlpForwardingTestCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectOtlpForwardingTestCreateResponse =
+  | tracerProjectOtlpForwardingTestCreateResponseSuccess
+  | tracerProjectOtlpForwardingTestCreateResponseError;
+
+export const getTracerProjectOtlpForwardingTestCreateUrl = (
+  projectId: string,
+) => {
+  return `/tracer/project/${projectId}/otlp-forwarding/test/`;
+};
+
+export const tracerProjectOtlpForwardingTestCreate = async (
+  projectId: string,
+  options?: RequestInit,
+): Promise<tracerProjectOtlpForwardingTestCreateResponse> => {
+  return apiMutator<tracerProjectOtlpForwardingTestCreateResponse>(
+    getTracerProjectOtlpForwardingTestCreateUrl(projectId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export type tracerProjectRunSummaryReadResponse200 = {
+  data: TracerRunSummaryResponseApi;
+  status: 200;
+};
+
+export type tracerProjectRunSummaryReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectRunSummaryReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectRunSummaryReadResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerProjectRunSummaryReadResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerProjectRunSummaryReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
+};
+
+export type tracerProjectRunSummaryReadResponseSuccess =
+  tracerProjectRunSummaryReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerProjectRunSummaryReadResponseError = (
+  | tracerProjectRunSummaryReadResponse400
+  | tracerProjectRunSummaryReadResponse404
+  | tracerProjectRunSummaryReadResponse500
+  | tracerProjectRunSummaryReadResponse503
+  | tracerProjectRunSummaryReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectRunSummaryReadResponse =
+  | tracerProjectRunSummaryReadResponseSuccess
+  | tracerProjectRunSummaryReadResponseError;
+
+export const getTracerProjectRunSummaryReadUrl = (
+  projectId: string,
+  params?: TracerProjectRunSummaryReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/project/${projectId}/run-summary/?${stringifiedParams}`
+    : `/tracer/project/${projectId}/run-summary/`;
+};
+
+export const tracerProjectRunSummaryRead = async (
+  projectId: string,
+  params?: TracerProjectRunSummaryReadParams,
+  options?: RequestInit,
+): Promise<tracerProjectRunSummaryReadResponse> => {
+  return apiMutator<tracerProjectRunSummaryReadResponse>(
+    getTracerProjectRunSummaryReadUrl(projectId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2RetentionListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2RetentionListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2RetentionListResponseSuccess =
+  usageV2RetentionListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionListResponseError =
+  usageV2RetentionListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionListResponse =
+  | usageV2RetentionListResponseSuccess
+  | usageV2RetentionListResponseError;
+
+export const getUsageV2RetentionListUrl = () => {
+  return `/usage/v2/retention/`;
+};
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+export const usageV2RetentionList = async (
+  options?: RequestInit,
+): Promise<usageV2RetentionListResponse> => {
+  return apiMutator<usageV2RetentionListResponse>(
+    getUsageV2RetentionListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2RetentionPartialUpdateResponse200 = {
+  data: RetentionPolicyUpdateRequestApi;
+  status: 200;
+};
+
+export type usageV2RetentionPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2RetentionPartialUpdateResponseSuccess =
+  usageV2RetentionPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionPartialUpdateResponseError =
+  usageV2RetentionPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionPartialUpdateResponse =
+  | usageV2RetentionPartialUpdateResponseSuccess
+  | usageV2RetentionPartialUpdateResponseError;
+
+export const getUsageV2RetentionPartialUpdateUrl = () => {
+  return `/usage/v2/retention/`;
+};
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+export const usageV2RetentionPartialUpdate = async (
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
+  options?: RequestInit,
+): Promise<usageV2RetentionPartialUpdateResponse> => {
+  return apiMutator<usageV2RetentionPartialUpdateResponse>(
+    getUsageV2RetentionPartialUpdateUrl(),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
+    },
+  );
+};
+
+export type usageV2RetentionPreviewCreateResponse201 = {
+  data: RetentionPolicyUpdateRequestApi;
+  status: 201;
+};
+
+export type usageV2RetentionPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2RetentionPreviewCreateResponseSuccess =
+  usageV2RetentionPreviewCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionPreviewCreateResponseError =
+  usageV2RetentionPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionPreviewCreateResponse =
+  | usageV2RetentionPreviewCreateResponseSuccess
+  | usageV2RetentionPreviewCreateResponseError;
+
+export const getUsageV2RetentionPreviewCreateUrl = () => {
+  return `/usage/v2/retention/preview/`;
+};
+
+/**
+ * POST ``/usage/v2/retention/preview/`` — live incremental cost & shortening preview.
+ */
+export const usageV2RetentionPreviewCreate = async (
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
+  options?: RequestInit,
+): Promise<usageV2RetentionPreviewCreateResponse> => {
+  return apiMutator<usageV2RetentionPreviewCreateResponse>(
+    getUsageV2RetentionPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
+    },
+  );
+};
+
+export type usageV2RetentionUpdateCreateResponse201 = {
+  data: RetentionPolicyUpdateRequestApi;
+  status: 201;
+};
+
+export type usageV2RetentionUpdateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2RetentionUpdateCreateResponseSuccess =
+  usageV2RetentionUpdateCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionUpdateCreateResponseError =
+  usageV2RetentionUpdateCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionUpdateCreateResponse =
+  | usageV2RetentionUpdateCreateResponseSuccess
+  | usageV2RetentionUpdateCreateResponseError;
+
+export const getUsageV2RetentionUpdateCreateUrl = () => {
+  return `/usage/v2/retention/update/`;
+};
+
+/**
+ * POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update.
+ */
+export const usageV2RetentionUpdateCreate = async (
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
+  options?: RequestInit,
+): Promise<usageV2RetentionUpdateCreateResponse> => {
+  return apiMutator<usageV2RetentionUpdateCreateResponse>(
+    getUsageV2RetentionUpdateCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
     },
   );
 };

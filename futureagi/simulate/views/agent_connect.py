@@ -334,9 +334,18 @@ class AgentConnectAvailabilityView(_ConnectView):
         responses={200: AgentConnectAvailabilityResponseSerializer},
     )
     def get(self, request, *args, **kwargs):
+        from simulate.services.hosted_harness_ingress import (
+            hosted_runner_preflight_blockers,
+        )
+
+        blockers = hosted_runner_preflight_blockers()
         return Response(
             AgentConnectAvailabilityResponseSerializer(
-                {"reading_enabled": reading_enabled()}
+                {
+                    "reading_enabled": reading_enabled(),
+                    "hosted_runner_ready": len(blockers) == 0,
+                    "hosted_runner_blockers": blockers,
+                }
             ).data
         )
 

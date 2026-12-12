@@ -814,6 +814,9 @@ func (m *OAuthManager) ConsumeAndExchange(ctx context.Context, caller Caller, st
 	if !ok || now.After(pending.ExpiresAt) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
+	if IsDisallowedOAuthProvider(pending.Provider) {
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	if !VerifyPKCES256(pending.CodeVerifier, pending.CodeChallenge) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
