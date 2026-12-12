@@ -285,7 +285,10 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.run_test import CreateCallExecution
-from simulate.models.simulator_agent import SimulatorAgent
+from simulate.models.simulator_agent import (
+    SimulatorAgent,
+    run_test_simulator_agent_scope,
+)
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.pydantic_schemas.chat import SimulationCallType
 from simulate.selectors.runs import user_executions
@@ -747,8 +750,12 @@ class TestExecutor:
                 agent_version = run_test.agent_version
 
                 if simulator_id:
+                    # Only an agent in the run test's organization and
+                    # workspace scope; any other id uses the run test's own.
                     try:
-                        simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                        simulator_agent = SimulatorAgent.objects.get(
+                            run_test_simulator_agent_scope(run_test), id=simulator_id
+                        )
                     except SimulatorAgent.DoesNotExist:
                         logger.warning(
                             f"Simulator agent not found: {simulator_id}, using default"

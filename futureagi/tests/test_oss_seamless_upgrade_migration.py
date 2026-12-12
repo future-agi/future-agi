@@ -122,11 +122,37 @@ def test_legacy_datasets_experiments_evals_prompts_guardrails_auto_migrate_idemp
         template_version="v1",
     )
 
-    # 5. Legacy Guardrails: stuck __ui_guardrails__ blob vs custom user policy
+    # 3b. EvalTemplate rows matching 0077_add_eval_type rules (PiiDetection=code, unknown=llm, agent tag=agent)
+    eval_pii = EvalTemplate.objects.create(
+        name=f"Legacy PII {uuid.uuid4().hex[:6]}",
+        config={"eval_type_id": "PiiDetection"},
+        organization=org,
+    )
+    eval_unknown = EvalTemplate.objects.create(
+        name=f"Legacy Unknown {uuid.uuid4().hex[:6]}",
+        config={"eval_type_id": "UnrecognizedCustomMetric"},
+        organization=org,
+    )
+    eval_agent_tag = EvalTemplate.objects.create(
+        name=f"Legacy Agent Tag {uuid.uuid4().hex[:6]}",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        eval_tags=["agent"],
+        organization=org,
+    )
+    EvalTemplate._base_manager.filter(
+        pk__in=[eval_pii.pk, eval_unknown.pk, eval_agent_tag.pk]
+    ).update(eval_type="")
+
+    # 5. Live Guardrails: __ui_guardrails__ holds org partner guardrail secrets (MUST be preserved)
+    from integrations.services.credentials import CredentialManager
+
+    live_secret_blob = CredentialManager.encrypt(
+        {"partner-check": {"api_key": "live-partner-guardrail-key"}}
+    )
     ui_guardrail = AgentccGuardrailPolicy.objects.create(
         organization=org,
         name="__ui_guardrails__",
-        encrypted_check_configs=b"stale-encrypted-blob",
+        encrypted_check_configs=live_secret_blob,
     )
     custom_guardrail = AgentccGuardrailPolicy.objects.create(
         organization=org,
@@ -145,8 +171,8 @@ def test_legacy_datasets_experiments_evals_prompts_guardrails_auto_migrate_idemp
     assert summary1["datasets"]["column_order_pruned"] >= 1
     assert summary1["experiments"]["legacy_experiments_normalized"] == 0
     assert summary1["experiments"]["experiment_dataset_tables_normalized"] == 0
-    assert summary1["evals"]["eval_templates_normalized"] >= 2
-    assert summary1["guardrails"]["stuck_guardrail_configs_cleared"] >= 1
+    assert summary1["evals"]["eval_templates_normalized"] >= 5
+    assert "guardrails" not in summary1
 
     # Verify 100% of user data preserved and normalized cleanly
     dataset.refresh_from_db()
@@ -176,8 +202,14 @@ def test_legacy_datasets_experiments_evals_prompts_guardrails_auto_migrate_idemp
 
     eval_llm.refresh_from_db()
     eval_agent.refresh_from_db()
+    eval_pii.refresh_from_db()
+    eval_unknown.refresh_from_db()
+    eval_agent_tag.refresh_from_db()
     assert eval_llm.eval_type == "llm"
     assert eval_agent.eval_type == "agent"
+    assert eval_pii.eval_type == "code"
+    assert eval_unknown.eval_type == "llm"
+    assert eval_agent_tag.eval_type == "agent"
 
     prompt_tpl.refresh_from_db()
     prompt_ver.refresh_from_db()
@@ -185,9 +217,13 @@ def test_legacy_datasets_experiments_evals_prompts_guardrails_auto_migrate_idemp
     assert prompt_ver.template_version == "v1"
     assert PromptLabel.objects.filter(name="Production").exists()
 
+    # Live guardrail secrets must be preserved byte-for-byte across migrate/reconcile
     ui_guardrail.refresh_from_db()
     custom_guardrail.refresh_from_db()
-    assert ui_guardrail.encrypted_check_configs is None
+    assert bytes(ui_guardrail.encrypted_check_configs) == live_secret_blob
+    assert CredentialManager.decrypt(bytes(ui_guardrail.encrypted_check_configs)) == {
+        "partner-check": {"api_key": "live-partner-guardrail-key"}
+    }
     assert bytes(custom_guardrail.encrypted_check_configs) == b"keep-user-policy-blob"
 
     # Run unattended upgrade reconciliation a second time (strict idempotency check)
@@ -202,7 +238,10 @@ def test_legacy_datasets_experiments_evals_prompts_guardrails_auto_migrate_idemp
     }
     assert summary2["evals"] == {"eval_templates_normalized": 0}
     assert summary2["prompts"]["default_labels_created"] == 0
-    assert summary2["guardrails"] == {"stuck_guardrail_configs_cleared": 0}
+    assert "guardrails" not in summary2
+
+    ui_guardrail.refresh_from_db()
+    assert bytes(ui_guardrail.encrypted_check_configs) == live_secret_blob
 
 
 @pytest.mark.django_db
@@ -389,3 +428,41 @@ def test_monitor_post_migrate_respects_expand_phase_and_ephemeral_key(
             [monitor.pk],
         )
         assert cur.fetchone()[0] == "https://hooks.slack.com/services/T111/B222/legacy"
+
+
+@pytest.mark.django_db
+def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
+    """Guardrail secrets survive repeated post_migrate and reconcile_oss_upgrade_data runs."""
+    from io import StringIO
+
+    from agentcc.services.config_push import _inject_guardrail_credentials
+    from integrations.services.credentials import CredentialManager
+    from model_hub.apps import _seed_prompt_labels_after_migrate
+
+    org = Organization.objects.create(name=f"Guardrail Keep Org {uuid.uuid4().hex[:8]}")
+    blob = CredentialManager.encrypt(
+        {"external_partner": {"api_key": "partner-secret-xyz"}}
+    )
+    policy = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        encrypted_check_configs=blob,
+    )
+
+    for _ in range(2):
+        _seed_prompt_labels_after_migrate(sender=None)
+        buf = StringIO()
+        call_command("reconcile_oss_upgrade_data", phase="expand", stdout=buf)
+        assert "guardrails" not in json.loads(buf.getvalue())
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+
+    checks = {
+        "external_partner": {
+            "_policy": str(policy.id),
+            "config": {"api_key": "__encrypted__"},
+        }
+    }
+    _inject_guardrail_credentials(checks, org.id)
+    assert checks["external_partner"]["config"]["api_key"] == "partner-secret-xyz"

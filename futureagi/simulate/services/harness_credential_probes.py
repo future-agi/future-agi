@@ -574,21 +574,54 @@ def _credential_purpose(name: str) -> tuple[str, str, str]:
     return label, purpose.format(label), f"{purpose.format(label)} {missing}"
 
 
+_EXTRA_MODEL_PURPOSES: dict[str, tuple[str, str, str]] = {
+    "AZURE_OPENAI_API_KEY": (
+        "Azure OpenAI",
+        "Azure OpenAI key for the agent's LLM",
+        f"Azure OpenAI key for the agent's LLM {_ADD_IT}",
+    ),
+    "CO_API_KEY": (
+        "Cohere",
+        "Cohere key for the agent's LLM",
+        f"Cohere key for the agent's LLM {_ADD_IT}",
+    ),
+    "GOOGLE_API_KEY": (
+        "Google",
+        "Google key for the agent's LLM",
+        f"Google key for the agent's LLM {_ADD_IT}",
+    ),
+    "GROQ_API_KEY": (
+        "Groq",
+        "Groq key for the agent's LLM",
+        f"Groq key for the agent's LLM {_ADD_IT}",
+    ),
+    "MISTRAL_API_KEY": (
+        "Mistral",
+        "Mistral key for the agent's LLM",
+        f"Mistral key for the agent's LLM {_ADD_IT}",
+    ),
+}
+
 CREDENTIAL_PURPOSES: dict[str, tuple[str, str, str]] = {
-    alias: _credential_purpose(name)
-    for alias, name in _KEY_PROBES.items()
-    if name in _PROBE_PURPOSES
+    **{
+        alias: _credential_purpose(name)
+        for alias, name in _KEY_PROBES.items()
+        if name in _PROBE_PURPOSES
+    },
+    **_EXTRA_MODEL_PURPOSES,
 }
 VALIDATED_API_KEYS = frozenset(
     alias for alias in _KEY_PROBES if alias.endswith("_API_KEY")
 )
 
-# Model providers: supplying one detected key satisfies a multi-provider nullable OR
-# choice (e.g. JS/TS ``process.env``) and waives a required Vertex ADC file.
 LLM_API_KEYS: frozenset[str] = frozenset(
     alias
-    for name in ("openai", "anthropic", "gemini", "agentcc")
-    for alias in PROVIDER_PROBES[name].aliases
+    for alias, name in _KEY_PROBES.items()
+    if name in ("openai", "anthropic", "gemini", "agentcc")
+)
+
+MODEL_PROVIDER_API_KEYS: frozenset[str] = LLM_API_KEYS | frozenset(
+    _EXTRA_MODEL_PURPOSES
 )
 
 

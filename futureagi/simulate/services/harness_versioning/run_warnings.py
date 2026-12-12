@@ -561,22 +561,23 @@ def preview_run(
             verdict["blocked_code"] = "all_cases_blocked"
             verdict["held_back"] = blocked_count
     warnings = list(run_warnings(environment, pins))
-    from simulate.services.hosted_harness_ingress import _public_base_url
+    from simulate.services.hosted_harness_ingress import (
+        hosted_runner_preflight_blockers,
+    )
 
-    try:
-        _public_base_url(None)
-    except HostedHarnessError as exc:
-        if exc.code in ("public_base_url_missing", "public_base_url_invalid"):
-            warnings.append(
-                {
-                    "code": exc.code,
-                    "message": exc.message,
-                    "piece": None,
-                }
-            )
-            if verdict["runnable"]:
-                verdict["runnable"] = False
-                verdict["blocked_code"] = "all_cases_blocked"
+    runner_blockers = hosted_runner_preflight_blockers()
+    for blocker in runner_blockers:
+        warnings.append(
+            {
+                "code": blocker["code"],
+                "message": blocker["message"],
+                "piece": None,
+                "details": {"docs_path": blocker["docs_path"]},
+            }
+        )
+    if runner_blockers and verdict["runnable"]:
+        verdict["runnable"] = False
+        verdict["blocked_code"] = "all_cases_blocked"
     if scenario_keys is not None:
         selected_count = len([key for key in scenario_keys if key not in hidden])
     else:

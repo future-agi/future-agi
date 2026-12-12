@@ -98,6 +98,14 @@ class GeneratedTool:
         requires_api_key = value.get("requires_api_key", False)
         if not isinstance(requires_api_key, bool):
             raise GeneratedToolRegistryError("Invalid requires_api_key flag.")
+        entitlement = value.get("entitlement")
+        if entitlement is not None:
+            from tfc.ee_gating import EE_FEATURES_OSS
+
+            # check_ee_feature lets any name outside the gated features through,
+            # so an unknown name would leave the tool ungated.
+            if not isinstance(entitlement, str) or entitlement not in EE_FEATURES_OSS:
+                raise GeneratedToolRegistryError("Unknown tool entitlement.")
         return cls(
             name=value["name"],
             description=value["description"],
@@ -107,7 +115,7 @@ class GeneratedTool:
             request=value["request"],
             response=value["response"],
             source=value["source"],
-            entitlement=value.get("entitlement"),
+            entitlement=entitlement,
             requires_api_key=requires_api_key,
         )
 

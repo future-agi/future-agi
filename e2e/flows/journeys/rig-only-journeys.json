@@ -1,0 +1,301 @@
+{
+  "ruling": "HR-JRN-01 rig-only journeys ruling (fi-security, 2026-11-21)",
+  "signoff": {
+    "by": "walk-lead",
+    "record": "HR-JRN-01-RIG-SWITCH-NAMED-LIST-r1.md",
+    "sha256": "c360d30347b887c0024e15762f3c959ccae852b941b4ceca0d1082a47a260b14"
+  },
+  "note": "Rig-only execution of exactly these tests (file and title). Publication stays unaccepted. A test not listed here is not enabled.",
+  "entries": [
+    {
+      "file": "flows/journeys/console-admin-controls.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-017.L-A: J17.L-A Stop organization runs and pause automation"
+    },
+    {
+      "file": "flows/journeys/console-admin-controls.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-017.L-B: J17.L-B Transfer and recover an agent business owner"
+    },
+    {
+      "file": "flows/journeys/console-admin-controls.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-017.L-C: J17.L-C Enforce administrator tool policy before execution"
+    },
+    {
+      "file": "flows/journeys/console-admin-controls.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-017.L-D: J17.L-D Export tenant-attributed spans to a customer collector"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 51,
+      "title": "JRN-E2E-016.L1: J16.L1 Create and run an agent via BYOK"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 51,
+      "title": "JRN-E2E-016.L2: J16.L2 Stream output and stop a run"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 51,
+      "title": "JRN-E2E-016.L3: J16.L3 Open the exact run trace in Observe"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 51,
+      "title": "JRN-E2E-016.L4: J16.L4 Show truncation and recover after switching context"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 51,
+      "title": "JRN-E2E-016.L5: J16.L5 Run the agent with one platform key"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1078,
+      "title": "JRN-E2E-016.L1: J16.L1 Create and run an agent via BYOK"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1078,
+      "title": "JRN-E2E-016.L2: J16.L2 Stream output and stop a run"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1078,
+      "title": "JRN-E2E-016.L3: J16.L3 Open the exact run trace in Observe"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1166,
+      "title": "gates and the capabilityPassed reducer refuse every non-qualifying input"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1200,
+      "title": "C02 and L1 oracles pass canonical evidence; every planted fault kills its named oracle"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1238,
+      "title": "L2 oracles pass canonical evidence; every planted fault kills its named oracle"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1243,
+      "title": "L3 oracles pass canonical evidence; every planted fault kills its named oracle"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1255,
+      "title": "Stage A binding: a kit-shaped binding for this cell reaches only the unaccepted readiness join"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1315,
+      "title": "provider-free arms are BLOCKED: the held-stream fixture carries no content before its hold"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1340,
+      "title": "browser selection: the CONSUMER-core --browser argv selects the engine; nothing overrides it"
+    },
+    {
+      "file": "flows/journeys/console-core-run.spec.ts",
+      "line": 1367,
+      "title": "L1 orchestration: a refused C03/admission prerequisite stops the cell before any mutation"
+    },
+    {
+      "file": "flows/journeys/console-eval-gated-version.spec.ts",
+      "line": 24,
+      "title": "JRN-E2E-019.L1: J19.L1 Evaluate, block publication, fix, publish and roll back an agent version"
+    },
+    {
+      "file": "flows/journeys/console-triggers-cost.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-018.L-C: J18.L-C Read cost by agent, key and run"
+    },
+    {
+      "file": "flows/journeys/console-triggers-cost.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-018.L-K: J18.L-K Show a cap refusal before provider dispatch"
+    },
+    {
+      "file": "flows/journeys/console-triggers-cost.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-018.L-S: J18.L-S Run, restart, pause and delete an agent schedule"
+    },
+    {
+      "file": "flows/journeys/console-triggers-cost.spec.ts",
+      "line": 46,
+      "title": "JRN-E2E-018.L-W: J18.L-W Start exactly one run from a signed webhook"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 780,
+      "title": "JRN-E2E-000.L1: J00.L1 Gateway default-OFF census W00"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 818,
+      "title": "JRN-E2E-000.L2: J00.L2 Phase-aware Console admission and dual-credential exchange"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 818,
+      "title": "JRN-E2E-000.L3: J00.L3 Unconditional public-origin 404 and dedicated-edge route census"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 818,
+      "title": "JRN-E2E-000.L4: J00.L4 Shared release line"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 818,
+      "title": "JRN-E2E-000.L5: J00.L5 DSX and Results default state"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 818,
+      "title": "JRN-E2E-000.L6: J00.L6 Hosted sandboxes and deployments withheld"
+    },
+    {
+      "file": "flows/journeys/default-off-census.spec.ts",
+      "line": 818,
+      "title": "JRN-E2E-000.L7: J00.L7 Engine isolation defaults"
+    },
+    {
+      "file": "flows/journeys/default-off-surfaces.spec.ts",
+      "line": 37,
+      "title": "JRN-E2E-000.L10: J00.L10 Guardrail history has no fabricated runs"
+    },
+    {
+      "file": "flows/journeys/default-off-surfaces.spec.ts",
+      "line": 37,
+      "title": "JRN-E2E-000.L8: J00.L8 Virtual servers remain unconfigured"
+    },
+    {
+      "file": "flows/journeys/default-off-surfaces.spec.ts",
+      "line": 37,
+      "title": "JRN-E2E-000.L9: J00.L9 Connectors have no configured connections"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 329,
+      "title": "JRN-E2E-003.L5: J03.L5 Console through the Node edge"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 331,
+      "title": "JRN-E2E-003.L2: J03.L2 Knowledge-base scope"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 331,
+      "title": "JRN-E2E-003.L3: J03.L3 DSX grid and experiment writes"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 331,
+      "title": "JRN-E2E-003.L4: J03.L4 Results API"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 331,
+      "title": "JRN-E2E-003.L6: J03.L6 Gateway keys, MCP and max-charge scopes"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 331,
+      "title": "JRN-E2E-003.L7: J03.L7 Sandboxes"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 331,
+      "title": "JRN-E2E-003.L8: J03.L8 Repeat after restart and deployment replacement"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 336,
+      "title": "JRN-E2E-003.L1: J03.L1 ISO-08 ordinary cell write; legacy subcase tracked separately"
+    },
+    {
+      "file": "flows/journeys/two-tenant-isolation.spec.ts",
+      "line": 417,
+      "title": "JRN-E2E-003.L1-legacy: J03.L1 legacy NULL dataset subcase"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 607,
+      "title": "JRN-E2E-004.L1.baseline: dual-credential authority and sibling"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 607,
+      "title": "JRN-E2E-004.L1.deactivation: dual-credential authority and sibling"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 607,
+      "title": "JRN-E2E-004.L1.downgrade: dual-credential authority and sibling"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 607,
+      "title": "JRN-E2E-004.L1.expiry: dual-credential authority and sibling"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 607,
+      "title": "JRN-E2E-004.L1.once: dual-credential authority and sibling"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 607,
+      "title": "JRN-E2E-004.L1.removal: dual-credential authority and sibling"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 626,
+      "title": "JRN-E2E-004.L2.signals-up: real stream close and replay refusal"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 640,
+      "title": "JRN-E2E-004.L2.signals-down: native issuance cap and real restoration"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 688,
+      "title": "JRN-E2E-004.L5.inventory: unconditional all-child sibling witness"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 688,
+      "title": "JRN-E2E-004.L5.join: unconditional all-child sibling witness"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 688,
+      "title": "JRN-E2E-004.L5.key: unconditional all-child sibling witness"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 688,
+      "title": "JRN-E2E-004.L5.run: unconditional all-child sibling witness"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 688,
+      "title": "JRN-E2E-004.L5.session: unconditional all-child sibling witness"
+    },
+    {
+      "file": "flows/walks/host-channel-revocation.spec.ts",
+      "line": 688,
+      "title": "JRN-E2E-004.L5.state: unconditional all-child sibling witness"
+    }
+  ]
+}

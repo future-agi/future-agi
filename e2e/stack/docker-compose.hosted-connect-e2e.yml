@@ -1,0 +1,17 @@
+# E2E_HOSTED_CONNECT=1 overlay (bin/e2e; Standalone, mcp gateway profile, upstream
+# sign-in selection). Hosted connect mints and opens links sealed with a secret the
+# gateway and Django share (AGENTCC_MCP_DJANGO_SECRET); without it the mint answers
+# 503 links_unavailable and a per_user call cannot fetch its token. The value below is a
+# fixed test string, not a secret: it is at least 32 characters and is not the
+# gateway admin token. The gateway reads the mcp config plus mcp.django.base_url.
+services:
+  app:
+    environment:
+      AGENTCC_MCP_DJANGO_SECRET: e2e-only-hosted-connect-django-secret-not-a-secret-0000
+      # On unless E2E_HOSTED_CONNECT_PREVIEW=false (the stopped-preview screen of the walk).
+      AGENTCC_HOSTED_CONNECT_PREVIEW: ${E2E_HOSTED_CONNECT_PREVIEW:-true}
+    volumes:
+      - ./e2e/stack/gateway.mcp-hosted-connect.yaml:/etc/futureagi/secrets/agentcc.yaml:ro
+      # The control plane's connect fetch trusts certifi's bundle only: this is the image's
+      # bundle plus the MCP mock's public test certificate (bin/e2e prepare_hosted_connect_ca).
+      - ${E2E_HOSTED_CONNECT_CA_BUNDLE:?bin/e2e sets the CA bundle path}:/usr/local/lib/python3.11/site-packages/certifi/cacert.pem:ro
