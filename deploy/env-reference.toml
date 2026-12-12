@@ -1220,10 +1220,24 @@ pseudonymized. What it sends and how to control it:
 '''
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_ANALYTICS"]
+    default = { "S D" = "unset", H = "`false`; `true` with `config.telemetry=true` unless `global.airgap` is on" }
+    setups = ["S", "D", "H"]
+    text = '`true` turns telemetry on (`1`, `yes` and `on` also work); it is the only way to opt in. Unset, empty or any other value keeps telemetry off, and `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `DO_NOT_TRACK` set to anything other than `0`, keeps it off even when this is `true`. The compose files pass it to the app only from `.env`, and pass `FUTURE_AGI_TELEMETRY_DISABLED=true` unless that is set, so opting in there also needs `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env`. Helm sets it from `config.telemetry`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
     text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a minimal registration ping. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["DO_NOT_TRACK"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = 'Any value other than `0` keeps telemetry off, even with `FUTURE_AGI_ANALYTICS=true`: nothing is sent, not even a registration. Unset, empty or `0` leaves it to `FUTURE_AGI_ANALYTICS` and `FUTURE_AGI_TELEMETRY_DISABLED`. The compose files pass it to the app only from `.env`; on Helm, set it in `config.extraEnv`.'
     tag = "telemetry"
 
     [[part.section.row]]

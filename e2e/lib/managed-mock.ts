@@ -153,7 +153,7 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
  * mail key. Distributed checks them with the opt-in only; Standalone always.
  */
 export function requiredMockValues(topology: MockTopology, evalBackground: boolean): Record<string, string> {
-  // Opt-out still permits a minimal registration ping. Keep that ping local too.
+  // An opted-out install sends nothing; the loopback URL keeps any send local anyway.
   const pins = { ...gatewayValues(topology).allowed, FUTURE_AGI_TELEMETRY_DISABLED: 'true',
     FUTURE_AGI_TELEMETRY_URL: 'http://127.0.0.1:9' };
   if (!evalBackground) return pins;

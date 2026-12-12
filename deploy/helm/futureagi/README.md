@@ -1021,9 +1021,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   so it must include the public roots:
   `cat /etc/ssl/certs/ca-certificates.crt corp.pem > bundle.pem`.
 - **Air-gap.** `global.airgap` turns off telemetry, the license heartbeat
-  and model downloads. One minimal registration attempt remains (instance
-  id, version and deployment type); offline it fails harmlessly and is
-  retried. Mirror the chart and its images with the release's
+  and model downloads. Telemetry sends nothing, not even a registration.
+  Mirror the chart and its images with the release's
   `futureagi-images-X.Y.Z.txt` or Hauler manifest, or with
   `hack/list-images.sh` for your own values (add
   `--set global.imageRegistry=` if they already name the mirror, so that it
@@ -1361,13 +1360,12 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   no subcharts, and pins the Future AGI images and the bundled PostgreSQL,
   Redis and MinIO images by digest (the datastores on their default tags
   only).
-- Deployment telemetry (`config.telemetry`) sends an instance id, the
-  version, admin emails and usage counts every 6 hours; never traces, prompts
-  or other content. HubSpot, Slack, PostHog and Sentry stay off unless you
-  set their keys. `global.airgap` turns off the calls the platform makes on
+- Deployment telemetry (`config.telemetry`, off by default) sends, when
+  turned on, an instance id, the version, admin emails and usage counts every
+  6 hours; never traces, prompts or other content. HubSpot, Slack, PostHog
+  and Sentry stay off unless you set their keys. `global.airgap` turns off the calls the platform makes on
   its own (telemetry, the license heartbeat, price-list and model downloads);
-  one minimal registration attempt remains, and offline it fails harmlessly
-  and is retried.
+  with telemetry off, nothing is sent, not even a registration.
 
 ## Troubleshooting and support bundle
 
@@ -1448,7 +1446,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.imageRegistry` | `""` | Registry that replaces every image's own, Future AGI and third-party alike (docker.io, and ghcr.io for the bundled MinIO): a mirror holding every image `hack/list-images.sh` lists, e.g. `registry.example.com/futureagi-mirror`. Not a pull-through cache of one upstream: for Docker Hub alone set `image.registry` and each Docker Hub `<datastore>.bundled.image.registry` to it instead, and leave `objectStorage.bundled.image.registry` on ghcr.io (or a ghcr.io cache). Empty keeps each image's own registry. |
 | `global.imagePullSecrets` | `[]` | Pull secrets added to every pod, e.g. `[{name: regcred}]`. |
 | `global.storageClass` | `""` | StorageClass of every PersistentVolumeClaim the chart creates. Empty uses the cluster default. Install-time only for the bundled datastores (see "Install-time settings" in README.md). |
-| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (one minimal registration attempt remains; offline it fails harmlessly and is retried), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
+| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
