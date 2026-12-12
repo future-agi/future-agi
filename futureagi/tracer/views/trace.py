@@ -2394,7 +2394,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         query = getattr(request, "validated_query_data", {})
         try:
-            trace_id = kwargs.get("pk")
+            raw_trace_id = kwargs.get("pk")
+            trace_id = raw_trace_id
+            if isinstance(raw_trace_id, str):
+                candidate = raw_trace_id.strip()
+                if len(candidate) == 32 and all(
+                    ch in "0123456789abcdefABCDEF" for ch in candidate
+                ):
+                    try:
+                        trace_id = str(UUID(hex=candidate))
+                    except ValueError:
+                        trace_id = candidate
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
@@ -2469,7 +2479,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.bad_request("Trace details could not be loaded")
+            return self._gm.custom_error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Trace details could not be loaded",
+                code="internal_server_error",
+            )
 
     # Keys to strip from the list response (heavy / detail-only fields).
     _VOICE_CALL_HEAVY_KEYS = frozenset(
@@ -4916,9 +4930,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # detail and the span detail, ``read_detail_trace_evidence``). Where
         # no wall is given, one starts only where a statement, the probe or
         # the read, is sent. A read or a probe that fails leaves the detail
-        # unavailable.
+        # unavailable. A detail read that does not say whether every stored
+        # row was served is treated as one that left some unserved.
         organization = request_organization(request)
-        unserved_rows = bool(getattr(detail, "has_unserved_span_rows", False))
+        unserved_rows = (
+            not hasattr(detail, "has_unserved_span_rows")
+            or bool(detail.has_unserved_span_rows)
+        )
         if analytics is None and unserved_rows:
             analytics = V2AnalyticsQueryService()
         trace_evidence = simulation_recordings.read_detail_trace_evidence(

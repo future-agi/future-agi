@@ -108,7 +108,7 @@ func TestAuthenticate_SetsLastUsedAt(t *testing.T) {
 func TestAuthenticate_RevokedKeyFails(t *testing.T) {
 	ks := NewKeyStore(authCfg())
 
-	key, rawKey := ks.Create("revoked", "alice", nil, nil, nil)
+	key, rawKey := ks.Create("revoked", "alice", nil, nil, nil, "off")
 
 	if !ks.Revoke(key.ID) {
 		t.Fatal("expected revoke to succeed")
@@ -248,7 +248,7 @@ func TestCreate(t *testing.T) {
 
 	key, rawKey := ks.Create("new-key", "owner1",
 		[]string{"gpt-4"}, []string{"openai"},
-		map[string]string{"env": "prod"})
+		map[string]string{"env": "prod"}, "off")
 
 	if !strings.HasPrefix(rawKey, "sk-agentcc-") {
 		t.Errorf("expected raw key to start with sk-agentcc-, got %s", rawKey)
@@ -280,7 +280,7 @@ func TestCreate(t *testing.T) {
 
 func TestRevoke(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	key, _ := ks.Create("revokeMe", "owner", nil, nil, nil)
+	key, _ := ks.Create("revokeMe", "owner", nil, nil, nil, "off")
 
 	if !ks.Revoke(key.ID) {
 		t.Fatal("expected Revoke to return true for existing key")
@@ -303,13 +303,13 @@ func TestRevoke_NotFound(t *testing.T) {
 
 func TestUpdate(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	key, _ := ks.Create("original", "alice", nil, nil, nil)
+	key, _ := ks.Create("original", "alice", nil, nil, nil, "off")
 
 	newName := "updated"
 	newOwner := "bob"
 	newModels := []string{"gpt-4", "claude-3"}
 
-	updated, ok := ks.Update(key.ID, &newName, &newOwner, newModels, nil, map[string]string{"team": "infra"})
+	updated, ok := ks.Update(key.ID, &newName, &newOwner, newModels, nil, map[string]string{"team": "infra"}, "")
 	if !ok {
 		t.Fatal("expected Update to return true")
 	}
@@ -332,7 +332,7 @@ func TestUpdate(t *testing.T) {
 
 func TestUpdateMetadataDoesNotRaceWithAuthenticatedReaders(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	key, raw := ks.Create("reader", "", nil, nil, map[string]string{"org_id": "first"})
+	key, raw := ks.Create("reader", "", nil, nil, map[string]string{"org_id": "first"}, "off")
 	var authenticated, readers sync.WaitGroup
 	published := make(chan struct{})
 	for range 4 {
@@ -348,7 +348,7 @@ func TestUpdateMetadataDoesNotRaceWithAuthenticatedReaders(t *testing.T) {
 	}
 	authenticated.Wait()
 	for _, org := range []string{"second", "third"} {
-		if _, ok := ks.Update(key.ID, nil, nil, nil, nil, map[string]string{"org_id": org}); !ok {
+		if _, ok := ks.Update(key.ID, nil, nil, nil, nil, map[string]string{"org_id": org}, ""); !ok {
 			t.Error("update failed")
 		}
 	}
@@ -375,7 +375,7 @@ func TestUpdateMetadataDoesNotRaceWithAuthenticatedReaders(t *testing.T) {
 	}
 	close(start)
 	for range 64 {
-		if _, ok := ks.Update(key.ID, nil, nil, nil, nil, map[string]string{"org_id": "fourth"}); !ok {
+		if _, ok := ks.Update(key.ID, nil, nil, nil, nil, map[string]string{"org_id": "fourth"}, ""); !ok {
 			t.Error("update failed")
 		}
 	}
@@ -387,7 +387,7 @@ func TestKeyStoreUpdateKeepsSnapshotAndBalance(t *testing.T) {
 	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Key: raw, KeyType: "managed", CreditBalance: 1,
 		Metadata: map[string]string{"org_id": "first"}}))
 	prior := ks.Authenticate(raw)
-	updated, ok := ks.Update(prior.ID, nil, nil, nil, nil, map[string]string{"org_id": "second"})
+	updated, ok := ks.Update(prior.ID, nil, nil, nil, nil, map[string]string{"org_id": "second"}, "")
 	if !ok || ks.Get(prior.ID) != updated || ks.Authenticate(raw) != updated {
 		t.Fatal("both indexes must return the updated snapshot")
 	}
@@ -402,7 +402,7 @@ func TestKeyStoreUpdateKeepsSnapshotAndBalance(t *testing.T) {
 
 func TestKeyStoreRevokeKeepsPriorSnapshot(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	prior, raw := ks.Create("reader", "", nil, nil, nil)
+	prior, raw := ks.Create("reader", "", nil, nil, nil, "off")
 	if !ks.Revoke(prior.ID) || ks.Authenticate(raw) != nil {
 		t.Fatal("revoked key should not authenticate")
 	}
@@ -415,7 +415,7 @@ func TestKeyStoreRevokeKeepsPriorSnapshot(t *testing.T) {
 func TestUpdate_NotFound(t *testing.T) {
 	ks := NewKeyStore(authCfg())
 	name := "x"
-	_, ok := ks.Update("nonexistent", &name, nil, nil, nil, nil)
+	_, ok := ks.Update("nonexistent", &name, nil, nil, nil, nil, "")
 	if ok {
 		t.Error("expected Update to return false for unknown ID")
 	}
@@ -425,9 +425,9 @@ func TestUpdate_NotFound(t *testing.T) {
 
 func TestList(t *testing.T) {
 	ks := NewKeyStore(authCfg())
-	ks.Create("a", "o1", nil, nil, nil)
-	ks.Create("b", "o2", nil, nil, nil)
-	ks.Create("c", "o3", nil, nil, nil)
+	ks.Create("a", "o1", nil, nil, nil, "off")
+	ks.Create("b", "o2", nil, nil, nil, "off")
+	ks.Create("c", "o3", nil, nil, nil, "off")
 
 	keys := ks.List()
 	if len(keys) != 3 {
@@ -658,7 +658,7 @@ func TestCreate_IDsDoNotRepeatAcrossRestarts(t *testing.T) {
 	for restart := 0; restart < 3; restart++ {
 		ks := NewKeyStore(cfg)
 		for i := 0; i < 50; i++ {
-			key, _ := ks.Create("k", "", nil, nil, nil)
+			key, _ := ks.Create("k", "", nil, nil, nil, "off")
 			if seen[key.ID] {
 				t.Fatalf("restart %d: ID %s issued twice", restart, key.ID)
 			}
@@ -686,7 +686,7 @@ func TestSyncFromHashes_RestoresIDsAndCreateAvoidsThem(t *testing.T) {
 		t.Errorf("KeyPrefix = %q, want the synced prefix", got)
 	}
 
-	created, raw := ks.Create("new", "", nil, nil, nil)
+	created, raw := ks.Create("new", "", nil, nil, nil, "off")
 	if created.ID == "key_2" || created.ID == "key_3" {
 		t.Fatalf("Create reused synced ID %s", created.ID)
 	}

@@ -1765,7 +1765,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             gate_rows,
             row["project_id"],
             row["trace_id"],
-            unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
+            # A detail read that does not say whether every stored row was
+            # served is treated as one that left some unserved.
+            unserved_rows=(
+                not hasattr(detail_read, "has_unserved_span_rows")
+                or bool(detail_read.has_unserved_span_rows)
+            ),
             deadline=read_deadline,
             analytics=analytics,
             memo=recording_memo,

@@ -178,6 +178,7 @@ def emit_text_call_usage(
             properties={
                 "source": "simulate",
                 "source_id": str(call_execution.id),
+                "unit": "tokens",
                 "turns": turns,
                 "total_tokens": total_tokens,
                 "outcome": outcome,
@@ -2846,7 +2847,6 @@ class TestExecutor:
                 metadata["call_direction"] = "outbound"
                 metadata["user_assistant_id"] = snapshot.get("assistant_id")
                 metadata["user_phone_number"] = call_execution_phone_number
-                metadata["user_api_key"] = snapshot.get("api_key")
 
             # Ensure call_data metadata is a dictionary
             call_metadata = call_data.get("metadata", {})
