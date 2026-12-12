@@ -6,6 +6,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
+from agentcc.permissions import CanManageGatewayAPIKeys
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeySerializer,
@@ -24,7 +25,7 @@ logger = structlog.get_logger(__name__)
 
 
 class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageGatewayAPIKeys]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
     _gm = GeneralMethods()
