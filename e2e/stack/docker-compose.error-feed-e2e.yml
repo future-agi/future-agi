@@ -9,7 +9,7 @@ x-error-feed-env: &error-feed-env
   FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED: "true"
   FUTURE_AGI_LICENSE_URL: http://127.0.0.1:9
   FUTURE_AGI_TELEMETRY_DISABLED: "true"
-  # Telemetry opt-out still sends a minimal bootstrap registration.
+  # An opted-out install sends nothing; the loopback URL keeps any send local anyway.
   FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   SENTRY_ENABLED: "false"
   EMAIL_BACKEND: error_feed_mail.EmailBackend

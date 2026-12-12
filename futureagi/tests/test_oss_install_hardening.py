@@ -2506,11 +2506,19 @@ def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -
     assert "COMPOSE_PROFILES=sandbox is set in your shell but not in .env" in stderr
 
 
+# Opted in as the app reads it: FUTURE_AGI_ANALYTICS on, and
+# FUTURE_AGI_TELEMETRY_DISABLED not left to the compose files' default of true.
+TELEMETRY_OPT_IN = {
+    "FUTURE_AGI_ANALYTICS": "true",
+    "FUTURE_AGI_TELEMETRY_DISABLED": "false",
+}
+
+
 def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     tmp_path: Path,
 ) -> None:
     """The first account's email is part of the registration."""
-    script, environment, _ = _installer_sandbox(tmp_path)
+    script, environment, _ = _installer_sandbox(tmp_path, **TELEMETRY_OPT_IN)
 
     # A blank email skips the account; "n" declines the automatic-update opt-in.
     code, stdout, stderr = _run_installer(
@@ -2526,7 +2534,7 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
         "admins and staff/superuser accounts",
         "usage counts every 6 h",
         "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
-        "registration remains: instance id, version, deployment type, timestamp.",
+        "nothing is sent, not even a registration.",
     ):
         assert fact in stdout
 
@@ -2541,34 +2549,45 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert code == 0, stderr
     env_at_up = _read(state / "env_at_up").splitlines()
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in env_at_up
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-    assert "instance id, version, deployment type, timestamp" in stdout
+    assert "Off (nothing is sent, not even a registration)." in stdout
+    assert "registers with" not in stdout
 
-    # .env keeps it: a later run without the flag stays opted out.
+    # .env keeps it: a later run without the flag stays opted out, even with
+    # FUTURE_AGI_ANALYTICS on.
+    environment["FUTURE_AGI_ANALYTICS"] = "true"
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
+    assert "Off (nothing is sent, not even a registration)." in stdout
 
 
 @pytest.mark.parametrize(
-    "name, value, off",
+    "env, off",
     [
-        ("DO_NOT_TRACK", "1", True),
-        ("FUTURE_AGI_ANALYTICS", "off", True),
-        ("DO_NOT_TRACK", "0", False),
-        ("FUTURE_AGI_ANALYTICS", "on", False),
+        # Off by default; FUTURE_AGI_TELEMETRY_DISABLED=false alone does not opt in.
+        ({}, True),
+        ({"FUTURE_AGI_TELEMETRY_DISABLED": "false"}, True),
+        ({"DO_NOT_TRACK": "0"}, True),
+        # The compose files pass FUTURE_AGI_TELEMETRY_DISABLED=true when it is unset.
+        ({"FUTURE_AGI_ANALYTICS": "true"}, True),
+        (TELEMETRY_OPT_IN, False),
+        ({**TELEMETRY_OPT_IN, "FUTURE_AGI_ANALYTICS": "on"}, False),
+        ({**TELEMETRY_OPT_IN, "DO_NOT_TRACK": "0"}, False),
+        # Any off switch wins over the opt-in.
+        ({**TELEMETRY_OPT_IN, "DO_NOT_TRACK": "1"}, True),
+        ({**TELEMETRY_OPT_IN, "FUTURE_AGI_ANALYTICS": "off"}, True),
+        ({**TELEMETRY_OPT_IN, "FUTURE_AGI_TELEMETRY_DISABLED": "yes"}, True),
     ],
 )
 def test_the_telemetry_notice_honours_every_off_switch(
-    tmp_path: Path, name: str, value: str, off: bool
+    tmp_path: Path, env: dict[str, str], off: bool
 ) -> None:
     script, environment, _ = _installer_sandbox(tmp_path, CI="1")
-    environment[name] = value
+    environment.update(env)
 
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert ("Off (" in stdout) is off
+    assert ("Off (nothing is sent, not even a registration)." in stdout) is off
     assert ("this install registers with" in stdout) is not off
 
 

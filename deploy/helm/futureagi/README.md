@@ -1022,9 +1022,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   so it must include the public roots:
   `cat /etc/ssl/certs/ca-certificates.crt corp.pem > bundle.pem`.
 - **Air-gap.** `global.airgap` turns off telemetry, the license heartbeat
-  and model downloads. One minimal registration attempt remains (instance
-  id, version and deployment type); offline it fails harmlessly and is
-  retried. Mirror the chart and its images with the release's
+  and model downloads. Telemetry sends nothing, not even a registration.
+  Mirror the chart and its images with the release's
   `futureagi-images-X.Y.Z.txt` or Hauler manifest, or with
   `hack/list-images.sh` for your own values (add
   `--set global.imageRegistry=` if they already name the mirror, so that it
@@ -1362,13 +1361,17 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   no subcharts, and pins the Future AGI images and the bundled PostgreSQL,
   Redis and MinIO images by digest (the datastores on their default tags
   only).
-- Deployment telemetry (`config.telemetry`) sends an instance id, the
-  version, admin emails and usage counts every 6 hours; never traces, prompts
-  or other content. HubSpot, Slack, PostHog and Sentry stay off unless you
-  set their keys. `global.airgap` turns off the calls the platform makes on
+- Deployment telemetry (`config.telemetry`, off by default), when turned on,
+  sends the instance id, the version, the deployment type and the email
+  addresses and domains of the owner, admin and staff accounts once, in a
+  registration. After that it sends usage counts every 6 hours, which carry
+  no emails, and usage events (first start, registration, new accounts,
+  sign-ins, new API keys, and each API request by a user, API key or agent,
+  with its method, route, status code and duration) with pseudonymized ids;
+  never traces, prompts or other content. HubSpot, Slack, PostHog
+  and Sentry stay off unless you set their keys. `global.airgap` turns off the calls the platform makes on
   its own (telemetry, the license heartbeat, price-list and model downloads);
-  one minimal registration attempt remains, and offline it fails harmlessly
-  and is retried.
+  with telemetry off, nothing is sent, not even a registration.
 
 ## Troubleshooting and support bundle
 
@@ -1449,7 +1452,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.imageRegistry` | `""` | Registry that replaces every image's own, Future AGI and third-party alike (docker.io, and ghcr.io for the bundled MinIO): a mirror holding every image `hack/list-images.sh` lists, e.g. `registry.example.com/futureagi-mirror`. Not a pull-through cache of one upstream: for Docker Hub alone set `image.registry` and each Docker Hub `<datastore>.bundled.image.registry` to it instead, and leave `objectStorage.bundled.image.registry` on ghcr.io (or a ghcr.io cache). Empty keeps each image's own registry. |
 | `global.imagePullSecrets` | `[]` | Pull secrets added to every pod, e.g. `[{name: regcred}]`. |
 | `global.storageClass` | `""` | StorageClass of every PersistentVolumeClaim the chart creates. Empty uses the cluster default. Install-time only for the bundled datastores (see "Install-time settings" in README.md). |
-| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (one minimal registration attempt remains; offline it fails harmlessly and is retried), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
+| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
@@ -1472,7 +1475,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: the API host once the API has a public URL (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`), else `*`. |
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
-| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content. |
+| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send one registration with the instance id, version, deployment type and the email addresses and domains of owner, admin and staff accounts, then usage counts every 6 hours and usage events with pseudonymized ids, never traces, prompts or other content. |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |

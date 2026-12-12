@@ -200,8 +200,8 @@ if (-not (Test-Path '.env')) {
 }
 
 # ---- telemetry and unsafe settings ----
-# Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# Written before anything starts, so nothing is sent, not even the first
+# account's registration.
 if ($NoTelemetry) {
   Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
   Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
@@ -211,14 +211,16 @@ if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
   Warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md > Reset a password)."
 }
 
-# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
+# As in the app (tfc/deployment_telemetry/config.py): off unless
+# FUTURE_AGI_ANALYTICS is on, and any off switch wins. The compose files pass
+# FUTURE_AGI_TELEMETRY_DISABLED=true when it is unset or empty.
 function Test-TelemetryOff {
   $dnt = "$(Get-ComposeEnvValue 'DO_NOT_TRACK')".Trim()
   $analytics = "$(Get-ComposeEnvValue 'FUTURE_AGI_ANALYTICS')".Trim().ToLower()
-  $disabled = "$(Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED')".Trim()
+  $disabled = "$(Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true')".Trim()
   if ($dnt -and $dnt -ne '0') { return $true }
-  if ($analytics -and $analytics -notmatch '^(1|true|yes|on)$') { return $true }
-  return ($disabled -match '^(1|true|yes|on)$')
+  if ($disabled -match '^(1|true|yes|on)$') { return $true }
+  return ($analytics -notmatch '^(1|true|yes|on)$')
 }
 
 # What deployment telemetry sends, before any account (and so any admin
@@ -232,14 +234,14 @@ function Show-TelemetryNotice {
   if (-not $hours) { $hours = 6 }
   Step "Telemetry"
   if (Test-TelemetryOff) {
-    Ok "Off (FUTURE_AGI_TELEMETRY_DISABLED=true). One minimal registration still goes to ${telemetryHost}: instance id, version, deployment type, timestamp."
+    Ok "Off (nothing is sent, not even a registration)."
   } else {
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
     Say "  sends usage counts every $hours h; never traces, prompts or other content."
-    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. One minimal"
-    Say "  registration remains: instance id, version, deployment type, timestamp."
+    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. Then"
+    Say "  nothing is sent, not even a registration."
   }
   Say "  Details: https://docs.futureagi.com/docs/self-hosting/configuration/telemetry"
 }

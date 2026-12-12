@@ -351,7 +351,7 @@ Future AGI はオープンなインターフェースを使うので、既存の
 
 ### テレメトリ
 
-セルフホスト環境では、デプロイに関するテレメトリの送信が<b>デフォルトで有効です</b>。初回登録時に、<b>その環境の所有者、管理者、スタッフの各アカウントのメールアドレスとメールドメイン</b>を 1 回送信し、その後は利用回数を定期的に送信します。<b>トレース、プロンプト、モデルの生成結果、データセット、API キーを送信することはありません。</b> 無効にするには、`./bin/install --no-telemetry` でインストールするか、`.env` に `FUTURE_AGI_TELEMETRY_DISABLED=true` を設定してください（Helm では `config.telemetry=false`）。無効にしても、メールアドレスを含まない登録リクエストを 1 回送信します。何も送信しないようにするには、`api.futureagi.com` をブロックしてください。[テレメトリと外部接続](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)には、送信する正確な内容とすべての外部接続先を記載しています。
+デプロイに関するテレメトリは<b>デフォルトで無効です</b>。セルフホスト環境は何も送信せず、登録リクエストも送信しません。オプトインすると（`.env` に `FUTURE_AGI_ANALYTICS=true` と `FUTURE_AGI_TELEMETRY_DISABLED=false` を設定するか、Helm で `config.telemetry=true` を設定）、<b>その環境の所有者、管理者、スタッフの各アカウントのメールアドレスとメールドメイン</b>を含む登録を 1 回送信し、その後は利用回数を定期的に送信するとともに、利用イベント（初回起動、登録、新規アカウント、サインイン、新規 API キー、ユーザー・API キー・エージェントによる各 API リクエストとそのメソッド、ルート、ステータスコード、処理時間）を仮名化した ID とともに送信します。<b>トレース、プロンプト、モデルの生成結果、データセット、API キーを送信することはありません。</b> `.env` に `FUTURE_AGI_TELEMETRY_DISABLED=true` または `DO_NOT_TRACK=1` を設定するか、`./bin/install --no-telemetry` でインストールすると、無効のままになります。[テレメトリと外部接続](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)には、送信する正確な内容とすべての外部接続先を記載しています。
 
 ## サポート
 

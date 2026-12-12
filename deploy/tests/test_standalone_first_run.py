@@ -192,13 +192,11 @@ class BootSummaryTest(RunDir):
         # Telemetry is opt-in (off by default); FUTURE_AGI_TELEMETRY_DISABLED=false alone does not opt in.
         self.assertEqual(
             self.row("Telemetry"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
+            "off: nothing is sent, not even a registration",
         )
         self.assertEqual(
             self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
+            "off: nothing is sent, not even a registration",
         )
         # Opting in via FUTURE_AGI_ANALYTICS=true turns full usage telemetry on.
         self.assertEqual(
@@ -233,8 +231,7 @@ class BootSummaryTest(RunDir):
                 FUTURE_AGI_ANALYTICS="true",
                 FUTURE_AGI_TELEMETRY_DISABLED="true",
             ),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
+            "off: nothing is sent, not even a registration",
         )
 
     def test_password_reset(self):

@@ -75,9 +75,9 @@ branch other than `main`, add `--from-source`; see
 4. Starts the stack with `docker compose up -d`.
 5. Waits until the API (`http://localhost:8000/health/`) and, in Standalone,
    the UI (`http://localhost:3000`) answer, then creates the first account it
-   asked you for. Before asking for that account's email, it shows what
-   [deployment telemetry](#telemetry-and-outbound-connections) sends and how
-   to opt out.
+   asked you for. Before asking for that account's email, it shows whether
+   [deployment telemetry](#telemetry-and-outbound-connections) is on and, if
+   it is, what it sends and how to opt out.
 
 The first boot sets up the databases and takes a few minutes (on a slow or busy
 host, its migrations alone can take over half an hour). In Standalone,
@@ -997,24 +997,28 @@ must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 
 ## Telemetry and outbound connections
 
-A self-hosted install sends **deployment telemetry** to Future AGI, on by
-default: it registers once, with the email addresses of its owner and
-administrator accounts, and then sends usage counts on a schedule. It never
-sends traces, prompts, completions, datasets or any other content. To opt
-out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
-set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+**Deployment telemetry** to Future AGI is off by default: a self-hosted
+install sends no deployment telemetry, not even a registration. To opt in, set
+`FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false` in
+`.env` and run `docker compose up -d` (Helm: `config.telemetry=true`). Then it
+registers once, with the email addresses and email domains of its owner, admin
+and staff accounts, and then sends usage counts on a schedule and usage events
+(first start, registration, new accounts, sign-ins, new API keys, and each API
+request by a user, API key or agent, with its method, route, status code and
+duration) with pseudonymized ids. It never sends traces, prompts, completions,
+datasets or any other content.
+`FUTURE_AGI_TELEMETRY_DISABLED=true` or `DO_NOT_TRACK=1` in `.env`, or
+installing with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`),
+keeps it off. The installer shows whether telemetry is on, and what it sends,
+before it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, what the opt-out still sends, how to see what your install
-sent, and every other outbound connection, with what an install that allows
+and schedule, how to see what your install sent, and every other outbound
+connection, with what an install that allows
 no outbound traffic must also set.
 
 ---

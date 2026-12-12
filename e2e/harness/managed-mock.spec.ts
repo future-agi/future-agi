@@ -233,7 +233,7 @@ for (const evalBackground of [false, true]) {
 }
 
 for (const file of ['e2e.env', 'standalone-e2e.env']) {
-  test(`managed mock stack env pins telemetry including the registration ping (${file})`, () => {
+  test(`managed mock stack env pins the telemetry opt-out and a loopback URL (${file})`, () => {
     const env = readFileSync(new URL(`../stack/${file}`, import.meta.url), 'utf8');
     expect(env.match(/^FUTURE_AGI_TELEMETRY_DISABLED=.*$/gm)).toEqual(['FUTURE_AGI_TELEMETRY_DISABLED=true']);
     expect(env.match(/^FUTURE_AGI_TELEMETRY_URL=.*$/gm)).toEqual(['FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9']);
