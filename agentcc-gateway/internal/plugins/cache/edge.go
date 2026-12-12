@@ -1,11 +1,29 @@
 package cache
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// EdgeWorkerVersion is the generated edge worker schema version required for
+// edge caching and conditional revalidation.
+const EdgeWorkerVersion = "2"
+
+// EdgeCacheVary is the Vary header emitted on edge-cacheable responses so shared
+// caches key by every credential header accepted by the gateway.
+const EdgeCacheVary = "Authorization, x-api-key, x-goog-api-key"
+
+// edgeETag derives a strong quoted ETag from an internal cache key using a
+// domain-separated hash so the raw cache key is never exposed in headers.
+func edgeETag(cacheKey string) string {
+	sum := sha256.Sum256([]byte("agentcc-edge-etag:v1:" + cacheKey))
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
 
 // EdgeCacheHandler adds HTTP cache-control headers for CDN edge caching.
 type EdgeCacheHandler struct {
@@ -69,6 +87,16 @@ func (e *EdgeCacheHandler) IsEligible(rc *models.RequestContext) bool {
 		}
 	}
 
+	// Pre-v2 edge workers (x-agentcc-edge-region without the current version marker)
+	// or unrecognized worker versions use legacy keys and are not eligible for edge
+	// caching or conditional revalidation until regenerated and redeployed.
+	if v, ok := rc.Metadata["edge_worker_version"]; ok && v != EdgeWorkerVersion {
+		return false
+	}
+	if rc.Metadata["edge_region"] != "" && rc.Metadata["edge_worker_version"] != EdgeWorkerVersion {
+		return false
+	}
+
 	return true
 }
 
@@ -87,23 +115,37 @@ func (e *EdgeCacheHandler) SetHeaders(rc *models.RequestContext, cacheStatus str
 
 	rc.SetMetadata("edge_cache", cacheStatus)
 	rc.SetMetadata("edge_cache_control", "public, max-age="+strconv.Itoa(e.defaultTTL))
-	rc.SetMetadata("edge_cache_vary", "Authorization")
+	rc.SetMetadata("edge_cache_vary", EdgeCacheVary)
 
-	// ETag from cache key.
+	// ETag derived from cache key via a separate hash so the raw key is never exposed.
 	if cacheKey, ok := rc.Metadata["cache_key"]; ok && cacheKey != "" {
-		rc.SetMetadata("edge_cache_etag", `"`+cacheKey+`"`)
+		rc.SetMetadata("edge_cache_etag", edgeETag(cacheKey))
 	}
 }
 
-// CheckConditional checks If-None-Match against cache key for 304 responses.
+// CheckConditional checks If-None-Match against the derived ETag for 304 responses.
 // Returns true if the conditional matches (caller should return 304).
 func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMatch string) bool {
 	if !e.enabled || ifNoneMatch == "" {
+		return false
+	}
+	if v, ok := rc.Metadata["edge_worker_version"]; ok && v != EdgeWorkerVersion {
+		return false
+	}
+	if rc.Metadata["edge_region"] != "" && rc.Metadata["edge_worker_version"] != EdgeWorkerVersion {
 		return false
 	}
 	cacheKey, ok := rc.Metadata["cache_key"]
 	if !ok || cacheKey == "" {
 		return false
 	}
-	return ifNoneMatch == `"`+cacheKey+`"` || ifNoneMatch == cacheKey
+	wantQuoted := edgeETag(cacheKey)
+	wantRaw := strings.Trim(wantQuoted, `"`)
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		tag := strings.TrimSpace(part)
+		if tag == wantQuoted || tag == wantRaw {
+			return true
+		}
+	}
+	return false
 }

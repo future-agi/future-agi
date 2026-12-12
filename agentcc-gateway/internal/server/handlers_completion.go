@@ -276,7 +276,20 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		return
 	}
 
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
+
 	if nativeResp == nil {
+		if rc.Flags.ShortCircuited && rc.Response != nil {
+			completionResp := models.CompletionResponseFromChat(rc.Response)
+			h.setAgentccHeaders(w, rc)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(completionResp)
+			return
+		}
 		models.WriteError(w, models.ErrInternal("no response from provider"))
 		return
 	}
@@ -307,6 +320,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
 		return
 	}
 
