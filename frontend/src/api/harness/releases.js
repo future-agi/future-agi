@@ -145,6 +145,8 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
       });
     },
     enabled: Boolean(suiteId && agentVersionId),
+    // Reopening the same selection can reuse a recent fit without another request.
+    staleTime: 60_000,
     // A changed pairing keeps the table in place while it is counted again; another suite or
     // version starts over.
     placeholderData: (previous, previousQuery) =>

@@ -686,12 +686,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               : !fit
                 ? { loading: "Reading your agent's tools" }
                 : null;
-  const waiting =
-    !fit ||
-    !fitQuery.counted ||
-    fitQuery.isFetching ||
-    Boolean(blocked) ||
-    submitting;
+  // A background refresh can reuse a counted fit for this selection. A changed pairing
+  // still waits: its placeholder rows have not been counted yet.
+  const waiting = !fit || !fitQuery.counted || Boolean(blocked) || submitting;
   // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
   const fewMeasurable =
     verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
