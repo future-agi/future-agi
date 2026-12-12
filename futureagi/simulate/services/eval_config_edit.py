@@ -6,8 +6,13 @@ applied one way. Nothing here grades anything; each caller words its own
 answer to a refusal.
 """
 
+import uuid
+from typing import Any
+
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import EvalTemplate
@@ -30,21 +35,84 @@ def has_own_mapping(eval_config) -> bool:
     return isinstance(mapping, dict) and bool(mapping)
 
 
-def visible_eval_template_query(user_organization, workspace):
-    """Templates available from the active workspace plus global system templates."""
-    template_query = Q(organization__isnull=True)
-    if workspace is None:
-        return template_query | Q(organization=user_organization)
+def builtin_eval_template_query() -> Q:
+    """Built-in templates: system owner, no organization, and no workspace."""
+    return Q(
+        owner=OwnerChoices.SYSTEM.value,
+        organization__isnull=True,
+        workspace__isnull=True,
+    )
 
-    workspace_query = Q(organization=user_organization, workspace=workspace)
+
+def visible_eval_template_query(user_organization: Any, workspace: Any) -> Q:
+    """Templates visible from the active workspace plus built-in system templates.
+
+    Built-in templates (``owner="system"``, no organization, no workspace) are
+    visible everywhere. With no organization, no workspace, or a workspace of
+    another organization, only built-in templates are visible. Otherwise the
+    caller's workspace templates are visible, and the default workspace also
+    sees legacy organization-level rows (``workspace=None``).
+    """
+    builtin = builtin_eval_template_query()
+    organization_id = getattr(
+        user_organization,
+        "pk",
+        getattr(user_organization, "id", user_organization),
+    )
+    workspace_org_id = getattr(workspace, "organization_id", None)
+    if (
+        not organization_id
+        or workspace is None
+        or not workspace_org_id
+        or str(workspace_org_id) != str(organization_id)
+    ):
+        return builtin
+
+    workspace_query = Q(organization_id=organization_id, workspace=workspace)
     if getattr(workspace, "is_default", False):
-        workspace_query |= Q(
-            organization=user_organization,
-            workspace__is_default=True,
-            workspace__organization_id=user_organization.id,
-        ) | Q(organization=user_organization, workspace__isnull=True)
+        workspace_query |= Q(organization_id=organization_id, workspace__isnull=True)
 
-    return template_query | workspace_query
+    return builtin | workspace_query
+
+
+def resolve_eval_templates(
+    evaluations_config: Any,
+    user_organization: Any,
+    workspace: Any,
+) -> dict[str, EvalTemplate] | None:
+    """Map each ``template_id`` in ``evaluations_config`` to its visible template.
+
+    Only non-deleted templates from ``visible_eval_template_query`` resolve.
+    Returns ``None`` when any id is unknown, malformed, deleted, or outside
+    that scope, so the caller can answer before writing anything.
+    """
+    if not evaluations_config:
+        return {}
+    try:
+        template_ids = {
+            str(uuid.UUID(str(eval_config_data["template_id"])))
+            for eval_config_data in evaluations_config
+            if eval_config_data.get("template_id")
+        }
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not template_ids:
+        return {}
+
+    try:
+        templates = {
+            str(template.id): template
+            for template in EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(user_organization, workspace),
+                id__in=template_ids,
+                deleted=False,
+            )
+        }
+    except (ValueError, ValidationError):
+        return None
+    if set(templates) != template_ids:
+        return None
+    return templates
 
 
 def visible_eval_group_query(user_organization, workspace):
@@ -103,6 +171,7 @@ def update_eval_config(
             new_template = EvalTemplate.no_workspace_objects.get(
                 visible_eval_template_query(organization, workspace),
                 id=template_id,
+                deleted=False,
             )
         except EvalTemplate.DoesNotExist as missing:
             raise EvalConfigEditRefused("Evaluation template not found") from missing
