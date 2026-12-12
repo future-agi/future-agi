@@ -559,6 +559,23 @@ a later user check without sleeps, SQL changes or treating `unchanged_commit` as
 proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
 normal image and the disabled overlay retain the original clock and cache policy.
 
+### Skills label consequences
+
+The bootstrap registers `record-skill-label-consequences` along with every other schedule. It
+fires every 900 s, epoch-aligned, on `tasks_l`, which the `ALL_QUEUES` worker serves. Its job does
+nothing unless `SKILLS_LABEL_CONSEQUENCES_ENABLED` is on (off in `settings.py` until a deploy turns
+it on). Both overlays set it to `true` on the processes that run Skills: Distributed `backend`,
+`worker` and `worker-tasks-l`, and the Standalone `app`.
+
+A move settles early only as `regressed`, which needs at least 30 traces from one agent on each
+side. `SKILLS-E2E-154` sends that evidence as OTLP `skill.load` spans and then starts the
+registered schedule with the operator command
+(`python manage.py register_temporal_schedules --trigger record-skill-label-consequences`) in the
+backend container. It repeats the trigger on each attempt of its bounded poll, and the worker runs
+the real activity. Before moving the label, the flow waits out any scheduled run due within
+150 s. A run that read the move before its after-move traces existed would not look at it again
+for an hour.
+
 ### Harness self-tests
 
 `harness/` holds the tests of the harness itself — provisioning, the probe, OTLP seeding, and the

@@ -195,6 +195,7 @@ flows/skills/j6-recovery-coverage.spec.ts	binding page,actor,request,probe	1	Api
 flows/skills/j6-reviewed-rollback.spec.ts	binding scopeActors,browser,request,scopeProbe:probe	1	backendRequestContext
 flows/skills/j6-reviewed-rollback.spec.ts	factory context=browser	1	browser; not an API context
 flows/skills/j6-reviewed-rollback.spec.ts	send request.fetch `${E2E.apiUrl}${API}${path}`	1	backendRequestContext
+flows/skills/label-consequence-rollback.spec.ts	binding scopeActors,request,scopeProbe:probe	1	collector
 flows/skills/runtime-bootstrap.spec.ts	binding actor,request,probe	1	collector
 flows/skills/skill-traces.spec.ts	binding actor,request,page,probe,mockModel	1	raw; backendRequestContext
 flows/skills/skill-traces.spec.ts	binding scopeActors,browser,request	1	backendRequestContext

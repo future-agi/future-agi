@@ -1,0 +1,327 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '../../lib/scope-actors';
+import { E2E } from '../../lib/env';
+import { flowAnnotation } from '../../lib/flow-meta';
+import { sendTrace } from '../../lib/otlp';
+import { resolveBackendContainer } from '../../lib/simulate-seed';
+import { skillDigest } from '../../lib/skills-consumption';
+import type { SkillFile } from '../../lib/skills-consumption';
+import { POLL } from '../../lib/state-probe';
+
+// model_hub/urls_skills_hub.py (labels, rollback, receipts) and urls_skills_hub_v11.py (label-protection).
+const SKILLS = '/model-hub/skills/';
+// tfc/temporal/schedules/model_hub.py: interval 900 s, epoch-aligned (ScheduleConfig has no offset or jitter).
+const SCHEDULE = 'record-skill-label-consequences';
+const SCHEDULE_INTERVAL_MS = 900_000;
+// A run that starts after the move but before the v2 traces are readable records "watching" and does not
+// read the move again for an hour (consequences.OPEN_RECHECK). The move, 30 traces and SPAN_VISIBLE fit well
+// inside this guard; the margin after a boundary lets that run take its clock before the move exists.
+const BOUNDARY_GUARD_MS = 150_000;
+const AFTER_BOUNDARY_MS = 30_000;
+// runtime_usage.MIN_TRACES: an agent below it on either side adds no change, so no early outcome.
+const TRACES_PER_SIDE = 30;
+// One run examines at most 20 due moves of every organization within 90 s (consequences.TICK_BUDGET_SECONDS),
+// and the schedule skips a trigger that overlaps a running pass, so the poll re-triggers on each attempt.
+const SCAN = { timeout: 240_000, intervals: [15_000] };
+
+type Envelope<T> = { status: boolean; result: T };
+type Version = { id: string; number: number; digest: string };
+type Published = { skill: { id: string }; version: Version };
+type Protection = { protected_label_names: string[]; release_revision: number };
+type Label = { name: string; version: number; version_id: string; is_protected: boolean; release_revision: number };
+type Consequence = {
+  outcome: string; verdict: string; window_hours: number; window_complete: boolean;
+  trigger: { metric: string; agents: number } | null;
+  evidence: { before_traces: number; after_traces: number; agents: number; truncated: boolean };
+  evaluated_at: string;
+};
+type LabelEvent = {
+  event_id: string; from_version: number | null; to_version: number; note: string; created_at: string;
+  consequence: Consequence | null;
+};
+type Side = { version: number; version_id: string; digest: string };
+type Preview = {
+  event_id: string; label: string; is_protected: boolean; path: string; from: Side; to: Side;
+  expected_version: number; release_revision: number; consequence: Consequence | null;
+  can_rollback: boolean; reason: string | null; release: unknown;
+};
+type Rolled = { path: string; label: Label; event_id: string };
+type Refusal = { code: string; detail?: Record<string, unknown> };
+type Root = { project_id: string; trace_id: string; root_status: string };
+type ConsequenceRow = {
+  event_id: string; outcome: string | null; verdict: string; window_complete: boolean;
+  trigger: unknown; evidence: unknown; attempts: number; due_at_move: boolean; closed: boolean; evaluated: boolean;
+};
+type EventRow = { id: string; from_version: number | null; to_version: number; actor_id: string; note: string };
+
+test('SKILLS-E2E-154: roll production back after its recorded regression; a repeat rollback and a viewer are refused', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'SKILLS-E2E-154', area: 'skills',
+    userGoal: 'A workspace owner moves production to a new skill version, sees the regression the product recorded for that move, and moves the label back in one step; a second rollback of the same move and a workspace viewer are refused with typed errors',
+    steps: [
+      'publish v1 with production, turn production protection off and push v2 through the public Skills API as the owner',
+      'send 30 OTLP traces from one agent whose skill.load spans load v1 and whose roots succeed',
+      'move production from v1 to v2 with a note, then send 30 traces from the same agent loading v2 whose roots fail',
+      'trigger the registered record-skill-label-consequences schedule until the move shows its consequence in label history',
+      'open the rollback preview as the owner and as a workspace viewer, and send the viewer\'s rollback',
+      'roll production back with an operation key, then read the label, resolve the skill and read the rollback receipt',
+      'send the same rollback again under a new operation key',
+    ],
+    backendChecks: [
+      'the project ingestion created is in the owner\'s workspace, and ClickHouse holds exactly the 30 seeded traces per version, with OK roots before the move and ERROR roots after it',
+      'the v1→v2 move is enrolled when it is written (one consequence row, due at the move, no outcome) and label history hides it while it is pending',
+      'the scheduled job records regressed / worse_so_far on failed requests for 1 agent from 30 traces on each side; label history, the rollback preview and Postgres hold that same consequence',
+      'the viewer\'s preview reports permission_denied, and its rollback is a 403 permission_denied that writes no label event',
+      'the rollback writes one v2→v1 event by the owner with its note; labels, resolve and the Postgres pointer serve v1 again, and one label_rollback receipt binds the key to both events',
+      'a second rollback of the same move is a 409 rollback_stale naming the current version and release revision, and writes no event or receipt',
+    ],
+  }),
+}, async ({ scopeActors, request, scopeProbe: probe }, testInfo) => {
+  // Fixture setup 60 s + 2 × (30 sends + SPAN_VISIBLE) 40 s + boundary guard ≤ 180 s + scan step ≤ 300 s
+  // + API steps 60 s = 680 s, plus margin.
+  test.setTimeout(720_000);
+  const owner = scopeActors.ownerA;
+  const viewer = scopeActors.viewer;
+  // Owner A's org key pair: the credentials the agent's telemetry is sent with.
+  const keys = scopeActors.owners[0];
+  const name = `e2e-rollback-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const projectName = `${name}-app`;
+  const agent = `${name}-support-agent`;
+  const moveNote = `${name}: widen refund exceptions`;
+  const rollbackNote = `${name}: failed requests rose after v2`;
+  const files = (rule: string): SkillFile[] => [{ path: 'SKILL.md', content:
+    `---\nname: ${name}\ndescription: Use when a customer asks whether a refund exception applies.\n---\n${rule}\n` }];
+  const v1Files = files('Synthetic policy only. Approve refund exceptions up to 25 units.');
+  const v2Files = files('Synthetic policy only. Approve refund exceptions up to 250 units.');
+  const read = async <T>(path: string, params?: Record<string, string | number>): Promise<T> => {
+    const body = await owner.api.get<Envelope<T>>(path, params);
+    expect(body.status).toBe(true);
+    return body.result;
+  };
+  const observed: Record<string, unknown> = {
+    name, projectName, agent, organizationId: owner.organizationId, workspaceId: owner.workspaceId,
+  };
+  let id = '';
+  let completed = false;
+
+  const seed = async (version: Version, failing: boolean): Promise<string[]> => {
+    const traceIds: string[] = [];
+    for (let index = 0; index < TRACES_PER_SIDE; index++) {
+      const { traceId } = await sendTrace(request, {
+        collectorUrl: E2E.collectorUrl, apiKey: keys.apiKey, secretKey: keys.secretKey, projectName,
+        rootName: 'support.turn',
+        rootStatus: failing ? { code: 2, message: 'synthetic refund lookup failed' } : { code: 1 },
+        childName: 'skill.load',
+        // The skill.load identity an instrumented agent reports (fi-collector testdata/skill_reads.json),
+        // with the catalogue's own skill id, version id and digest.
+        childAttributes: {
+          'fi.span.kind': 'TOOL', 'gen_ai.agent.name': agent, 'fi.skill.id': id, 'fi.skill.name': name,
+          'fi.skill.version_id': version.id, 'fi.skill.version': version.number, 'fi.skill.digest': version.digest,
+          'fi.skill.requested_label': 'production',
+        },
+      });
+      traceIds.push(traceId);
+    }
+    return traceIds.sort();
+  };
+  // Latest revision of each root span of the traces that loaded this version for this agent.
+  const roots = (version: Version) => probe.ch<Root>(`
+    SELECT project_id, trace_id, argMax(status, _version) AS root_status
+    FROM spans
+    WHERE ifNull(parent_span_id, '') = '' AND trace_id IN (
+      SELECT trace_id FROM spans
+      WHERE name = 'skill.load' AND attrs_string['fi.skill.version_id'] = {v:String}
+        AND attrs_string['gen_ai.agent.name'] = {a:String})
+    GROUP BY project_id, trace_id, id
+    HAVING argMax(is_deleted, _version) = 0
+    ORDER BY trace_id`, { v: version.id, a: agent });
+  const readable = async (version: Version, traceIds: string[], status: 'OK' | 'ERROR'): Promise<string[]> => {
+    await expect.poll(async () => (await roots(version)).length, POLL.SPAN_VISIBLE).toBe(TRACES_PER_SIDE);
+    const rows = await roots(version);
+    expect(rows.map(row => row.trace_id).sort()).toEqual(traceIds);
+    expect([...new Set(rows.map(row => row.root_status))]).toEqual([status]);
+    return [...new Set(rows.map(row => row.project_id))];
+  };
+  const history = async () =>
+    (await read<{ results: LabelEvent[] }>(`${SKILLS}${id}/labels/history/`, { label: 'production' })).results;
+  const consequences = () => probe.pg<ConsequenceRow>(`
+    SELECT c.label_event_id::text AS event_id, c.outcome, c.verdict, c.window_complete, c.trigger, c.evidence,
+           c.attempts, c.next_attempt_at IS NOT DISTINCT FROM e.created_at AS due_at_move,
+           c.next_attempt_at IS NULL AS closed, c.evaluated_at IS NOT NULL AS evaluated
+    FROM model_hub_hubskilllabelconsequence c JOIN model_hub_hubskilllabelevent e ON e.id = c.label_event_id
+    WHERE e.skill_id = $1 ORDER BY e.created_at`, [id]);
+  const events = () => probe.pg<EventRow>(
+    'SELECT id::text, from_version, to_version, actor_id::text, note FROM model_hub_hubskilllabelevent WHERE skill_id = $1 AND label = $2 ORDER BY created_at',
+    [id, 'production']);
+  const operations = () => probe.pg<{ principal_key: string; key: string; result_id: string; response: unknown }>(
+    'SELECT principal_key, idempotency_key::text AS key, result_resource_id::text AS result_id, response FROM model_hub_hubskillcontextoperation WHERE organization_id = $1 AND workspace_id = $2 AND operation = $3',
+    [owner.organizationId, owner.workspaceId, 'label_rollback']);
+
+  try {
+    // PushRequest and ProtectionRequest: the owner's release set-up, as the CLI and the label settings send them.
+    const first = (await owner.api.post<Envelope<Published>>(`${SKILLS}publish/`, {
+      files: v1Files, labels: ['production'], expected_release_revision: 0, acknowledge_warnings: true,
+    })).result;
+    id = first.skill.id;
+    const v1 = first.version;
+    expect([v1.number, v1.digest]).toEqual([1, skillDigest(v1Files)]);
+    const protection = await read<Protection>(`${SKILLS}${id}/label-protection/`);
+    // models/skills_hub.py default_protected_labels(): a new skill protects production.
+    expect(protection.protected_label_names).toEqual(['production']);
+    const unprotected = (await owner.api.put<Envelope<Protection>>(`${SKILLS}${id}/label-protection/`, {
+      protected_label_names: [], expected_release_revision: protection.release_revision,
+    })).result;
+    expect(unprotected.protected_label_names).toEqual([]);
+    const v2 = (await owner.api.post<Envelope<Published>>(`${SKILLS}publish/`, {
+      files: v2Files, labels: [], acknowledge_warnings: true, expected_head_version: 1, expected_head_digest: v1.digest,
+    })).result.version;
+    expect([v2.number, v2.digest]).toEqual([2, skillDigest(v2Files)]);
+    expect((await read<Label[]>(`${SKILLS}${id}/labels/`)).map(label => [label.name, label.version]))
+      .toEqual([['production', 1]]);
+    Object.assign(observed, { skillId: id, v1, v2 });
+
+    const v1Traces = await seed(v1, false);
+    const [projectId, ...otherProjects] = await readable(v1, v1Traces, 'OK');
+    expect(otherProjects).toEqual([]);
+    // The job reads the projects of the skill's own workspace only.
+    expect(await probe.pg('SELECT workspace_id::text FROM tracer_project WHERE id = $1 AND organization_id = $2',
+      [projectId, owner.organizationId])).toEqual([{ workspace_id: owner.workspaceId }]);
+    Object.assign(observed, { projectId, v1Traces });
+
+    const untilRun = SCHEDULE_INTERVAL_MS - (Date.now() % SCHEDULE_INTERVAL_MS);
+    if (untilRun < BOUNDARY_GUARD_MS) await new Promise(resolve => setTimeout(resolve, untilRun + AFTER_BOUNDARY_MS));
+    // SetLabelRequest, as the Move dialog sends an untested move.
+    const revision = (await read<{ release_revision: number }>(`${SKILLS}${id}/`)).release_revision;
+    const moved = (await owner.api.put<Envelope<Label>>(`${SKILLS}${id}/labels/production/`, {
+      version: 2, expected_version: 1, expected_release_revision: revision, expected_digest: v2.digest,
+      note: moveNote, require_note_without_evidence: true,
+    })).result;
+    expect([moved.name, moved.version, moved.version_id, moved.is_protected]).toEqual(['production', 2, v2.id, false]);
+    const [move] = await history();
+    expect([move.from_version, move.to_version, move.note, move.consequence]).toEqual([1, 2, moveNote, null]);
+    expect(await consequences()).toEqual([{
+      event_id: move.event_id, outcome: null, verdict: '', window_complete: false, trigger: null, evidence: {},
+      attempts: 0, due_at_move: true, closed: false, evaluated: false,
+    }]);
+    // The after window starts at the move: every v2 trace must start after it, at millisecond precision.
+    await expect.poll(() => Date.now() > Date.parse(move.created_at) + 1, { timeout: 5_000 }).toBe(true);
+    const v2Traces = await seed(v2, true);
+    expect(await readable(v2, v2Traces, 'ERROR')).toEqual([projectId]);
+    Object.assign(observed, { moveEventId: move.event_id, movedAt: move.created_at, v2Traces });
+
+    // Distributed `backend` or Standalone `app`, resolved from the stack E2E_PG_URL points at. The operator
+    // command asks Temporal to start the registered schedule now; the worker runs the real activity.
+    const container = resolveBackendContainer();
+    let triggers = 0;
+    const consequenceOfMove = async () => {
+      execFileSync('docker', ['exec', container, 'sh', '-c',
+        `cd /app/backend && python manage.py register_temporal_schedules --trigger ${SCHEDULE}`],
+      { encoding: 'utf8', timeout: 60_000 });
+      triggers += 1;
+      return (await history()).find(event => event.event_id === move.event_id)?.consequence ?? null;
+    };
+    await test.step('Run the registered consequence schedule until the move settles', async () => {
+      await expect.poll(consequenceOfMove, { ...SCAN, message: `${SCHEDULE} recorded no outcome for the v1→v2 move` })
+        .not.toBeNull();
+    }, { timeout: SCAN.timeout + 60_000 });
+    observed.scheduleTriggers = triggers;
+    const expected = {
+      outcome: 'regressed', verdict: 'worse_so_far', window_hours: 24, window_complete: false,
+      trigger: { metric: 'failed_requests', agents: 1 },
+      evidence: { before_traces: TRACES_PER_SIDE, after_traces: TRACES_PER_SIDE, agents: 1, truncated: false },
+      evaluated_at: expect.any(String),
+    };
+    expect((await history()).find(event => event.event_id === move.event_id)!.consequence).toEqual(expected);
+    expect(await consequences()).toEqual([{
+      event_id: move.event_id, outcome: 'regressed', verdict: 'worse_so_far', window_complete: false,
+      trigger: { metric: 'failed_requests', agents: 1 },
+      evidence: { before_traces: TRACES_PER_SIDE, after_traces: TRACES_PER_SIDE, agents: 1, truncated: false },
+      attempts: 0, due_at_move: false, closed: true, evaluated: true,
+    }]);
+
+    const rollbackPath = `${SKILLS}${id}/labels/production/rollback/`;
+    const movedRevision = (await read<{ release_revision: number }>(`${SKILLS}${id}/`)).release_revision;
+    const preview = await read<Preview>(rollbackPath, { event_id: move.event_id });
+    expect(preview).toEqual({
+      event_id: move.event_id, label: 'production', is_protected: false, path: 'label_move',
+      from: { version: 2, version_id: v2.id, digest: v2.digest }, to: { version: 1, version_id: v1.id, digest: v1.digest },
+      expected_version: 2, release_revision: movedRevision, consequence: expected,
+      can_rollback: true, reason: null, release: null,
+    });
+    // LabelRollbackRequest built from the preview, as the rollback dialog sends it.
+    const body = {
+      event_id: move.event_id, expected_version: preview.expected_version,
+      expected_release_revision: preview.release_revision, expected_digest: preview.to.digest, note: rollbackNote,
+    };
+
+    const viewerPreview = (await viewer.api.get<Envelope<Preview>>(rollbackPath, { event_id: move.event_id })).result;
+    expect(viewerPreview).toEqual({ ...preview, can_rollback: false, reason: 'permission_denied' });
+    const beforeDenied = await events();
+    expect(beforeDenied.map(row => [row.from_version, row.to_version])).toEqual([[null, 1], [1, 2]]);
+    const denied = await viewer.api.request<Refusal>('post', rollbackPath,
+      { data: body, headers: { 'Idempotency-Key': randomUUID() } });
+    expect([denied.status, denied.body.code]).toEqual([403, 'permission_denied']);
+    expect(await events()).toEqual(beforeDenied);
+    expect((await read<Label[]>(`${SKILLS}${id}/labels/`)).map(label => [label.name, label.version]))
+      .toEqual([['production', 2]]);
+
+    const key = randomUUID();
+    const sent = await owner.api.request<Envelope<Rolled>>('post', rollbackPath,
+      { data: body, headers: { 'Idempotency-Key': key } });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    const rolled = sent.body.result;
+    expect([rolled.path, rolled.label.name, rolled.label.version, rolled.label.version_id, rolled.label.is_protected,
+      rolled.label.release_revision]).toEqual(['label_move', 'production', 1, v1.id, false, movedRevision + 1]);
+    Object.assign(observed, { rollbackKey: key, rollbackEventId: rolled.event_id });
+
+    expect((await read<Label[]>(`${SKILLS}${id}/labels/`)).map(label => [label.name, label.version]))
+      .toEqual([['production', 1]]);
+    // resolve with neither selector serves production.
+    const served = await read<{ version: number; version_id: string; digest: string }>(`${SKILLS}resolve/`, { name });
+    expect([served.version, served.version_id, served.digest]).toEqual([1, v1.id, v1.digest]);
+    const after = await history();
+    expect(after.map(event => [event.from_version, event.to_version])).toEqual([[2, 1], [1, 2], [null, 1]]);
+    expect([after[0].event_id, after[0].note, after[1].event_id]).toEqual([rolled.event_id, rollbackNote, move.event_id]);
+    expect(after[1].consequence).toEqual(expected);
+    const receipt = await read<Record<string, string>>(`${rollbackPath}receipts/${key}/`);
+    expect(receipt).toEqual({
+      path: 'label_move', operation_key: key, rolled_back_event_id: move.event_id, event_id: rolled.event_id,
+    });
+    const rows = await events();
+    expect(rows).toEqual([
+      ...beforeDenied,
+      { id: rolled.event_id, from_version: 2, to_version: 1, actor_id: owner.userId, note: rollbackNote },
+    ]);
+    expect(await probe.pg(
+      "SELECT v.number, v.id::text FROM model_hub_hubskilllabel l JOIN model_hub_hubskillversion v ON v.id = l.version_id WHERE l.skill_id = $1 AND l.name = 'production'",
+      [id])).toEqual([{ number: 1, id: v1.id }]);
+    const receipts = await operations();
+    expect(receipts).toEqual([{
+      principal_key: `user:${owner.userId}`, key, result_id: rolled.event_id,
+      response: { path: 'label_move', skill_id: id, label: 'production', rolled_back_event_id: move.event_id, event_id: rolled.event_id },
+    }]);
+    // The rollback is itself a watched production move; only the v1→v2 move has evidence to settle.
+    expect((await consequences()).map(row => [row.event_id, row.outcome]))
+      .toEqual([[move.event_id, 'regressed'], [rolled.event_id, null]]);
+
+    const repeat = await owner.api.request<Refusal>('post', rollbackPath,
+      { data: body, headers: { 'Idempotency-Key': randomUUID() } });
+    expect([repeat.status, repeat.body.code]).toEqual([409, 'rollback_stale']);
+    expect(repeat.body.detail).toEqual({ current_version: 1, release_revision: rolled.label.release_revision });
+    expect(await events()).toEqual(rows);
+    expect(await operations()).toEqual(receipts);
+    expect((await read<Label[]>(`${SKILLS}${id}/labels/`)).map(label => [label.name, label.version]))
+      .toEqual([['production', 1]]);
+    observed.repeat = { status: repeat.status, body: repeat.body };
+    completed = true;
+  } finally {
+    // A thrown expect has not set testInfo.status yet; keep the rows that explain the failure.
+    if (!completed && id) {
+      observed.consequenceRows = await consequences().catch(error => String(error));
+      observed.labelEvents = await events().catch(error => String(error));
+    }
+    await testInfo.attach('label-consequence-rollback', { body: JSON.stringify(observed), contentType: 'application/json' });
+  }
+});

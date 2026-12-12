@@ -53,6 +53,8 @@ services:
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # Scheduled label-consequence job, as docker-compose.e2e.yml sets it for Distributed.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       # Freeze pricing to the image's pinned LiteLLM catalog; no live GitHub fetch.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and seed/worker processes must share one key to decrypt stored credentials (see docker-compose.e2e.yml).
