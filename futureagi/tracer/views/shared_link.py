@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.utils import get_request_organization
 from tfc.middleware.workspace_context import (
@@ -27,7 +28,7 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.utils.api_contracts import validated_api_request, validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
     AccessType,
@@ -121,11 +122,15 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         organization = get_request_organization(request)
         workspace = getattr(request, "workspace", None)
 
-        if not _shared_resource_exists(
-            data["resource_type"],
-            data["resource_id"],
-            organization,
-            workspace,
+        if (
+            organization is None
+            or reads_no_workspace_rows(request)
+            or not _shared_resource_exists(
+                data["resource_type"],
+                data["resource_id"],
+                organization,
+                workspace,
+            )
         ):
             return self._gm.not_found("Shared resource not found")
 
@@ -671,13 +676,39 @@ def _in_link_workspace(link, build, *args):
         )
 
 
+def _organization_user_for_email(organization, email):
+    """Match ``email`` to an active user only within ``organization``."""
+    if organization is None:
+        return None
+    active_membership = models.Q(
+        organization_memberships__organization=organization,
+        organization_memberships__is_active=True,
+        organization_memberships__deleted=False,
+    )
+    legacy_primary = models.Q(
+        ~models.Exists(
+            OrganizationMembership._base_manager.filter(
+                user_id=models.OuterRef("pk"),
+                organization=organization,
+            )
+        ),
+        organization=organization,
+    )
+    return (
+        User.objects.filter(email__iexact=email, is_active=True)
+        .filter(active_membership | legacy_primary)
+        .distinct()
+        .first()
+    )
+
+
 def _grant_access(link, email, granted_by):
     """Add ``email`` to the link's ACL; returns ``(entry, newly_granted)``.
 
     A removed entry is soft-deleted, and the (link, email) unique constraint
     still counts it, so re-inviting restores that row instead of inserting.
     """
-    user = User.objects.filter(email=email).first()
+    user = _organization_user_for_email(link.organization, email)
     entry = SharedLinkAccess.all_objects.filter(
         shared_link=link, email__iexact=email
     ).first()
