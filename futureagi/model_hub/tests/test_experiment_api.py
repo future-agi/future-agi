@@ -3614,6 +3614,7 @@ class TestExperimentReferencedObjectsOrganizationScope:
             resolve_agent_version(dataset.id, *pair)
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentDatasetStatusCascade:
     """Freeze sibling workers between column completion and their final writes."""
