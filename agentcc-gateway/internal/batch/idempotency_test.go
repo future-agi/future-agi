@@ -63,10 +63,10 @@ func (l *chargeLedger) assertOneChargePerItem(t *testing.T, batchID string, n in
 
 // expireLease ends the batch's current lease at once, as when its replica stalls
 // past the lease TTL, without waiting for the TTL.
-func expireLease(t *testing.T, store SharedStore, id string) {
+func expireLease(t *testing.T, store ReplicatedStore, id string) {
 	t.Helper()
 	switch s := store.(type) {
-	case *memStore:
+	case *repMemStore:
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.batches[id].leaseExpiry = time.Now().Add(-time.Second)
@@ -101,7 +101,7 @@ func drainAll(t *testing.T, ps ...*Processor) {
 // result is fenced out. State-driven: the takeover happens while A's call is
 // held, and no replica heartbeats or reaps on a timer.
 func TestTwoReplicasRunningTheSameItemCallUpstreamOnceAndChargeOnce(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		ledger := newChargeLedger()
 		entered := make(chan string, 1)
@@ -179,7 +179,7 @@ func TestChargeRecordIDsAreStablePerBatchItem(t *testing.T) {
 		waitDone(t, p, b.ID)
 		ledger.assertOneChargePerItem(t, b.ID, 3)
 	})
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ledger := newChargeLedger()
 		p := fastReplica(t, ledger.handle, store)
 		b, err := p.SubmitCtx(context.Background(), testOwner, namedRequests(3), 2)
@@ -200,9 +200,9 @@ func TestChargeRecordIDsAreStablePerBatchItem(t *testing.T) {
 // before and after the batch ran, returns the same batch and creates, confirms
 // and runs nothing new. The same key with other requests is refused.
 func TestResubmitWithTheSameKeyAfterAnUnknownOutcomeReturnsTheBatchAndRunsNothingNew(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		ctx := context.Background()
-		store := &confirmStore{SharedStore: inner, failCount: 3, applied: true, failDiscard: true}
+		store := &confirmStore{ReplicatedStore: inner, failCount: 3, applied: true, failDiscard: true}
 		ledger := newChargeLedger()
 		// Only the explicit reap pass below reaps.
 		a := replicaReapingEvery(t, ledger.handle, store, time.Hour)
@@ -251,9 +251,9 @@ func TestResubmitWithTheSameKeyAfterAnUnknownOutcomeReturnsTheBatchAndRunsNothin
 // applied: 503, the batch never ran. A resubmit with the same key replaces that
 // batch under the same id and runs it, once.
 func TestResubmitWithTheSameKeyAfterADiscardedSubmitRunsTheBatchOnce(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		ctx := context.Background()
-		store := &confirmStore{SharedStore: inner, failCount: 3}
+		store := &confirmStore{ReplicatedStore: inner, failCount: 3}
 		ledger := newChargeLedger()
 		p := replicaReapingEvery(t, ledger.handle, store, time.Hour)
 		const key = "order-8"
@@ -284,7 +284,7 @@ func TestResubmitWithTheSameKeyAfterADiscardedSubmitRunsTheBatchOnce(t *testing.
 // and then reports failure, as a lost reply does. It fails Register while
 // failRegister is set and Discard while failDiscard is set.
 type flakyKeyedStore struct {
-	SharedStore
+	ReplicatedStore
 	failCreate   atomic.Bool
 	lostCreate   atomic.Bool
 	failRegister atomic.Bool
@@ -296,7 +296,7 @@ func (s *flakyKeyedStore) Create(ctx context.Context, m Meta, requests []*models
 	if s.failCreate.Load() {
 		return &StoreError{Op: "create"}
 	}
-	if err := s.SharedStore.Create(ctx, m, requests, maxAge); err != nil {
+	if err := s.ReplicatedStore.Create(ctx, m, requests, maxAge); err != nil {
 		return err
 	}
 	if s.lostCreate.Load() {
@@ -309,7 +309,7 @@ func (s *flakyKeyedStore) Register(ctx context.Context, id string, maxAge time.D
 	if s.failRegister.Load() {
 		return &StoreError{Op: "register"}
 	}
-	return s.SharedStore.Register(ctx, id, maxAge)
+	return s.ReplicatedStore.Register(ctx, id, maxAge)
 }
 
 func (s *flakyKeyedStore) Discard(ctx context.Context, id string, at time.Time, retention time.Duration) error {
@@ -317,7 +317,7 @@ func (s *flakyKeyedStore) Discard(ctx context.Context, id string, at time.Time, 
 	if s.failDiscard.Load() {
 		return &StoreError{Op: "discard", CircuitOpen: true}
 	}
-	return s.SharedStore.Discard(ctx, id, at, retention)
+	return s.ReplicatedStore.Discard(ctx, id, at, retention)
 }
 
 // An earlier submit under the key was accepted, and is running or has run. A
@@ -332,9 +332,9 @@ func TestKeyedResubmitWhoseCreateFailsAnswersWithTheAcceptedBatch(t *testing.T) 
 			name = "after it ran"
 		}
 		t.Run(name, func(t *testing.T) {
-			forEachStore(t, func(t *testing.T, inner SharedStore) {
+			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 				ctx := context.Background()
-				store := &flakyKeyedStore{SharedStore: inner}
+				store := &flakyKeyedStore{ReplicatedStore: inner}
 				ledger := newChargeLedger()
 				entered := make(chan struct{}, 2)
 				release := make(chan struct{})
@@ -417,9 +417,9 @@ func TestKeyedSubmitWhoseCreateOrRegisterFailsIsPlainOnlyWhenTheDiscardWasApplie
 		{name: "registration fails, discard fails", key: "order-17", failRegister: true, failDiscard: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			forEachStore(t, func(t *testing.T, inner SharedStore) {
+			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 				ctx := context.Background()
-				store := &flakyKeyedStore{SharedStore: inner}
+				store := &flakyKeyedStore{ReplicatedStore: inner}
 				store.failCreate.Store(tc.create == "fails")
 				store.lostCreate.Store(tc.create == "lost")
 				store.failRegister.Store(tc.failRegister)
@@ -475,7 +475,7 @@ func TestKeyedSubmitWhoseCreateOrRegisterFailsIsPlainOnlyWhenTheDiscardWasApplie
 // earlier submit under the key had accepted, running on another replica, so it
 // is an unknown outcome carrying that id, never a "try again".
 func TestKeyedSubmitToAStoppingReplicaIsAnUnknownOutcome(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		h := newCountingHandler()
 		running := replicaReapingEvery(t, h.handle, store, time.Hour)
@@ -538,7 +538,7 @@ func TestLocalResubmitWithTheSameKeyReturnsTheBatch(t *testing.T) {
 // Create refuses an existing id, in one step with the check, unless its batch
 // ended without ever being accepted and carries the same request hash.
 func TestCreateReplacesOnlyADiscardedNeverAcceptedBatch(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		m := Meta{ID: "batch-keyed", Owner: testOwner, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now(), RequestHash: "hash-a"}
 		if err := store.Create(ctx, m, namedRequests(1), time.Hour); err != nil {

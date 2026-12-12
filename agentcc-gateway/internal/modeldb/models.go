@@ -18,4 +18,5 @@ func init() {
 		log.Fatalf("failed to parse embedded litellm pricing data: %v", err)
 	}
 	addDecisionModels(BundledModels)
+	addFrontierModels(BundledModels)
 }
