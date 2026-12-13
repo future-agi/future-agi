@@ -435,27 +435,44 @@ func applyKeyRoutingMetadata(rc *models.RequestContext, apiKey *authpkg.APIKey) 
 	}
 }
 
-// applyOrgProviderOverride checks if the org has a custom API key for the
-// resolved provider and returns a provider instance with the org's key.
-// If no override exists, returns the original provider unchanged.
-func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider) providers.Provider {
+// orgProviderOverride returns the org's own provider instance for providerID
+// when the org has enabled credentials for it. It returns (nil, nil) when no
+// enabled org credentials exist for providerID, or (nil, err) when they do but
+// building the provider instance fails.
+func (h *Handlers) orgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string) (providers.Provider, error) {
 	if orgCfg == nil || h.orgProviderCache == nil || orgID == "" {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the org has a custom config for this provider.
 	provCfg, ok := orgCfg.Providers[providerID]
 	if !ok || provCfg == nil || !provCfg.HasCredentials() {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the provider is enabled for this org.
 	if !provCfg.Enabled {
-		return provider
+		return nil, nil
 	}
 
 	// Get or create a cached provider instance with the org's API key.
 	orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	slog.Debug("using per-org provider API key",
+		"org_id", orgID,
+		"provider", providerID,
+	)
+	return orgProvider, nil
+}
+
+// applyOrgProviderOverride checks if the org has a custom API key for the
+// resolved provider and returns a provider instance with the org's key.
+// If no override exists, returns the original provider unchanged.
+func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider) providers.Provider {
+	orgProvider, err := h.orgProviderOverride(orgID, orgCfg, providerID)
 	if err != nil {
 		slog.Warn("failed to create org provider override, using base provider",
 			"org_id", orgID,
@@ -464,11 +481,9 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 		)
 		return provider
 	}
-
-	slog.Debug("using per-org provider API key",
-		"org_id", orgID,
-		"provider", providerID,
-	)
+	if orgProvider == nil {
+		return provider
+	}
 	return orgProvider
 }
 
@@ -1544,7 +1559,17 @@ func (h *Handlers) resolveLockedProvider(ctx context.Context, rc *models.Request
 		return nil, err
 	}
 	if h.orgProvidersOnly(ctx, rc) {
-		if p := h.applyOrgProviderOverride(orgID, orgCfg, lockTarget, nil); p != nil {
+		p, err := h.orgProviderOverride(orgID, orgCfg, lockTarget)
+		if err != nil {
+			slog.Warn("failed to create org provider for provider lock",
+				"org_id", orgID,
+				"provider", lockTarget,
+				"model", rc.Model,
+				"error", models.RedactSecrets(err.Error()),
+			)
+			return nil, orgProviderError(rc.Model, lockTarget, err)
+		}
+		if p != nil {
 			return p, nil
 		}
 	}
