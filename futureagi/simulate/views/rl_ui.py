@@ -17,18 +17,15 @@ from simulate.serializers.rl_ui import (
     RlUiHeldOutQuerySerializer,
     RlUiHeldOutSerializer,
     RlUiHeldOutStartRequestSerializer,
-    RlUiLockListSerializer,
     RlUiPassRuleListSerializer,
     RlUiRunDetailSerializer,
     RlUiRunListSerializer,
     RlUiRunLogListSerializer,
     RlUiRunScopedQuerySerializer,
-    RlUiRunsListQuerySerializer,
     RlUiRunsQuerySerializer,
     RlUiScenarioListSerializer,
     RlUiScenariosQuerySerializer,
     RlUiSupportSerializer,
-    RlUiWorkspaceRunListSerializer,
 )
 from simulate.services import rl_ui, rl_ui_runs
 from simulate.services.hosted_harness import HostedHarnessError
@@ -47,12 +44,11 @@ class _RlUiView(APIView):
         return super().handle_exception(exc)
 
     @staticmethod
-    def _target(request, environment_id=None, suite_release_id=None, require_lock=True):
+    def _target(request, environment_id=None, suite_release_id=None):
         return rl_ui_runs.resolve_ui_target(
             request,
             environment_id=environment_id,
             suite_release_id=suite_release_id,
-            require_lock=require_lock,
         )
 
     @staticmethod
@@ -192,50 +188,18 @@ class RlUiRunLogsView(_RlUiView):
         )
 
 
-class RlUiWorkspaceRunsView(_RlUiView):
-    """Runs of every environment of the workspace, for the RL training page."""
-
-    @validated_request(
-        query_serializer=RlUiRunsQuerySerializer,
-        responses={200: RlUiWorkspaceRunListSerializer},
-    )
-    def get(self, request):
-        page, page_size = self._page_args(request)
-        return Response(
-            rl_ui_runs.list_workspace_runs(request, page=page, page_size=page_size)
-        )
-
-
-class RlUiLocksView(_RlUiView):
-    """Every lock an environment has had, active or not, newest first."""
-
-    @validated_request(responses={200: RlUiLockListSerializer})
-    def get(self, request, environment_id):
-        return Response(rl_ui_runs.list_locks(request, environment_id))
-
-
 class RlUiRunsView(_RlUiView):
     @validated_request(
-        query_serializer=RlUiRunsListQuerySerializer,
+        query_serializer=RlUiRunsQuerySerializer,
         responses={200: RlUiRunListSerializer},
     )
     def get(self, request, environment_id=None, suite_release_id=None):
-        # Past locks' runs stay readable after the environment is unlocked.
         target = self._target(
-            request,
-            environment_id=environment_id,
-            suite_release_id=suite_release_id,
-            require_lock=False,
+            request, environment_id=environment_id, suite_release_id=suite_release_id
         )
         page, page_size = self._page_args(request)
         return Response(
-            rl_ui_runs.list_runs(
-                request,
-                target,
-                lock_id=request.validated_query_data.get("lock"),
-                page=page,
-                page_size=page_size,
-            )
+            rl_ui_runs.list_runs(request, target, page=page, page_size=page_size)
         )
 
 
@@ -243,10 +207,7 @@ class RlUiRunDetailView(_RlUiView):
     @validated_request(responses={200: RlUiRunDetailSerializer})
     def get(self, request, run_ref, environment_id=None, suite_release_id=None):
         target = self._target(
-            request,
-            environment_id=environment_id,
-            suite_release_id=suite_release_id,
-            require_lock=False,
+            request, environment_id=environment_id, suite_release_id=suite_release_id
         )
         return Response(rl_ui_runs.get_run(request, target, run_ref))
 
