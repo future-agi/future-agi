@@ -13,6 +13,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import jwt
@@ -21,7 +22,6 @@ import structlog
 from django.conf import settings
 
 logger = structlog.get_logger(__name__)
-_UNSET_POLICY_WARNED = False
 
 # Single source of truth for E.164 format across platform phone validation lanes
 # (mirrors ALK src/fi/simulate/agent/definition.py).
@@ -101,6 +101,17 @@ def _normalize_prefixes(raw: Any) -> tuple[str, ...]:
     return tuple(prefixes)
 
 
+@lru_cache(maxsize=1)
+def _warn_unset_dial_policy_once() -> None:
+    logger.warning(
+        "outbound_dial_destination_policy_unset",
+        detail=(
+            "PLATFORM_DIAL_ALLOWED_PREFIXES and PLATFORM_DIAL_BLOCKED_PREFIXES "
+            "are empty; allowing destination without prefix restriction."
+        ),
+    )
+
+
 def dial_destination_error(number: str) -> str | None:
     """Return the refusal reason when ``number`` violates platform dial policy, else None.
 
@@ -109,7 +120,6 @@ def dial_destination_error(number: str) -> str | None:
     prefix wins ties. When both lists are empty, every valid number is allowed and a
     warning is logged (OSS-safe default; Cloud sets explicit prefix lists).
     """
-    global _UNSET_POLICY_WARNED
     # shortcut: prefix lists rather than phonenumbers.number_type() to avoid pulling
     # phonenumbers into the base OSS image; carrier geo permissions remain the primary backstop.
     allowed = _normalize_prefixes(
@@ -119,15 +129,7 @@ def dial_destination_error(number: str) -> str | None:
         getattr(settings, "PLATFORM_DIAL_BLOCKED_PREFIXES", ())
     )
     if not allowed and not blocked:
-        if not _UNSET_POLICY_WARNED:
-            _UNSET_POLICY_WARNED = True
-            logger.warning(
-                "outbound_dial_destination_policy_unset",
-                detail=(
-                    "PLATFORM_DIAL_ALLOWED_PREFIXES and PLATFORM_DIAL_BLOCKED_PREFIXES "
-                    "are empty; allowing destination without prefix restriction."
-                ),
-            )
+        _warn_unset_dial_policy_once()
         return None
 
     cleaned = str(number or "").strip()

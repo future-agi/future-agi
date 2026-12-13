@@ -214,7 +214,7 @@ def test_dial_destination_policy_unset_allows_all_and_logs_warning_once(
 ):
     settings.PLATFORM_DIAL_ALLOWED_PREFIXES = []
     settings.PLATFORM_DIAL_BLOCKED_PREFIXES = []
-    monkeypatch.setattr(phone_telephony_mod, "_UNSET_POLICY_WARNED", False)
+    phone_telephony_mod._warn_unset_dial_policy_once.cache_clear()
     warnings: list[str] = []
     monkeypatch.setattr(
         phone_telephony_mod.logger,
@@ -224,6 +224,7 @@ def test_dial_destination_policy_unset_allows_all_and_logs_warning_once(
     assert dial_destination_error("+88123456789") is None
     assert dial_destination_error("+88123456789") is None
     assert warnings == ["outbound_dial_destination_policy_unset"]
+    phone_telephony_mod._warn_unset_dial_policy_once.cache_clear()
 
 
 @pytest.mark.parametrize(
