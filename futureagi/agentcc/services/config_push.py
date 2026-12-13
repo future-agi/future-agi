@@ -327,7 +327,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # A name saved more than once is ambiguous and is never filled.
         repeated = ambiguous_check_names(policy.checks)
         stored_map[str(policy.id)] = {
-            check.get("name"): check.get("config") or {}
+            check.get("name"): check
             for check in (policy.checks or [])
             if isinstance(check, dict)
             and check.get("name")
@@ -368,9 +368,20 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # A stored credential goes only to the destination it was saved for:
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
-        stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(
-            cfg if isinstance(cfg, dict) else check, stored
+        stored_check = stored_map.get(pid, {}).get(check_name)
+        stored_cfg = (
+            stored_check.get("config") if isinstance(stored_check, dict) else None
+        )
+        destination_matches = (
+            isinstance(stored_check, dict)
+            and same_destination(check, stored_check)
+            and (
+                (not isinstance(cfg, dict) and not isinstance(stored_cfg, dict))
+                or same_destination(
+                    cfg if isinstance(cfg, dict) else {},
+                    stored_cfg if isinstance(stored_cfg, dict) else {},
+                )
+            )
         )
         dropped = False
         if isinstance(cfg, dict):
