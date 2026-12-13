@@ -19,7 +19,6 @@ from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
-from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.oauth_provider import _principal_is_active
 from mcp_server.oauth_revocation import (
     connection_api_key_is_usable,
