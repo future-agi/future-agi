@@ -3166,6 +3166,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     CustomEvalConfig.objects.using("default")
                     .filter(
                         eval_tasks=eval_task,
+                        deleted=False,
                         project__deleted=False,
                         project__organization_id=eval_task.project.organization_id,
                     )
@@ -3300,8 +3301,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
-                if requested_evals is not None and preserved_hidden_evals:
-                    eval_task.evals.add(*preserved_hidden_evals)
+                if requested_evals is not None:
+                    if preserved_hidden_evals:
+                        eval_task.evals.add(*preserved_hidden_evals)
+                    kept_eval_ids = new_evals | preserved_hidden_evals
+                    EvalTask.evals.through.objects.using("default").filter(
+                        evaltask_id=eval_task.id
+                    ).exclude(customevalconfig_id__in=kept_eval_ids).delete()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)
                 if effective_run_type == RunType.CONTINUOUS and (
