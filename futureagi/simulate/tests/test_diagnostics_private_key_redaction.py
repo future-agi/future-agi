@@ -356,7 +356,7 @@ def test_alk_source_bridge_redacts_private_key_and_tokens_before_stderr_tail(
         alk_source_bridge.STDERR_TAIL_CHARS - len(url_secret) - len(url_suffix) - 2
     )
     stderr_url = (
-        ("b" * 2000) + "postgres://admin:" + url_secret + url_suffix + tail_after_url
+        ("b" * 2000) + "\npostgres://admin:" + url_secret + url_suffix + tail_after_url
     )
 
     # Confirm the raw tails slice off the headers/prefixes before each secret.

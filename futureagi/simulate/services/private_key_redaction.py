@@ -93,12 +93,12 @@ def _is_boundary_line(stripped: str) -> bool:
 def _is_base64_key_chunk(token: str, *, near_boundary: bool = False) -> bool:
     if not token or not _STRICT_BASE64.match(token):
         return False
+    if _PLAIN_LOWER_WORD.match(token) or _PLAIN_TITLE_WORD.match(token):
+        return len(token) >= 32
     if near_boundary:
         return True
     if len(token) < 4:
         return False
-    if _PLAIN_LOWER_WORD.match(token) or _PLAIN_TITLE_WORD.match(token):
-        return len(token) >= 32
     if _PLAIN_UPPER_WORD.match(token):
         return len(token) >= 16 or (len(token) >= 8 and len(token) % 4 == 0)
     if len(token) >= 16:
@@ -677,10 +677,10 @@ def _is_wrapped_base64_line(
         return False
     if not allow_padding and "=" in stripped:
         return False
-    if near_boundary and allow_padding:
-        return True
     if _PLAIN_LOWER_WORD.match(stripped) or _PLAIN_TITLE_WORD.match(stripped):
         return False
+    if near_boundary and allow_padding:
+        return True
     if _PLAIN_UPPER_WORD.match(stripped):
         return len(stripped) >= 16 or (len(stripped) >= 8 and len(stripped) % 4 == 0)
     if allow_padding and stripped.endswith("="):
