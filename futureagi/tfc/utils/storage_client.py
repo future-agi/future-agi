@@ -432,6 +432,10 @@ PRIVATE_PREFIXES = (
     # Knowledge base files: models read them through short-lived signed URLs,
     # users through the authenticated download route.
     "knowledge-base/",
+    # RL session logs and reviewed environment contracts: only the backend
+    # reads them, with its own keys.
+    "rl-logs/",
+    "environment-contracts/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 

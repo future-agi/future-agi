@@ -574,7 +574,13 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-trial-media/",
     # Knowledge base files, read through short-lived signed URLs.
     "knowledge-base/",
+    # RL session logs and reviewed environment contracts, read only by the
+    # backend.
+    "rl-logs/",
+    "environment-contracts/",
 )
+# Read only by the backend with its own keys, never served by URL.
+BACKEND_ONLY_PREFIXES = ("rl-logs/", "environment-contracts/")
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {
     f"arn:aws:s3:::futureagi/{prefix}*"
@@ -1111,6 +1117,40 @@ def test_versitygw_new_bucket_denies_agent_source_without_a_condition(monkeypatc
     (denial,) = _ours(policy)
     assert "Condition" not in denial
     assert set(denial["Resource"]) == PRIVATE_RESOURCES
+
+
+@pytest.mark.parametrize("prefix", BACKEND_ONLY_PREFIXES)
+def test_versitygw_policy_denies_anonymous_reads_under(prefix, monkeypatch):
+    """The bundled VersityGW applies the denial to unsigned requests, so nobody
+    reads these objects by URL; the backend's signed reads still pass."""
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=False)
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    (denial,) = _ours(policy)
+    assert denial["Effect"] == "Deny"
+    assert denial["Principal"] == {"AWS": ["*"]}
+    assert denial["Action"] == ["s3:GetObject"]
+    assert f"arn:aws:s3:::futureagi/{prefix}*" in denial["Resource"]
+    assert "Condition" not in denial
+
+
+@pytest.mark.parametrize("prefix", BACKEND_ONLY_PREFIXES)
+def test_minio_policy_denies_anonymous_reads_under(prefix, monkeypatch):
+    storage_client = _bundled(monkeypatch)
+    client = FakeBucketClient(exists=False)
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    (denial,) = _ours(policy)
+    assert denial["Effect"] == "Deny"
+    assert denial["Principal"] == {"AWS": ["*"]}
+    assert denial["Action"] == ["s3:GetObject"]
+    assert f"arn:aws:s3:::futureagi/{prefix}*" in denial["Resource"]
+    assert denial["Condition"] == {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
 
 
 @pytest.mark.parametrize(
