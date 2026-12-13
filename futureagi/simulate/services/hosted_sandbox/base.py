@@ -93,7 +93,26 @@ class SandboxProviderError(RuntimeError):
         self.unverified_sandbox_id = unverified_sandbox_id
 
 
-class SandboxCapacityError(SandboxProviderError):
+class SandboxProviderRetryableError(SandboxProviderError):
+    """Transient provider capacity/rate-limit (429) or 5xx error safe to retry."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status_code,
+            unverified_sandbox_id=unverified_sandbox_id,
+        )
+        self.retry_after = retry_after
+
+
+class SandboxCapacityError(SandboxProviderRetryableError):
     def __init__(
         self,
         message: str,
@@ -105,6 +124,7 @@ class SandboxCapacityError(SandboxProviderError):
         super().__init__(
             message,
             status_code=status_code,
+            retry_after=retry_after_seconds,
             unverified_sandbox_id=unverified_sandbox_id,
         )
         self.retry_after_seconds = retry_after_seconds

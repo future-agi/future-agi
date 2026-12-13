@@ -18,8 +18,9 @@ type ResourceStats struct {
 // ScrubResourceSpans scrubs one ResourceSpans in place, for a project whose
 // PII redaction is on, and returns the number of spans it walked:
 //
-//   - resource attributes, under the content-key rule (ScrubContentAttributes);
-//   - every span's attributes, under the content-key rule;
+//   - resource attributes, under the content-key and whole-value-key rules
+//     (ScrubContentAttributes);
+//   - every span's attributes, under the same rules;
 //   - every span's status message, as a content attribute string;
 //   - every span event's attributes, every value (ScrubAllAttributes).
 //
@@ -40,13 +41,13 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 	if c == nil {
 		return st, errValueNilCache
 	}
-	st.Unscannable += valueScrubAttributes(rs.Resource().Attributes(), c, IsContentKey)
+	st.Unscannable += valueScrubAttributes(rs.Resource().Attributes(), c, isScrubbedAttributeKey)
 	scopes := rs.ScopeSpans()
 	for i := 0; i < scopes.Len(); i++ {
 		spans := scopes.At(i).Spans()
 		for j := 0; j < spans.Len(); j++ {
 			sp := spans.At(j)
-			st.Unscannable += valueScrubAttributes(sp.Attributes(), c, IsContentKey)
+			st.Unscannable += valueScrubAttributes(sp.Attributes(), c, isScrubbedAttributeKey)
 			if msg := sp.Status().Message(); msg != "" {
 				v := pcommon.NewValueStr(msg)
 				st.Unscannable += valueScrubOne(v, c)
@@ -87,8 +88,9 @@ type ProjectDemand struct {
 
 // Add returns the estimated scan work that rs adds to the groups already
 // added. It selects what the walk selects: resource and span attribute
-// values under the content-key rule, every span event attribute value, and
-// every status message. Top-level attribute names and call-number strings
+// values under the content-key and whole-value-key rules, every span event
+// attribute value, and every status message. Top-level attribute names and
+// call-number strings
 // are not scanned and are not counted; the keys of nested maps are. An
 // integer counts its decimal digits only when the walk scans it as a number,
 // and a media data URI counts only its header. Text the walk masks without a
@@ -106,13 +108,13 @@ type ProjectDemand struct {
 //     fill sooner and rescan repeats that the estimate counted once.
 //   - Bytes only approximate the candidate findings a scan charges.
 func (d *ProjectDemand) Add(rs ptrace.ResourceSpans) int {
-	n := d.attributes(rs.Resource().Attributes(), IsContentKey)
+	n := d.attributes(rs.Resource().Attributes(), isScrubbedAttributeKey)
 	scopes := rs.ScopeSpans()
 	for i := 0; i < scopes.Len(); i++ {
 		spans := scopes.At(i).Spans()
 		for j := 0; j < spans.Len(); j++ {
 			sp := spans.At(j)
-			n += d.attributes(sp.Attributes(), IsContentKey)
+			n += d.attributes(sp.Attributes(), isScrubbedAttributeKey)
 			n += d.leaf(sp.Status().Message())
 			events := sp.Events()
 			for k := 0; k < events.Len(); k++ {
