@@ -78,6 +78,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -117,10 +118,13 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.SpeechRequest.Model
 	var audioData []byte
 	var contentType string
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		audioStream, ct, err := sp.CreateSpeech(ctx, rc.SpeechRequest)
+	callSpeech := func(ctx context.Context, rc *models.RequestContext, target providers.SpeechProvider) error {
+		audioStream, ct, err := target.CreateSpeech(ctx, rc.SpeechRequest)
 		if err != nil {
 			return err
 		}
@@ -138,6 +142,23 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		rc.SetMetadata("response_content_type", ct)
 		rc.SetMetadata("response_size_bytes", strconv.Itoa(len(data)))
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbSP, ok := p.(providers.SpeechProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.SpeechRequest.Model = upstreamModel
+				return callSpeech(ctx, rc, fbSP)
+			})
+			if err != nil {
+				rc.SpeechRequest.Model = originalModel
+			}
+			return err
+		}
+		return callSpeech(ctx, rc, sp)
 	}
 
 	if err := h.processInputInspection(ctx, rc, "audio.speech", providerCall); err != nil {
@@ -229,6 +250,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -265,8 +287,11 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := tp.CreateTranslation(ctx, rc.TranslationReq)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.TranslationReq.Model
+	callTranslation := func(ctx context.Context, rc *models.RequestContext, target providers.TranslationProvider) error {
+		resp, err := target.CreateTranslation(ctx, rc.TranslationReq)
 		if err != nil {
 			return err
 		}
@@ -276,6 +301,23 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
 		}
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbTP, ok := p.(providers.TranslationProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.TranslationReq.Model = upstreamModel
+				return callTranslation(ctx, rc, fbTP)
+			})
+			if err != nil {
+				rc.TranslationReq.Model = originalModel
+			}
+			return err
+		}
+		return callTranslation(ctx, rc, tp)
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
@@ -370,6 +412,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -406,8 +449,11 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := tp.CreateTranscription(ctx, rc.TranscriptionReq)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.TranscriptionReq.Model
+	callTranscription := func(ctx context.Context, rc *models.RequestContext, target providers.TranscriptionProvider) error {
+		resp, err := target.CreateTranscription(ctx, rc.TranscriptionReq)
 		if err != nil {
 			return err
 		}
@@ -419,6 +465,23 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
 		}
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbTP, ok := p.(providers.TranscriptionProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.TranscriptionReq.Model = upstreamModel
+				return callTranscription(ctx, rc, fbTP)
+			})
+			if err != nil {
+				rc.TranscriptionReq.Model = originalModel
+			}
+			return err
+		}
+		return callTranscription(ctx, rc, tp)
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
@@ -576,6 +639,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -623,12 +687,32 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 
 	// Post-plugins run once the stream has ended, when the audio size is known.
 	rc.IsStream = true
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.SpeechRequest.Model
 	var audioStream io.ReadCloser
 	var contentType string
-	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
+	callSpeechStream := func(ctx context.Context, rc *models.RequestContext, target providers.SpeechProvider) error {
 		var callErr error
-		audioStream, contentType, callErr = sp.CreateSpeech(ctx, rc.SpeechRequest)
+		audioStream, contentType, callErr = target.CreateSpeech(ctx, rc.SpeechRequest)
 		return callErr
+	}
+	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbSP, ok := p.(providers.SpeechProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.SpeechRequest.Model = upstreamModel
+				return callSpeechStream(ctx, rc, fbSP)
+			})
+			if err != nil {
+				rc.SpeechRequest.Model = originalModel
+			}
+			return err
+		}
+		return callSpeechStream(ctx, rc, sp)
 	}); err != nil {
 		models.WriteErrorFromError(w, err)
 		return

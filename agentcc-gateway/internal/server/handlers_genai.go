@@ -188,12 +188,12 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		call := func(ctx context.Context) ([]byte, int, error) {
-			return gp.GenAICountTokens(ctx, model, body, googleHeaders)
+		call := func(ctx context.Context, target providers.GenAINativeProvider, targetModel string) ([]byte, int, error) {
+			return target.GenAICountTokens(ctx, targetModel, body, googleHeaders)
 		}
 		if action == "embedContent" {
-			call = func(ctx context.Context) ([]byte, int, error) {
-				respBody, status, err := gp.EmbedContent(ctx, model, body, googleHeaders)
+			call = func(ctx context.Context, target providers.GenAINativeProvider, targetModel string) ([]byte, int, error) {
+				respBody, status, err := target.EmbedContent(ctx, targetModel, body, googleHeaders)
 				if err == nil && status >= http.StatusOK && status < http.StatusMultipleChoices {
 					// Only an embedding that was made is billed.
 					rc.Metadata["input_characters"] = strconv.Itoa(genaifmt.EmbedInputCharacters(body))
@@ -201,7 +201,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 				return respBody, status, err
 			}
 		}
-		h.handleGenAINativeOnly(ctx, w, rc, call)
+		h.handleGenAINativeOnly(ctx, w, rc, gp, model, call)
 		return
 	}
 
@@ -339,17 +339,20 @@ func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerMo
 // ─── Native pass-through helpers ─────────────────────────────────────────────
 
 func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, reqBody []byte, headers map[string]string) {
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
 	var respBody []byte
 	var rejection *models.APIError
 
-	err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+	callNative := func(ctx context.Context, rc *models.RequestContext, target providers.GenAINativeProvider, targetModel string) error {
+		rejection = nil
 		var statusCode int
 		var callErr error
-		respBody, statusCode, callErr = gp.GenerateContent(ctx, model, reqBody, headers)
+		respBody, statusCode, callErr = target.GenerateContent(ctx, targetModel, reqBody, headers)
 		if callErr != nil {
 			return callErr
 		}
-		recordServedBy(rc, gp)
+		recordServedBy(rc, target)
 		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
 			return rejection
 		}
@@ -357,6 +360,48 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
 		setNativeOutputProjection(rc, "google", respBody)
 		return nil
+	}
+
+	err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				if fbGP, ok := p.(providers.GenAINativeProvider); ok {
+					return callNative(ctx, rc, fbGP, providers.ResolveModelName(upstreamModel))
+				}
+				rejection = nil
+				translator, ok := translation.InboundFor("google")
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq, _, err := translator.RequestToCanonical(reqBody)
+				if err != nil {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq.Model = upstreamModel
+				canonicalReq.Stream = false
+				canonicalReq.TranslatedFrom = "google"
+				noteRouteDrops(w, rc, p, canonicalReq)
+				canonicalResp, callErr := p.ChatCompletion(ctx, canonicalReq)
+				if callErr != nil {
+					return callErr
+				}
+				recordServedBy(rc, p)
+				rc.Response = canonicalResp
+				if canonicalResp.Model != "" {
+					rc.ResolvedModel = canonicalResp.Model
+				}
+				out, err := translator.ResponseFromCanonical(canonicalResp)
+				if err != nil {
+					return err
+				}
+				respBody = out
+				applyGenAIUsage(rc, respBody)
+				rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
+				setNativeOutputProjection(rc, "google", respBody)
+				return nil
+			})
+		}
+		return callNative(ctx, rc, gp, model)
 	})
 	if err != nil {
 		if rejection != nil {
@@ -379,18 +424,24 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 }
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, reqBody []byte, headers map[string]string) {
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
 	var stream io.ReadCloser
 	var rejection *models.APIError
+	var canonicalTranslator translation.InboundTranslator
+	var canonicalRawCh <-chan models.StreamChunk
+	var canonicalErrCh <-chan error
+	var canonicalFirst *models.StreamChunk
 
-	// Post-plugins wait for the closing chunk, where the counts arrive.
-	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+	callNative := func(ctx context.Context, rc *models.RequestContext, target providers.GenAINativeProvider, targetModel string) error {
+		rejection = nil
 		var statusCode int
 		var callErr error
-		stream, statusCode, callErr = gp.StreamGenerateContent(ctx, model, reqBody, headers)
+		stream, statusCode, callErr = target.StreamGenerateContent(ctx, targetModel, reqBody, headers)
 		if callErr != nil {
 			return callErr
 		}
-		recordServedBy(rc, gp)
+		recordServedBy(rc, target)
 		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
 			if stream != nil {
 				stream.Close()
@@ -399,6 +450,49 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			return rejection
 		}
 		return nil
+	}
+
+	// Post-plugins wait for the closing chunk, where the counts arrive.
+	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				if fbGP, ok := p.(providers.GenAINativeProvider); ok {
+					return callNative(ctx, rc, fbGP, providers.ResolveModelName(upstreamModel))
+				}
+				rejection = nil
+				translator, ok := translation.InboundFor("google")
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq, _, err := translator.RequestToCanonical(reqBody)
+				if err != nil {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq.Model = upstreamModel
+				canonicalReq.Stream = true
+				canonicalReq.TranslatedFrom = "google"
+				noteRouteDrops(w, rc, p, canonicalReq)
+				rawCh, errCh := p.StreamChatCompletion(ctx, canonicalReq)
+				if rawCh == nil {
+					return models.ErrInternal("no stream from provider")
+				}
+				first, err := waitForFirstStreamChunk(ctx, rawCh, errCh)
+				if err != nil {
+					var apiErr *models.APIError
+					if errors.As(err, &apiErr) {
+						return apiErr
+					}
+					return deadlineAsTimeout(ctx, models.ErrUpstreamProvider(0, "provider stream could not start"))
+				}
+				recordServedBy(rc, p)
+				canonicalTranslator = translator
+				canonicalRawCh = rawCh
+				canonicalErrCh = errCh
+				canonicalFirst = first
+				return nil
+			})
+		}
+		return callNative(ctx, rc, gp, model)
 	}); err != nil {
 		if stream != nil {
 			stream.Close()
@@ -407,6 +501,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			h.setAgentccHeaders(w, rc)
 		}
 		writeGenAIErrorFromError(w, err)
+		return
+	}
+
+	if canonicalFirst != nil {
+		h.relayGenAICanonicalStream(ctx, w, rc, canonicalTranslator, canonicalRawCh, canonicalErrCh, canonicalFirst)
 		return
 	}
 
@@ -609,13 +708,16 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // handleGenAINativeOnly serves countTokens and embedContent. They have no
 // canonical form, but still go through the pipeline: without it the key is
 // never authenticated, and the call is neither rate-limited nor logged.
-func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
+func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, call func(context.Context, providers.GenAINativeProvider, string) ([]byte, int, error)) {
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
 	var respBody []byte
 	var rejection *models.APIError
-	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	run := func(ctx context.Context, target providers.GenAINativeProvider, targetModel string) error {
+		rejection = nil
 		var statusCode int
 		var callErr error
-		respBody, statusCode, callErr = call(ctx)
+		respBody, statusCode, callErr = call(ctx, target, targetModel)
 		if callErr != nil {
 			return callErr
 		}
@@ -623,6 +725,18 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 			return rejection
 		}
 		return nil
+	}
+	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				fbGP, ok := p.(providers.GenAINativeProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				return run(ctx, fbGP, providers.ResolveModelName(upstreamModel))
+			})
+		}
+		return run(ctx, gp, model)
 	}); err != nil {
 		if rejection != nil {
 			h.setAgentccHeaders(w, rc)
@@ -655,18 +769,34 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 ) {
 	// Without this the pipeline sees a nil rc.Request.
 	rc.Request = canonicalReq
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	originalModel := canonicalReq.Model
 
 	var canonicalResp *models.ChatCompletionResponse
-	err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
-		noteRouteDrops(w, rc, provider, canonicalReq)
+	callCanonical := func(ctx context.Context, rc *models.RequestContext, target providers.Provider) error {
+		noteRouteDrops(w, rc, target, canonicalReq)
 		var callErr error
-		canonicalResp, callErr = provider.ChatCompletion(ctx, canonicalReq)
+		canonicalResp, callErr = target.ChatCompletion(ctx, canonicalReq)
 		if callErr != nil {
 			return callErr
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, target)
 		rc.Response = canonicalResp
 		return nil
+	}
+	err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				canonicalReq.Model = upstreamModel
+				return callCanonical(ctx, rc, p)
+			})
+			if err != nil {
+				canonicalReq.Model = originalModel
+			}
+			return err
+		}
+		return callCanonical(ctx, rc, provider)
 	})
 	if err != nil {
 		var apiErr *models.APIError
@@ -752,14 +882,17 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	canonicalReq *models.ChatCompletionRequest,
 ) {
 	rc.Request = canonicalReq
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	originalModel := canonicalReq.Model
 
 	var rawChunkCh <-chan models.StreamChunk
 	var errCh <-chan error
 	var first *models.StreamChunk
 
-	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
-		noteRouteDrops(w, rc, provider, canonicalReq)
-		rawChunkCh, errCh = provider.StreamChatCompletion(ctx, canonicalReq)
+	startStream := func(ctx context.Context, rc *models.RequestContext, target providers.Provider) error {
+		noteRouteDrops(w, rc, target, canonicalReq)
+		rawChunkCh, errCh = target.StreamChatCompletion(ctx, canonicalReq)
 		if rawChunkCh == nil {
 			return models.ErrInternal("no stream from provider")
 		}
@@ -774,8 +907,22 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			}
 			return deadlineAsTimeout(ctx, models.ErrUpstreamProvider(0, "provider stream could not start"))
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, target)
 		return nil
+	}
+
+	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				canonicalReq.Model = upstreamModel
+				return startStream(ctx, rc, p)
+			})
+			if err != nil {
+				canonicalReq.Model = originalModel
+			}
+			return err
+		}
+		return startStream(ctx, rc, provider)
 	}); err != nil {
 		writeGenAIErrorFromError(w, err)
 		return
@@ -789,6 +936,18 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		writeGenAIErrorFromError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
+	h.relayGenAICanonicalStream(ctx, w, rc, translator, rawChunkCh, errCh, first)
+}
+
+func (h *Handlers) relayGenAICanonicalStream(
+	ctx context.Context,
+	w http.ResponseWriter,
+	rc *models.RequestContext,
+	translator translation.InboundTranslator,
+	rawChunkCh <-chan models.StreamChunk,
+	errCh <-chan error,
+	first *models.StreamChunk,
+) {
 
 	// Forward the already-read chunk to both the translator and usage tracker.
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, *first)

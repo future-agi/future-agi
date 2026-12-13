@@ -177,13 +177,16 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, reqBody []byte, orgID string) {
 	// Wrap the provider call so it runs through the pipeline engine
 	// (auth, rate limiting, budget, cost, logging, guardrails).
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	originalResolvedModel := rc.ResolvedModel
 	var respBody []byte
-	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
-		body, status, err := rp.CreateResponse(callCtx, reqBody)
+	call := func(callCtx context.Context, callRC *models.RequestContext, target providers.ResponsesProvider, callBody []byte) error {
+		body, status, err := target.CreateResponse(callCtx, callBody)
 		if err != nil {
 			return responsesCallError(callCtx, status, err)
 		}
-		recordServedBy(callRC, rp)
+		recordServedBy(callRC, target)
 		var result responsesPayload
 		if err := json.Unmarshal(body, &result); err != nil {
 			return models.UpstreamRejection(http.StatusOK)
@@ -200,6 +203,27 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		callRC.GuardrailResponse = assistantText(responsesOutputText(body))
 		setNativeOutputProjection(callRC, "responses", body)
 		return nil
+	}
+	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if resolvedFallbackRefused(callRC, boundFallback) {
+			err := h.callResolvedModelFallbacks(callCtx, callRC, nil, func(p providers.Provider, upstreamModel string) error {
+				fbRP, ok := p.(providers.ResponsesProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				fbBody, err := rewriteRequestModel(reqBody, upstreamModel)
+				if err != nil {
+					return err
+				}
+				callRC.ResolvedModel = upstreamModel
+				return call(callCtx, callRC, fbRP, fbBody)
+			})
+			if err != nil {
+				callRC.ResolvedModel = originalResolvedModel
+			}
+			return err
+		}
+		return call(callCtx, callRC, rp, reqBody)
 	}
 
 	if err := h.processTextInspection(ctx, rc, "responses.create", providerCall); err != nil {
@@ -247,19 +271,47 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, reqBody []byte, orgID string) {
 	// Run pre-plugins (auth, rate limit, budget, guardrails) via engine.Process.
 	// The provider call starts the stream; post-plugins run after the stream ends.
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	originalResolvedModel := rc.ResolvedModel
 	var stream io.ReadCloser
-	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
-		s, status, err := rp.StreamResponse(callCtx, reqBody)
+	call := func(callCtx context.Context, callRC *models.RequestContext, target providers.ResponsesProvider, callBody []byte) error {
+		s, status, err := target.StreamResponse(callCtx, callBody)
 		if err != nil {
 			return responsesCallError(callCtx, status, err)
 		}
 		if s == nil {
 			return models.ErrInternal("no stream from provider")
 		}
-		recordServedBy(callRC, rp)
+		recordServedBy(callRC, target)
 		stream = s
 		callRC.IsStream = true
 		return nil
+	}
+	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if resolvedFallbackRefused(callRC, boundFallback) {
+			err := h.callResolvedModelFallbacks(callCtx, callRC, nil, func(p providers.Provider, upstreamModel string) error {
+				fbRP, ok := p.(providers.ResponsesProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				fbBody, err := rewriteRequestModel(reqBody, upstreamModel)
+				if err != nil {
+					return err
+				}
+				if err := call(callCtx, callRC, fbRP, fbBody); err != nil {
+					return err
+				}
+				reqBody = fbBody
+				callRC.ResolvedModel = upstreamModel
+				return nil
+			})
+			if err != nil {
+				callRC.ResolvedModel = originalResolvedModel
+			}
+			return err
+		}
+		return call(callCtx, callRC, rp, reqBody)
 	}
 
 	if err := h.processTextInspection(ctx, rc, "responses.create", providerCall); err != nil {

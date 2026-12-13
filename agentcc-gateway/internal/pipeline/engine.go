@@ -135,24 +135,25 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 				if providerRefused && boundProvider != "" {
 					rc.RefusedFallbackProvider = boundProvider
 				}
-				if next := e.nextAdmittedFallback(pluginCtx, rc, i, boundFallback, boundProvider); next != "" {
+				keepModel := providerRefused && rc.FallbackAlternateProvider != nil &&
+					rc.FallbackAlternateProvider(func(id string) bool {
+						if id == "" || id == boundProvider {
+							return false
+						}
+						for _, prev := range e.plugins[:i+1] {
+							if admission, ok := prev.(ProviderAdmission); ok {
+								if admission.AdmitProvider(pluginCtx, rc, id) != nil {
+									return false
+								}
+							}
+						}
+						return true
+					})
+				if keepModel {
+					clearResolvedFallback(rc)
+				} else if next := e.nextAdmittedFallback(pluginCtx, rc, i, boundFallback, boundProvider); next != "" {
 					rc.FallbackModel = next
-					// The request still carries the refused fallback's model
-					// name. Later plugins, the cache among them, see the
-					// requested model's name instead, as they do for a fallback
-					// taken after a failed provider call.
-					if rc.Request != nil {
-						rc.Request.Model = rc.Model
-					}
-					// What was recorded for the refused fallback, its provider
-					// among it, no longer describes the request. A response
-					// served without a provider call, such as a cache hit,
-					// reports none of it; the handler records the provider and
-					// fallback it calls when it calls one.
-					rc.Provider = ""
-					rc.Flags.FallbackUsed = false
-					delete(rc.Metadata, "original_model")
-					delete(rc.Metadata, "fallback_model")
+					clearResolvedFallback(rc)
 				} else {
 					// The caller asked for the requested model; it is told
 					// why that one could not be served, not about a
@@ -323,6 +324,23 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 		}
 	}
 	return ""
+}
+
+func clearResolvedFallback(rc *models.RequestContext) {
+	// The request still carries the refused fallback's model name. Later
+	// plugins, the cache among them, see the requested model's name instead,
+	// as they do for a fallback taken after a failed provider call.
+	if rc.Request != nil {
+		rc.Request.Model = rc.Model
+	}
+	// What was recorded for the refused fallback, its provider among it, no
+	// longer describes the request. A response served without a provider call,
+	// such as a cache hit, reports none of it; the handler records the
+	// provider and fallback it calls when it calls one.
+	rc.Provider = ""
+	rc.Flags.FallbackUsed = false
+	delete(rc.Metadata, "original_model")
+	delete(rc.Metadata, "fallback_model")
 }
 
 // RunPostPlugins runs post-processing plugins with optimized execution:

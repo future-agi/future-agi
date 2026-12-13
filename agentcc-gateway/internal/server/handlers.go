@@ -1769,7 +1769,7 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 	effectiveFailover := h.effectiveFailover(orgCfg)
 	// A fallback model resolved before the pipeline ran may be refused by
 	// it; the later fallbacks are then tried here instead of failing.
-	rc.FallbackCandidates = h.fallbackCandidates(rc)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
 
 	// A scheduled replay resolved to the model map's provider is dispatched
 	// to it directly: failover would re-pick only among the routing targets,
@@ -1955,7 +1955,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 	// A fallback model resolved before the pipeline ran may be refused by
 	// it; the later fallbacks are then tried here instead of failing.
-	rc.FallbackCandidates = h.fallbackCandidates(rc)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
 	boundFallback := rc.FallbackModel
 	finish := func(err error) {
 		lease.Complete(ctx, err)
