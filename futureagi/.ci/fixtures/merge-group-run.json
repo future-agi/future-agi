@@ -1,0 +1,569 @@
+{
+  "_source": "GitHub API, 2026-12-09: actions/runs/48286953133, its jobs?filter=latest, and its plan job's hand-off artifact; only the fields the fetch reads",
+  "artifact": {
+    "created_at": "2026-12-09T11:16:19Z",
+    "digest": "sha256:68576d011acc81ba1360ccfdb3061a7079a55ed05f4de3aa882c4a2a6304f2ff",
+    "expired": false,
+    "id": 16275678937,
+    "name": "backend-db-48286953133-1",
+    "size_in_bytes": 189993,
+    "workflow_run": {
+      "head_branch": "gh-readonly-queue/dev/pr-7767-12d4aeb17d6b510c57c35ef6a6aa8253a1cb97e5",
+      "head_repository_id": 1219087723,
+      "head_sha": "bbee5acb6d4da8e1a005202d9008bcc21c80a525",
+      "id": 48286953133,
+      "repository_id": 1219087723
+    }
+  },
+  "jobs": {
+    "jobs": [
+      {
+        "completed_at": "2026-12-09T11:01:48Z",
+        "conclusion": "success",
+        "name": "backend / Scope policy fixtures",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:00:55Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:01:15Z",
+        "conclusion": "success",
+        "name": "backend / changes",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:01:06Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:00:35Z",
+        "conclusion": "skipped",
+        "name": "Route backend shards",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:00:36Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:00:36Z",
+        "conclusion": "skipped",
+        "name": "backend / Shard runner pool",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:00:36Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:00:36Z",
+        "conclusion": "skipped",
+        "name": "backend / Queue runner pool",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:00:36Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:06:09Z",
+        "conclusion": "success",
+        "name": "backend / OSS migrations and unattended update safety",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:01:47Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:16:28Z",
+        "conclusion": "success",
+        "name": "backend / plan",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:01:44Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:02:49Z",
+        "conclusion": "success",
+        "name": "backend / Slim image boot smoke (no extras)",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:01:54Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:01:15Z",
+        "conclusion": "skipped",
+        "name": "backend / code-executor base pin is new",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:01:16Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:05Z",
+        "conclusion": "success",
+        "name": "backend / SAML multiworker races",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:21Z",
+        "conclusion": "success",
+        "name": "backend / Evaluator test setup and offline suite",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:30Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:16Z",
+        "conclusion": "success",
+        "name": "backend / Fresh migrate and database dump",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:30Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:16:28Z",
+        "conclusion": "skipped",
+        "name": "backend / Extended overlay cloud tests",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:29Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:43Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 3",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:30Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:46Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 4",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:30Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:30:34Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 2",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:30Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:50Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 10",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:11Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 1",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:27:54Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 7",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:16Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 5",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:30Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:23Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 9",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:18Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 6",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:27:43Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 17",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:06Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 1",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:16:28Z",
+        "conclusion": "skipped",
+        "name": "backend / GCE shards",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:29Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:30:12Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 12",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:25:31Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 3",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:27:33Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 15",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:55Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 13",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:30:05Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 8",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:47Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 19",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:23Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 18",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:35Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 2",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:25:22Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 11",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:30:54Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 9",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:22Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 20",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:44Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 4",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:16Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 11",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:30Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 10",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:25:55Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 8",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:33Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 16",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:54Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 6",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:29:05Z",
+        "conclusion": "success",
+        "name": "backend / pytest shard 14",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:22Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 16",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:41Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 5",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:27:49Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 7",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:27:06Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 19",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:25:23Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 15",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:51Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 18",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:33Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 20",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:26:24Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 14",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:27:15Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 13",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:28:22Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 12",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:32Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:23:19Z",
+        "conclusion": "success",
+        "name": "backend / agentic eval shard 1",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:24:28Z",
+        "conclusion": "success",
+        "name": "backend / metrics shard 17",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:21:57Z",
+        "conclusion": "success",
+        "name": "backend / agentic eval shard 2",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:16:29Z",
+        "conclusion": "skipped",
+        "name": "backend / GCE shard results",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:16:30Z",
+        "conclusion": "skipped",
+        "name": "backend / GCE shard records",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:16:30Z",
+        "conclusion": "skipped",
+        "name": "backend / ${{ matrix.name }} shard ${{ matrix.group }} (hosted rerun)",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:16:31Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:22Z",
+        "conclusion": "success",
+        "name": "backend / Every shard collected the same tests",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:13Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:27Z",
+        "conclusion": "success",
+        "name": "backend / Backend terminal inventory qualification",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:13Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:11Z",
+        "conclusion": "skipped",
+        "name": "backend / Impact log (no effect on checks)",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:11Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:11Z",
+        "conclusion": "skipped",
+        "name": "backend / Save test timings (dev pushes)",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:12Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:32Z",
+        "conclusion": "success",
+        "name": "backend / Backend Tests Pass",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:29Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:38Z",
+        "conclusion": "success",
+        "name": "Backend Tests Pass",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:34Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-09T11:34:32Z",
+        "conclusion": "skipped",
+        "name": "backend / Record the tested merge candidate",
+        "run_id": 48286953133,
+        "started_at": "2026-12-09T11:34:32Z",
+        "status": "completed"
+      }
+    ],
+    "total_count": 66
+  },
+  "run": {
+    "conclusion": "success",
+    "event": "merge_group",
+    "head_branch": "gh-readonly-queue/dev/pr-7767-12d4aeb17d6b510c57c35ef6a6aa8253a1cb97e5",
+    "head_repository": {
+      "full_name": "future-agi/future-agi",
+      "id": 1219087723
+    },
+    "head_sha": "bbee5acb6d4da8e1a005202d9008bcc21c80a525",
+    "id": 48286953133,
+    "path": ".github/workflows/backend-queue-ci.yml",
+    "repository": {
+      "full_name": "future-agi/future-agi",
+      "id": 1219087723
+    },
+    "run_attempt": 1,
+    "status": "completed"
+  }
+}

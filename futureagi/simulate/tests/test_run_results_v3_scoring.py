@@ -178,6 +178,82 @@ def test_an_errored_required_eval_leaves_a_passed_call_inconclusive(
 
 
 @pytest.mark.parametrize(
+    ("required_rule", "required", "harness_status", "eval_status", "expected"),
+    [
+        (True, True, "passed", "skipped", "inconclusive"),
+        (True, True, "passed", " Skipped ", "inconclusive"),
+        (True, True, None, "skipped", "inconclusive"),
+        (True, False, "passed", "skipped", "passed"),
+        (False, True, "passed", "skipped", "passed"),
+        (True, True, "passed", "pending", "passed"),
+        (True, True, "failed", "skipped", "failed"),
+        (True, True, "no_score", "skipped", "no_score"),
+    ],
+)
+def test_skipped_eval_outcome_respects_required_rule(
+    settings, required_rule, required, harness_status, eval_status, expected
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+    call = SimpleNamespace(
+        call_metadata=(
+            {
+                "harness_outcome_status": harness_status,
+                "processing_skipped": eval_status.strip().lower() == "skipped",
+                "processing_skip_reason": (
+                    "Call transcript is unavailable, so processing was skipped."
+                    if eval_status.strip().lower() == "skipped"
+                    else ""
+                ),
+            }
+            if harness_status is not None
+            else {"processing_skipped": True}
+        ),
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "eval-1": {
+                "status": eval_status,
+                "skipped": eval_status.strip().lower() == "skipped",
+                "output_type": None,
+                "output": None,
+            },
+            "opt-1": {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Passed",
+            },
+        },
+    )
+    configs = {
+        "eval-1": _config("pass_fail", required=required),
+        "opt-1": _config("pass_fail", required=False),
+    }
+
+    assert call_outcome(call, configs) == expected
+
+
+def test_failed_required_eval_beats_skipped_required_eval(settings):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "req-skipped": {"status": "skipped", "skipped": True, "output": None},
+            "req-failed": {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Failed",
+            },
+        },
+    )
+    configs = {
+        "req-skipped": _config("pass_fail", required=True),
+        "req-failed": _config("pass_fail", required=True),
+    }
+
+    assert call_outcome(call, configs) == "failed"
+
+
+@pytest.mark.parametrize(
     ("raw_score", "expected"),
     [(0.9, "failed"), (0.1, "passed")],
 )
@@ -323,6 +399,15 @@ SCORING_PARITY_CASES = [
     ("percentage", False, 0.5, {}),
     ("percentage", "NaN", 0.5, {}),
     ("percentage", "-Infinity", 0.5, {}),
+    # Beyond float8's range: unmeasured, where SQL used to fail the cast.
+    ("percentage", "1e400", 0.5, {}),
+    ("percentage", "-1e400", 0.5, {}),
+    ("percentage", "1e-400", 0.5, {}),
+    ("percentage", "9" * 400, 0.5, {}),
+    ("percentage", {"score": " 1E400 "}, 0.5, {}),
+    ("pass_fail", "1e400", 0.5, {}),
+    ("percentage", 10**400, 0.5, {}),
+    ("percentage", "1e-300", 0.5, {}),
 ]
 
 
@@ -578,3 +663,136 @@ def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
         {"order_lookup": "Order-lookup worker"},
     )
     assert named[0]["display_name"] == "read_only (Order-lookup worker)"
+
+
+def test_sub_goal_entries_preserve_verdict_reason_and_cited_turn():
+    from simulate.types import SubGoalVerdict
+
+    entries = sub_goal_entries(
+        [
+            {
+                "name": "resolves_due_dates",
+                "held": True,
+                "reason": "Confirmed the Tuesday due date.",
+                "evidence": ["transcript"],
+                "cited_turn": 3,
+            },
+            {
+                "name": "assigns_team",
+                "held": False,
+                "reason": "Assigned to billing instead of support.",
+                "cited_turn": 5,
+            },
+            {
+                "name": "offers_discount",
+                "held": None,
+                "verdict": "not_applicable",
+                "reason": "Caller never requested a discount.",
+            },
+            {
+                "name": "no_reason_passed",
+                "held": True,
+                "cited_turn": 0,
+            },
+            {
+                "name": "bool_turn_ignored",
+                "held": False,
+                "cited_turn": True,
+            },
+            "plain_name",
+        ]
+    )
+
+    assert entries[0]["verdict"] == SubGoalVerdict.PASSED
+    assert entries[0]["reason"] == "Confirmed the Tuesday due date."
+    assert entries[0]["evidence"] == ["transcript"]
+    assert entries[0]["cited_turn"] == 3
+
+    assert entries[1]["verdict"] == SubGoalVerdict.FAILED
+    assert entries[1]["reason"] == "Assigned to billing instead of support."
+    assert entries[1]["cited_turn"] == 5
+
+    assert entries[2]["verdict"] == SubGoalVerdict.SKIPPED
+    assert entries[2]["result"] == "not_applicable"
+    assert entries[2]["reason"] == "Caller never requested a discount."
+
+    assert entries[3]["verdict"] == SubGoalVerdict.PASSED
+    assert "reason" not in entries[3]
+    assert "cited_turn" not in entries[3]
+
+    assert entries[4]["verdict"] == SubGoalVerdict.FAILED
+    assert "reason" not in entries[4]
+    assert "cited_turn" not in entries[4]
+
+    assert entries[5]["verdict"] == SubGoalVerdict.SKIPPED
+    assert "reason" not in entries[5]
+
+
+def test_sub_goal_entries_truncate_long_reasons():
+    long_reason = "x" * 700
+    entries = sub_goal_entries(
+        [
+            {"name": "long_goal", "held": False, "reason": long_reason},
+            {
+                "name": "unscored_long",
+                "held": None,
+                "verdict": "inconclusive",
+                "reason": long_reason,
+            },
+        ]
+    )
+    assert len(entries[0]["reason"]) == 500
+    assert entries[0]["reason"] == "x" * 500
+    assert len(entries[1]["reason"]) == 500
+    assert entries[1]["reason"] == "x" * 500
+
+
+def test_sub_goal_entries_mark_undecided_goals_pending_while_grading():
+    from simulate.types import SubGoalVerdict
+
+    entries = sub_goal_entries(
+        [
+            {"name": "already_passed", "held": True, "reason": "Verified."},
+            {"name": "still_grading", "held": None},
+            "authored_only",
+        ],
+        pending=True,
+    )
+
+    assert [entry["verdict"] for entry in entries] == [
+        SubGoalVerdict.PASSED,
+        SubGoalVerdict.PENDING,
+        SubGoalVerdict.PENDING,
+    ]
+    assert entries[0]["reason"] == "Verified."
+    assert "reason" not in entries[1]
+    assert "reason" not in entries[2]
+
+
+def test_eval_rows_include_subject_kind_and_worker_subject():
+    call = SimpleNamespace(
+        eval_outputs={
+            "task-check": {
+                "name": "read_only",
+                "output": "Passed",
+                "output_type": "Pass/Fail",
+                "status": "completed",
+                "source": "harness",
+            },
+            "worker-check": {
+                "name": "read_only",
+                "output": "Failed",
+                "output_type": "Pass/Fail",
+                "subject": "worker:order_lookup",
+                "status": "completed",
+                "source": "harness",
+            },
+        }
+    )
+    rows = {row["id"]: row for row in eval_rows(call, {})}
+    assert rows["task-check"]["subject_kind"] == "task"
+    assert "subject" not in rows["task-check"]
+    assert "worker_id" not in rows["task-check"]
+    assert rows["worker-check"]["subject_kind"] == "worker"
+    assert rows["worker-check"]["subject"] == "worker:order_lookup"
+    assert rows["worker-check"]["worker_id"] == "order_lookup"

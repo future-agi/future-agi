@@ -48,7 +48,6 @@ from simulate.serializers.response.agent_definition import (
 from simulate.serializers.response.agent_version import (
     AgentVersionListResponseSerializer,
 )
-from simulate.services.agent_connect import found_check_required
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     WebsocketFields,
@@ -58,18 +57,20 @@ from simulate.services.agent_definition import (
     merge_websocket_secrets,
     resolve_stored_api_key,
     sync_provider_credentials,
+    validate_agent_knowledge_base,
 )
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
     agent_must_pass_summary,
-    annotate_agent_rows,
-    environment_refs,
-    filter_agent_rows,
+    agent_runtime_flags,
+    filter_agent_queryset,
+    hydrate_agent_rows,
     observability_on,
     observe_project_detail,
     recent_agent_runs,
     version_list_context,
 )
+from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
     connected_payload,
     document_prompt,
@@ -80,9 +81,7 @@ from simulate.services.configured_agent import ensure_configured_document
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
-    connected_agent,
     create_agent_version,
-    environment_owned,
     provider_agent,
     provider_agent_key,
     resnapshot_version,
@@ -131,6 +130,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
     observability_is_on,
@@ -373,39 +373,17 @@ class AgentDefinitionView(APIView):
             search_query = validated.get("search", "").strip()
             required_agent_id = validated.get("agent_definition_id", None)
 
-            # Use Subquery to get latest version info in a single query (avoid N+1)
-            from django.db.models import OuterRef, Subquery
-
-            latest_version_subquery = (
-                AgentVersion.objects.filter(agent_definition=OuterRef("pk"))
-                .order_by("-version_number")
-                .values("version_number")[:1]
-            )
-            latest_version_id_subquery = (
-                AgentVersion.objects.filter(agent_definition=OuterRef("pk"))
-                .order_by("-version_number")
-                .values("id")[:1]
-            )
-
-            agents = (
-                filter_agent_rows(
-                    annotate_agent_rows(
-                        limit_without_workspace(
-                            AgentDefinition.objects.filter(
-                                organization=user_organization,
-                            ),
-                            request,
-                        ),
-                        workspace=request_workspace(request),
+            workspace = request_workspace(request)
+            agents = filter_agent_queryset(
+                limit_without_workspace(
+                    AgentDefinition.objects.filter(
+                        organization=user_organization,
                     ),
-                    validated,
-                )
-                .annotate(
-                    _latest_version=Subquery(latest_version_subquery),
-                    _latest_version_id=Subquery(latest_version_id_subquery),
-                )
-                .select_related("observability_provider__project", "production_project")
-            )
+                    request,
+                ),
+                validated,
+                workspace=workspace,
+            ).select_related("observability_provider__project", "production_project")
 
             # Apply search filter
             if search_query:
@@ -432,7 +410,7 @@ class AgentDefinitionView(APIView):
                 paginator = ExtendedPageNumberPagination()
                 result_page = paginator.paginate_queryset(agents, request)
                 paginator.page.paginator.count += 1
-                result_page = [required_agent] + result_page[
+                result_page = [required_agent] + (result_page or [])[
                     : paginator.get_page_size(request) - 1
                 ]
             else:
@@ -442,14 +420,11 @@ class AgentDefinitionView(APIView):
                 paginator = ExtendedPageNumberPagination()
                 result_page = paginator.paginate_queryset(agents, request)
 
+            env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
                 result_page,
                 many=True,
-                context={
-                    "environments": environment_refs(
-                        result_page, workspace=request_workspace(request)
-                    )
-                },
+                context={"environments": env_refs},
             )
             return paginator.get_paginated_response(serializer.data)
 
@@ -535,6 +510,11 @@ class CreateAgentDefinitionView(APIView):
             )
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
+            )
+            validate_agent_knowledge_base(
+                validated.get("knowledge_base"),
+                organization=organization,
+                workspace=workspace,
             )
             user_id = str(request.user.id)
             project_selection = extract_project_selection(validated, request.data)
@@ -671,6 +651,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except CredentialsNeedReentry as error:
             return self._gm.bad_request(error)
         except HostedHarnessError as exc:
@@ -685,9 +667,15 @@ class CreateAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("create_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to create agent definition: {str(e)}"
+                f"Failed to create agent definition: {error}"
+            )
+        except Exception:
+            logger.exception("create_agent_definition_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create agent definition"
             )
 
     def _create_agent(
@@ -800,11 +788,9 @@ class AgentDefinitionDetailView(APIView):
         Get details of a specific agent definition with version information.
         """
         try:
+            workspace = request_workspace(request)
             agent = (
-                annotate_agent_rows(
-                    limit_without_workspace(AgentDefinition.objects.all(), request),
-                    workspace=request_workspace(request),
-                )
+                limit_without_workspace(AgentDefinition.objects.all(), request)
                 .select_related(
                     "observability_provider__project",
                     "production_project",
@@ -818,20 +804,22 @@ class AgentDefinitionDetailView(APIView):
                 )
             )
 
+            # Prefetch versions with credentials once so AgentDefinitionResponseSerializer
+            # never re-queries active_version/latest_version/credentials per credential field.
+            versions = list(
+                agent.get_version_history()
+                .defer("configuration_snapshot")
+                .select_related("credentials")
+            )
+            agent._prefetched_versions = versions  # type: ignore[attr-defined]
             agent_data = AgentDefinitionResponseSerializer(agent).data
 
-            # Get version information
-            versions = list(agent.get_version_history().defer("configuration_snapshot"))
-            active_version = agent.active_version
+            active_version = next(
+                (v for v in versions if v.status == AgentVersion.StatusChoices.ACTIVE),
+                None,
+            )
             context = {
-                **version_list_context(
-                    versions
-                    + (
-                        [active_version]
-                        if active_version is not None and active_version not in versions
-                        else []
-                    )
-                ),
+                **version_list_context(versions),
                 "latest_version_id": versions[0].id if versions else None,
             }
             versions_data = AgentVersionListResponseSerializer(
@@ -843,34 +831,29 @@ class AgentDefinitionDetailView(APIView):
                     active_version, context=context
                 ).data
 
+            env_refs, listed_envs_by_agent = hydrate_agent_rows(
+                [agent], workspace=workspace, include_versions=False
+            )
             agent_kind = getattr(agent, "_agent_kind", None)
             source = getattr(agent, "_source", None)
-            managed = environment_owned(agent.id)
+            managed, connected, found_req = agent_runtime_flags(agent)
             return Response(
                 {
                     **agent_data,
                     "versions": versions_data,
                     "active_version": active_version_data,
-                    "version_count": agent.version_count,
+                    "version_count": len(versions),
                     "agent_kind": agent_kind,
                     "source": source,
-                    "environment_count": agent._environment_count,
+                    "environment_count": getattr(agent, "_environment_count", 0),
                     "tested_by_environment": getattr(
                         agent, "_tested_by_environment", False
                     ),
                     "observability_enabled": observability_on(agent),
                     "observe_project": observe_project_detail(agent),
-                    "connected": connected_agent(agent.id),
+                    "connected": connected,
                     "managed_by": (
-                        next(
-                            iter(
-                                environment_refs(
-                                    [agent], workspace=request_workspace(request)
-                                ).get(agent.id)
-                                or []
-                            ),
-                            None,
-                        )
+                        next(iter(env_refs.get(agent.id) or []), None)
                         if managed
                         else None
                     ),
@@ -878,7 +861,7 @@ class AgentDefinitionDetailView(APIView):
                     # that environment: the page then offers no production change.
                     "managed_by_environment": managed,
                     "found_check": {
-                        "required": found_check_required(agent),
+                        "required": found_req,
                         "done_at": agent.found_checked_at,
                     },
                     "source_checked_at": agent.source_checked_at,
@@ -886,7 +869,15 @@ class AgentDefinitionDetailView(APIView):
                         poll_interval_seconds() if source == "github" else None
                     ),
                     "must_pass_summary": agent_must_pass_summary(
-                        agent, workspace=request_workspace(request)
+                        agent,
+                        workspace=workspace,
+                        listed_environments=listed_envs_by_agent.get(agent.id, []),
+                    ),
+                    "tracing_setup": agent_tracing_setup(
+                        agent,
+                        versions=versions,
+                        runtimes=context["runtimes"],
+                        workspace=workspace,
                     ),
                 },
                 status=status.HTTP_200_OK,
@@ -1226,6 +1217,11 @@ class EditAgentDefinitionView(APIView):
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validate_agent_edit_changes(agent, validated)
+                if "knowledge_base" in validated:
+                    validate_agent_knowledge_base(
+                        validated["knowledge_base"],
+                        agent=agent,
+                    )
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1338,9 +1334,15 @@ class EditAgentDefinitionView(APIView):
             first = error.errors()[0] if error.errors() else None
             detail = first.get("msg") if isinstance(first, dict) else str(error)
             return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("update_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to update agent definition: {str(e)}"
+                f"Failed to update agent definition: {error}"
+            )
+        except Exception:
+            logger.exception("update_agent_definition_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to update agent definition"
             )
 
 

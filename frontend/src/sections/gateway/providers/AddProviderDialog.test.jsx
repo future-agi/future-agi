@@ -40,7 +40,8 @@ const { updateMutate, fetchMutate, fetchState, refreshState, snackbars } =
 
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => refreshState.failed,
-  useRemoveProvider: () => ({ mutate: vi.fn(), isPending: false }),
+  // ProviderConfigView, which one test renders, also takes the remove hook.
+  useRemoveProvider: () => ({ isPending: false, mutate: () => {} }),
   useUpdateProvider: () => ({
     mutate: updateMutate,
     isPending: false,
@@ -208,16 +209,27 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config.default_timeout).toBe(30);
   });
 
-  const legacyConfig = {
-    default_timeout: -1,
-    conn_pool_size: 8,
+  // A provider saved while a timeout of 0 or less was still accepted. Its
+  // pool size has no input in the dialog.
+  const legacyProvider = (savedTimeout) => ({
+    default_timeout: savedTimeout,
+    conn_pool_size: 16,
     models: ["gpt-4o"],
+  });
+  const LEGACY_TIMEOUTS = [0, -1];
+  const TIMEOUT_REFUSED = /whole number of seconds/;
+
+  // An edit of it sends no pool size; it asks to keep the stored one.
+  const legacySaved = {
+    default_timeout: -1,
+    models: ["gpt-4o"],
+    keep_conn_pool_size: true,
   };
 
-  it.each([0, -1])(
+  it.each(LEGACY_TIMEOUTS)(
     "keeps a saved timeout of %i and pool size on a model-only edit",
-    async (stored) => {
-      renderEditDialog({ ...legacyConfig, default_timeout: stored });
+    async (savedTimeout) => {
+      renderEditDialog(legacyProvider(savedTimeout));
       await userEvent.type(
         await screen.findByPlaceholderText(/Select models/i),
         "new-model",
@@ -226,20 +238,22 @@ describe("AddProviderDialog validation", () => {
         screen.getByRole("button", { name: "Save Changes" }),
       );
 
-      expect(screen.queryAllByText(/whole number of seconds/)).toHaveLength(0);
+      expect(screen.queryAllByText(TIMEOUT_REFUSED)).toEqual([]);
       expect(updateMutate).toHaveBeenCalledTimes(1);
-      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
-        ...legacyConfig,
-        default_timeout: stored,
-        models: ["gpt-4o", "new-model"],
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config).toMatchObject({
+        ...legacySaved,
+        default_timeout: savedTimeout,
+        models: [...legacySaved.models, "new-model"],
       });
+      expect(config).not.toHaveProperty("conn_pool_size");
     },
   );
 
   it("sends no display name, so a model-only edit keeps the saved one", async () => {
     // The config read shows a blank display name as the provider name;
     // sending that back would save it over the blank.
-    renderEditDialog({ ...legacyConfig, display_name: "openai" });
+    renderEditDialog({ ...legacyProvider(-1), display_name: "openai" });
     await userEvent.type(
       await screen.findByPlaceholderText(/Select models/i),
       "new-model",
@@ -247,41 +261,40 @@ describe("AddProviderDialog validation", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    const { config } = updateMutate.mock.calls[0][0];
-    expect(config.models).toEqual(["gpt-4o", "new-model"]);
-    expect(config).not.toHaveProperty("display_name");
+    const sent = updateMutate.mock.calls[0][0].config;
+    expect(sent.models).toEqual(["gpt-4o", "new-model"]);
+    expect(sent).not.toHaveProperty("display_name");
   });
 
-  it("saves a positive replacement for a legacy timeout", async () => {
-    renderEditDialog(legacyConfig);
-    fireEvent.change(screen.getByLabelText("Timeout"), {
-      target: { value: "30" },
-    });
+  it("saves a positive timeout typed over a legacy one", async () => {
+    renderEditDialog(legacyProvider(-1));
+    const timeoutField = screen.getByLabelText("Timeout");
+    fireEvent.change(timeoutField, { target: { value: "30" } });
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(updateMutate.mock.calls[0][0].config).toMatchObject({
-      ...legacyConfig,
+      ...legacySaved,
       default_timeout: 30,
     });
   });
 
-  it("rejects a different negative timeout but lets the user restore the saved value", async () => {
-    renderEditDialog(legacyConfig);
-    const timeout = screen.getByLabelText("Timeout");
+  it("refuses a new timeout of 0 or less, yet saves the stored one typed back", async () => {
+    renderEditDialog(legacyProvider(-1));
+    const timeoutField = screen.getByLabelText("Timeout");
     const save = screen.getByRole("button", { name: "Save Changes" });
-    fireEvent.change(timeout, { target: { value: "-2" } });
-    await userEvent.click(save);
 
+    fireEvent.change(timeoutField, { target: { value: "-2" } });
+    await userEvent.click(save);
     expect(updateMutate).not.toHaveBeenCalled();
     expect(
-      screen.getAllByText(/whole number of seconds.*got "-2"/).length,
-    ).toBeGreaterThan(0);
+      screen.getAllByText(/whole number of seconds.*got "-2"/),
+    ).not.toHaveLength(0);
 
-    fireEvent.change(timeout, { target: { value: "-1" } });
+    fireEvent.change(timeoutField, { target: { value: "-1" } });
     await userEvent.click(save);
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    expect(updateMutate.mock.calls[0][0].config).toMatchObject(legacyConfig);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject(legacySaved);
   });
 
   it.each([
@@ -356,76 +369,121 @@ describe("AddProviderDialog validation", () => {
     expect(config).not.toHaveProperty("weight");
   });
 
-  const weightMessage =
-    "Enter a finite number from -1.7976931348623157e+308 to 1.7976931348623157e+308, inclusive.";
-  const weightError = {
-    statusCode: 400,
-    attr: "weight",
-    details: { weight: [weightMessage] },
-    result: `weight: ${weightMessage}`,
-  };
+  // Likewise the pool size, which has no input: one saved elsewhere after the
+  // dialog opened is kept, not replaced by the one it opened with.
+  it.each([8, 0, -1])(
+    "asks to keep the stored pool size on an edit, never sending %s",
+    async (pool) => {
+      renderEditDialog({
+        default_timeout: 30,
+        models: ["gpt-4o"],
+        conn_pool_size: pool,
+      });
 
-  it("ignores a weight refusal that arrives after another provider opens", async () => {
-    render(
-      withClient(
-        <ProviderConfigView
-          gatewayId="gw-1"
-          config={{
-            providers: {
-              openai: { models: ["gpt-4o"] },
-              anthropic: { models: ["claude"], api_format: "anthropic" },
-            },
-          }}
-        />,
-      ),
-    );
-    const [editFirst, editSecond] = screen.getAllByTitle("Edit provider");
-    await userEvent.click(editFirst);
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    const [first, callbacks] = updateMutate.mock.calls[0];
-    expect(first.name).toBe("openai");
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await userEvent.click(editSecond);
-    await act(async () => callbacks.onError(weightError));
+      // Kept, not edited here.
+      expect(screen.queryByLabelText(/pool/i)).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
 
-    expect(screen.queryByLabelText("Weight")).toBeNull();
-    expect(screen.queryByText(weightMessage)).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    const [second] = updateMutate.mock.calls[1];
-    expect(second.name).toBe("anthropic");
-    expect(second.config.keep_weight).toBe(true);
-    expect(second.config).not.toHaveProperty("weight");
-  });
-
-  it.each([
-    ["0", 0],
-    ["9007199254740993", "9007199254740993"],
-  ])(
-    "shows a rejected weight's range and saves the replacement %s without rounding",
-    async (typed, expected) => {
-      renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
-      const save = screen.getByRole("button", { name: "Save Changes" });
-      await userEvent.click(save);
-      await act(async () => updateMutate.mock.calls[0][1].onError(weightError));
-
-      const weight = screen.getByRole("spinbutton", { name: "Weight" });
-      expect(weight).toHaveAttribute("aria-invalid", "true");
-      expect(weight).toHaveAccessibleDescription(weightMessage);
-      await userEvent.click(save);
       expect(updateMutate).toHaveBeenCalledTimes(1);
-
-      fireEvent.change(weight, { target: { value: typed } });
-      // Editing clears the error, not the range the refusal named.
-      expect(weight).not.toHaveAttribute("aria-invalid", "true");
-      expect(weight).toHaveAccessibleDescription(weightMessage);
-      await userEvent.click(save);
-      const { config } = updateMutate.mock.calls[1][0];
-      expect(config.weight).toBe(expected);
-      expect(config).not.toHaveProperty("keep_weight");
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config.keep_conn_pool_size).toBe(true);
+      expect(config).not.toHaveProperty("conn_pool_size");
     },
   );
 
-  it("sends no weight for a new provider", async () => {
+  // A 400 from update-provider that refuses one field.
+  const fieldRefusal = (field, message) => ({
+    statusCode: 400,
+    attr: field,
+    details: { [field]: [message] },
+    result: `${field}: ${message}`,
+  });
+  // The refusal of a stored weight the gateway push cannot send. Its message
+  // names the range the weight has to be in.
+  const WEIGHT_RANGE =
+    "Enter a finite number from -1.7976931348623157e+308 to 1.7976931348623157e+308, inclusive.";
+  const weightRangeRefusal = fieldRefusal("weight", WEIGHT_RANGE);
+
+  it("drops a weight refusal that lands after its editor closed and another provider's opened", async () => {
+    const providers = {
+      openai: { default_timeout: 30, models: ["gpt-4o"] },
+      anthropic: {
+        api_format: "anthropic",
+        default_timeout: 30,
+        models: ["claude"],
+      },
+    };
+    render(
+      withClient(
+        <ProviderConfigView gatewayId="gw-1" config={{ providers }} />,
+      ),
+    );
+    const [editOpenai, editAnthropic] = screen.getAllByTitle("Edit provider");
+
+    await userEvent.click(editOpenai);
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const [openaiSave, openaiHandlers] = updateMutate.mock.calls[0];
+    expect(openaiSave.name).toBe("openai");
+
+    // The openai editor closes before its save is answered.
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await userEvent.click(cancel);
+    await userEvent.click(editAnthropic);
+    await act(async () => openaiHandlers.onError(weightRangeRefusal));
+
+    expect(screen.queryByLabelText(/^Weight/)).toBeNull();
+    expect(screen.queryByText(WEIGHT_RANGE)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate).toHaveBeenCalledTimes(2);
+    const anthropicSave = updateMutate.mock.calls[1][0];
+    expect(anthropicSave.name).toBe("anthropic");
+    expect(anthropicSave.config).toMatchObject({ keep_weight: true });
+    expect(anthropicSave.config).not.toHaveProperty("weight");
+  });
+
+  // Saves an edit and answers that save with the weight refusal. Returns the
+  // Weight field the refusal opens.
+  const refuseStoredWeight = async () => {
+    renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    const [, saveHandlers] = updateMutate.mock.calls[0];
+    await act(async () => saveHandlers.onError(weightRangeRefusal));
+    return screen.getByRole("spinbutton", { name: "Weight" });
+  };
+
+  it.each([
+    { typed: "0", sent: 0 },
+    { typed: "9007199254740993", sent: "9007199254740993" },
+  ])(
+    "opens a Weight field with the refused range and sends $typed as typed",
+    async ({ typed, sent }) => {
+      const weightField = await refuseStoredWeight();
+      const save = screen.getByRole("button", { name: "Save Changes" });
+      expect(weightField).toHaveAttribute("aria-invalid", "true");
+      expect(weightField).toHaveAccessibleDescription(WEIGHT_RANGE);
+
+      // Left blank, the field holds the save back.
+      await userEvent.click(save);
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(weightField, { target: { value: typed } });
+      // Typing clears the error; the range stays as the field's hint.
+      expect(weightField).not.toHaveAttribute("aria-invalid", "true");
+      expect(weightField).toHaveAccessibleDescription(WEIGHT_RANGE);
+
+      await userEvent.click(save);
+      expect(updateMutate).toHaveBeenCalledTimes(2);
+      const resent = updateMutate.mock.calls[1][0].config;
+      expect(resent.weight).toBe(sent);
+      expect(resent).not.toHaveProperty("keep_weight");
+    },
+  );
+
+  it("sends no weight or pool size for a new provider", async () => {
     renderCreateDialog();
 
     expect(screen.queryByLabelText(/weight/i)).toBeNull();
@@ -445,6 +503,12 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
     expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
       "keep_weight",
+    );
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "conn_pool_size",
+    );
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "keep_conn_pool_size",
     );
   });
 
@@ -683,6 +747,56 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).not.toHaveBeenCalled();
   });
 
+  it("can save a manually entered model while discovery is pending", async () => {
+    // A hand-typed model needs no listing, so a slow lookup must not hold it.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      models: ["gpt-4o"],
+    });
+
+    const loading = screen.getByRole("button", { name: "Loading models..." });
+    expect(loading.disabled).toBe(true);
+
+    const input = screen.getByPlaceholderText("Fetching models...");
+    await userEvent.type(input, "custom-model{enter}");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "custom-model",
+    ]);
+  });
+
+  it("adds a provider with a typed key and a manual model while the lookup is pending", async () => {
+    // The typed key goes out with the save; only its listing is not waited on.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    expect(
+      screen.getByRole("button", { name: "Loading models..." }).disabled,
+    ).toBe(true);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Fetching models..."),
+      "my-model{enter}",
+    );
+    const add = screen.getByRole("button", { name: "Add Provider" });
+    expect(add.disabled).toBe(false);
+    await userEvent.click(add);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-slow",
+      models: ["my-model"],
+    });
+  });
+
   it("blames the API key when the provider returns no models", async () => {
     // An empty 200 used to move nothing but the warning under Models.
     fetchMutate.mockImplementation(
@@ -710,42 +824,59 @@ describe("AddProviderDialog validation", () => {
     );
   });
 
-  it("blocks Save when the stored key can no longer list models", async () => {
-    // Models already saved, so that gate passes — but the key on file no
-    // longer works, and saving would just keep it.
-    fetchMutate.mockImplementation(
-      deferred((_vars, opts) =>
+  it.each([
+    [
+      "comes back empty",
+      (opts) =>
         opts?.onSuccess?.({
           models: [],
           error: "Failed to fetch models from provider",
         }),
-      ),
-    );
-    // A typed key is only listed against a stated base URL.
-    renderEditDialog({
-      base_url: "https://api.openai.com/v1",
-      default_timeout: 30,
-      models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
-    });
+      "Failed to fetch models from provider",
+    ],
+    [
+      "is rejected by the provider",
+      (opts) =>
+        opts?.onError?.({
+          code: "provider_auth_rejected",
+          message: "Provider denied model lookup.",
+        }),
+      "Provider denied model lookup.",
+    ],
+  ])(
+    "blocks Save when the stored key's lookup %s",
+    async (_, answer, reason) => {
+      // Models already saved, so that gate passes — but the key on file no
+      // longer works, and saving would just keep it.
+      fetchMutate.mockImplementation(deferred((_vars, opts) => answer(opts)));
+      // A typed key is only listed against a stated base URL.
+      renderEditDialog({
+        base_url: "https://api.openai.com/v1",
+        default_timeout: 30,
+        models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
+      });
 
-    const save = await screen.findByRole("button", { name: "Save Changes" });
-    expect(save.disabled).toBe(true);
-    expect(
-      screen.getByText(/Enter a new API key, or add model IDs manually/i),
-    ).toBeTruthy();
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(
+        screen.getByText(/Enter a new API key, or add model IDs manually/i),
+      ).toBeTruthy();
 
-    // A replacement key is the way out, but it has to prove itself.
-    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
-    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+      // A replacement key is the way out, but it has to prove itself.
+      await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
+      await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
 
-    expect(
-      await screen.findByText(/check that it is valid for this provider/i),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
-      true,
-    );
-    expect(updateMutate).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByText(/check that it is valid for this provider/i),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(updateMutate).not.toHaveBeenCalled();
+    },
+  );
 
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
     // Edit mode skipped the auto-fetch, so a key typed here went unchecked.
@@ -851,6 +982,39 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("does not blame a typed key when the lookup times out", async () => {
+    // A timeout is no verdict on the key; only a rejection may hold Save.
+    const timedOut =
+      "Model lookup timed out. Check the provider's base URL and try " +
+      "again, or enter model IDs manually.";
+    fetchMutate.mockImplementation(
+      deferred((vars, opts) =>
+        vars?.providerName
+          ? opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini"] })
+          : opts?.onError?.({ code: "provider_timeout", message: timedOut }),
+      ),
+    );
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+
+    // The reason shows under Models, not against the key.
+    expect(await screen.findByText(timedOut)).toBeTruthy();
+    expect(
+      screen.queryByText(/check that it is valid for this provider/i),
+    ).toBeNull();
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.api_key).toBe("sk-new");
+  });
+
   it("restores the stored key's verdict when a typed key is cleared", async () => {
     // The typed key's empty listing used to stay behind as the stored key's.
     fetchMutate.mockImplementation(
@@ -945,6 +1109,33 @@ describe("AddProviderDialog validation", () => {
     expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
       false,
     );
+    expect(
+      screen.queryByText(/check that it is valid for this provider/i),
+    ).toBeNull();
+  });
+
+  it("ignores a lookup that lands after the form was reset", async () => {
+    // Cancel, or a save made mid-lookup, resets the form. The request still
+    // in flight must not then blame a key nobody typed in the new one.
+    const pending = [];
+    fetchMutate.mockImplementation((_vars, opts) => pending.push(opts));
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    await waitFor(() => expect(pending.length).toBe(1));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await userEvent.click(cancel);
+    expect(screen.getByLabelText(/API Key/i).value).toBe("");
+
+    // The abandoned request finally answers.
+    await act(async () =>
+      pending[0].onError({
+        code: "provider_auth_rejected",
+        message: "Provider denied model lookup.",
+      }),
+    );
+
+    expect(screen.queryByText("Provider denied model lookup.")).toBeNull();
     expect(
       screen.queryByText(/check that it is valid for this provider/i),
     ).toBeNull();
@@ -1962,6 +2153,7 @@ describe("AddProviderDialog System One presets", () => {
       base_url: "https://api.typesafe.ai",
       api_format: "systemone",
       models: ["jev-1.13.0", "jev-latest"],
+      keep_conn_pool_size: true,
       keep_weight: true,
     });
   });
@@ -2025,6 +2217,7 @@ describe("AddProviderDialog System One presets", () => {
       api_format: "systemone",
       api_path_prefix: "/api",
       models: ["strands-decider"],
+      keep_conn_pool_size: true,
       keep_weight: true,
     });
   });

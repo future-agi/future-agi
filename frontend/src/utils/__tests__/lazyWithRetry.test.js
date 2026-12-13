@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { retryImport, isChunkError } from "../lazyWithRetry.js";
+import * as Sentry from "@sentry/react";
+import {
+  retryImport,
+  isChunkError,
+  CHUNK_IMPORT_SLOW_REPORT_MS,
+} from "../lazyWithRetry.js";
 import { CHUNK_IMPORT_TIMEOUT_MS } from "src/config/runtime_limits";
+
+vi.mock("@sentry/react", () => ({ captureMessage: vi.fn() }));
 
 const RELOAD_KEY = "chunk_reload_attempted";
 
@@ -69,6 +76,52 @@ describe("retryImport — resolved-to-undefined / missing-default recovery", () 
     expect(JSON.parse(store[RELOAD_KEY])).toEqual(
       expect.objectContaining({ attemptedAt: expect.any(Number) }),
     );
+  });
+
+  it("waits for a slow chunk past the slow-report mark instead of giving up", async () => {
+    vi.useFakeTimers();
+    Sentry.captureMessage.mockClear();
+    const mod = { default: () => null };
+    const importFn = vi.fn(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(mod), CHUNK_IMPORT_SLOW_REPORT_MS + 5_000),
+        ),
+    );
+    const p = retryImport(importFn, 3);
+
+    await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_SLOW_REPORT_MS + 5_000);
+
+    await expect(p).resolves.toBe(mod);
+    expect(importFn).toHaveBeenCalledTimes(1);
+    expect(reloadMock).not.toHaveBeenCalled();
+    expect(Sentry.captureMessage).toHaveBeenCalledTimes(1);
+    expect(Sentry.captureMessage).toHaveBeenCalledWith(
+      `Lazy import still pending after ${CHUNK_IMPORT_SLOW_REPORT_MS}ms`,
+      expect.objectContaining({ level: "warning" }),
+    );
+  });
+
+  it("does not report a chunk that loads quickly", async () => {
+    vi.useFakeTimers();
+    Sentry.captureMessage.mockClear();
+    const mod = { default: () => null };
+    const p = retryImport(() => Promise.resolve(mod), 3);
+    await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS);
+    await expect(p).resolves.toBe(mod);
+    expect(Sentry.captureMessage).not.toHaveBeenCalled();
+  });
+
+  it("reports a hung chunk when it finally gives up", async () => {
+    vi.useFakeTimers();
+    Sentry.captureMessage.mockClear();
+    retryImport(() => new Promise(() => {}), 3);
+    await vi.advanceTimersByTimeAsync(CHUNK_IMPORT_TIMEOUT_MS);
+    expect(Sentry.captureMessage).toHaveBeenLastCalledWith(
+      `Lazy import gave up after ${CHUNK_IMPORT_TIMEOUT_MS}ms`,
+      expect.objectContaining({ level: "warning" }),
+    );
+    expect(reloadMock).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces a second pending import instead of reloading again", async () => {

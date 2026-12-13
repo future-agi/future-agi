@@ -117,18 +117,34 @@ def world():
     )
     remaps = [(strad_old, strad_new), (group_a, group_new), (group_b, group_new)]
     try:
-        _span(client, project, plain, t["plain"])
-        _span(client, project, plain, t["plain2"])
+        _span(
+            client,
+            project,
+            plain,
+            t["plain"],
+            observation_type="tool",
+            total_tokens=7,
+        )
+        _span(client, project, plain, t["plain2"], total_tokens=5)
         _span(client, project, moved_to, t["plain2"])
         _span(client, project, strad_old, t["old"])
-        _span(client, project, strad_new, t["new"])
+        _span(
+            client,
+            project,
+            strad_new,
+            t["new"],
+            observation_type="tool",
+            end_time=START + timedelta(seconds=2),
+            total_tokens=17,
+        )
+        _span(client, other, strad_new, t["other"], observation_type="tool")
         _span(client, project, group_a, t["a"])
         _span(client, project, group_b, t["b"])
         _span(client, project, group_new, t["g"])
         for old_id, new_id in remaps:
             _remap(client, old_id, new_id)
-        # The same session id in another project never leaks in.
-        _span(client, other, plain, t["other"])
+        # Both projects have spans with the same session id.
+        _span(client, other, plain, t["other"], total_tokens=31)
         # A span that moved to another session in its latest version, written
         # as a separate part so its older version sits in other granules.
         moved = str(uuid.uuid4())
@@ -144,6 +160,7 @@ def world():
         _span(client, project, None, t["nulled"], span_id=nulled, _version=2)
         yield {
             "project": project,
+            "other": other,
             "plain": plain,
             "moved_to": moved_to,
             "strad": (strad_old, strad_new),
@@ -214,6 +231,41 @@ def test_membership_statements_bound_expanded_aliases():
         assert len(params["aliases"]) <= 1000
         seen.extend(params["aliases"])
     assert sorted(seen) == sorted([*aliases, *plain])
+
+
+@pytest.mark.integration
+def test_shared_session_id_has_project_specific_metrics(world):
+    from tracer.services.clickhouse.v2 import get_reader
+
+    session_id = world["plain"]
+    with get_reader() as reader:
+        for project, tokens, traces, tools in (
+            (world["project"], 12, 2, 1),
+            (world["other"], 31, 1, 0),
+        ):
+            metrics = reader.aggregate_by_session_ids([session_id], project_id=project)
+            assert metrics[session_id]["tokens"] == tokens
+            assert metrics[session_id]["traces_count"] == traces
+            tool_count = reader.count_with_filters(
+                project_id=project,
+                session_id=session_id,
+                observation_type="tool",
+            )
+            assert tool_count == tools
+
+
+@pytest.mark.integration
+def test_remapped_session_baseline_uses_one_project(world):
+    from simulate.utils.session_comparison import fetch_base_session_metrics
+
+    _, raw_id = world["strad"]
+    metrics = fetch_base_session_metrics(raw_id, project_id=world["project"])
+    assert metrics == {
+        "duration": 2,
+        "tokens": 17,
+        "turn_count": 2,
+        "tools_count": 1,
+    }
 
 
 @pytest.mark.integration

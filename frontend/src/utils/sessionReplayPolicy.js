@@ -86,6 +86,12 @@ export const SESSION_REPLAY_URL_BLOCKLIST =
 // replay masks text inside them wherever they render.
 export const AUTH_REPLAY_MASK_CLASS = "ph-mask";
 
+// Elements with this class are left out of replay altogether, text and
+// attributes both, and autocapture skips them. It is the PostHog recorder's
+// default block class (posthog-js 1.360.2 recorder: blockClass
+// 'ph-no-capture').
+export const REPLAY_BLOCK_CLASS = "ph-no-capture";
+
 // The recorder calls maskInputFn only for the input types listed here. These
 // are the types its maskAllInputs option covers, except select, so the
 // recorded option selection stays as before.

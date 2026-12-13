@@ -53,6 +53,7 @@ type Server struct {
 	videoAudit          *audit.Logger
 	videoAuditOnce      sync.Once
 	cfg                 *config.Config
+	adminMu             sync.RWMutex // snapshots the admin token pair across config reloads
 	configPath          string
 	httpServer          *http.Server
 	registry            *providers.Registry
@@ -442,66 +443,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 		handlers.scheduledRetryAttempts = retryAttempts
 
-		// The execute function calls back into the gateway pipeline.
-		scheduledInspection := s.registerInternalInspection("internal.scheduled", "scheduled executor has no authenticated inspection context")
-		schedExecuteFn := func(requestJSON json.RawMessage) (json.RawMessage, error) {
-			var req models.ChatCompletionRequest
-			if err := json.Unmarshal(requestJSON, &req); err != nil {
-				return nil, fmt.Errorf("invalid scheduled request: %w", err)
-			}
-
-			rc := models.AcquireRequestContext()
-			rc.Inspection = models.NewInspectionState(scheduledInspection)
-			rc.Model = req.Model
-			rc.Request = &req
-			rc.IsStream = false
-
-			provider, err := registry.Resolve(req.Model)
-			if err != nil {
-				rc.Release()
-				return nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
-			}
-			rc.Provider = provider.ID()
-
-			providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
-				noteRouteDrops(nil, callRC, provider, callRC.Request)
-				resp, err := provider.ChatCompletion(callCtx, callRC.Request)
-				if err != nil {
-					return err
-				}
-				recordServedBy(callRC, provider)
-				callRC.Response = resp
-				callRC.ResolvedModel = resp.Model
-				return nil
-			}
-
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			if err := engine.Process(ctx, rc, providerCall); err != nil {
-				rc.Release()
-				return nil, err
-			}
-			resp := rc.Response
-			rc.Release()
-			if resp == nil {
-				return nil, fmt.Errorf("no response from provider")
-			}
-			return json.Marshal(resp)
-		}
-
-		// The scheduler runs in background goroutines. A job's webhook_url is
-		// the API caller's, so it may reach private addresses only when org
-		// provider URLs may.
-		s.scheduler = scheduled.NewScheduler(
-			scheduledStore, schedExecuteFn,
-			cfg.Routing.Scheduled.ResultTTL,
-			cfg.Routing.Scheduled.RetryBackoff,
-			cfg.Routing.Scheduled.WorkerCount,
-			cfg.OrgProviders.AllowPrivateURLs,
-		)
-		slog.Info("scheduled completions enabled",
-			"workers", cfg.Routing.Scheduled.WorkerCount,
-		)
+		s.registerInternalInspection("internal.scheduled", "delegates to inspected chat completion dispatch as the submitting caller")
 	}
 
 	// Build route table. Every registration, including future Handle calls,
@@ -727,7 +669,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Admin key management endpoints.
 	if keyStore != nil {
-		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
+		s.keyHandlers = NewKeyHandlers(keyStore, s.matchAdminBearer)
 		router.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		router.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		router.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -739,7 +681,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Per-org config admin endpoints (multi-tenant).
 	{
-		orgHandlers := NewOrgConfigHandlers(tenantStore, cfg.Admin.Token, orgProviderCache)
+		orgHandlers := NewOrgConfigHandlers(tenantStore, s.matchAdminBearer, orgProviderCache)
 		if onOrgConfigChange != nil {
 			orgHandlers.SetOnConfigChange(onOrgConfigChange)
 		}
@@ -765,7 +707,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 		}
 
-		rotHandlers := NewRotationHandlers(rotMgr, cfg.Admin.Token)
+		rotHandlers := NewRotationHandlers(rotMgr, s.matchAdminBearer)
 		router.Handle("POST", "/-/admin/providers/{id}/rotate", rotHandlers.StartRotation)
 		router.Handle("GET", "/-/admin/providers/{id}/rotation", rotHandlers.GetRotationStatus)
 		router.Handle("POST", "/-/admin/providers/{id}/rotate/promote", rotHandlers.PromoteRotation)
@@ -781,7 +723,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if cfg.Cluster.Enabled {
 		clusterMgr := cluster.NewManager(cfg.Cluster, cfg.ServingAddr(), "0.1.0")
 		s.clusterMgr = clusterMgr
-		clusterHandlers := NewClusterHandlers(clusterMgr, cfg.Admin.Token)
+		clusterHandlers := NewClusterHandlers(clusterMgr, s.matchAdminBearer)
 		router.Handle("GET", "/-/cluster/nodes", clusterHandlers.ListNodes)
 	}
 
@@ -1083,6 +1025,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	})
 
 	s.router = router
+	if handlers.scheduledStore != nil {
+		s.scheduler = scheduled.NewCredentialScheduler(
+			handlers.scheduledStore, s.executeScheduled,
+			cfg.Routing.Scheduled.ResultTTL,
+			cfg.Routing.Scheduled.RetryBackoff,
+			cfg.Routing.Scheduled.WorkerCount,
+			cfg.OrgProviders.AllowPrivateURLs,
+		)
+		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
+	}
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = router
@@ -1424,6 +1376,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
+	s.reloadConfig(w, r, config.Load)
+}
+
+func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request, load func(string) (*config.Config, error)) {
+	base := s.currentConfig()
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
@@ -1440,7 +1397,7 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Re-read config from disk.
-	newCfg, err := config.Load(s.configPath)
+	newCfg, err := load(s.configPath)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
@@ -1450,18 +1407,28 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reload routing components.
-	if err := s.handlers.ReloadRouting(newCfg, s.registry); err != nil {
+	// Key and organization sync both keep the effective token from startup.
+	if subtle.ConstantTimeCompare([]byte(base.ControlPlane.AdminToken), []byte(newCfg.ControlPlane.AdminToken)) != 1 {
 		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status": "validation_failed",
+			"errors": []string{"changing the control-plane token requires a gateway restart"},
+		})
+		return
+	}
+
+	if err := s.applyReload(base, newCfg); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errStaleReload) {
+			status = http.StatusConflict
+		}
+		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "reload_failed",
 			"errors": []string{err.Error()},
 		})
 		return
 	}
-
-	// Update stored config.
-	s.cfg = newCfg
 
 	slog.Info("config reloaded successfully", "config_path", s.configPath)
 
@@ -1477,17 +1444,43 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// currentConfig returns the active config pointer under adminMu. Handlers read
+// the config only through it, so a reload cannot race with them.
+func (s *Server) currentConfig() *config.Config {
+	s.adminMu.RLock()
+	defer s.adminMu.RUnlock()
+	return s.cfg
+}
+
+var errStaleReload = errors.New("configuration changed during reload; retry")
+
+func (s *Server) applyReload(base, next *config.Config) error {
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	// Each successful reload publishes a fresh pointer. Only apply a file
+	// snapshot if the configuration from before the read is still current.
+	if s.cfg != base {
+		return errStaleReload
+	}
+	if err := s.handlers.ReloadRouting(next, s.registry); err != nil {
+		return err
+	}
+	s.cfg = next
+	return nil
+}
+
 func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
 
+	cfg := s.currentConfig()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"server":          servingInfo(s.cfg),
+		"server":          servingInfo(cfg),
 		"providers_count": s.registry.ProviderCount(),
-		"models_count":    len(s.cfg.ModelMap),
+		"models_count":    len(cfg.ModelMap),
 		"plugins_count":   s.engine.PluginCount(),
 	})
 }
@@ -1903,19 +1896,37 @@ func ConvertModelOverrides(cfgOverrides map[string]config.ModelOverrideConfig) m
 	return out
 }
 
+type adminBearerCheck func(header string) (configured, authorized bool)
+
+func (s *Server) matchAdminBearer(header string) (configured, authorized bool) {
+	admin := s.currentConfig().Admin
+
+	return compareAdminBearer(header, admin, subtle.ConstantTimeCompare)
+}
+
+func compareAdminBearer(header string, admin config.AdminConfig, compare func([]byte, []byte) int) (configured, authorized bool) {
+	bearer := []byte(header)
+	current := compare(bearer, []byte("Bearer "+admin.Token))
+	previous := compare(bearer, []byte("Bearer "+admin.PreviousToken))
+	if admin.PreviousToken == "" {
+		previous = 0
+	}
+	configured = admin.Token != ""
+	return configured, configured && current|previous == 1
+}
+
 // checkAdminAuth validates the admin token using constant-time comparison.
 // Returns true if authorized, false if rejected (and writes 401 response).
 func (s *Server) checkAdminAuth(w http.ResponseWriter, r *http.Request) bool {
-	if s.cfg.Admin.Token == "" {
+	configured, authorized := s.matchAdminBearer(r.Header.Get("Authorization"))
+	if !configured {
 		// No token configured — deny all admin requests for safety.
 		slog.Warn("admin request denied: AGENTCC_ADMIN_TOKEN not configured")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"admin token not configured"}`))
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + s.cfg.Admin.Token
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !authorized {
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized"}`))
 		return false

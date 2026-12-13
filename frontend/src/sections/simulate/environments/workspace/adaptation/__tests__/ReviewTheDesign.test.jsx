@@ -127,7 +127,6 @@ describe("Review the design", () => {
     expect(screen.getByText("Checking")).toBeInTheDocument();
     expect(screen.queryByText("Awaiting approval")).toBeNull();
     expect(screen.queryByText("Instructions not checked yet")).toBeNull();
-    expect(screen.getByText("Runs: Live")).toBeInTheDocument();
     expect(screen.getByText("Builder chat")).toBeInTheDocument();
     expect(
       screen.getByText(

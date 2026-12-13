@@ -7,11 +7,24 @@ import uuid
 import pytest
 from clickhouse_driver.errors import ServerException
 
-from tracer.services.grouping.context import rank_f6_occurrences
+from tracer.models.trace_grouping import TraceGroupingFeature
+from tracer.services.grouping import context as grouping_context
+from tracer.services.grouping.context import (
+    _select_candidates_for_retrieval,
+    rank_f6_occurrences,
+)
 from tracer.services.grouping.feature_store import (
     MAX_QUERY_BYTES,
     GroupingFeatureStore,
     nearest_sql,
+)
+from tracer.services.grouping.lsh_narrowing import (
+    LSH_EXACT_FALLBACK_THRESHOLD,
+    MAX_LSH_CANDIDATES,
+    expand_lsh_probe_keys,
+    lsh_bucket_sql,
+    lsh_narrowing_enabled,
+    narrow_candidates_with_lsh,
 )
 
 
@@ -260,3 +273,236 @@ def test_nearest_candidates_name_an_oversized_statement():
             candidates=[{"view": "semantics", "feature_digest": "b" * 64}],
             limit=40,
         )
+
+
+def test_lsh_probe_expansion_generates_exact_and_1bit_hamming_neighbors():
+    dict_buckets = [{"table": t, "signature": 0} for t in range(8)]
+    expanded_from_dicts = expand_lsh_probe_keys("semantics", dict_buckets)
+    # 8 tables * (1 exact + 8 1-bit flips) = 72 unique keys
+    assert len(expanded_from_dicts) == 72
+    assert "semantics:0:0" in expanded_from_dicts
+    assert "semantics:0:1" in expanded_from_dicts
+    assert "semantics:0:128" in expanded_from_dicts
+
+    keys = [f"semantics:{t}:0" for t in range(8)]
+    assert expand_lsh_probe_keys("semantics", keys) == expanded_from_dicts
+    # Ignores malformed dict/string entries and mismatched string views
+    assert (
+        expand_lsh_probe_keys(
+            "task",
+            [
+                *keys,
+                "bad:key",
+                123,
+                {"table": 9, "signature": 0},
+                {"table": 0, "signature": 300},
+                {"table": True, "signature": 1},
+            ],
+        )
+        == []
+    )
+    assert expand_lsh_probe_keys("lexical", dict_buckets) == []
+
+
+def test_lsh_narrowing_is_off_by_default_and_preserves_exact_candidates(settings):
+    assert settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED is False
+    assert lsh_narrowing_enabled() is False
+
+    seed_digest = _digest("seed:semantics")
+    total_candidates = LSH_EXACT_FALLBACK_THRESHOLD + 25
+    candidates = [
+        {"view": "semantics", "feature_digest": _digest(f"exact:{i}")}
+        for i in range(total_candidates)
+    ]
+    pending = [
+        {
+            "view": "semantics",
+            "feature_digest": seed_digest,
+            "bucket_keys": [{"table": t, "signature": 42} for t in range(8)],
+        }
+    ]
+
+    class _NoQueryClient:
+        def execute_read(self, *args, **kwargs):
+            raise AssertionError("LSH bucket query must not run while flag is off")
+
+    client = _NoQueryClient()
+    store = GroupingFeatureStore(client)
+    assert (
+        narrow_candidates_with_lsh(
+            client=client,
+            organization_id=uuid.uuid4(),
+            project_id=uuid.uuid4(),
+            pending=pending,
+            candidates=candidates,
+            limit=40,
+        )
+        == candidates
+    )
+    assert (
+        _select_candidates_for_retrieval(
+            store=store,
+            organization_id=uuid.uuid4(),
+            project_id=uuid.uuid4(),
+            pending=pending,
+            candidates=candidates,
+            limit=40,
+        )
+        == candidates
+    )
+
+
+def test_large_project_narrows_candidates_via_f6_grouping_buckets(settings):
+    settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = True
+    seed_digest = _digest("seed:semantics")
+    near_digest = _digest("near:semantics")
+    mid_digest = _digest("mid:semantics")
+    ineligible_digest = _digest("ineligible:semantics")
+    total_candidates = LSH_EXACT_FALLBACK_THRESHOLD + 25
+    candidates = [
+        {"view": "semantics", "feature_digest": near_digest},
+        {"view": "semantics", "feature_digest": mid_digest},
+    ] + [
+        {"view": "semantics", "feature_digest": _digest(f"bg:{i}")}
+        for i in range(total_candidates - 2)
+    ]
+
+    class _BucketClient:
+        def __init__(self):
+            self.calls = []
+
+        def execute_read(self, sql, params, settings=None):
+            self.calls.append((sql, params, settings))
+            assert sql == lsh_bucket_sql()
+            return [(near_digest,), (ineligible_digest,), (mid_digest,)], [], 0
+
+    client = _BucketClient()
+    pending = [
+        {
+            "view": "semantics",
+            "feature_digest": seed_digest,
+            # Production TraceGroupingFeature.bucket_keys stores index_buckets dicts.
+            "bucket_keys": [{"table": t, "signature": 42} for t in range(8)],
+        }
+    ]
+    narrowed = narrow_candidates_with_lsh(
+        client=client,
+        organization_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        pending=pending,
+        candidates=candidates,
+        limit=2,
+    )
+    assert [row["feature_digest"] for row in narrowed] == [near_digest, mid_digest]
+    assert len(client.calls) == 1
+    assert len(client.calls[0][1]["buckets"]) == 72
+    assert "semantics:0:42" in client.calls[0][1]["buckets"]
+
+    selected = _select_candidates_for_retrieval(
+        store=GroupingFeatureStore(client),
+        organization_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        pending=pending,
+        candidates=candidates,
+        limit=2,
+    )
+    assert [row["feature_digest"] for row in selected] == [near_digest, mid_digest]
+    assert len(client.calls) == 2
+
+
+def test_huge_project_falls_back_to_full_candidates_when_bucket_hits_below_limit(
+    settings,
+):
+    settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = True
+    seed_digest = _digest("seed:semantics")
+    near_digest = _digest("near:semantics")
+    candidates = [{"view": "semantics", "feature_digest": near_digest}] + [
+        {"view": "semantics", "feature_digest": _digest(f"huge:{i}")}
+        for i in range(MAX_LSH_CANDIDATES + 5)
+    ]
+
+    class _HugeClient:
+        def __init__(self):
+            self.calls = []
+
+        def execute_read(self, sql, params, settings=None):
+            self.calls.append((sql, params))
+            assert sql == lsh_bucket_sql()
+            return [(near_digest,)], [], 0
+
+    client = _HugeClient()
+    narrowed = narrow_candidates_with_lsh(
+        client=client,
+        organization_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        pending=[
+            {
+                "view": "semantics",
+                "feature_digest": seed_digest,
+                "bucket_keys": [{"table": t, "signature": 7} for t in range(8)],
+            }
+        ],
+        candidates=candidates,
+        limit=40,
+    )
+    assert len(narrowed) == len(candidates)
+    assert len(client.calls) == 1
+
+
+def test_feature_receipt_dict_feeds_lsh_candidate_selection(settings):
+    settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = True
+    finding_id = uuid.uuid4()
+    seed_digest = _digest("seed:semantics")
+    near_digest = _digest("near:semantics")
+    mid_digest = _digest("mid:semantics")
+    bucket_keys = [{"table": table, "signature": 42} for table in range(8)]
+    feature_row = TraceGroupingFeature(
+        finding_id=finding_id,
+        view="semantics",
+        source_digest="sha256:" + "a" * 64,
+        evidence_revision="sha256:" + "b" * 64,
+        text_digest="c" * 64,
+        feature_digest=seed_digest,
+        bucket_keys=bucket_keys,
+    )
+    pending_receipt = grouping_context._receipt(feature_row)
+    assert pending_receipt == {
+        "occurrence_id": str(finding_id),
+        "view": "semantics",
+        "source_digest": "sha256:" + "a" * 64,
+        "evidence_revision": "sha256:" + "b" * 64,
+        "text_digest": "c" * 64,
+        "feature_digest": seed_digest,
+        "bucket_keys": bucket_keys,
+    }
+
+    total_candidates = LSH_EXACT_FALLBACK_THRESHOLD + 25
+    candidates = [
+        {"view": "semantics", "feature_digest": near_digest},
+        {"view": "semantics", "feature_digest": mid_digest},
+    ] + [
+        {"view": "semantics", "feature_digest": _digest(f"receipt-bg:{index}")}
+        for index in range(total_candidates - 2)
+    ]
+
+    class _BucketClient:
+        def __init__(self):
+            self.calls = []
+
+        def execute_read(self, sql, params, settings=None):
+            self.calls.append((sql, params, settings))
+            assert sql == lsh_bucket_sql()
+            return [(near_digest,), (mid_digest,)], [], 0
+
+    client = _BucketClient()
+    selected = _select_candidates_for_retrieval(
+        store=GroupingFeatureStore(client),
+        organization_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        pending=[pending_receipt],
+        candidates=candidates,
+        limit=2,
+    )
+    assert [row["feature_digest"] for row in selected] == [near_digest, mid_digest]
+    assert len(client.calls) == 1
+    assert "semantics:0:42" in client.calls[0][1]["buckets"]

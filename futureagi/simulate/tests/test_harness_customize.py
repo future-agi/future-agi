@@ -284,7 +284,7 @@ class TestSettleCustomization:
     ):
         registered = {}
 
-        def register(environment_dir, suite_dir, *, organization):
+        def register(environment_dir, suite_dir, *, organization, expected_design=None):
             environment = HarnessEnvironmentRelease.no_workspace_objects.create(
                 organization=organization,
                 digest="sha256:" + "c" * 64,
@@ -673,7 +673,7 @@ def test_a_parked_copy_continues_and_seals(
     assert len(scheduled) == 2
 
     # 5. Answered and approved in the chat, the design seals the copy.
-    def register(environment_dir, suite_dir, *, organization):
+    def register(environment_dir, suite_dir, *, organization, expected_design=None):
         environment = HarnessEnvironmentRelease.no_workspace_objects.create(
             organization=organization,
             digest="sha256:" + "c" * 64,
@@ -1111,3 +1111,31 @@ class TestTimedOutCopy:
 
         failed.cancel_requested_at = timezone.now()
         assert not harness_releases.recoverable_customization(failed)
+
+
+@pytest.mark.parametrize(
+    "change,selection,valid",
+    [
+        ("", None, False),
+        ("  ", None, False),
+        ("A rule change", None, True),
+        ("", {}, False),
+        ("", {"document_ids": [str(uuid.uuid4())]}, True),
+        ("A rule change", {"document_ids": [str(uuid.uuid4())]}, True),
+    ],
+)
+def test_customization_accepts_changes_or_sources(change, selection, valid):
+    from simulate.serializers.harness_release import (
+        HarnessReleaseCustomizeRequestSerializer,
+    )
+
+    data = {
+        "suite_id": str(uuid.uuid4()),
+        "name": "My copy",
+        "change": change,
+        "idempotency_key": "sources-validation",
+    }
+    if selection is not None:
+        data["source_selection"] = selection
+    serializer = HarnessReleaseCustomizeRequestSerializer(data=data)
+    assert serializer.is_valid() is valid, serializer.errors

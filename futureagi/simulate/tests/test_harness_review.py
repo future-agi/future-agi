@@ -650,11 +650,6 @@ def test_a_chat_change_is_the_person_s_through_the_harness_with_the_message_it_a
 
 
 def test_a_world_store_change_is_world_state_with_its_rows_added_removed_and_changed_per_table():
-    import sqlite3
-    import tempfile
-
-    from simulate.services.harness_versioning.review_items import world_rows
-
     default = _tree(
         store__json={
             "orders": [{"id": 1, "total": 10}, {"id": 2, "total": 20}],
@@ -694,20 +689,50 @@ def test_a_world_store_change_is_world_state_with_its_rows_added_removed_and_cha
         == draft["store.json"]
     )
 
-    def database(rows):
-        with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
-            connection = sqlite3.connect(handle.name)
-            connection.execute(
-                "create table refunds (id integer primary key, amount integer)"
-            )
-            connection.executemany("insert into refunds values (?, ?)", rows)
-            connection.commit()
-            connection.close()
-            return open(handle.name, "rb").read()
 
-    assert world_rows(
-        "world.sqlite", database([(1, 5), (2, 6)]), database([(1, 5), (2, 9), (4, 1)])
-    ) == [{"table": "refunds", "added": 1, "removed": 0, "changed": 1}]
+def test_sqlite_world_review_reads_both_snapshots_with_trusted_schema_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    from urllib.parse import parse_qs, urlsplit
+
+    from simulate.services.harness_versioning.review_items import world_rows
+
+    def database(rows: list[tuple[int, int]]) -> bytes:
+        with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
+            with closing(sqlite3.connect(handle.name)) as connection:
+                connection.execute(
+                    "create table refunds (id integer primary key, amount integer)",
+                )
+                connection.executemany("insert into refunds values (?, ?)", rows)
+                connection.commit()
+            return handle.read()
+
+    before = database([(1, 5), (2, 6)])
+    after = database([(1, 5), (2, 9), (4, 1)])
+    connect = sqlite3.connect
+    traces: list[list[str]] = []
+
+    def traced_connect(database: str, *, uri: bool) -> sqlite3.Connection:
+        assert uri
+        flags = parse_qs(urlsplit(database).query)
+        assert flags["mode"] == ["ro"]
+        assert flags["immutable"] == ["1"]
+        connection = connect(database, uri=uri)
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        traces.append(statements)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced_connect)
+    assert world_rows("world.sqlite", before, after) == [
+        {"table": "refunds", "added": 1, "removed": 0, "changed": 1}
+    ]
+    assert len(traces) == 2
+    for statements in traces:
+        assert statements[0].lower() == "pragma trusted_schema=off"
     assert world_rows("world.sqlite", b"not a database", b"") is None
 
 

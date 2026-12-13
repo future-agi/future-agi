@@ -645,12 +645,33 @@ def _call_actor_match(value: str) -> Q:
     return Q(actors__contains=[{"id": value}])
 
 
-def scenario_fields(doc: dict[str, Any], key: str) -> dict[str, Any]:
+def scenario_fields(
+    doc: dict[str, Any],
+    key: str,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """A scenario document's values as an identity row stores them."""
+    from simulate.services.browser_sites import needs_computer
     from simulate.services.harness_source_citations import indexed_locations
 
     noise = doc.get("background_noise")
     persona = doc.get("persona")
+    raw_surface_task = doc.get("surface_task")
+    surface_task = (
+        dict(raw_surface_task)
+        if isinstance(raw_surface_task, Mapping) and raw_surface_task
+        else None
+    )
+    surface_kind = ""
+    if surface_task is not None and str(surface_task.get("start_url") or "").strip():
+        surface_kind = "browser"
+    elif contract is not None and needs_computer(contract):
+        surface_kind = "desktop"
+    elif surface_task is not None:
+        explicit_surface = str(surface_task.get("surface") or "").strip().lower()
+        if explicit_surface in ("browser", "desktop"):
+            surface_kind = explicit_surface
     return {
         "name": str(doc.get("name") or key)[:255],
         "instruction": str(doc.get("instruction") or ""),
@@ -676,6 +697,8 @@ def scenario_fields(doc: dict[str, Any], key: str) -> dict[str, Any]:
             noise if isinstance(noise, str) else "present" if noise else "quiet line"
         )[:64],
         "max_turns": doc.get("max_turns") or None,
+        "surface_kind": surface_kind,
+        "surface_task": surface_task,
     }
 
 
@@ -983,6 +1006,9 @@ def pair_scenarios(
 
     Each document goes where ``plan_pairs`` places it.
     """
+    from simulate.services.hosted_harness import authored_contract_data
+
+    contract = authored_contract_data(job)
     pairs: list[tuple[HostedHarnessScenario, dict[str, Any]]] = []
     seen: set[str] = set()
     # A scenario listed twice is planned twice under one key: both write one row.
@@ -991,7 +1017,7 @@ def pair_scenarios(
         seen.add(planned.key)
         fields = {
             "number": planned.number,
-            **scenario_fields(planned.doc, planned.key),
+            **scenario_fields(planned.doc, planned.key, contract=contract),
         }
         row = planned.row or written.get(planned.key)
         if row is None:
@@ -1449,6 +1475,8 @@ def scenario_row(
         "keywords": row.keywords or [],
         "background_noise": row.background_noise,
         "max_turns": row.max_turns,
+        "surface_kind": row.surface_kind,
+        "surface_task": row.surface_task,
         "status": scenario_status(row),
         "call_execution_id": (
             str(row.call_execution_id) if row.call_execution_id else None
