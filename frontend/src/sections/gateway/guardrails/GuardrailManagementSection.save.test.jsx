@@ -41,6 +41,7 @@ vi.mock("../providers/hooks/useOrgConfig", () => ({
 }));
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: null, isLoading: false }),
   useToggleGuardrail: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 

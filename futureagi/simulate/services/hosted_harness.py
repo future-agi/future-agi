@@ -1156,6 +1156,24 @@ def create_selected_harness_run(
                 "suite_version",
                 "assembled_bundle",
             ]
+        elif locked_version is None:
+            from simulate.services.harness_releases import composition_of
+            from simulate.services.harness_versioning.versions import (
+                default_pair,
+                versioning_enabled,
+            )
+
+            if versioning_enabled() and composition_of(environment) is not None:
+                pair = default_pair(environment)
+                if pair is not None:
+                    child.agent_version = unpinned_agent_version(environment)
+                    child.environment_version = pair.environment
+                    child.suite_version = pair.suite
+                    pin_fields += [
+                        "agent_version",
+                        "environment_version",
+                        "suite_version",
+                    ]
         child.save(
             update_fields=[
                 "payload",
@@ -2231,8 +2249,13 @@ def job_pins(
     created, so a repeated request reads the same.
     """
     from simulate.services.harness_versioning.assembly import bundle_ready
+    from simulate.services.harness_versioning.versions import pins_runs
 
-    if job.environment_version_id is None or job.suite_version_id is None:
+    if (
+        not pins_runs(environment)
+        or job.environment_version_id is None
+        or job.suite_version_id is None
+    ):
         return None
     ids = pin_ids(job)
     agent_version, environment_version, suite_version, runtime = load_ids(

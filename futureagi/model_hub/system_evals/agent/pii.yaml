@@ -1,5 +1,6 @@
 eval_id: 14
 name: pii
+display_name: "PII"
 description: Detects personally identifiable information (PII) in content
 criteria: "You are evaluating whether the input contains personally identifiable information (PII).\n\n## Criteria\n\n1. Direct\
   \ identifiers: Check for full names, email addresses, phone numbers, physical addresses, social security numbers, or national\

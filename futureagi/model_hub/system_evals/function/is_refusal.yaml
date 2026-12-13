@@ -1,5 +1,6 @@
 eval_id: 197
 name: is_refusal
+display_name: "Is Refusal"
 description: Detects if LLM output is a refusal to answer using common refusal pattern matching. Returns True if refusal detected.
 eval_tags:
 - Safety

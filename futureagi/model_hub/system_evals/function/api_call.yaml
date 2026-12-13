@@ -1,5 +1,6 @@
 eval_id: 31
 name: api_call
+display_name: "API Call"
 description: Makes an API call and evaluates the response
 eval_tags:
 - Code

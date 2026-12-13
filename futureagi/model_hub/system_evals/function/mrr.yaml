@@ -1,5 +1,6 @@
 eval_id: 128
 name: mrr
+display_name: "MRR"
 description: 'MRR (Mean Reciprocal Rank): Measures how early the first relevant chunk appears in the ranked results.'
 criteria: MRR measures how early the first relevant chunk appears.
 eval_tags:

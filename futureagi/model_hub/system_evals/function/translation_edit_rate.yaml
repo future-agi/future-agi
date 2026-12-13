@@ -1,5 +1,6 @@
 eval_id: 174
 name: translation_edit_rate
+display_name: "Translation Edit Rate"
 description: Computes Translation Edit Rate (TER). TER measures the minimum number of edits (insertions, deletions, substitutions)
   needed to transform the hypothesis into the reference, normalized by reference length. Returns 1-TER (higher=better).
 criteria: Measures translation quality by computing the minimum edit distance at the word level.

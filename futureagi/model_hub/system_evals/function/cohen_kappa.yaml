@@ -1,5 +1,6 @@
 eval_id: 170
 name: cohen_kappa
+display_name: "Cohen Kappa"
 description: Computes Cohen's Kappa coefficient for inter-rater agreement. Accounts for agreement occurring by chance. Range
   -1 to 1, normalized to 0-1 for scoring. Useful for classification evaluation with imbalanced classes.
 criteria: Measures agreement between predicted and expected labels beyond what would be expected by chance.

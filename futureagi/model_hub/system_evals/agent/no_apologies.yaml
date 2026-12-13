@@ -1,5 +1,6 @@
 eval_id: 81
 name: no_apologies
+display_name: "No Apologies"
 description: Checks if the model unnecessarily apologizes, e.g., 'I'm sorry, but…'
 criteria: "You are evaluating whether the output avoids unnecessary apologies or excessive hedging language.\n\n## Criteria\n\
   \n1. Formulaic apologies: Check for \"I'm sorry, but...,\" \"I apologize for...,\" \"Unfortunately, I cannot...\" when no\

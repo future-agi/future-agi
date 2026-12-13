@@ -244,9 +244,12 @@ def _piece_item(
         "required_variable_names": None,
         "activation_outcome": None,
         "requested_here": None,
-        # A release-backed version follows its environment's releases: move_default
-        # refuses every one, so History offers no roll back for it.
-        "pickable": False if version.hash_kind == HashKind.RELEASE else None,
+        # A release-backed version follows its environment's releases: only the
+        # current release default is accepted by run / run-plan, while older
+        # release versions are not pickable.
+        "pickable": (
+            version.id == default_id if version.hash_kind == HashKind.RELEASE else None
+        ),
         "discardable": None,
         "release_checks": None,
         "candidate_state": _candidate_state(version, candidate_states or {}),

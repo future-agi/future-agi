@@ -1,5 +1,6 @@
 eval_id: 73
 name: ASR/STT_accuracy
+display_name: "Asr/stt Accuracy"
 description: Analyzes the accuracy of transcriptions generated from audio inputs by Automatic Speech Recognition (ASR) or
   Speech-to-Text (STT) systems.
 criteria: "You are evaluating the accuracy of an automatic speech recognition transcription against the source audio.\n\n\

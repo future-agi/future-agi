@@ -1,5 +1,6 @@
 eval_id: 11
 name: chunk_attribution
+display_name: "Chunk Attribution"
 description: Tracks if the context chunk is used in generating the response.
 criteria: "You are evaluating whether a specific context chunk was actually used in generating the output response.\n\n##\
   \ Criteria\n\n1. Content traceability: Check if any fact, phrase, or data point in the output can be traced to this specific\

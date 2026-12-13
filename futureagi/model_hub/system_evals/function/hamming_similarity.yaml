@@ -1,5 +1,6 @@
 eval_id: 146
 name: hamming_similarity
+display_name: "Hamming Similarity"
 description: Computes Hamming similarity between two strings. Counts matching character positions normalized by the longer string
   length. Pads the shorter string for unequal lengths.
 criteria: Measures character-level positional similarity between two strings.

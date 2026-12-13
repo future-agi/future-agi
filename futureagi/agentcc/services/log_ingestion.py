@@ -36,10 +36,18 @@ def _guardrail_enforced(entry):
     return bool(entry.get("guardrail_triggered", False)) and not _monitor_only(entry)
 
 
+def _is_request_error(entry):
+    """Return True when a gateway log entry represents a real error (excluding 499 client cancels)."""
+    status_code_val = int(entry.get("status_code", 0) or 0)
+    if status_code_val == 499:
+        return False
+    return bool(entry.get("is_error", False)) or status_code_val >= 400
+
+
 def _event_types(entry):
     """The events a log entry raises, for webhooks and email alerts alike."""
     events = ["request.completed"]
-    if bool(entry.get("is_error", False)) or int(entry.get("status_code", 0)) >= 400:
+    if _is_request_error(entry):
         events.append("error.occurred")
     if _guardrail_enforced(entry):
         events.append("guardrail.triggered")
@@ -74,10 +82,7 @@ def _dispatch_webhook_events(org, logs):
         if not isinstance(entry, dict):
             continue
 
-        is_error = (
-            bool(entry.get("is_error", False))
-            or int(entry.get("status_code", 0)) >= 400
-        )
+        is_error = _is_request_error(entry)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -440,8 +445,7 @@ def _ingest_org_logs(org, logs):
                 cost=_compute_cost(entry),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
-                is_error=bool(entry.get("is_error", False))
-                or int(entry.get("status_code", 0)) >= 400,
+                is_error=_is_request_error(entry),
                 error_message=entry.get("error_message", ""),
                 cache_hit=bool(entry.get("cache_hit", False)),
                 fallback_used=bool(entry.get("fallback_used", False)),

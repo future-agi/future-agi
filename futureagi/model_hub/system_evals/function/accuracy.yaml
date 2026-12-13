@@ -1,5 +1,6 @@
 eval_id: 168
 name: accuracy
+display_name: "Accuracy"
 description: Computes classification accuracy by comparing predicted labels against expected labels. Accepts single values or
   JSON arrays of labels. Case-insensitive comparison.
 criteria: Measures the fraction of correct predictions out of total predictions.

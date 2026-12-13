@@ -159,3 +159,19 @@ func (c *AccessGroupChecker) DescribeAllowed(keyGroups []string) string {
 	}
 	return "Available groups: " + strings.Join(parts, "; ")
 }
+
+// HasExplicitModel reports whether any access group names model explicitly
+// (non-wildcard literal).
+func (c *AccessGroupChecker) HasExplicitModel(model string) bool {
+	if c == nil || len(c.groups) == 0 {
+		return false
+	}
+	for _, group := range c.groups {
+		for _, p := range group.patterns {
+			if !p.isWild && strings.EqualFold(model, p.literal) {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -1,5 +1,6 @@
 eval_id: 34
 name: custom_code_evaluation
+display_name: "Custom Code Evaluation"
 description: Executes custom Python code for evaluation
 eval_tags:
 - Code

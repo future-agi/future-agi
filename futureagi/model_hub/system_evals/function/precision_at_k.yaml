@@ -1,5 +1,6 @@
 eval_id: 132
 name: precision_at_k
+display_name: "Precision@K"
 description: 'Precision@K: Out of the top K retrieved chunks, what fraction is actually relevant.'
 criteria: 'Retrieval Precision@K: low precision means retriever is returning noise.'
 eval_tags:

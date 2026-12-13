@@ -1,5 +1,6 @@
 eval_id: 120
 name: customer_agent_human_escalation
+display_name: "Customer Agent Human Escalation"
 description: Tracks if the bot escalates to a human agent appropriately based on user frustration, complexity of queries,
   or specific keywords.
 criteria: "You are evaluating whether the agent appropriately escalates to a human when the situation warrants it.\n\n## Criteria\n\

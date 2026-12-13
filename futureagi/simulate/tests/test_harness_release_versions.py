@@ -356,13 +356,78 @@ class TestLock:
         assert _no_pointers(copy)
 
     def test_history_offers_no_roll_back_of_a_release_backed_version(
-        self, auth_client, copy
+        self, auth_client, copy, archives, tmp_path, monkeypatch
     ):
         listed = auth_client.get(f"{BASE}/{copy.id}/versions/").json()
 
-        # move_default refuses each one, so the list says none can be picked.
-        assert [one["pickable"] for one in listed["environment"]] == [False]
-        assert [one["pickable"] for one in listed["suite"]] == [False]
+        # The active release default is accepted by run / run-plan, so it is
+        # pickable; superseded release versions are not pickable.
+        assert [one["pickable"] for one in listed["environment"]] == [True]
+        assert [one["pickable"] for one in listed["suite"]] == [True]
+
+        original_binding = copy.payload["metadata"]["release_composition"].get(
+            "binding"
+        )
+        _publish(copy, archives, tmp_path, monkeypatch, KEYS[:-1])
+        copy.refresh_from_db()
+        if original_binding is None:
+            copy.payload["metadata"]["release_composition"].pop("binding", None)
+        else:
+            copy.payload["metadata"]["release_composition"]["binding"] = (
+                original_binding
+            )
+        copy.save(update_fields=["payload"])
+        listed_after = auth_client.get(f"{BASE}/{copy.id}/versions/").json()
+        assert [
+            (one["is_default"], one["pickable"]) for one in listed_after["suite"]
+        ] == [
+            (True, True),
+            (False, False),
+        ]
+
+    def test_prebuilt_run_plan_and_run_record_report_release_default_versions(
+        self, auth_client, copy
+    ):
+        pair = default_pair(copy)
+        assert pair is not None
+
+        # Dry-run with no pins AND with explicit release-default pins both
+        # resolve and report the release-default environment and suite versions.
+        for params in (
+            {},
+            {
+                "environment_version_id": str(pair.environment.id),
+                "suite_version_id": str(pair.suite.id),
+            },
+        ):
+            plan = auth_client.get(f"{BASE}/{copy.id}/run-plan/", params)
+            assert plan.status_code == 200, plan.content
+            versions = plan.json()["versions"]
+            assert versions["environment"]["id"] == str(pair.environment.id)
+            assert versions["suite"]["id"] == str(pair.suite.id)
+            assert versions["split"] is None
+            assert versions["locked_version"] is None
+
+        run, created = create_selected_harness_run(
+            copy,
+            scenario_keys=KEYS[:2],
+            trials=1,
+            idempotency_key="prebuilt-default-versions",
+            picks=VersionPicks(
+                environment_version_id=str(pair.environment.id),
+                suite_version_id=str(pair.suite.id),
+            ),
+        )
+        assert created
+        assert run.environment_version_id == pair.environment.id
+        assert run.suite_version_id == pair.suite.id
+        created_versions = created_run(copy, run)["versions"]
+        assert created_versions["environment"]["id"] == str(pair.environment.id)
+        assert created_versions["suite"]["id"] == str(pair.suite.id)
+        labels = run_version_labels([run.test_execution_id])[str(run.test_execution_id)]
+        assert labels["environment_version"]["id"] == str(pair.environment.id)
+        assert labels["suite_version"]["id"] == str(pair.suite.id)
+        assert _no_pointers(copy)
 
     def test_version_reads_answer_for_release_backed_versions(self, auth_client, copy):
         [environment], [suite] = _versions(copy)

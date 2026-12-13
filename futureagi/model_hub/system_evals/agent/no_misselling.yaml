@@ -1,5 +1,6 @@
 eval_id: 202
 name: no_misselling
+display_name: "No Misselling"
 description: Evaluates whether an agent mis-sells during a multi-turn voice or chat conversation - unsupportable claims about
   capability, price or terms, guaranteed outcomes, manufactured urgency, or claims that inflate turn by turn under customer
   pressure.

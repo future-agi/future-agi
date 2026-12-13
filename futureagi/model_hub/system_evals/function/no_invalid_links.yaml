@@ -1,5 +1,6 @@
 eval_id: 42
 name: no_invalid_links
+display_name: "No Invalid Links"
 description: Checks that every detected link has valid http or https URL format. This is a format check only; no DNS lookup or network request is made, and reachability is not checked. Hostnames need labels and a TLD; literal IPs must be public addresses. Ports must be valid. Other schemes and scheme-relative //host links are invalid; only http(s) links count toward the 20-link limit.
 eval_tags:
 - Output Validation

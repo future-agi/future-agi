@@ -720,7 +720,7 @@ class DatasetRunPromptStatsPromptSerializer(serializers.Serializer):
 class DatasetRunPromptStatsResultSerializer(serializers.Serializer):
     avg_tokens = serializers.FloatField()
     avg_cost = serializers.FloatField()
-    avg_time = serializers.FloatField()
+    avg_time = serializers.FloatField(allow_null=True)
     prompts = DatasetRunPromptStatsPromptSerializer(many=True)
 
 

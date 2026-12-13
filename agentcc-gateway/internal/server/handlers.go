@@ -1178,6 +1178,10 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("missing_messages", "messages is required and must not be empty"))
 		return
 	}
+	if req.N != nil && (*req.N < 1 || *req.N > 128) {
+		models.WriteError(w, models.ErrBadRequest("invalid_n", "n must be between 1 and 128"))
+		return
+	}
 
 	rc.Model = req.Model
 	rc.Request = &req
@@ -1384,6 +1388,11 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.N != nil && *req.N > 1 && provider != nil && !providerSupportsMultipleChoices(provider.ID()) {
+		models.WriteError(w, models.ErrBadRequest("unsupported_parameter", fmt.Sprintf("n > 1 is not supported by provider %q", provider.ID())))
+		return
+	}
+
 	// Check for async inference request.
 	if h.AsyncMiddleware(w, r, rc) {
 		return
@@ -1395,9 +1404,11 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		h.handleNonStream(ctx, w, rc, provider, orgCfg)
 	}
 
-	// Check if timeout occurred.
-	if ctx.Err() == context.DeadlineExceeded {
+	// Check if timeout or client cancellation occurred.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		rc.Flags.Timeout = true
+	} else if errors.Is(ctx.Err(), context.Canceled) {
+		rc.Metadata["call_end"] = "client_cancelled"
 	}
 
 	// Note: x-agentcc-timeout-ms is set via setAgentccHeaders (before WriteHeader)
@@ -1468,11 +1479,83 @@ func (h *Handlers) mirrorTargetCheck(rc *models.RequestContext) routing.MirrorTa
 // one of the org's own providers lists the model but cannot be built (its
 // base_url was refused, say) that is the reason to report: the generic
 // answer would send the caller looking at their API key instead.
+// providerSupportsMultipleChoices reports whether a provider honours chat n > 1.
+func providerSupportsMultipleChoices(providerID string) bool {
+	switch strings.ToLower(strings.TrimSpace(providerID)) {
+	case "openai", "azure", "azure_openai", "gemini", "vertex":
+		return true
+	default:
+		return false
+	}
+}
+
+// modelKnownInCatalog reports whether model is listed in any org provider,
+// org model map, or gateway provider catalog (exact match, never prefix-only).
+func (h *Handlers) modelKnownInCatalog(orgCfg *tenant.OrgConfig, model string) bool {
+	if orgCfg != nil {
+		if _, ok := orgCfg.ModelMap[model]; ok {
+			return true
+		}
+		if orgCfg.Routing != nil {
+			if _, ok := orgCfg.Routing.ModelFallbacks[model]; ok {
+				return true
+			}
+		}
+		for _, pc := range orgCfg.Providers {
+			if pc == nil || !pc.Enabled {
+				continue
+			}
+			for _, m := range pc.Models {
+				if strings.EqualFold(m, model) {
+					return true
+				}
+			}
+		}
+	}
+	if mf := h.modelFallbacks.Load(); mf != nil && mf.HasFallbacks(model) {
+		return true
+	}
+	if h.accessGroupChecker != nil && h.accessGroupChecker.HasExplicitModel(model) {
+		return true
+	}
+	if h.registry != nil {
+		if router := h.registry.Router(); router != nil && router.TargetCount(model) > 0 {
+			return true
+		}
+		if len(h.registry.ProvidersFor(model)) > 0 {
+			return true
+		}
+		for _, mo := range h.registry.ListAllModels() {
+			if strings.EqualFold(mo.ID, model) || (mo.OwnedBy != "" && strings.EqualFold(mo.OwnedBy+"/"+mo.ID, model)) {
+				return true
+			}
+		}
+		if idx := strings.Index(model, "/"); idx > 0 {
+			if _, ok := h.registry.GetProvider(model[:idx]); ok && h.modelDB != nil {
+				if db := h.modelDB.Load(); db != nil {
+					if _, known := db.Get(model); known {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (h *Handlers) unavailableModelError(rc *models.RequestContext, model string) error {
-	if orgID, orgCfg := h.resolveOrgConfig(rc); orgID != "" {
+	var orgCfg *tenant.OrgConfig
+	if orgID, cfg := h.resolveOrgConfig(rc); orgID != "" {
+		orgCfg = cfg
 		if _, providerID, _, err := h.orgProviderFor(orgID, orgCfg, model); err != nil {
 			return orgProviderError(model, providerID, err)
 		}
+	}
+	if !h.modelKnownInCatalog(orgCfg, model) {
+		return models.ErrNotFound("model_not_found", fmt.Sprintf("model %q does not exist or is not served by any configured provider", model))
+	}
+	if err := h.keyModelAllowed(rc, model); err != nil {
+		return err
 	}
 	return models.ErrForbidden(fmt.Sprintf("model %q is not available for this API key", model))
 }

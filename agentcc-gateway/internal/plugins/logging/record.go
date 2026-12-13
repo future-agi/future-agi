@@ -2,6 +2,7 @@ package logging
 
 import (
 	"encoding/json"
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -169,11 +170,23 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 				// the code and status say what happened.
 				rec.ErrorMessage = http.StatusText(apiErr.Status)
 			}
+		} else if errors.Is(lastErr, context.Canceled) {
+			rec.StatusCode = 499
+			rec.ErrorCode = "client_cancelled"
+			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		} else {
 			if rec.StatusCode == 0 {
 				rec.StatusCode = 500
 			}
 			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
+		}
+	}
+
+	if (rc.Metadata["call_end"] == "client_cancelled" || rc.Metadata["stream_outcome"] == "cancelled") &&
+		(rec.StatusCode == 0 || rec.StatusCode == http.StatusOK || rec.StatusCode == http.StatusGatewayTimeout) {
+		rec.StatusCode = 499
+		if rec.ErrorCode == "" {
+			rec.ErrorCode = "client_cancelled"
 		}
 	}
 

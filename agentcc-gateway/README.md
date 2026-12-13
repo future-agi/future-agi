@@ -1190,3 +1190,16 @@ Apache License 2.0 — see [LICENSE](../../LICENSE) and [NOTICE](../../NOTICE).
 [🌐 futureagi.com](https://futureagi.com) · [📖 docs](https://docs.futureagi.com/docs/prism) · [💬 Discord](https://discord.com/invite/n2tCUKBkAw) · [🐦 Twitter](https://twitter.com/futureagi)
 
 </div>
+
+## MCP tool names: gateway vs local CLI
+
+| Context | Format | Example (`cfdocs`) |
+| --- | --- | --- |
+| AI Gateway (`/mcp`, `tools/list`) | `<server>__<tool>` (default separator `__`) | `cfdocs__search_cloudflare_documentation` |
+| Omega CLI (`omega mcp add`, local `omega run --spec`) | `<server>_<tool>` (single underscore) | `cfdocs_search_cloudflare_documentation` |
+
+Use the single-underscore form (`cfdocs_search_cloudflare_documentation`) in local Omega CLI agent specs and the double-underscore form (`cfdocs__search_cloudflare_documentation`) when targeting the gateway `/mcp` endpoint.
+
+## CORS preflight behaviour
+
+When `cors.enabled` is `true`, `OPTIONS` preflight requests carrying `Origin` and `Access-Control-Request-Method` are answered by the CORS middleware (`204` for allowed origins, `403` for disallowed origins). When `cors.enabled` is `false`, browser preflight requests are rejected with `403 Forbidden` before API key authentication runs.

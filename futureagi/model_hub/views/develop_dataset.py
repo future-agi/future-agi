@@ -5219,6 +5219,8 @@ class DeleteColumnView(APIView):
 
             return self._gm.success_response("Column deleted successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the column: {str(e)}")
             return self._gm.internal_server_error_response(

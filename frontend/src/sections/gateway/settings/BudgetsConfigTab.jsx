@@ -108,7 +108,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
             <TextField
               {...params}
               size="small"
-              placeholder="Model (e.g. gpt-4o)"
+              placeholder="Model (e.g. gpt-5-mini)"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -600,7 +600,7 @@ const BudgetsConfigTab = ({
                 <TextField
                   {...params}
                   size="small"
-                  placeholder="Model name (e.g. gpt-4o)"
+                  placeholder="Model name (e.g. gpt-5-mini)"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();

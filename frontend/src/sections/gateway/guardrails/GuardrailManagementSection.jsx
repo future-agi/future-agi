@@ -32,7 +32,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useQuery } from "@tanstack/react-query";
 import axiosInstance, { endpoints, createQueryString } from "src/utils/axios";
-import { useToggleGuardrail } from "../providers/hooks/useGatewayConfig";
+import { useGatewayConfig, useToggleGuardrail } from "../providers/hooks/useGatewayConfig";
 import {
   useOrgConfig,
   useCreateOrgConfig,
@@ -162,7 +162,7 @@ function getGuardrailType(name) {
 // Sub-components
 // ---------------------------------------------------------------------------
 
-const OverviewTab = ({ guardrails, gatewayId }) => {
+const OverviewTab = ({ guardrails, operatorGuardrails = [], gatewayId }) => {
   const activeCount = guardrails.filter((g) => g.enabled !== false).length;
   const toggleGuardrail = useToggleGuardrail();
   const [editTarget, setEditTarget] = useState(null);
@@ -275,7 +275,7 @@ const OverviewTab = ({ guardrails, gatewayId }) => {
                   </TableCell>
                 </TableRow>
               ))}
-              {guardrails.length === 0 && (
+              {guardrails.length === 0 && operatorGuardrails.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} align="center">
                     <Typography variant="body2" color="text.secondary" py={4}>
@@ -289,6 +289,56 @@ const OverviewTab = ({ guardrails, gatewayId }) => {
         </TableContainer>
       </Section>
 
+      {operatorGuardrails.length > 0 && (
+        <Section
+          variant="panel"
+          sx={{ p: 0, overflow: "hidden" }}
+          data-testid="operator-guardrails-section"
+        >
+          <Box sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "divider" }}>
+            <Typography variant="subtitle2">
+              Set by the gateway operator
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              Enforced at the gateway node level (read-only).
+            </Typography>
+          </Box>
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Check</TableCell>
+                  <TableCell>Stage</TableCell>
+                  <TableCell>Action</TableCell>
+                  <TableCell>Status</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {operatorGuardrails.map((check) => (
+                  <TableRow key={`${check.name}-${check.stage || "pre"}`}>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={500}>
+                        {check.name}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>{check.stage || "pre"}</TableCell>
+                    <TableCell>{check.action || "block"}</TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color="info"
+                        label="Operator-managed"
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Section>
+      )}
+
       <EditGuardrailDialog
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
@@ -301,6 +351,7 @@ const OverviewTab = ({ guardrails, gatewayId }) => {
 
 OverviewTab.propTypes = {
   guardrails: PropTypes.array.isRequired,
+  operatorGuardrails: PropTypes.array,
   gatewayId: PropTypes.string,
 };
 
@@ -518,7 +569,7 @@ const PlaygroundTab = ({ gatewayId }) => {
           <TextField
             size="small"
             label="Model (optional)"
-            placeholder="e.g. gpt-4o-mini"
+            placeholder="e.g. gpt-5-mini"
             value={model}
             onChange={(e) => setModel(e.target.value)}
             sx={{ width: 240 }}
@@ -855,6 +906,10 @@ const GuardrailManagementSection = () => {
   const { gatewayId, isLoading: gwLoading } = useGatewayContext();
 
   const { data: orgConfig, isLoading: orgConfigLoading } = useOrgConfig();
+  const gatewayConfigQuery = useGatewayConfig?.(gatewayId);
+  const operatorGuardrails = (
+    gatewayConfigQuery?.data?.gateway?.operator_guardrails || []
+  ).filter((c) => c && c.enabled !== false);
 
   const guardrails = useMemo(() => extractGuardrails(orgConfig), [orgConfig]);
 
@@ -905,7 +960,7 @@ const GuardrailManagementSection = () => {
       </Tabs>
 
       {tab === 0 && (
-        <OverviewTab guardrails={guardrails} gatewayId={gatewayId} />
+        <OverviewTab guardrails={guardrails} operatorGuardrails={operatorGuardrails} gatewayId={gatewayId} />
       )}
       {tab === 1 && <ConfigTab />}
       {tab === 2 && <PoliciesTab gatewayId={gatewayId} />}

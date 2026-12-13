@@ -1,5 +1,6 @@
 eval_id: 218
 name: conversational_naturalness
+display_name: "Conversational Naturalness"
 description: 'Checks that the agent''s language and delivery sound natural, like an experienced human agent in the same role:
   conversational phrasing, varied acknowledgments, and natural cadence. Lenient on isolated moments; fails only clear or pervasive
   patterns.'
