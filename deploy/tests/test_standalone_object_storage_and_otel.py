@@ -339,9 +339,12 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
     marker is left as it is and FI_OBJECTS_LEGACY_MINIO tells
     bin/objects-store."""
 
-    def run_prepare(self, data: Path, objects_user: bool) -> tuple[list[str], str]:
-        """Runs the function on data. Returns the stubs' calls, one line each,
-        and the FI_OBJECTS_LEGACY_MINIO value a child process sees."""
+    def run_prepare(
+        self, data: Path, objects_user: bool, **env: str
+    ) -> tuple[list[str], str]:
+        """Runs the function on data, with env added to its environment.
+        Returns the stubs' calls, one line each, and the
+        FI_OBJECTS_LEGACY_MINIO value a child process sees."""
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         stubs = work / "bin"
         stubs.mkdir()
@@ -359,6 +362,7 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
             "LC_ALL": "C",
             "START_TEST_RECORD": str(record),
             "START_TEST_OBJECTS_USER": "yes" if objects_user else "no",
+            **env,
         }
         argv = ["bash", "-euo", "pipefail", "-c", START_PROBE, "test", str(START)]
         proc = subprocess.run(
@@ -421,6 +425,23 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(flag, "false\n")
+
+    def test_a_stale_legacy_flag_is_overwritten_on_a_fresh_or_versitygw_tree(self):
+        # A value left in the environment (an earlier start, or set by hand)
+        # never keeps the object store off for a tree without MinIO's marker.
+        for marker in (None, "versitygw"):
+            for objects_user in (True, False):
+                with self.subTest(marker=marker, objects_user=objects_user):
+                    data = self.make_data(marker)
+                    calls, flag = self.run_prepare(
+                        data, objects_user=objects_user, FI_OBJECTS_LEGACY_MINIO="true"
+                    )
+                    self.assertEqual(flag, "false\n")
+                    # /data/objects itself gets its ownership and mode.
+                    objects = str(data / "objects")
+                    self.assertTrue(
+                        any(objects in call.split() for call in calls), calls
+                    )
 
     def test_a_minio_tree_keeps_its_ownership_and_modes(self):
         for marker in ("dir", "file", "dangling"):

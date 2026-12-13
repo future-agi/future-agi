@@ -9,6 +9,8 @@ inside containers of the Standalone images, with the minio client they ship:
          content type and metadata; listings hold exactly the seeded keys; the
          bucket policy is the seeded one (or, with --policy same-or-absent,
          none at all)
+  mutate writes one object (--put) and deletes one (--delete) in the seeded
+         bucket, and writes the seed record with both changes to --out
   tree   prints every path under a directory with its type, size, sha256,
          mode and owner, to compare a tree before and after a step; --strict
          adds the directory itself and every mtime
@@ -159,6 +161,38 @@ def seed(endpoint: str, out: Path, bulk: int, app: str, large: bool) -> None:
     print(f"seeded {counts}")
 
 
+def store_client(endpoint: str):
+    from minio import Minio
+
+    wait_ready(endpoint)
+    return Minio(
+        endpoint,
+        access_key=os.environ["MINIO_ROOT_USER"],
+        secret_key=os.environ["MINIO_ROOT_PASSWORD"],
+        secure=False,
+        region="us-east-1",
+    )
+
+
+def mutate(endpoint: str, seeded: Path, out: Path, put: str, delete: str) -> None:
+    """Writes put and deletes delete in BUCKET, as the release the migration
+    comes from would between two runs, and records the seed with both."""
+    client = store_client(endpoint)
+    record = json.loads(seeded.read_text(encoding="utf-8"))
+    objects = record["buckets"][BUCKET]["objects"]
+    if put in objects or delete not in objects:
+        sys.exit(f"--put must be a new key and --delete a seeded one in {BUCKET}")
+    data = payload(put, 2048)
+    client.put_object(
+        BUCKET, put, io.BytesIO(data), len(data), content_type="text/plain"
+    )
+    client.remove_object(BUCKET, delete)
+    objects[put] = served(client, BUCKET, put)
+    del objects[delete]
+    out.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
+    print(f"wrote {put} and deleted {delete} in {BUCKET}")
+
+
 def policy_of(client, bucket: str):
     from minio.error import S3Error
 
@@ -180,16 +214,7 @@ def normalized(value):
 
 
 def check(endpoint: str, seeded: Path, policy_mode: str) -> int:
-    from minio import Minio
-
-    wait_ready(endpoint)
-    client = Minio(
-        endpoint,
-        access_key=os.environ["MINIO_ROOT_USER"],
-        secret_key=os.environ["MINIO_ROOT_PASSWORD"],
-        secure=False,
-        region="us-east-1",
-    )
+    client = store_client(endpoint)
     record = json.loads(seeded.read_text(encoding="utf-8"))
     failures = []
     for bucket, spec in sorted(record["buckets"].items()):
@@ -272,6 +297,12 @@ def main() -> int:
     p.add_argument("--endpoint", required=True)
     p.add_argument("--seed", type=Path, required=True)
     p.add_argument("--policy", choices=("same", "same-or-absent"), default="same")
+    p = commands.add_parser("mutate")
+    p.add_argument("--endpoint", required=True)
+    p.add_argument("--seed", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--put", required=True)
+    p.add_argument("--delete", required=True)
     p = commands.add_parser("tree")
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--skip", action="append", default=[])
@@ -281,6 +312,8 @@ def main() -> int:
         seed(args.endpoint, args.out, args.bulk, args.app, args.large)
     elif args.command == "check":
         return check(args.endpoint, args.seed, args.policy)
+    elif args.command == "mutate":
+        mutate(args.endpoint, args.seed, args.out, args.put, args.delete)
     else:
         tree(args.root, args.skip, args.strict)
     return 0

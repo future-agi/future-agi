@@ -22,8 +22,12 @@
 #       changes owner, mode, mtime or sha256.
 #   (b) migrate-object-store, then TO's object store: every seeded object reads
 #       back with the same sha256, size, content type and metadata; listings
-#       hold only the seeded keys; the bucket policy is v1.66.0's or none (the
-#       copier leaves out a policy VersityGW refuses, and the app writes one).
+#       hold only the seeded keys; the bucket policy is v1.66.0's or none. The
+#       copier leaves out a policy VersityGW refuses, and the bucket then has
+#       none until the app's next upload to it, when the app writes the whole
+#       policy of a bundled-store bucket that has none (NoSuchBucketPolicy).
+#       That upload needs the app running, which this rehearsal does not
+#       start, so it accepts no policy (--policy same-or-absent).
 #   (c) migrate-object-store again: nothing to do, exit 0.
 #   (e) --restore-legacy, then FROM's MinIO as v1.66.0 runs it: every seeded
 #       object reads back with the same sha256, size, content type and
@@ -34,6 +38,12 @@
 #   (d) migrate-object-store stopped (docker kill) during the copy, then run
 #       again: it completes with (b)'s manifest, and (b)'s read-back passes.
 #   (f) a volume with too little free space: refused (exit 3), nothing changed.
+#   (g) --restore-legacy, then a migration refused right before the swap (a
+#       container on the volume: exit 3, phase copied, /data/objects as MinIO
+#       left it). Then an object is written and one deleted through FROM's
+#       MinIO, and the migration runs again: after the swap the new object
+#       reads back, the deleted one is not listed, and every other seeded
+#       object reads back as in (b).
 #
 # Needs docker, jq and openssl. Prints no credentials.
 set -euo pipefail
@@ -170,13 +180,14 @@ start_to_store() {
     --entrypoint "${objects_cmd[0]}" "$TO_IMAGE" "${objects_cmd[@]:1}" >/dev/null
 }
 
-# leg, check arguments...: TO's store on $VOLUME reads back every seeded object.
+# leg, seed record, check arguments...: TO's store on $VOLUME reads back every
+# object the record lists, and lists no other.
 check_to_store() {
-  local leg=$1 store="$PROJECT-store"
-  shift
+  local leg=$1 seed=$2 store="$PROJECT-store"
+  shift 2
   start_to_store "$store"
   if ! helper "container:$store" "$TO_IMAGE" check --endpoint 127.0.0.1:9007 \
-      --seed /work/seed.json "$@" > "$WORK/check-$leg.txt" 2>&1; then
+      --seed "$seed" "$@" > "$WORK/check-$leg.txt" 2>&1; then
     cat "$WORK/check-$leg.txt" >&2
     docker logs --tail 50 "$store" >&2 2>&1 || true
     fail "($leg) the new store does not serve every seeded object as v1.66.0 stored it"
@@ -276,7 +287,9 @@ on_volume "$VOLUME" 'test -f /data/objects-migration/DONE &&
   test -f /data/objects.minio-legacy/.minio.sys/format.json &&
   ! test -e /data/objects/.minio.sys && ! test -e /data/objects-v2' \
   || fail "(b) the trees are not in place after the migration"
-check_to_store b --policy same-or-absent
+# No policy is accepted: the app, which writes one on its next upload, does not
+# run here.
+check_to_store b /work/seed.json --policy same-or-absent
 manifest_of > "$WORK/manifest-b.txt"
 rows=$(wc -l < "$WORK/manifest-b.txt")
 [ "$rows" -eq "$seeded" ] || fail "(b) the manifest has $rows rows for $seeded objects"
@@ -359,7 +372,7 @@ if ! cmp -s "$WORK/manifest-b.txt" "$WORK/manifest-d.txt"; then
   diff "$WORK/manifest-b.txt" "$WORK/manifest-d.txt" | head -n 20 >&2 || true
   fail "(d) the manifest after a stopped copy differs from (b)'s"
 fi
-check_to_store d --policy same-or-absent
+check_to_store d /work/seed.json --policy same-or-absent
 pass "(d) a copy killed after $killed objects continues on the next run and ends with (b)'s manifest"
 
 # ---- (f) not enough free space ----------------------------------------------
@@ -388,3 +401,60 @@ cmp -s "$WORK/small-before.txt" "$WORK/small-after.txt" \
   || fail "(f) a refused migration changed the volume"
 docker rm -f "$PROJECT-holder" >/dev/null
 pass "(f) without room for the copy the migration is refused (exit 3) and the volume is unchanged"
+
+# ---- (g) the old store changes between two runs -----------------------------
+rc=0
+migrate_in "$WORK/install" "$PROJECT" --restore-legacy --image "$TO_IMAGE" \
+  > "$WORK/migrate-g0.log" 2>&1 || rc=$?
+cat "$WORK/migrate-g0.log" >&2
+[ "$rc" -eq 0 ] || fail "(g) migrate-object-store --restore-legacy exited $rc"
+# A container started on the volume during the copy keeps the copy from the
+# swap: the run stops with the copy verified (phase copied).
+migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-g1.log" 2>&1 &
+pid=$!
+busy=""
+deadline=$((SECONDS + 600))
+while [ "$SECONDS" -lt "$deadline" ] && kill -0 "$pid" 2>/dev/null; do
+  copier=$(docker ps -q --filter "label=$MIGRATION_LABEL=copy" \
+    --filter "label=$MIGRATION_LABEL.volume=$VOLUME" || true)
+  if [ -n "$copier" ]; then
+    docker run -d --name "$PROJECT-busy" --label "$LABEL=$ID" --network none \
+      -v "$VOLUME:/data:ro" --entrypoint sleep "$TO_IMAGE" infinity >/dev/null
+    busy=1
+    break
+  fi
+  sleep 0.2
+done
+rc=0
+wait "$pid" || rc=$?
+cat "$WORK/migrate-g1.log" >&2
+[ -n "$busy" ] || fail "(g) the copy was not found running (raise OBJECT_MIGRATION_BULK)"
+[ "$rc" -eq 3 ] \
+  || fail "(g) migrate-object-store exited $rc with a container on the volume before the swap, not 3"
+grep -qF "before the swap: the app container or other containers run on $VOLUME" \
+  "$WORK/migrate-g1.log" || fail "(g) the refusal before the swap does not name the containers"
+on_volume "$VOLUME" 'test -f /data/objects/.minio.sys/format.json &&
+  test -d /data/objects-v2 && ! test -e /data/objects-migration/DONE &&
+  grep -q "\"phase\": \"copied\"" /data/objects-migration/state.json' \
+  || fail "(g) the refused swap did not leave the verified copy beside MinIO's tree"
+docker rm -f "$PROJECT-busy" >/dev/null
+# Between the runs, through the old MinIO: one object written, one deleted.
+start_from_minio "$VOLUME" "$PROJECT-from"
+helper "$NET" "$FROM_IMAGE" mutate --endpoint minio:9000 --seed /work/seed.json \
+  --out /work/seed-g.json --put drift/added.txt --delete small.txt \
+  || fail "(g) writing and deleting through v1.66.0's MinIO"
+stop_container "$PROJECT-from"
+rc=0
+migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-g2.log" 2>&1 || rc=$?
+cat "$WORK/migrate-g2.log" >&2
+[ "$rc" -eq 0 ] || fail "(g) migrate-object-store after the old store changed exited $rc"
+grep -q "copy records of objects the old store does not hold now were removed" \
+  "$WORK/migrate-g2.log" || fail "(g) the rerun did not take the deleted object out of the copy"
+on_volume "$VOLUME" 'test -f /data/objects-migration/DONE &&
+  ! test -e /data/objects/.minio.sys && ! test -e /data/objects/futureagi/small.txt &&
+  test -f /data/objects/futureagi/drift/added.txt' \
+  || fail "(g) the swapped-in tree does not hold the new object without the deleted one"
+check_to_store g /work/seed-g.json --policy same-or-absent
+pass "(g) after a run stopped at the swap, an object written and one deleted through the old MinIO: the next run copies the new one, drops the deleted one, and swaps in a tree with exactly the old store's objects"
