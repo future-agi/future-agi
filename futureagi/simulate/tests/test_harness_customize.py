@@ -20,6 +20,7 @@ from simulate.services.harness_releases import (
     complete_customization,
     customization_launch_for,
     design_name,
+    ANY_WORKSPACE,
     list_releases,
 )
 from simulate.tests.test_harness_release_fit import retail, shopmate  # noqa: F401
@@ -337,14 +338,14 @@ class TestSettleCustomization:
         assert registered["suite"].workspace_id == job.workspace_id
         copy = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(registered["environment"].id)
         )
         assert copy["system"] is False
         assert copy["derived_from"]["digest"] == retail.environment.digest
         original = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(retail.environment.id)
         )
         assert original["derived_from"] is None

@@ -705,7 +705,7 @@ class TestReleases:
         with releases._owned_by(None):
             shared = _environment(None, letter="3")
 
-        listed = {one["digest"] for one in releases.list_releases(organization)}
+        listed = {one["digest"] for one in releases.list_releases(organization, releases.ANY_WORKSPACE)}
 
         # A system release of the same name is another release.
         assert listed == {later.digest, shared.digest}

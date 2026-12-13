@@ -323,7 +323,7 @@ def test_the_migration_puts_existing_design_releases_in_their_jobs_workspace(
     from django.apps import apps
 
     backfill = importlib.import_module(
-        "simulate.migrations.0173_harness_release_workspace"
+        "simulate.migrations.0175_backfill_harness_release_workspace"
     )._backfill
     first = _workspace(organization, user, "Workspace A")
     second = _workspace(organization, user, "Workspace B")
@@ -363,3 +363,50 @@ def test_the_migration_puts_existing_design_releases_in_their_jobs_workspace(
     # Built from jobs in two workspaces, and never by a job: organization-wide.
     assert workspace_of(shared) is None
     assert workspace_of(plain) is None
+
+
+def test_null_workspace_suite_over_scoped_environment_stays_hidden_in_other_workspace(
+    organization, user
+):
+    first = _workspace(organization, user, "Workspace A")
+    second = _workspace(organization, user, "Workspace B")
+    suite = _release(organization, "e", "scoped-env-null-suite")
+    # Simulate a legacy or composition-edit suite whose workspace is NULL while its
+    # environment belongs to Workspace A.
+    suite.environment.workspace = first
+    suite.environment.save(update_fields=["workspace"])
+    suite.workspace = None
+    suite.save(update_fields=["workspace"])
+
+    assert harness_releases.visible_suite(organization, suite.id, first).id == suite.id
+    with pytest.raises(harness_releases.HostedHarnessError) as refused:
+        harness_releases.visible_suite(organization, suite.id, second)
+    assert refused.value.code == "release_not_found"
+
+
+def test_shared_with_widens_cross_workspace_reseal_and_keeps_same_workspace_retry(
+    organization, user
+):
+    first = _workspace(organization, user, "Workspace A")
+    second = _workspace(organization, user, "Workspace B")
+    suite = _release(organization, "f", "reseal-check")
+    suite.environment.workspace = first
+    suite.environment.save(update_fields=["workspace"])
+    suite.workspace = first
+    suite.save(update_fields=["workspace"])
+
+    # Re-sealing inside the same workspace keeps workspace ownership unchanged.
+    same_env = harness_releases._shared_with(suite.environment, first)
+    same_suite = harness_releases._shared_with(suite, first)
+    same_env.refresh_from_db()
+    same_suite.refresh_from_db()
+    assert same_env.workspace_id == first.id
+    assert same_suite.workspace_id == first.id
+
+    # Re-sealing an identical release from another workspace widens both rows to org-wide.
+    shared_env = harness_releases._shared_with(suite.environment, second)
+    shared_suite = harness_releases._shared_with(suite, second)
+    shared_env.refresh_from_db()
+    shared_suite.refresh_from_db()
+    assert shared_env.workspace_id is None
+    assert shared_suite.workspace_id is None

@@ -316,35 +316,30 @@ def owned_by_organization(organization):
 _owned_by = owned_by_organization
 
 
-# Passed as `workspace` by callers that already hold a job of the organization: they look a
-# release up by a digest that job recorded, so no workspace filter applies.
-ANY_WORKSPACE: Any = object()
-
-
-def _in_workspace(workspace) -> Q:
+def _in_workspace(workspace, prefix: str = "") -> Q:
     """Releases `workspace` may see: its own and those with no workspace, which are
     organization-wide. A design's or customization's releases stay in the workspace it was
     built in."""
     if workspace is ANY_WORKSPACE:
         return Q()
-    from simulate.selectors.agent_environments import in_scope
-
-    return in_scope(workspace) | Q(workspace__isnull=True)
-
-
-def _visible(model, organization, digest: str, workspace=ANY_WORKSPACE):
-    """The release `organization` may build on: its own first, otherwise a system release.
-    Never another organization's, whatever digest it holds, nor another workspace's."""
-    candidates = model.no_workspace_objects.filter(digest=digest)
-    own = (
-        candidates.filter(_in_workspace(workspace), organization=organization).first()
-        if organization
-        else None
+    if not prefix:
+        return in_scope(workspace) | Q(workspace__isnull=True)
+    if workspace is None:
+        return Q(**{f"{prefix}workspace__isnull": True})
+    return Q(**{f"{prefix}workspace": workspace}) | Q(
+        **{f"{prefix}workspace__isnull": True}
     )
+
+
+def _visible(model, organization, digest: str):
+    """The release `organization` may build on: its own first, otherwise a system release.
+    Never another organization's, whatever digest it holds."""
+    candidates = model.no_workspace_objects.filter(digest=digest)
+    own = candidates.filter(organization=organization).first() if organization else None
     return own or candidates.filter(organization__isnull=True).first()
 
 
-def _usable(model, organization, workspace=ANY_WORKSPACE):
+def _usable(model, organization, workspace):
     return model.no_workspace_objects.filter(
         Q(organization__isnull=True)
         | (Q(organization=organization) & _in_workspace(workspace)),
@@ -354,8 +349,18 @@ def _usable(model, organization, workspace=ANY_WORKSPACE):
 
 def visible_suite(organization, suite_id, workspace) -> HarnessSuiteRelease:
     """A suite release the caller in `workspace` may build on, by id, or 404."""
+    env_in_scope = (
+        Q()
+        if workspace is ANY_WORKSPACE
+        else Q(environment__organization__isnull=True)
+        | (
+            Q(environment__organization=organization)
+            & _in_workspace(workspace, prefix="environment__")
+        )
+    )
     suite: HarnessSuiteRelease | None = (
         _usable(HarnessSuiteRelease, organization, workspace)
+        .filter(env_in_scope)
         .select_related("environment", "environment__parent")
         .filter(id=suite_id)
         .first()
@@ -415,7 +420,7 @@ def _suite_summary(
     }
 
 
-def list_releases(organization, workspace=ANY_WORKSPACE) -> list[dict[str, Any]]:
+def list_releases(organization, workspace) -> list[dict[str, Any]]:
     """The environment releases `organization` may compose (contract §7.6): system releases and
     its own, each with the suites it may use. A release sealed again under its name replaces the
     earlier one in the list; what was made from the earlier one still finds it by digest."""
