@@ -196,6 +196,27 @@ def test_a_token_for_another_invite_is_refused(user, invited):
     _assert_still_pending(other_invite, other_membership)
 
 
+def test_a_cancelled_invites_token_is_refused_on_its_replacement(user, invited):
+    other, _, membership, invite = invited
+    token = _token(invite, user)
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        status=InviteStatus.CANCELLED
+    )
+    # The organization invites the same address again: a new invite, with
+    # the same organization, account and email as the cancelled one.
+    replacement = OrganizationInvite.objects.create(
+        organization=other,
+        target_email=user.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=invite.workspace_access,
+    )
+
+    _assert_refused(sign_in(user).post(_url(replacement, token)))
+
+    _assert_still_pending(replacement, membership)
+
+
 def test_other_account_link_tokens_are_refused(user, invited):
     _, _, membership, invite = invited
     client = sign_in(user)
