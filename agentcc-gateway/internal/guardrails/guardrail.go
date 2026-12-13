@@ -117,6 +117,12 @@ type CheckInput struct {
 	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
 	Action Action `json:"-"`
 
+	// CallerMetadataKeys names the Metadata entries the caller sent as its own
+	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
+	// was written by the gateway. A check that sends metadata out of the
+	// gateway, such as a webhook, sends only these and a few named identifiers.
+	CallerMetadataKeys []string
+
 	// InspectionOnly marks a projection of bytes forwarded unchanged by the
 	// handler. Remediation may be observed, but must never alter the content
 	// seen by subsequent checks: only a wire-backed request can be rewritten.

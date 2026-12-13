@@ -150,7 +150,7 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		}
 
 		if rule.mode == "async" {
-			e.runAsync(rule, effectiveAction, input)
+			e.runAsync(rule, input)
 			continue
 		}
 
@@ -317,18 +317,15 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	return res.cr
 }
 
-func (e *Engine) runAsync(rule resolvedRule, effectiveAction Action, input *CheckInput) {
-	// Async checks outlive the caller and may run concurrently with sync remediators
-	// or request context release, so always snapshot the input.
-	if input != nil {
-		owned, err := cloneCheckInput(input)
-		if err != nil {
-			e.handleError(rule, err)
-			return
-		}
-		owned.Action = ActionLog
-		input = owned
+func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
+	// Async checks outlive the request and may run concurrently with sync
+	// remediators or request context release, so always run on a snapshot.
+	owned, err := asyncCheckInput(input)
+	if err != nil {
+		e.handleError(rule, err)
+		return
 	}
+	input = owned
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:

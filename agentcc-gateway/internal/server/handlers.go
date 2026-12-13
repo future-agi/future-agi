@@ -2149,7 +2149,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		streamChecker = guardrails.NewStreamChecker(
 			h.guardrailEngine, h.streamGuardrailCfg,
 			keyPolicy, rp, rc.Request, rc.Metadata,
-		)
+		).WithCallerMetadataKeys(rc.CustomMetadataKeys)
 	}
 
 	for {
