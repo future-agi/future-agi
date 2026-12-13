@@ -175,7 +175,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		return parseGeminiError(resp.StatusCode, respBody)
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
 		return models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing image response: %v", err))

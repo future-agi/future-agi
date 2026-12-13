@@ -64,11 +64,6 @@ class ToolContext:
     support_session: bool | None = field(default=None, kw_only=True)
     # True only when dispatched from a live interactive Falcon AI WebSocket turn.
     interactive_falcon_socket: bool = field(default=False, kw_only=True)
-    # Explicit organization-wide scope granted by a transport (such as Falcon
-    # when an org Admin/Owner connects with no active workspace). Only applies
-    # when ``workspace`` is None; False keeps no-workspace contexts narrowed to
-    # the organization's default workspace.
-    organization_wide: bool = field(default=False, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an

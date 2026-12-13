@@ -8,7 +8,6 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
-from agentcc.permissions import IsOrgGatewayAdmin, is_gateway_admin
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeySerializer,
@@ -45,8 +44,6 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "sync",
         ):
             permission_classes.append(IsNotViewer)
-        if self.action == "sync":
-            permission_classes.append(IsOrgGatewayAdmin)
         if self.action in (
             "create",
             "update",
@@ -125,7 +122,6 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 project=project,
                 models=data.get("allowed_models"),
                 providers=data.get("allowed_providers"),
-                allowed_ips=data.get("allowed_ips"),
                 metadata=data.get("metadata"),
                 metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
@@ -163,36 +159,6 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
-    _ADMIN_ONLY_LIMIT_FIELDS = frozenset(
-        {
-            "allowed_models",
-            "allowed_providers",
-            "budget_limit",
-            "budget_duration",
-            "rate_limit_rpm",
-            "rate_limit_tpm",
-            "metadata_enforcement",
-            "expires_at",
-            "project_id",
-        }
-    )
-
-    def _forbid_non_admin_key_change(self, request, api_key, *, updated_fields=None):
-        """Return a 403 Response if a non-admin tries to modify/revoke a key
-        they do not own or alter key limits/ACLs; otherwise None."""
-        if is_gateway_admin(request):
-            return None
-        user_id = getattr(getattr(request, "user", None), "id", None)
-        if api_key.user_id is None or api_key.user_id != user_id:
-            return self._gm.forbidden_response(
-                "Only an organization Owner or Admin can modify or revoke another user's gateway API key."
-            )
-        if updated_fields and (set(updated_fields) & self._ADMIN_ONLY_LIMIT_FIELDS):
-            return self._gm.forbidden_response(
-                "Only an organization Owner or Admin can modify gateway API key limits or model access."
-            )
-        return None
-
     def partial_update(self, request, *args, **kwargs):
         try:
             api_key = self.get_object()
@@ -202,12 +168,6 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             serializer = AgentccAPIKeyUpdateSerializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(self._format_errors(serializer.errors))
-
-            denied = self._forbid_non_admin_key_change(
-                request, api_key, updated_fields=serializer.validated_data.keys()
-            )
-            if denied is not None:
-                return denied
 
             api_key = auth_bridge.update_key(api_key, **serializer.validated_data)
             org = getattr(request, "organization", None) or api_key.organization
@@ -243,11 +203,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         # The gateway revokes the key first; if it cannot, the key is kept.
         try:
-            api_key = self.get_object()
-            denied = self._forbid_non_admin_key_change(request, api_key)
-            if denied is not None:
-                return denied
-            auth_bridge.retire_key(api_key)
+            auth_bridge.retire_key(self.get_object())
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
@@ -259,9 +215,6 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def revoke(self, request, pk=None):
         try:
             api_key = self.get_object()
-            denied = self._forbid_non_admin_key_change(request, api_key)
-            if denied is not None:
-                return denied
             api_key, gateway_failed = auth_bridge.revoke_key(api_key)
             org = getattr(request, "organization", None) or api_key.organization
             if org is not None:

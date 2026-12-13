@@ -844,7 +844,7 @@ export default function ExperimentDetailDrawerContent({
               />
             </LoadingButton>
             <IconButton onClick={onClose} size="small">
-              <Iconify icon="solar:close-linear" />
+              <Iconify icon="mingcute:close-line" />
             </IconButton>
           </Stack>
         </Box>

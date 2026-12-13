@@ -36,33 +36,14 @@ func IsCodexOAuthAccount(acct *Account, creds CredentialMaterial) bool {
 }
 
 // CodexResponsesRequest is the request payload sent to chatgpt.com/backend-api/codex/responses.
-type CodexTextFormat struct {
-	Type   string          `json:"type"`
-	Name   string          `json:"name,omitempty"`
-	Schema json.RawMessage `json:"schema,omitempty"`
-	Strict *bool           `json:"strict,omitempty"`
-}
-
-type CodexTextConfig struct {
-	Format *CodexTextFormat `json:"format,omitempty"`
-}
-
-type CodexReasoningConfig struct {
-	Effort string `json:"effort,omitempty"`
-}
-
 type CodexResponsesRequest struct {
-	Model           string                `json:"model"`
-	Instructions    string                `json:"instructions,omitempty"`
-	Input           []map[string]any      `json:"input"`
-	Tools           []map[string]any      `json:"tools,omitempty"`
-	ToolChoice      json.RawMessage       `json:"tool_choice,omitempty"`
-	Temperature     *float64              `json:"temperature,omitempty"`
-	MaxOutputTokens *int                  `json:"max_output_tokens,omitempty"`
-	Text            *CodexTextConfig      `json:"text,omitempty"`
-	Reasoning       *CodexReasoningConfig `json:"reasoning,omitempty"`
-	Store           bool                  `json:"store"`
-	Stream          bool                  `json:"stream"`
+	Model        string           `json:"model"`
+	Instructions string           `json:"instructions"`
+	Input        []map[string]any `json:"input"`
+	Tools        []map[string]any `json:"tools,omitempty"`
+	ToolChoice   json.RawMessage  `json:"tool_choice,omitempty"`
+	Store        bool             `json:"store"`
+	Stream       bool             `json:"stream"`
 }
 
 // CodexUpstreamProvider implements providers.Provider for OpenAI Codex OAuth accounts,
@@ -127,42 +108,14 @@ func (p *CodexUpstreamProvider) ListModels(_ context.Context) ([]models.ModelObj
 // into OpenAI's ChatGPT Codex Responses API payload.
 func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResponsesRequest, error) {
 	if req == nil {
-		return CodexResponsesRequest{}, &models.APIError{
-			Status:  http.StatusBadRequest,
-			Type:    "invalid_request_error",
-			Code:    "invalid_request",
-			Message: "request is required",
-		}
+		return CodexResponsesRequest{}, fmt.Errorf("%w: request is required", ErrInvalidInput)
 	}
 	model := strings.TrimSpace(req.Model)
 	if prefix, suffix, ok := strings.Cut(model, "/"); ok && (strings.EqualFold(prefix, "openai") || strings.EqualFold(prefix, "openai-codex") || strings.EqualFold(prefix, "codex")) {
-		model = strings.TrimSpace(suffix)
+		model = suffix
 	}
 	if model == "" {
-		return CodexResponsesRequest{}, &models.APIError{
-			Status:  http.StatusBadRequest,
-			Type:    "invalid_request_error",
-			Code:    "missing_model",
-			Message: "model is required for Codex requests",
-		}
-	}
-	if req.Audio != nil {
-		return CodexResponsesRequest{}, &models.APIError{
-			Status:  http.StatusBadRequest,
-			Type:    "invalid_request_error",
-			Code:    "unsupported_parameter",
-			Message: "audio output (audio) is not supported on Codex Responses routes",
-		}
-	}
-	for _, m := range req.Modalities {
-		if strings.EqualFold(strings.TrimSpace(m), "audio") {
-			return CodexResponsesRequest{}, &models.APIError{
-				Status:  http.StatusBadRequest,
-				Type:    "invalid_request_error",
-				Code:    "unsupported_parameter",
-				Message: "modalities=audio is not supported on Codex Responses routes",
-			}
-		}
+		model = "gpt-5.3-codex"
 	}
 
 	var sysParts []string
@@ -170,24 +123,21 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 
 	for _, msg := range req.Messages {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		text := extractMessagePlainText(msg.Content)
 		switch role {
 		case "system", "developer":
-			text := extractMessagePlainText(msg.Content)
 			if text != "" {
 				sysParts = append(sysParts, text)
 			}
 		case "user":
-			parts, err := translateUserContentToCodex(msg.Content)
-			if err != nil {
-				return CodexResponsesRequest{}, err
-			}
 			input = append(input, map[string]any{
-				"type":    "message",
-				"role":    "user",
-				"content": parts,
+				"type": "message",
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "input_text", "text": text},
+				},
 			})
 		case "assistant":
-			text := extractMessagePlainText(msg.Content)
 			if text != "" {
 				input = append(input, map[string]any{
 					"type": "message",
@@ -213,24 +163,25 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 			input = append(input, map[string]any{
 				"type":    "function_call_output",
 				"call_id": msg.ToolCallID,
-				"output":  extractMessagePlainText(msg.Content),
+				"output":  text,
 			})
 		default:
-			parts, err := translateUserContentToCodex(msg.Content)
-			if err != nil {
-				return CodexResponsesRequest{}, err
-			}
-			if len(parts) > 0 {
+			if text != "" {
 				input = append(input, map[string]any{
-					"type":    "message",
-					"role":    "user",
-					"content": parts,
+					"type": "message",
+					"role": "user",
+					"content": []map[string]any{
+						{"type": "input_text", "text": text},
+					},
 				})
 			}
 		}
 	}
 
 	instructions := strings.Join(sysParts, "\n\n")
+	if strings.TrimSpace(instructions) == "" {
+		instructions = "You are a helpful assistant."
+	}
 
 	var tools []map[string]any
 	for _, t := range req.Tools {
@@ -250,160 +201,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 		tools = append(tools, entry)
 	}
 
-	var maxOut *int
-	if req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0 {
-		v := *req.MaxCompletionTokens
-		maxOut = &v
-	} else if req.MaxTokens != nil && *req.MaxTokens > 0 {
-		v := *req.MaxTokens
-		maxOut = &v
-	}
-
-	var textCfg *CodexTextConfig
-	if req.ResponseFormat != nil && strings.TrimSpace(req.ResponseFormat.Type) != "" {
-		fmtCfg, err := translateResponseFormatToCodex(req.ResponseFormat)
-		if err != nil {
-			return CodexResponsesRequest{}, err
-		}
-		textCfg = &CodexTextConfig{Format: fmtCfg}
-	}
-
-	var reasoningCfg *CodexReasoningConfig
-	if effort := extractReasoningEffort(req.Extra); effort != "" {
-		reasoningCfg = &CodexReasoningConfig{Effort: effort}
-	}
-
 	return CodexResponsesRequest{
-		Model:           model,
-		Instructions:    instructions,
-		Input:           input,
-		Tools:           tools,
-		ToolChoice:      req.ToolChoice,
-		Temperature:     req.Temperature,
-		MaxOutputTokens: maxOut,
-		Text:            textCfg,
-		Reasoning:       reasoningCfg,
-		Store:           false,
-		Stream:          true,
+		Model:        model,
+		Instructions: instructions,
+		Input:        input,
+		Tools:        tools,
+		ToolChoice:   req.ToolChoice,
+		Store:        false,
+		Stream:       true,
 	}, nil
-}
-
-func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) {
-	if len(raw) == 0 {
-		return []map[string]any{{"type": "input_text", "text": ""}}, nil
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return []map[string]any{{"type": "input_text", "text": s}}, nil
-	}
-	var parts []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL *struct {
-			URL    string `json:"url"`
-			Detail string `json:"detail,omitempty"`
-		} `json:"image_url,omitempty"`
-	}
-	if err := json.Unmarshal(raw, &parts); err != nil {
-		return []map[string]any{{"type": "input_text", "text": extractMessagePlainText(raw)}}, nil
-	}
-	out := make([]map[string]any, 0, len(parts))
-	for _, part := range parts {
-		typeName := strings.ToLower(strings.TrimSpace(part.Type))
-		switch typeName {
-		case "text", "input_text", "":
-			out = append(out, map[string]any{
-				"type": "input_text",
-				"text": part.Text,
-			})
-		case "image_url", "input_image":
-			if part.ImageURL == nil || strings.TrimSpace(part.ImageURL.URL) == "" {
-				return nil, &models.APIError{
-					Status:  http.StatusBadRequest,
-					Type:    "invalid_request_error",
-					Code:    "invalid_image_url",
-					Message: "image_url part is missing url",
-				}
-			}
-			item := map[string]any{
-				"type":      "input_image",
-				"image_url": strings.TrimSpace(part.ImageURL.URL),
-			}
-			if strings.TrimSpace(part.ImageURL.Detail) != "" {
-				item["detail"] = strings.TrimSpace(part.ImageURL.Detail)
-			}
-			out = append(out, item)
-		default:
-			return nil, &models.APIError{
-				Status:  http.StatusBadRequest,
-				Type:    "invalid_request_error",
-				Code:    "unsupported_content_part",
-				Message: fmt.Sprintf("content part type %q is not supported on Codex Responses routes", part.Type),
-			}
-		}
-	}
-	if len(out) == 0 {
-		out = append(out, map[string]any{"type": "input_text", "text": ""})
-	}
-	return out, nil
-}
-
-func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat, error) {
-	t := strings.ToLower(strings.TrimSpace(rf.Type))
-	switch t {
-	case "text", "json_object":
-		return &CodexTextFormat{Type: t}, nil
-	case "json_schema":
-		var js struct {
-			Name   string          `json:"name"`
-			Schema json.RawMessage `json:"schema"`
-			Strict *bool           `json:"strict,omitempty"`
-		}
-		if len(rf.JSONSchema) > 0 {
-			if err := json.Unmarshal(rf.JSONSchema, &js); err != nil {
-				return nil, &models.APIError{
-					Status:  http.StatusBadRequest,
-					Type:    "invalid_request_error",
-					Code:    "invalid_response_format",
-					Message: "invalid response_format.json_schema payload",
-				}
-			}
-		}
-		return &CodexTextFormat{
-			Type:   "json_schema",
-			Name:   js.Name,
-			Schema: js.Schema,
-			Strict: js.Strict,
-		}, nil
-	default:
-		return nil, &models.APIError{
-			Status:  http.StatusBadRequest,
-			Type:    "invalid_request_error",
-			Code:    "unsupported_response_format",
-			Message: fmt.Sprintf("response_format.type %q is not supported on Codex Responses routes", rf.Type),
-		}
-	}
-}
-
-func extractReasoningEffort(extra map[string]json.RawMessage) string {
-	if len(extra) == 0 {
-		return ""
-	}
-	if raw, ok := extra["reasoning_effort"]; ok && len(raw) > 0 {
-		var effort string
-		if json.Unmarshal(raw, &effort) == nil && strings.TrimSpace(effort) != "" {
-			return strings.TrimSpace(effort)
-		}
-	}
-	if raw, ok := extra["reasoning"]; ok && len(raw) > 0 {
-		var obj struct {
-			Effort string `json:"effort"`
-		}
-		if json.Unmarshal(raw, &obj) == nil && strings.TrimSpace(obj.Effort) != "" {
-			return strings.TrimSpace(obj.Effort)
-		}
-	}
-	return ""
 }
 
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {

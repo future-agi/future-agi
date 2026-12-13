@@ -9,12 +9,9 @@ Utility functions for the EvalOrchestrator.
 
 import json
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import structlog
-
-if TYPE_CHECKING:
-    from ai_tools.base import ToolContext
 
 logger = structlog.get_logger(__name__)
 
@@ -236,8 +233,6 @@ def gather_available_resources(
     organization_id: str,
     eval_template_id: str | None = None,
     kb_id: str | None = None,
-    *,
-    context: "ToolContext | None" = None,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -247,16 +242,12 @@ def gather_available_resources(
         eval_template_id: UUID of the EvalTemplate (for feedback count).
         organization_id:  Org UUID from request context.
         kb_id:            KnowledgeBaseFile UUID, or None.
-        context:          The caller's ToolContext. MCP tools are listed only
-                          for a caller with a user, an organization matching
-                          organization_id and a workspace, and only the
-                          tools that caller may run from that workspace.
 
     Returns:
         {
             "knowledge_bases": [{"id", "name", "description"}],
             "feedback_count":  int,
-            "mcp_tools":       [{"name", "description", "connector_id"}],
+            "mcp_tools":       [],
         }
     """
     resources: dict[str, Any] = {
@@ -307,23 +298,35 @@ def gather_available_resources(
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
-    # MCP tools: only the tools the caller may run, from connectors usable in
-    # the caller's own workspace. Without a complete caller none are listed.
-    organization = getattr(context, "organization", None)
-    if organization is not None and str(organization.pk) == str(organization_id):
-        try:
-            from ee.falcon_ai.tool_scope import runnable_connector_tools
+    # MCP tools — fetch from Falcon AI connectors scoped to current caller & workspace
+    try:
+        from ee.falcon_ai.tool_scope import accessible_connectors, current_tool_context
 
-            resources["mcp_tools"] = [
-                {
-                    "name": tool_schema.get("name", ""),
-                    "description": tool_schema.get("description", ""),
-                    "connector_id": str(connector.pk),
-                }
-                for connector, tool_schema in runnable_connector_tools(context)
-            ]
-        except Exception as e:
-            logger.debug("Could not fetch MCP tools", error=str(e))
+        ctx = current_tool_context()
+        if ctx.organization is not None and str(ctx.organization.pk) == str(
+            organization_id
+        ):
+            connectors = accessible_connectors(ctx)
+        else:
+            connectors = []
+        mcp_tools = []
+        for connector in connectors:
+            discovered = connector.discovered_tools or []
+            enabled = connector.enabled_tool_names or []
+            for tool_schema in discovered:
+                tool_name = tool_schema.get("name", "")
+                # If enabled list is set, only include enabled tools
+                if enabled and tool_name not in enabled:
+                    continue
+                mcp_tools.append(
+                    {
+                        "name": tool_name,
+                        "description": tool_schema.get("description", ""),
+                    }
+                )
+        resources["mcp_tools"] = mcp_tools
+    except Exception as e:
+        logger.debug("Could not fetch MCP tools", error=str(e))
 
     return resources
 

@@ -1814,11 +1814,9 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         )
         if nested_key == "user_id":
             assert run_with_nested.init_kwargs.get(nested_key) is None
-            # Ask passes no acting user, so the evaluator acts as no member.
-            assert ask_instance.init_kwargs.get(nested_key) is None
         else:
             assert nested_key in run_with_nested.init_kwargs
-            assert nested_key not in ask_instance.init_kwargs
+        assert nested_key not in ask_instance.init_kwargs
         with pytest.raises(LaunchRefused) as refused:
             ask_engine.configured_eval(
                 "q1",

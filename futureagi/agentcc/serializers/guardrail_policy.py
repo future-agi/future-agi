@@ -27,51 +27,15 @@ logger = structlog.get_logger(__name__)
 _ORG_CONFIG_EDITOR_CONTEXT = object()
 
 
-def _extract_node_secrets(node, check_secrets, prefix=""):
-    """Recursively extract secret-named fields from a check dict/list."""
-    from agentcc.services.org_config_secrets import (
-        _is_guardrail_secret_key,
-        _is_plaintext_secret_value,
-    )
-
-    if isinstance(node, dict):
-        for key in list(node.keys()):
-            val = node[key]
-            path = f"{prefix}.{key}" if prefix else str(key)
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
-                if isinstance(val, dict):
-                    nested = {}
-                    for nk, nv in list(val.items()):
-                        if _is_plaintext_secret_value(nv):
-                            nested[nk] = nv
-                            val[nk] = ENCRYPTED_SENTINEL
-                    if nested:
-                        check_secrets[path] = nested
-                else:
-                    check_secrets[path] = val
-                    node[key] = ENCRYPTED_SENTINEL
-            else:
-                _extract_node_secrets(val, check_secrets, prefix=path)
-    elif isinstance(node, list):
-        for idx, item in enumerate(node):
-            _extract_node_secrets(item, check_secrets, prefix=f"{prefix}[{idx}]")
-
-
 def _extract_secrets(checks):
     """
-    Recursively extract sensitive values from check configs (including nested
-    and misplaced partner-key fields at any depth).
+    Extract sensitive values from check configs.
 
     Returns:
         (sanitized_checks, secrets_map)
         sanitized_checks: checks with sensitive values replaced by sentinel
-        secrets_map: {check_name: {key_or_path: real_value, ...}}
+        secrets_map: {check_name: {key: real_value, ...}}
     """
-    from agentcc.services.org_config_secrets import (
-        _is_guardrail_secret_key,
-        _is_plaintext_secret_value,
-    )
-
     sanitized = copy.deepcopy(checks)
     secrets = {}
     for check in sanitized:
@@ -84,39 +48,21 @@ def _extract_secrets(checks):
         cfg = check.get("config")
         if isinstance(cfg, dict):
             for key in list(cfg.keys()):
-                val = cfg[key]
-                if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
-                    if isinstance(val, dict):
-                        nested = {}
-                        for nk, nv in list(val.items()):
-                            if _is_plaintext_secret_value(nv):
-                                nested[nk] = nv
-                                val[nk] = ENCRYPTED_SENTINEL
-                        if nested:
-                            check_secrets[key] = nested
-                    else:
-                        check_secrets[key] = val
-                        cfg[key] = ENCRYPTED_SENTINEL
-                else:
-                    _extract_node_secrets(val, check_secrets, prefix=f"config.{key}")
+                if (
+                    key in SENSITIVE_KEYS
+                    and cfg[key]
+                    and cfg[key] != ENCRYPTED_SENTINEL
+                ):
+                    check_secrets[key] = cfg[key]
+                    cfg[key] = ENCRYPTED_SENTINEL
         for key in list(check.keys()):
-            if key == "config":
-                continue
-            val = check[key]
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
-                if isinstance(val, dict):
-                    nested = {}
-                    for nk, nv in list(val.items()):
-                        if _is_plaintext_secret_value(nv):
-                            nested[nk] = nv
-                            val[nk] = ENCRYPTED_SENTINEL
-                    if nested:
-                        check_secrets[key] = nested
-                else:
-                    check_secrets[key] = val
-                    check[key] = ENCRYPTED_SENTINEL
-            else:
-                _extract_node_secrets(val, check_secrets, prefix=str(key))
+            if (
+                key in SENSITIVE_KEYS
+                and check[key]
+                and check[key] != ENCRYPTED_SENTINEL
+            ):
+                check_secrets[key] = check[key]
+                check[key] = ENCRYPTED_SENTINEL
         if check_secrets:
             secrets[name] = check_secrets
     return sanitized, secrets

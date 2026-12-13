@@ -13,7 +13,7 @@ import DrawerHeaderbar from "./DrawerHeaderbar";
 import VariablesTable from "./Variables/VariablesTable";
 import NoVariables from "./Variables/NoVariables";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const Variables = (props) => {
   const {
@@ -111,6 +111,7 @@ const Variables = (props) => {
 
   useBeforeUnload(isPending);
 
+  const covered = useDrawerCovered(open);
   return (
     <Box
       sx={{
@@ -214,13 +215,15 @@ const Variables = (props) => {
         />
       )}
 
-      <SideDrawer
+      <Drawer
+        anchor="right"
         open={open}
-        size="md"
+        sx={coveredDrawerSx(covered)}
         onClose={() => setOpen(false)}
         PaperProps={{
           sx: {
             height: "100vh",
+            width: "640px",
             position: "fixed",
             zIndex: 9999,
             borderRadius: "8px",
@@ -239,7 +242,7 @@ const Variables = (props) => {
           setAppliedVariableData={setAppliedVariableData}
           setExtractedVars={setExtractedVars}
         />
-      </SideDrawer>
+      </Drawer>
       <ConfirmDialog
         open={openDelete}
         onClose={() => setOpenDelete(false)}

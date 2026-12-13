@@ -1610,16 +1610,9 @@ class MemberRemoveAPIView(APIView):
 
             if target_user:
                 from accounts.views.workspace_management import clear_user_redis_cache
-                from agentcc.services.auth_bridge import revoke_user_keys
 
                 # A cache refill must see the committed membership changes.
                 transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
-                # Immediately revoke user-owned gateway API keys in this org.
-                from functools import partial
-
-                transaction.on_commit(
-                    partial(revoke_user_keys, target_user.id, organization.id)
-                )
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(

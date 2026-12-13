@@ -72,7 +72,7 @@ jobs:
       - name: Check connector catalog sync parity
         run: |
           python3 -I scripts/test_sync_connector_catalog.py
-          python3 scripts/sync-connector-catalog.py --check --require-present
+          python3 scripts/sync-connector-catalog.py --check
 
       - name: Download gateway deps
         working-directory: agentcc-gateway

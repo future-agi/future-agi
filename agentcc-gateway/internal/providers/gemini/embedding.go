@@ -155,7 +155,7 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		return nil, parseGeminiError(resp.StatusCode, respBody)
 	}
 
 	var gemResp geminiEmbedResponse
@@ -215,7 +215,7 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		return nil, parseGeminiError(resp.StatusCode, respBody)
 	}
 
 	var gemResp geminiBatchEmbedResponse

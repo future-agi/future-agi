@@ -283,8 +283,6 @@ def test_user_id_in_the_request_configuration_never_reaches_the_agent_evaluator(
 
     assert isinstance(eval_instance, _FakeAgentEvaluator)
     assert eval_id == "AgentEvaluator"
-    # No acting user is passed, so the evaluator acts as no member, whatever
-    # the request configuration named.
-    assert recorded.get("user_id") is None
+    assert "user_id" not in recorded
     assert recorded["organization_id"] == str(organization.id)
     assert recorded["workspace_id"] == str(workspace.id)

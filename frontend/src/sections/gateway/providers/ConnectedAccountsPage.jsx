@@ -16,7 +16,7 @@ export default function ConnectedAccountsPage() {
   return (
     <Stack spacing={3} sx={{ p: 3 }}>
       <Box>
-        <Typography variant="h5">Connected accounts</Typography>
+        <Typography variant="h5">Connected Accounts</Typography>
         <Typography variant="body2" color="text.secondary">
           Manage OAuth provider accounts and inspect per-user and per-API-key usage.
         </Typography>

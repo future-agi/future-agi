@@ -165,16 +165,8 @@ def _launch_spec(
         run_id=effective_run_id,
         ttl_seconds=ttl_seconds,
     )
-    try:
-        domains = set(
-            _authoring_egress_domains(simulator_env, "", provider_profile=False)
-        )
-        _validate_resolved_egress_domains(
-            domains, max_domains=provider.max_egress_domains
-        )
-    except Exception:
-        revoke_ephemeral_sandbox_key(effective_run_id)
-        raise
+    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,

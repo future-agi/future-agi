@@ -145,7 +145,7 @@ const DevelopExperimentSelect = () => {
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <Iconify icon="solar:magnifer-linear" sx={{ color: "divider" }} />
+                  <Iconify icon="eva:search-fill" sx={{ color: "divider" }} />
                 </InputAdornment>
               ),
             }}

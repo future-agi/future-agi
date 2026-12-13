@@ -2,6 +2,7 @@
 import {
   Box,
   Button,
+  Drawer,
   IconButton,
   Typography,
   useTheme,
@@ -11,7 +12,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import EvalPickerProvider from "./context/EvalPickerProvider";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
@@ -367,20 +368,32 @@ const EvalPickerDrawer = ({
   defaultContextOptions = null,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
+  const covered = useDrawerCovered(open);
 
   return (
-    <SideDrawer
+    <Drawer
+      anchor="right"
       open={open}
       variant={drawerType}
-      size={currentStep === "config" || currentStep === "create" ? "lg" : "sm"}
       onClose={onClose}
+      sx={coveredDrawerSx(covered)}
       PaperProps={{
-        sx: {
+        sx: (theme) => ({
+          width:
+            currentStep === "config" || currentStep === "create"
+              ? "min(1120px, 90vw)"
+              : typeof width === "number"
+                ? `${width}px`
+                : width,
+          maxWidth: "min(1120px, 95vw)",
           height: "100vh",
           position: "fixed",
           zIndex: 10,
+          boxShadow: theme.customShadows?.drawer || theme.shadows[16],
+          borderRadius: "0px !important",
+          backgroundColor: "background.paper",
           ...paperSx,
-        },
+        }),
       }}
       ModalProps={{
         BackdropProps: {
@@ -429,7 +442,7 @@ const EvalPickerDrawer = ({
           showClose={showClose}
         />
       </EvalPickerProvider>
-    </SideDrawer>
+    </Drawer>
   );
 };
 

@@ -414,7 +414,7 @@ export const ResultPreferenceColumnHeader = ({
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         <Iconify
           icon={
-            source === "judge" ? "solar:bot-linear" : "solar:user-linear"
+            source === "judge" ? "mdi:robot-outline" : "mdi:account-outline"
           }
           width={14}
           sx={{ color: "text.secondary" }}

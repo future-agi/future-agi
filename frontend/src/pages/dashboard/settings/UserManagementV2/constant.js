@@ -54,7 +54,7 @@ export const cellStyles = {
   },
   Deactivated: {
     backgroundColor: "action.selected",
-    color: "text.secondary",
+    color: "text.disabled",
   },
 };
 
@@ -74,7 +74,7 @@ export const orgRoleCellStyles = {
   },
   Viewer: {
     backgroundColor: "action.selected",
-    color: "text.secondary",
+    color: "text.disabled",
   },
 };
 
@@ -90,7 +90,7 @@ export const wsRoleCellStyles = {
   },
   "Workspace Viewer": {
     backgroundColor: "action.selected",
-    color: "text.secondary",
+    color: "text.disabled",
   },
 };
 

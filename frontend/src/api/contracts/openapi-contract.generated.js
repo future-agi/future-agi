@@ -9785,20 +9785,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    "/falcon-ai/files/download/{token}/": {
-      get: {
-        operationId: "falcon-ai_files_download_read",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: null,
-        queryParameters: {},
-        responses: {
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
     "/falcon-ai/files/upload/": {
       post: {
         operationId: "falcon-ai_files_upload_create",
@@ -145849,8 +145835,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "FEATURE_NOT_IN_GRACE",
             "EE_CODE_UNAVAILABLE",
             "RESOLVER_UNAVAILABLE",
-            "PRODUCT_NOT_ADMITTED",
-            "PRODUCT_PAUSED",
             "QUOTA_EXCEEDED",
             "SERVICE_UNAVAILABLE",
             "NETWORK_REQUIRED",

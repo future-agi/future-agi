@@ -442,7 +442,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
+		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
 	w.Write(respBody)
 }
@@ -609,9 +609,6 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// bounded (streaming.MaxEventBytes), and the upstream is read to its end,
 	// so its connection is reused.
 	events := streaming.NewEventReader(stream)
-	// The request's own provider credentials, removed exactly from every
-	// upstream error text the relay passes on.
-	providerSecrets := rc.ProviderSecrets()
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
 	for {
@@ -633,14 +630,14 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			return
 		}
 		if len(ev.Raw) > 0 {
-			upstreamErr := genaiUpstreamStreamError(ev.Raw, providerSecrets...)
+			upstreamErr := genaiUpstreamStreamError(ev.Raw)
 			if upstreamErr != nil {
-				ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+				ev = streaming.RedactErrorEvent(ev)
 			} else {
 				// Error text in a shape the check above does not know, and
 				// bytes that are not SSE framing, are relayed as sent too,
 				// their credentials removed; the model's chunks are not.
-				ev = redactGenAIRelayedEvent(ev, providerSecrets...)
+				ev = redactGenAIRelayedEvent(ev)
 			}
 			answer.Write(ev.Raw)
 			ttft.Write(ev.Raw)
@@ -799,7 +796,7 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(nativeOnlyStatus(statusCode))
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
+		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
 	w.Write(respBody)
 }
@@ -1078,7 +1075,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
-			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
+			if upstreamErr := genaiUpstreamStreamError(event); upstreamErr != nil {
 				// The translator's error chunk goes out as it was sent, after
 				// what the holder holds back.
 				rc.AddError(upstreamErr)

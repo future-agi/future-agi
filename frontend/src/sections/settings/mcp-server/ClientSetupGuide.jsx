@@ -240,7 +240,7 @@ export default function ClientSetupGuide({ config }) {
           mb: 0.5,
         }}
       >
-        Connect your IDE
+        Connect Your IDE
       </Typography>
       <Typography sx={{ typography: "s1", color: "text.secondary", mb: 2.5 }}>
         All you need is this URL. Authentication happens automatically via

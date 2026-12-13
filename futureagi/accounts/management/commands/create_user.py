@@ -1,6 +1,4 @@
 import getpass
-import os
-import socket
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
@@ -69,9 +67,6 @@ class Command(BaseCommand):
                             metadata={
                                 "source": "create_user_cli",
                                 "email": user.email,
-                                "os_user": os.environ.get("USER") or getpass.getuser(),
-                                "sudo_user": os.environ.get("SUDO_USER") or "",
-                                "host": socket.gethostname(),
                             },
                         )
         except ValidationError as exc:

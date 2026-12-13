@@ -1,7 +1,6 @@
 from collections import defaultdict
 
 import structlog
-from django.http import Http404
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -72,7 +71,7 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception("guardrail_feedback_list_error", error=str(e))
-            return self._gm.bad_request("Failed to load guardrail feedback.")
+            return self._gm.bad_request(str(e))
 
     def retrieve(self, request, *args, **kwargs):
         try:
@@ -126,7 +125,7 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
             )
         except Exception as e:
             logger.exception("guardrail_feedback_create_error", error=str(e))
-            return self._gm.bad_request("Failed to save guardrail feedback.")
+            return self._gm.bad_request(str(e))
 
     @staticmethod
     def _save_answer(instance, data):
@@ -148,10 +147,7 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
     def update(self, request, *args, **kwargs):
         # Change a saved answer: its feedback and comment only, and only by
         # the reviewer who gave it.
-        try:
-            instance = self.get_object()
-        except Http404:
-            return self._gm.not_found("Feedback not found")
+        instance = self.get_object()
         try:
             denied = self._check_reviewer_owner(instance, request.user, "change")
             if denied is not None:
@@ -186,7 +182,7 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
             )
         except Exception as e:
             logger.exception("guardrail_feedback_update_error", error=str(e))
-            return self._gm.bad_request("Failed to update guardrail feedback.")
+            return self._gm.bad_request(str(e))
 
     def partial_update(self, request, *args, **kwargs):
         return self.update(request, *args, **kwargs)
@@ -194,9 +190,6 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-        except Http404:
-            return self._gm.not_found("Feedback not found")
-        try:
             denied = self._check_reviewer_owner(instance, request.user, "delete")
             if denied is not None:
                 return denied
@@ -205,7 +198,7 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
             return self._gm.success_response({"deleted": True})
         except Exception as e:
             logger.exception("guardrail_feedback_delete_error", error=str(e))
-            return self._gm.bad_request("Failed to delete guardrail feedback.")
+            return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
@@ -264,4 +257,4 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
             return self._gm.success_response(result)
         except Exception as e:
             logger.exception("guardrail_feedback_summary_error", error=str(e))
-            return self._gm.bad_request("Failed to load guardrail feedback summary.")
+            return self._gm.bad_request(str(e))

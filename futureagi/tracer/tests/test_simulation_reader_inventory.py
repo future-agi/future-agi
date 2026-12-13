@@ -938,11 +938,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "simulate.services.harness_releases": {
-        "_world_sample_cell": filed(
-            NO_SPAN_TABLE,
-            why="reads one size-bounded cell of a release's own SQLite world file",
-            table="world.sqlite",
-        ),
         "_world_tables": filed(
             NO_SPAN_TABLE,
             why="lists the tables of a release's own SQLite world file",
@@ -3185,6 +3180,7 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

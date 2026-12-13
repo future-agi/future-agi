@@ -43,7 +43,6 @@ import { notify } from "src/sections/common/ux/toast";
 import { searchGlossary } from "src/sections/common/ux/glossary";
 import { isGlossaryShown } from "src/launch/launchSwitch";
 import usePhone from "src/sections/common/ux/usePhone";
-import { isTextInput } from "src/utils/keyboard-guards";
 import {
   COMMAND_GROUPS,
   COPY_VIEW_LABEL,
@@ -67,6 +66,8 @@ import {
   useRowCommands,
   useRunCommands,
 } from "./providers";
+import { paths } from "src/routes/paths";
+import { useConnectorAppCommands } from "src/sections/gateway/connectors/connector-app-commands";
 
 // One fixed order: the current area first, then Go to, then actions, then
 // what the search finds (glossary terms, datasets, runs, rows).
@@ -176,7 +177,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
       }}
     >
       <Iconify
-        icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
+        icon={cmd.icon ?? "mdi:chevron-right"}
         width={18}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
@@ -292,21 +293,15 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette"),
-  // Cmd/Ctrl+Shift+K, and plain Cmd/Ctrl+K (when not already claimed by
-  // FalconAIFab and not focused in a text input, textarea, or contenteditable).
+  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
+  // Cmd/Ctrl+Shift+K. Plain Cmd/Ctrl+K belongs to FalconAIFab so both never
+  // double-fire. Capture phase, for every focused element.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
-      const isPaletteAction = matchesAction(e, "palette");
-      const isModK =
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        String(e.key).toLowerCase() === "k";
-      if (!isPaletteAction && !isModK) return;
-      if (!isPaletteAction && !e.shiftKey) {
-        if (e.defaultPrevented) return;
-        if (!useShortcutStore.getState().paletteOpen && (isTextInput(e.target) || isTextInput(document.activeElement))) return;
+      if (!matchesAction(e, "palette")) {
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || !e.shiftKey) return;
+        if (String(e.key).toLowerCase() !== "k") return;
       }
       e.preventDefault();
       e.stopPropagation();
@@ -353,7 +348,14 @@ export default function CommandPalette({ host = "app" }) {
     toggleDark: () => settings.onUpdate("themeMode", isDark ? "light" : "dark"),
   });
   const datasets = useDatasetCommands(query, { enabled: open });
-  const connectorApps = useMemo(() => [], []);
+  // Connector apps by name, only where the page may offer the catalog (the
+  // gateway rail registered its Go to row) and from the catalog already read.
+  const catalogOffered = Object.values(sources).some((list) =>
+    list.some((c) => c.href === paths.dashboard.gateway.integrations),
+  );
+  const connectorApps = useConnectorAppCommands({
+    enabled: open && catalogOffered,
+  });
   const datasetKind = useDatasetKind(datasetId, { enabled: open });
   const {
     commands: runs,
@@ -436,7 +438,7 @@ export default function CommandPalette({ host = "app" }) {
           group: "Glossary",
           label: `What does “${entry.label}” mean?`,
           hint: entry.short,
-          icon: "solar:book-2-linear",
+          icon: "mdi:book-open-variant",
           run: () => openSheet({ tab: "glossary", query: entry.label }),
         }),
       );
@@ -485,7 +487,7 @@ export default function CommandPalette({ host = "app" }) {
             id: "falcon.askText",
             group: "Falcon",
             label: `Ask Falcon: “${q}”`,
-            icon: "solar:stars-minimalistic-linear",
+            icon: "mdi:creation-outline",
             run: () => askFalcon(q),
           },
         ],
@@ -618,7 +620,7 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="solar:magnifer-linear" width={20} />
+              <Iconify icon="mdi:magnify" width={20} />
             </InputAdornment>
           }
           endAdornment={
@@ -628,7 +630,7 @@ export default function CommandPalette({ host = "app" }) {
                 onClick={close}
                 sx={{ mr: 1, width: 44, height: 44 }}
               >
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="mdi:close" width={20} />
               </IconButton>
             ) : (
               <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
@@ -681,7 +683,8 @@ export default function CommandPalette({ host = "app" }) {
                 px: 2.25,
                 pt: 1,
                 pb: 0.5,
-                fontWeight: "fontWeightMedium",
+                textTransform: "uppercase",
+                letterSpacing: 0.4,
               }}
             >
               {g.group}

@@ -6742,15 +6742,10 @@ class CSVExportView(APIView):
                     ),
                     "Call Type": call_type,
                     "Status": call_execution.status,
-                    # Only None is blank; a stored 0 is a real value.
-                    "Duration": "" if duration is None else duration,
+                    "Duration": duration or "",
                     "Scenario": call_execution.scenario.name,
-                    "Overall Score": (
-                        ""
-                        if call_execution.overall_score is None
-                        else call_execution.overall_score
-                    ),
-                    "Response Time": "" if response_time is None else response_time,
+                    "Overall Score": call_execution.overall_score or "",
+                    "Response Time": response_time or "",
                     "Audio URL": (
                         (call_execution.recording_url or "")
                         if export_keeps_recordings
@@ -7446,7 +7441,6 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "agent_preflight_failed",
         "credential_blob_too_large",
         "platform_telephony_paused",
-        "usage_limit",
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",

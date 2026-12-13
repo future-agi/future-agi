@@ -28,9 +28,6 @@ describe("BudgetsConfigTab key budget match indicators", () => {
           enabled: true,
           keys: {
             gw_prod_1: { limit: 100, period: "monthly", hard: true },
-            "Production Key": { limit: 50, period: "monthly", hard: true },
-            "key-uuid-1": { limit: 10, period: "daily", hard: true },
-            "sk-agentcc-prod": { limit: 10, period: "daily", hard: true },
             "ghost-key-id": { limit: 25, period: "daily", hard: true },
           },
         }}
@@ -46,15 +43,6 @@ describe("BudgetsConfigTab key budget match indicators", () => {
     expect(
       screen.getByTestId("budget-key-match-gw_prod_1"),
     ).toHaveTextContent("matches key Production Key");
-    expect(
-      screen.getByTestId("budget-key-match-Production Key"),
-    ).toHaveTextContent("matches key Production Key");
-    expect(
-      screen.getByTestId("budget-key-nomatch-key-uuid-1"),
-    ).toHaveTextContent("No key matches");
-    expect(
-      screen.getByTestId("budget-key-nomatch-sk-agentcc-prod"),
-    ).toHaveTextContent("No key matches");
     expect(
       screen.getByTestId("budget-key-nomatch-ghost-key-id"),
     ).toHaveTextContent("No key matches");

@@ -42,7 +42,6 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -147,7 +146,6 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
-    mcp_settings_error,
 )
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
@@ -608,27 +606,8 @@ class AgentccGatewayViewSet(ViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    _ADMIN_WRITE_ACTIONS = frozenset(
-        {
-            "reload",
-            "update_config",
-            "update_provider",
-            "remove_provider",
-            "toggle_guardrail",
-            "update_guardrail",
-            "remove_guardrail",
-            "set_budget",
-            "remove_budget",
-            "update_mcp_server",
-            "remove_mcp_server",
-            "update_mcp_guardrails",
-        }
-    )
-
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
-        if self.action in self._ADMIN_WRITE_ACTIONS:
-            permission_classes.append(IsOrgGatewayAdmin)
         if self.action == "test_playground":
             # The playground mints a gateway key for the user, so a session
             # support started for the user may not run it, as with key create.
@@ -641,13 +620,6 @@ class AgentccGatewayViewSet(ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
-
-    def _is_org_admin_or_owner(self, request):
-        organization = self._current_org(request)
-        if not organization or _is_workspace_bound_key(request):
-            return False
-        role = request.user.get_organization_role(organization)
-        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _batch_visible(self, request, batch_id):
         """Whether the caller submitted the batch or is an org Owner/Admin.
@@ -2415,18 +2387,12 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-server")
     def update_mcp_server(self, request, pk=None):
-        if not self._is_org_admin_or_owner(request):
-            return self._gm.forbidden_response(
-                "Only organization Owners and Admins can manage MCP servers."
-            )
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
-            if reason := mcp_settings_error({"servers": {server_id: server_config}}):
-                return self._gm.bad_request(reason)
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
@@ -2479,10 +2445,6 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="remove-mcp-server")
     def remove_mcp_server(self, request, pk=None):
-        if not self._is_org_admin_or_owner(request):
-            return self._gm.forbidden_response(
-                "Only organization Owners and Admins can manage MCP servers."
-            )
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
@@ -2535,10 +2497,6 @@ class AgentccGatewayViewSet(ViewSet):
         a NUL character, or text that is not valid UTF-8 (a lone surrogate),
         in a key or a value.
         """
-        if not self._is_org_admin_or_owner(request):
-            return self._gm.forbidden_response(
-                "Only organization Owners and Admins can manage MCP servers."
-            )
         try:
             org = self._current_org(request)
             guardrail_config = request.validated_data.get("config")

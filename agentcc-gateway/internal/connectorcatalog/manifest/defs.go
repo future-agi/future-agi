@@ -95,7 +95,6 @@ var stringDefs = map[string]stringDef{
 	"credentialSource":     enum("customer"),
 	"credentialKind":       enum("host_selector"),
 	"hostMatch":            enum("exact", "subdomain", "self_hosted"),
-	"hostKind":             enum("vendor_saas", "self_hosted"),
 	"partnerBinding":       enum("header", "url", "mint", "oauth"),
 	"toolsSource":          enum(ToolsUpstreamMCP, ToolsOperations, ToolsPartner),
 	"posture":              enum(PostureAuto, PostureAsk, PostureDeny),
