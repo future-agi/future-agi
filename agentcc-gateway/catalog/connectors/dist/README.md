@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.13.0, sha256 `4b0c650a9623508fe2eba4dab07f1dae17f5bd8695eca957b4ab236511758d43`, built from commit `ba3e5dc2e5f45ef759e35baec888a020db65748a`.
+This generation is bundle version 2026.12.13.1, sha256 `7f3c64eb725bcf916ce8394aff2c7858b00caed2697b00ca258fa6f29e0560db`, built from commit `5a049341f74334240512b4d68dbe4f1aeae7be90`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -673,7 +673,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/glean` | `glean/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/glitchtip` | `glitchtip/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/global-e` | `global-e/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gmail` | `gmail/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gmail` | `gmail/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/golioth` | `golioth/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gooddata` | `gooddata/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodhire` | `goodhire/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
@@ -1472,7 +1472,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/tuya-iot` | `tuya-iot/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twelve-data` | `twelve-data/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twenty-crm` | `twenty-crm/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/twilio` | `twilio/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/twilio` | `twilio/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twist-bioscience` | `twist-bioscience/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twitch` | `twitch/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/tyk-gateway` | `tyk-gateway/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
