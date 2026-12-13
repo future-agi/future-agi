@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 
+import aiohttp
 from livekit import rtc
 from livekit.api import (
     AccessToken,
@@ -25,8 +26,17 @@ from livekit.api import (
     VideoGrants,
 )
 
+from agentcc.services.url_safety import private_provider_urls_allowed
 from ee.voice.services.livekit.bridge.audio_utils import resample_pcm
-from ee.voice.services.livekit.bridge.connector import ProviderConnector
+from ee.voice.services.livekit.bridge.connector import (
+    ConnectorConfig,
+    ProviderConnector,
+)
+from simulate.services.livekit_url_policy import (
+    LiveKitUrlRefused,
+    create_livekit_aiohttp_session,
+    validate_livekit_call_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +44,7 @@ logger = logging.getLogger(__name__)
 class LiveKitBridgeConnector(ProviderConnector):
     """Connects to a customer's LiveKit agent via their LiveKit server."""
 
-    def __init__(self, config: "ConnectorConfig"):
+    def __init__(self, config: ConnectorConfig):
         self._api_key = config.api_key
         self._api_secret = config.livekit_api_secret
         self._agent_name = config.assistant_id
@@ -48,6 +58,7 @@ class LiveKitBridgeConnector(ProviderConnector):
         self._agent_disconnected = asyncio.Event()
         self._agent_track_acquired = asyncio.Event()
         self._lkapi: LiveKitAPI | None = None
+        self._owned_session: aiohttp.ClientSession | None = None
         self._sample_rate_warned = False
 
     @property
@@ -55,29 +66,52 @@ class LiveKitBridgeConnector(ProviderConnector):
         """True once the customer agent has joined and published a track."""
         return self._agent_track_acquired.is_set()
 
-    def _http_url(self) -> str:
-        """Convert ws(s):// to http(s):// for REST API calls."""
-        url = self._livekit_url
-        if url.startswith("wss://"):
-            return "https://" + url[len("wss://") :]
-        if url.startswith("ws://"):
-            return "http://" + url[len("ws://") :]
-        return url
+    async def _close_lkapi(self) -> None:
+        lkapi = self._lkapi
+        session = self._owned_session
+        self._lkapi = None
+        self._owned_session = None
+        if lkapi is not None:
+            try:
+                await lkapi.aclose()
+            except Exception as e:  # noqa: BLE001 - best-effort cleanup
+                logger.debug(
+                    "lk_connector.lkapi_close_failed error_type=%s",
+                    type(e).__name__,
+                )
+        if session is not None:
+            try:
+                await session.close()
+            except Exception as e:  # noqa: BLE001 - best-effort cleanup
+                logger.debug(
+                    "lk_connector.session_close_failed error_type=%s",
+                    type(e).__name__,
+                )
 
     async def connect(self) -> None:
         """Create room, dispatch agent, and join the customer's LiveKit room."""
-        logger.info(
-            "lk_connector.connect_start call_id=%s url=%s room=%s agent_name=%s",
-            self._call_id,
+        allow_private = private_provider_urls_allowed()
+        target = await asyncio.to_thread(
+            validate_livekit_call_url,
             self._livekit_url,
+            allow_private=allow_private,
+        )
+        logger.info(
+            "lk_connector.connect_start call_id=%s room=%s agent_name=%s",
+            self._call_id,
             self._room_name,
             self._agent_name,
         )
         # 1. Validate credentials by creating room on customer's server
+        self._owned_session = create_livekit_aiohttp_session(
+            allow_private=allow_private,
+            plain=target.plain,
+        )
         self._lkapi = LiveKitAPI(
-            url=self._http_url(),
+            url=target.http_base,
             api_key=self._api_key,
             api_secret=self._api_secret,
+            session=self._owned_session,
         )
         try:
             room_request = CreateRoomRequest(
@@ -86,18 +120,23 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
             await self._lkapi.room.create_room(room_request)
             logger.info("lk_connector.room_created room=%s", self._room_name)
-        except Exception as e:
-            logger.error(
-                "lk_connector.room_create_failed room=%s err=%s",
+        except LiveKitUrlRefused:
+            logger.warning(
+                "lk_connector.room_create_url_refused room=%s",
                 self._room_name,
-                e,
             )
-            try:
-                await self._lkapi.aclose()
-            except Exception:
-                pass
-            self._lkapi = None
+            await self._close_lkapi()
             raise
+        except Exception as e:  # noqa: BLE001 - sanitize SDK error
+            logger.error(
+                "lk_connector.room_create_failed room=%s error_type=%s",
+                self._room_name,
+                type(e).__name__,
+            )
+            await self._close_lkapi()
+            raise RuntimeError(
+                "Failed to create room on the LiveKit server.",
+            ) from None
 
         # 2. Dispatch customer's agent
         dispatch_meta = json.dumps(
@@ -119,17 +158,26 @@ class LiveKitBridgeConnector(ProviderConnector):
                 self._room_name,
                 getattr(dispatch, "id", "?"),
             )
-        except Exception as e:
-            logger.error(
-                "lk_connector.agent_dispatch_failed agent=%s err=%s",
+        except LiveKitUrlRefused:
+            logger.warning(
+                "lk_connector.agent_dispatch_url_refused agent=%s room=%s",
                 self._agent_name,
-                e,
+                self._room_name,
             )
+            await self._close_lkapi()
+            raise
+        except Exception as e:  # noqa: BLE001 - sanitize SDK error
+            logger.error(
+                "lk_connector.agent_dispatch_failed agent=%s error_type=%s",
+                self._agent_name,
+                type(e).__name__,
+            )
+            await self._close_lkapi()
             raise RuntimeError(
                 f"Failed to dispatch agent '{self._agent_name}' — "
-                f"make sure an agent worker with this name is running "
-                f"on {self._livekit_url}. Error: {e}"
-            ) from e
+                "make sure an agent worker with this name is running "
+                "on the LiveKit server.",
+            ) from None
 
         # 3. Generate token and join room
         token = AccessToken(self._api_key, self._api_secret)
@@ -189,7 +237,30 @@ class LiveKitBridgeConnector(ProviderConnector):
             logger.info("lk_connector.room_disconnected room=%s", self._room_name)
             self._agent_disconnected.set()
 
-        await self._room.connect(self._livekit_url, token.to_jwt())
+        try:
+            ws_target = await asyncio.to_thread(
+                validate_livekit_call_url,
+                self._livekit_url,
+                allow_private=allow_private,
+            )
+        except LiveKitUrlRefused:
+            logger.warning(
+                "lk_connector.room_connect_url_refused room=%s",
+                self._room_name,
+            )
+            await self._close_lkapi()
+            raise
+
+        try:
+            await self._room.connect(ws_target.ws_url, token.to_jwt())
+        except Exception as e:  # noqa: BLE001 - sanitize SDK error
+            logger.error(
+                "lk_connector.room_connect_failed room=%s error_type=%s",
+                self._room_name,
+                type(e).__name__,
+            )
+            await self._close_lkapi()
+            raise RuntimeError("Failed to connect to the LiveKit room.") from None
         logger.info(
             "lk_connector.joined_room room=%s remote_participants=%d",
             self._room_name,
@@ -259,10 +330,9 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
         except asyncio.TimeoutError:
             logger.error(
-                "lk_connector.recv_audio_track_timeout agent=%s room=%s url=%s",
+                "lk_connector.recv_audio_track_timeout agent=%s room=%s",
                 self._agent_name,
                 self._room_name,
-                self._livekit_url,
             )
             self._agent_disconnected.set()
             self._connected = False
@@ -308,12 +378,12 @@ class LiveKitBridgeConnector(ProviderConnector):
             except Exception as e:
                 logger.warning(
                     "livekit_connector_room_delete_failed",
-                    extra={"room": self._room_name, "error": str(e)},
+                    extra={
+                        "room": self._room_name,
+                        "error_type": type(e).__name__,
+                    },
                 )
-            try:
-                await self._lkapi.aclose()
-            except Exception:
-                pass
+        await self._close_lkapi()
 
     @property
     def is_connected(self) -> bool:
