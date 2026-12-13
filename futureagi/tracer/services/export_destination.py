@@ -196,6 +196,7 @@ class StorageExportDestination(ExportDestination):
 
     def write(self, path: str, content: bytes | BinaryIO) -> None:
         from minio.error import S3Error
+
         from tfc.utils.storage_client import get_storage_client
 
         bucket = self._bucket(path)

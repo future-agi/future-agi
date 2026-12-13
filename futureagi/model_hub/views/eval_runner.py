@@ -1058,6 +1058,10 @@ class EvaluationRunner:
     # An evaluation call already sent when its experiment is stopped was paid
     # for: its result is saved (_create_cell), never dropped.
     keep_results_after_stop = True
+    # Few-shot examples from past feedback join the evaluator's message. A caller
+    # that measures that message before sending turns them off.
+    examples_from_feedback = True
+    actor_user_id: str | uuid.UUID | None = None
 
     def __init__(
         self,
@@ -3679,19 +3683,19 @@ class EvaluationRunner:
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
 
-        instance, criteria = create_eval_instance(
-            eval_class=self.eval_class,
-            eval_template=self.eval_template,
-            config=config,
-            model=model,
-            kb_id=kb_id,
-            runtime_config=runtime_config,
-            organization_id=str(organization_id) if organization_id else None,
-            workspace_id=str(workspace_id) if workspace_id else None,
-            version_number=self.version_number,
-            is_futureagi=self.futureagi_eval,
-            saved_choices=self._saved_choice_version() is not None,
-            model_override=(
+        create_kwargs = {
+            "eval_class": self.eval_class,
+            "eval_template": self.eval_template,
+            "config": config,
+            "model": model,
+            "kb_id": kb_id,
+            "runtime_config": runtime_config,
+            "organization_id": str(organization_id) if organization_id else None,
+            "workspace_id": str(workspace_id) if workspace_id else None,
+            "version_number": self.version_number,
+            "is_futureagi": self.futureagi_eval,
+            "saved_choices": self._saved_choice_version() is not None,
+            "model_override": (
                 model
                 if getattr(self, "source", None) == "eval_playground"
                 and getattr(self, "honour_selected_model", True)
@@ -3700,19 +3704,20 @@ class EvaluationRunner:
                 in {"CustomPromptEvaluator", "AgentEvaluator"}
                 else None
             ),
-            managed_judge_billing=managed_judge_billing,
+            "managed_judge_billing": managed_judge_billing,
             # A composite child or jury seat keeps the model its link chose.
-            keep_model=getattr(self, "keep_selected_model", False),
+            "keep_model": getattr(self, "keep_selected_model", False),
             # Test saves the live template without creating a version. Only
             # standalone previews may bypass its older default definition.
-            preview_current_definition=(
+            "preview_current_definition": (
                 self.source in ("eval_playground", "eval_playground_test")
                 and self.user_eval_metric_id is None
             ),
             # Set only for the eval playground request; every other run falls
             # back to the concise summary instead of failing.
-            strict_summary=getattr(self, "strict_summary", False),
-        )
+            "strict_summary": getattr(self, "strict_summary", False),
+        }
+        instance, criteria = create_eval_instance(**create_kwargs)
 
         # Preserve side effects that dataset path reads via self
         if criteria:

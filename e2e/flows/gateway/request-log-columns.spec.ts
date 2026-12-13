@@ -20,35 +20,49 @@ const REQUEST_LOGS_PATH = "/agentcc/request-logs/";
 const CUSTOM_PROPERTIES_PATH = "/agentcc/custom-properties/";
 const STORAGE_PREFIX = "agentcc.requestLogs.columns.v1";
 const PREVIEW_LIMIT = 80;
-const SEARCH_PLACEHOLDER = "Search model, provider, request ID...";
-const DEFAULT_HEADERS = [
+const SEARCH_PLACEHOLDER = "Search model, provider, request id, error";
+const DEFAULT_BUILTINS = [
   "Timestamp",
+  "Status",
   "Model",
   "Provider",
-  "Application",
-  "Service",
-  "Status",
   "Latency",
   "Cost",
   "Tokens",
+  "Application",
+  "Service",
   "Session ID",
 ];
-// The built-in order once `Model` has moved down past `Provider` and `Application`.
-const REORDERED = [
+const DEFAULT_HIDDEN = [
+  "builtin:application",
+  "builtin:service",
+  "builtin:sessionId",
+];
+const DEFAULT_HEADERS = [
   "Timestamp",
-  "Provider",
-  "Application",
-  "Model",
-  "Service",
   "Status",
+  "Model",
+  "Provider",
   "Latency",
   "Cost",
   "Tokens",
+];
+// The built-in order once `Model` has moved down past `Provider` and `Latency`.
+const REORDERED_BUILTINS = [
+  "Timestamp",
+  "Status",
+  "Provider",
+  "Latency",
+  "Model",
+  "Cost",
+  "Tokens",
+  "Application",
+  "Service",
   "Session ID",
 ];
 // Covers this fixture's picker and table tab stops: Close, search, each
 // checkbox and enabled move arrow, plus labels whose text is actually clipped.
-const MAX_TAB_PRESSES = 40;
+const MAX_TAB_PRESSES = 80;
 const LOG_VISIBLE = POLL.ASYNC_JOB;
 const UI_READY = 60_000;
 // Each UI step waits on at most one page load: its UI_READY plus 15 s for the
@@ -217,16 +231,18 @@ test(
     const page = await context.newPage();
     const columnsButton = page.getByRole("button", { name: "Columns" });
     const dialog = page.getByRole("dialog", { name: "Choose columns" });
-    const headers = page.locator("table thead th");
-    const rows = page.locator("table tbody tr");
+    const headers = page.locator(".ag-header-cell .ag-header-cell-text");
+    const rows = page.locator(".ag-center-cols-container .ag-row");
     const tenantCells = page.locator(
-      `table tbody td[data-column="metadata:${propertyName}"]`,
+      `.ag-center-cols-container .ag-row [col-id="metadata:${propertyName}"]`,
     );
     const tenantColumn = page.locator(
-      `[data-column="metadata:${propertyName}"]`,
+      `[col-id="metadata:${propertyName}"]`,
     );
     const savedHeaders = [
-      ...REORDERED.filter((h) => h !== "Provider"),
+      ...REORDERED_BUILTINS.filter(
+        (h) => !["Provider", "Application", "Service", "Session ID"].includes(h),
+      ),
       propertyName,
     ];
     const readRecord = () =>
@@ -313,38 +329,42 @@ test(
         // Enter moves the column and focus stays on the pressed button; when the
         // column reaches the end of its group focus moves to its other Move button.
         const pickerOrder = dialog.locator('label:has(input[type="checkbox"])');
+        // The callback runs in the page, so the count travels as its argument.
+        const builtinLabels = () =>
+          pickerOrder.evaluateAll(
+            (els, count) => els.slice(0, count).map((e) => e.textContent?.trim() ?? ""),
+            DEFAULT_BUILTINS.length,
+          );
         const modelDown = dialog.getByRole("button", {
           name: "Move Model down",
         });
         await pressUntilFocused(page, modelDown, "Shift+Tab");
         await page.keyboard.press("Enter");
-        await expect(pickerOrder.nth(2)).toHaveText("Model", {
+        await expect(pickerOrder.nth(3)).toHaveText("Model", {
           timeout: UI_READY,
         });
         await expect(modelDown).toBeFocused({ timeout: UI_READY });
         await page.keyboard.press("Enter");
-        await expect(pickerOrder).toHaveText([...REORDERED, propertyName], {
+        await expect.poll(builtinLabels, { timeout: UI_READY }).toEqual(REORDERED_BUILTINS);
+        await expect(pickerOrder.last()).toHaveText(propertyName, {
           timeout: UI_READY,
         });
         await expect(modelDown).toBeFocused({ timeout: UI_READY });
 
-        const tokensDown = dialog.getByRole("button", {
-          name: "Move Tokens down",
+        const serviceDown = dialog.getByRole("button", {
+          name: "Move Service down",
         });
-        const tokensUp = dialog.getByRole("button", { name: "Move Tokens up" });
-        await pressUntilFocused(page, tokensDown, "Tab");
+        const serviceUp = dialog.getByRole("button", { name: "Move Service up" });
+        await pressUntilFocused(page, serviceDown, "Tab");
         await page.keyboard.press("Enter");
-        await expect(pickerOrder).toHaveText(
-          [...REORDERED.slice(0, 8), "Session ID", "Tokens", propertyName],
-          { timeout: UI_READY },
-        );
-        await expect(tokensDown).toBeDisabled({ timeout: UI_READY });
-        await expect(tokensUp).toBeFocused({ timeout: UI_READY });
+        await expect
+          .poll(builtinLabels, { timeout: UI_READY })
+          .toEqual([...REORDERED_BUILTINS.slice(0, 8), "Session ID", "Service"]);
+        await expect(serviceDown).toBeDisabled({ timeout: UI_READY });
+        await expect(serviceUp).toBeFocused({ timeout: UI_READY });
         await page.keyboard.press("Enter");
-        await expect(pickerOrder).toHaveText([...REORDERED, propertyName], {
-          timeout: UI_READY,
-        });
-        await expect(tokensUp).toBeFocused({ timeout: UI_READY });
+        await expect.poll(builtinLabels, { timeout: UI_READY }).toEqual(REORDERED_BUILTINS);
+        await expect(serviceUp).toBeFocused({ timeout: UI_READY });
 
         await pressUntilFocused(page, tenantBox, "Tab");
         await page.keyboard.press("Space");
@@ -370,7 +390,10 @@ test(
         expect(listCalls.length - listCallsBefore).toBe(0);
 
         const record = JSON.parse((await readRecord()) || "null");
-        expect(record).toMatchObject({ v: 1, hidden: ["builtin:provider"] });
+        expect(record).toMatchObject({
+          v: 1,
+          hidden: [...DEFAULT_HIDDEN, "builtin:provider"],
+        });
         expect(record.columns.map((c: { id: string }) => c.id)).toContain(
           `metadata:${propertyName}`,
         );
@@ -442,7 +465,7 @@ test(
 
     const savedBuiltins = DEFAULT_HEADERS.filter((h) => h !== "Provider");
     const retry = dialog.getByRole("button", {
-      name: "Retry loading custom properties",
+      name: "Try again loading custom properties",
     });
     const customNameOnPage = async () => ({
       text: await page.getByText(propertyName, { exact: true }).count(),
@@ -496,7 +519,7 @@ test(
         savedRecord = await readRecord();
         expect(JSON.parse(savedRecord || "null")).toMatchObject({
           v: 1,
-          hidden: ["builtin:provider"],
+          hidden: [...DEFAULT_HIDDEN, "builtin:provider"],
         });
         expect(savedRecord).toContain(`metadata:${propertyName}`);
 
@@ -602,7 +625,7 @@ test(
         const firstRecord = (await readRecord()) ?? "";
         // The copied record hides Provider, so applying it would change the headers.
         expect(JSON.parse(firstRecord || "null")).toMatchObject({
-          hidden: ["builtin:provider"],
+          hidden: [...DEFAULT_HIDDEN, "builtin:provider"],
         });
         expect(firstRecord).toContain(`metadata:${propertyName}`);
         await testInfo.attach("seeded-second-identity", {
@@ -648,7 +671,7 @@ test(
         ).toBeVisible({
           timeout: UI_READY,
         });
-        await expect(otherPage.locator("table thead th")).toHaveText(
+        await expect(otherPage.locator(".ag-header-cell .ag-header-cell-text")).toHaveText(
           DEFAULT_HEADERS,
           {
             useInnerText: true,
@@ -659,7 +682,7 @@ test(
           timeout: UI_READY,
         });
         await expect(
-          otherPage.locator(`[data-column="metadata:${propertyName}"]`),
+          otherPage.locator(`[col-id="metadata:${propertyName}"]`),
         ).toHaveCount(0, {
           timeout: UI_READY,
         });

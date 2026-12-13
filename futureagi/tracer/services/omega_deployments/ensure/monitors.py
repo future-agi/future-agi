@@ -24,9 +24,10 @@ name) set the defaults up once.
 from typing import Any
 
 import structlog
-from accounts.models import User
 from django.db.models import F
 from django.utils import timezone
+
+from accounts.models import User
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.omega_deployment_link import OmegaDeploymentObserveLink
 from tracer.models.project import Project

@@ -4,7 +4,6 @@ import logging
 import math
 
 from tfc.utils.webhook_delivery import post_webhook
-
 from tracer.models.eval_task import RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalTargetType
 

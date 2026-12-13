@@ -559,17 +559,26 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
           providerMeta={editingCheck}
           selectedPolicyEditor
           selectedPolicyActive={form.is_active}
-          onSave={(_, { confidence_threshold: threshold, ...data }) =>
+          onSave={(_, { confidence_threshold: threshold, ...data }) => {
+            const current = form.checks.find(
+              (check) => canonicalCheckName(check.name) === editingCheck.name,
+            );
             // The dialog refuses an unsupported action in policy mode, so the
             // action applied here is one the operator chose.
             setCheck(editingCheck.name, {
               ...data,
               // Policies store one spelling, `threshold`, which the gateway
-              // payload reads first.
-              threshold,
+              // payload reads first. GuardrailCheckDialog omits
+              // confidence_threshold when saving a check at the 0.8 default
+              // without a prior stored threshold, so preserve or default it.
+              threshold:
+                threshold ??
+                current?.threshold ??
+                current?.confidence_threshold ??
+                0.8,
               confidence_threshold: undefined,
-            })
-          }
+            });
+          }}
         />
       )}
     </>

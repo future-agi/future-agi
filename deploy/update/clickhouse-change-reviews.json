@@ -1027,6 +1027,24 @@
       }
     },
     {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/028_environment_release.sql",
+      "before_sha256": null,
+      "after_sha256": "f097061a47551691fedb4f42a9ac5519fd87d779c17f2720a5bcd8049e949427",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:spans"
+        ],
+        "mitigation": "Metadata-only additive DDL on clickhouse:spans (ADD COLUMN IF NOT EXISTS environment LowCardinality(String) DEFAULT 'default' and release LowCardinality(String) DEFAULT ''). No data rewrite or mutation; rows written before 028 read the defaults and backfill is opt-in (manage.py ch25_backfill --environment-release, dry-run unless --execute). Rollout applies schema 028 before app and collector pods insert the new columns; rollback deploys previous pods without dropping columns.",
+        "review": "https://github.com/future-agi/future-agi/pull/9726#discussion_r4900193179",
+        "reviewer": "NVJKKartik",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_006_datasets_experiments_v2_fields.sql",
       "before_sha256": null,
       "after_sha256": "845a8e284ce5f66b42106cd1807c9c507e1a20c5baae3b071aaada6c92e5bd9f",

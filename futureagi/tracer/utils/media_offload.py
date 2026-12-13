@@ -303,8 +303,8 @@ def sweep_media_prefix(prefix: str) -> dict:
     lookups are paged; each batch is re-checked against the live rows under
     their lock just before it is removed."""
     from minio.deleteobjects import DeleteObject
-    from tfc.utils.storage_client import get_storage_client
 
+    from tfc.utils.storage_client import get_storage_client
     from tracer.models.observe_media import ObserveMedia
     from tracer.models.project import Project
 
