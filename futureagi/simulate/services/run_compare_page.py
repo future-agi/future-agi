@@ -27,6 +27,7 @@ from simulate.models import (
 )
 from simulate.services import run_compare
 from simulate.services.harness_scenarios import scenario_fields
+from simulate.services.hosted_harness_ingestion import live_web_run_metrics_from_rows
 from simulate.services.run_call_match import (
     STATUS_FILTERS,
     filter_rows,
@@ -903,6 +904,9 @@ def build_compare_page(
                                 for call_id in page_ids
                             },
                         },
+                    ),
+                    "live_web_metrics": live_web_run_metrics_from_rows(
+                        rows_by_run[execution.id], only_if_present=True
                     ),
                 },
                 "status_counts": (

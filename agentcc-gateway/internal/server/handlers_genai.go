@@ -194,7 +194,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		if action == "embedContent" {
 			call = func(ctx context.Context) ([]byte, int, error) {
 				respBody, status, err := gp.EmbedContent(ctx, model, body, googleHeaders)
-				if err == nil && status < http.StatusBadRequest {
+				if err == nil && status >= http.StatusOK && status < http.StatusMultipleChoices {
 					// Only an embedding that was made is billed.
 					rc.Metadata["input_characters"] = strconv.Itoa(genaifmt.EmbedInputCharacters(body))
 				}
@@ -340,23 +340,28 @@ func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerMo
 
 func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, reqBody []byte, headers map[string]string) {
 	var respBody []byte
-	var statusCode int
+	var rejection *models.APIError
 
 	err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		respBody, statusCode, callErr = gp.GenerateContent(ctx, model, reqBody, headers)
 		if callErr != nil {
 			return callErr
 		}
 		recordServedBy(rc, gp)
-		if statusCode < 400 {
-			applyGenAIUsage(rc, respBody)
-			rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
-			setNativeOutputProjection(rc, "google", respBody)
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			return rejection
 		}
+		applyGenAIUsage(rc, respBody)
+		rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
+		setNativeOutputProjection(rc, "google", respBody)
 		return nil
 	})
 	if err != nil {
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeGenAIErrorFromError(w, err)
 		return
 	}
@@ -364,15 +369,6 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
 		h.writeGenAIShortCircuit(w, rc)
-		return
-	}
-
-	// If upstream returned an error, forward as-is.
-	if statusCode >= 400 {
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(respBody)
 		return
 	}
 
@@ -384,17 +380,32 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, reqBody []byte, headers map[string]string) {
 	var stream io.ReadCloser
-	var statusCode int
+	var rejection *models.APIError
 
 	// Post-plugins wait for the closing chunk, where the counts arrive.
 	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		stream, statusCode, callErr = gp.StreamGenerateContent(ctx, model, reqBody, headers)
-		if callErr == nil {
-			recordServedBy(rc, gp)
+		if callErr != nil {
+			return callErr
 		}
-		return callErr
+		recordServedBy(rc, gp)
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			if stream != nil {
+				stream.Close()
+				stream = nil
+			}
+			return rejection
+		}
+		return nil
 	}); err != nil {
+		if stream != nil {
+			stream.Close()
+		}
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeGenAIErrorFromError(w, err)
 		return
 	}
@@ -417,19 +428,6 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			pluginCtx = context.Background()
 		}
 		h.engine.RunPostPlugins(pluginCtx, rc)
-	}
-
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(errBody)
-		finalize(false)
-		return
 	}
 
 	h.setAgentccHeaders(w, rc)
@@ -613,16 +611,22 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // never authenticated, and the call is neither rate-limited nor logged.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
 	var respBody []byte
-	var statusCode int
+	var rejection *models.APIError
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		respBody, statusCode, callErr = call(ctx)
-		if callErr == nil && statusCode >= http.StatusBadRequest {
-			// Relayed as sent, and logged as the failure it is.
-			rc.AddError(models.ErrUpstreamProvider(statusCode, fmt.Sprintf("genai error (HTTP %d)", statusCode)))
+		if callErr != nil {
+			return callErr
 		}
-		return callErr
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			return rejection
+		}
+		return nil
 	}); err != nil {
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeGenAIErrorFromError(w, err)
 		return
 	}
@@ -633,10 +637,7 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
-	if statusCode < 400 {
-		statusCode = http.StatusOK
-	}
-	w.WriteHeader(statusCode)
+	w.WriteHeader(http.StatusOK)
 	w.Write(respBody)
 }
 

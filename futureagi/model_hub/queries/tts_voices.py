@@ -9,11 +9,16 @@ from agentic_eval.core_evals.run_prompt.other_services.manager import (
     OtherServicesManager,
 )
 from model_hub.models.tts_voices import TTSVoice
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tfc.utils.error_codes import get_error_message
 
 
 def _workspace_scope(workspace):
     if workspace is None:
+        # Inside a request that reads no workspace rows, no voice; otherwise
+        # the organization filter is the whole scope.
+        if withholds_workspace_rows():
+            return no_rows_q()
         return Q()
     if getattr(workspace, "is_default", False):
         return (

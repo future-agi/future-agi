@@ -1818,7 +1818,7 @@ def _build_sample_query(
             "resolved_candidate_spans_table": resolved_source.value,
             "observation_types": observation_types,
         }
-    if resolved_source is not None and row_type != RowType.TRACES:
+    if resolved_source is not None and row_type != RowType.VOICE_CALLS:
         config_ids = _eval_config_ids_for_filters(project_id, ui_filters)
         if config_ids is not None:
             id_kwargs["project_eval_config_ids"] = config_ids
