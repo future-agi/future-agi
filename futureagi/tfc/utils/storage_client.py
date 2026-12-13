@@ -134,7 +134,7 @@ BUNDLED_VERSITYGW = (
     and STORAGE_BUNDLED
     and os.getenv("STORAGE_BUNDLED_SERVER", "") == "versitygw"
     and _is_bundled_store_endpoint(
-        os.getenv("S3_ENDPOINT") or os.getenv("S3_ENDPOINT_URL", "")
+        os.getenv("S3_ENDPOINT") or os.getenv("S3_ENDPOINT_URL") or ""
     )
 )
 
@@ -607,7 +607,7 @@ def _write_missing_bucket_policy(client: Minio, bucket_name: str) -> bool:
     the caller. False when the write failed, so the next call tries again."""
     try:
         client.set_bucket_policy(bucket_name, json.dumps(_bucket_policy(bucket_name)))
-    except Exception as exc:
+    except (S3Error, urllib3.exceptions.HTTPError, OSError) as exc:
         logger.warning(
             "storage_bucket_policy_write_failed", bucket=bucket_name, error=str(exc)
         )
