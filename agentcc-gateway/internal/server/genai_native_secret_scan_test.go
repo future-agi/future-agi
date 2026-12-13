@@ -211,6 +211,21 @@ func TestGenAINativeSecretDetectionBlocksEveryPart(t *testing.T) {
 			body:  `{"contents":[{"role":"model","parts":[{"executableCode":{"language":1,"code":"` + awsKey + `"}}]}]}`,
 			token: awsKey,
 		},
+		{
+			name:  "contentSiblingField",
+			body:  `{"contents":[{"role":"user","parts":[{"text":"look it up"}],"foo":"` + awsKey + `"}]}`,
+			token: awsKey,
+		},
+		{
+			name:  "systemInstructionSiblingField",
+			body:  `{"systemInstruction":{"parts":[{"text":"be brief"}],"foo":"` + awsKey + `"},"contents":[` + clean + `]}`,
+			token: awsKey,
+		},
+		{
+			name:  "nonStandardRole",
+			body:  `{"contents":[{"role":"` + awsKey + `","parts":[{"text":"look it up"}]}]}`,
+			token: awsKey,
+		},
 	}
 
 	for _, action := range []string{"generateContent", "streamGenerateContent"} {

@@ -496,3 +496,37 @@ func TestNativeInlineTextKeepsDistinctCharsetReadings(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeInspectionPreservesContentLevelFields(t *testing.T) {
+	body := `{
+		"systemInstruction": {"parts":[{"text":"be brief"}], "foo": "SYS_` + testAWSKey + `"},
+		"contents": [
+			{"role":"user","parts":[{"text":"hi"}],"foo":{"note":"CONTENT_` + testAWSKey + `"}},
+			{"role":"ROLE_` + testAWSKey + `","parts":[{"text":"hello"}]},
+			{"role":"model","parts":[{"text":"ok"}],"bar":"MODEL_` + testAWSKey + `"}
+		]
+	}`
+
+	view, err := gemini.NativeInspectionRequest([]byte(body))
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest: %v", err)
+	}
+	raw := string(view.Extra["gemini_content_extras"])
+	for _, want := range []string{"SYS_" + testAWSKey, "CONTENT_" + testAWSKey, "ROLE_" + testAWSKey, "MODEL_" + testAWSKey} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("view.Extra[%q] = %q, missing %q", "gemini_content_extras", raw, want)
+		}
+	}
+	if strings.Contains(raw, `"user"`) || strings.Contains(raw, `"model"`) || strings.Contains(raw, "be brief") {
+		t.Errorf("gemini_content_extras = %q; standard roles and projected parts should not be retained", raw)
+	}
+
+	clean := `{"systemInstruction":{"parts":[{"text":"be brief"}]},"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"text":"ok"}]}]}`
+	view, err = gemini.NativeInspectionRequest([]byte(clean))
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest(clean): %v", err)
+	}
+	if raw, ok := view.Extra["gemini_content_extras"]; ok {
+		t.Errorf("view.Extra[gemini_content_extras] = %q; want absent for a request without content-level residual fields", raw)
+	}
+}

@@ -412,7 +412,9 @@ func attachResidualNativeFields(topLevel map[string]json.RawMessage, setExtra fu
 		}
 	}
 
-	// 4. Residual fields inside contents[].parts[] and systemInstruction.parts[].
+	// 4. Residual fields of contents[] and systemInstruction (every key besides
+	// parts, and a role other than "user" or "model"), and of their parts[].
+	var contentExtras []map[string]json.RawMessage
 	var partExtras []map[string]json.RawMessage
 	var collectContentParts func(rawContent json.RawMessage, depth int)
 	var collectPartsArray func(rawParts json.RawMessage, depth int)
@@ -473,6 +475,14 @@ func attachResidualNativeFields(topLevel map[string]json.RawMessage, setExtra fu
 		if rawParts, ok := c["parts"]; ok {
 			collectPartsArray(rawParts, depth)
 		}
+		delete(c, "parts")
+		var role string
+		if json.Unmarshal(c["role"], &role) == nil && (role == "user" || role == "model") {
+			delete(c, "role")
+		}
+		if len(c) > 0 {
+			contentExtras = append(contentExtras, c)
+		}
 	}
 	for _, sysKey := range []string{"systemInstruction", "system_instruction"} {
 		if rawSys, ok := topLevel[sysKey]; ok {
@@ -485,6 +495,11 @@ func attachResidualNativeFields(topLevel map[string]json.RawMessage, setExtra fu
 			for _, rc := range contents {
 				collectContentParts(rc, 0)
 			}
+		}
+	}
+	if len(contentExtras) > 0 {
+		if b, err := json.Marshal(contentExtras); err == nil {
+			setExtra("gemini_content_extras", b)
 		}
 	}
 	if len(partExtras) > 0 {
