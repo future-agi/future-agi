@@ -802,7 +802,10 @@ def test_sdk_legacy_eval_gates_turing_off_cloud(
     ):
         response = sdk_client.post(
             "/sdk/api/v1/eval/",
-            {"inputs": [{"input": "hello"}], "config": {str(eval_template.eval_id): {}}},
+            {
+                "inputs": [{"input": "hello"}],
+                "config": {str(eval_template.eval_id): {}},
+            },
             format="json",
         )
 

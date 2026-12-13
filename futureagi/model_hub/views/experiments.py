@@ -5426,7 +5426,9 @@ def _has_eval_changed(metric, entry, translated_mapping, normalized_config=None)
     old_config_inner = (metric.config or {}).get("config", {})
     old_params = (metric.config or {}).get("params", {})
     incoming_cfg = (
-        normalized_config if normalized_config is not None else (entry.get("config") or {})
+        normalized_config
+        if normalized_config is not None
+        else (entry.get("config") or {})
     )
     new_config_inner = incoming_cfg.get("config", {})
     new_params = incoming_cfg.get("params", {})
@@ -5441,9 +5443,7 @@ def _has_eval_changed(metric, entry, translated_mapping, normalized_config=None)
         new_config_inner, sort_keys=True
     ):
         return True
-    if json.dumps(old_params, sort_keys=True) != json.dumps(
-        new_params, sort_keys=True
-    ):
+    if json.dumps(old_params, sort_keys=True) != json.dumps(new_params, sort_keys=True):
         return True
     if (metric.model or "") != (entry.get("model") or ""):
         return True

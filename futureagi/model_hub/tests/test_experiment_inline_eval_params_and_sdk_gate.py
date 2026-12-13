@@ -180,14 +180,15 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
         # 1a. Create without params -> 400 rejecting missing required param
         bad_resp = exp_client.post(
             "/model-hub/experiments/v2/",
-            _payload("Word Count Missing Params", {"mapping": {"text": str(text_col.id)}}),
+            _payload(
+                "Word Count Missing Params", {"mapping": {"text": str(text_col.id)}}
+            ),
             format="json",
         )
         assert bad_resp.status_code == 400, bad_resp.data
-        assert (
-            "min_words is required" in str(bad_resp.data)
-            or "max_words is required" in str(bad_resp.data)
-        )
+        assert "min_words is required" in str(
+            bad_resp.data
+        ) or "max_words is required" in str(bad_resp.data)
 
         # 1b. Create missing min_words specifically -> 400 with "min_words is required"
         bad_min_resp = exp_client.post(
