@@ -53,7 +53,7 @@ def _url_for_log(url: str) -> str:
         if parsed.scheme and host:
             return f"{parsed.scheme}://{host}{parsed.path}"
         return parsed.path or "<redacted-url>"
-    except Exception:
+    except (ValueError, TypeError, AttributeError):
         return "<redacted-url>"
 
 
