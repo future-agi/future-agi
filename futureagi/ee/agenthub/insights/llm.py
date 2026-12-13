@@ -47,7 +47,7 @@ def refused(exc: BaseException | None) -> bool:
     return getattr(exc, "status_code", None) in _REFUSED_STATUSES
 
 
-# Models that refused a request because it set temperature (newer thinking
+# Models that answered only once temperature was left out (newer thinking
 # models fix their own sampling). Later calls to them leave it out.
 _NO_TEMPERATURE: set[str] = set()
 
@@ -350,7 +350,8 @@ def _complete_managed(
 def _complete(
     messages: list[dict], model: str, max_tokens: int, temperature: float | None
 ):
-    """One call to ``model``; ``temperature`` None leaves it out of the request."""
+    """One call to ``model``. ``temperature`` None leaves it out of the request
+    to the gateway or the managed service; ``call_llm`` uses its own default."""
     if _managed(model):
         return _complete_managed(messages, model, max_tokens, temperature)
 
@@ -425,8 +426,12 @@ def chat_json(
             except Exception as exc:
                 if sent is None or not refused_temperature(exc):
                     raise
-                # The model sets its own sampling: ask again without it, once,
-                # and leave it out of this model's later calls.
+                # The model may set its own sampling: ask again without it, once.
+                content, cost, prompt_tokens, completion_tokens = _complete(
+                    messages, model, budget, None
+                )
+                # Only a call that worked without it shows that temperature was
+                # the problem: leave it out of this model's later calls.
                 if model not in _NO_TEMPERATURE:
                     # Once per model and process, with the provider's words.
                     logger.warning(
@@ -434,10 +439,7 @@ def chat_json(
                         model=model,
                         error=str(exc)[:300],
                     )
-                _NO_TEMPERATURE.add(model)
-                content, cost, prompt_tokens, completion_tokens = _complete(
-                    messages, model, budget, None
-                )
+                    _NO_TEMPERATURE.add(model)
             # A reply that isn't JSON was still paid for.
             if spend is not None:
                 spend.add(cost, prompt_tokens, completion_tokens)

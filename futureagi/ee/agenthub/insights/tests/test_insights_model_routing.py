@@ -365,3 +365,57 @@ def test_without_a_gateway_client_temperature_is_still_sent(own_model, monkeypat
     [request] = calls
     assert request["model"] == model
     assert request["temperature"] == 0.3
+
+
+def test_a_model_is_not_remembered_when_the_call_without_temperature_fails_too(
+    own_model, monkeypatch
+):
+    """An error can mention temperature without being about it: only a call
+    that works without it shows that it was the problem."""
+    gateway = RefusesTemperature()
+    own_model(gateway)
+
+    def refuse_all(**kwargs):
+        gateway.requests.append(kwargs)
+        raise _bad_request("bad request: temperature=0.2, max_tokens=999999")
+
+    gateway.chat.completions.with_raw_response.create = refuse_all
+    warnings = []
+    monkeypatch.setattr(
+        llm.logger, "warning", lambda event, **kw: warnings.append(event)
+    )
+
+    for _ in range(2):
+        with pytest.raises(llm.InsightModelError):
+            llm.chat_json("s", "u", tier=llm.THINKING)
+
+    sent = ["temperature" in r for r in gateway.requests]
+    assert sent == [True, False, True, False]
+    assert "insight_model_refused_temperature" not in warnings
+
+
+def test_a_passing_failure_on_the_call_without_temperature_is_retried(
+    own_model, monkeypatch
+):
+    gateway = RefusesTemperature()
+    own_model(gateway)
+    answer = gateway.chat.completions.with_raw_response.create
+    failures = [RuntimeError("upstream timed out")]
+
+    def create(**kwargs):
+        if "temperature" not in kwargs and failures:
+            gateway.requests.append(kwargs)
+            raise failures.pop()
+        return answer(**kwargs)
+
+    gateway.chat.completions.with_raw_response.create = create
+    monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
+
+    assert llm.chat_json("s", "u", tier=llm.THINKING) == {"ok": True}
+    # Nothing was learned from the failed call, so the next attempt starts over.
+    sent = ["temperature" in r for r in gateway.requests]
+    assert sent == [True, False, True, False]
+    gateway.requests.clear()
+    llm.chat_json("s", "u", tier=llm.THINKING)
+    [request] = gateway.requests
+    assert "temperature" not in request
