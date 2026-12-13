@@ -1,7 +1,10 @@
 import React, { Suspense, lazy, useEffect } from "react";
 import PropTypes from "prop-types";
+import "src/utils/apexchartsCompat";
+import "quill/dist/quill.snow.css";
 
 import Box from "@mui/material/Box";
+import { LocalizationProvider } from "src/locales";
 
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
@@ -17,7 +20,6 @@ import NavVertical from "./nav-vertical";
 import NavHorizontal from "./nav-horizontal";
 import NavGatewayPanel from "./NavGatewayPanel";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
-import CommandPalette from "src/sections/common/CommandPalette/CommandPalette";
 import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
 import GlobalKeyboard from "src/sections/common/ux/GlobalKeyboard";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
@@ -38,6 +40,9 @@ const FalconAISidebar = lazy(
 );
 const AppPageCommands = lazy(
   () => import("src/sections/common/CommandPalette/AppPageCommands"),
+);
+const CommandPalette = lazy(
+  () => import("src/sections/common/CommandPalette/CommandPalette"),
 );
 // Bundled locally so the phone navigation control never depends on the icon CDN.
 addIcon("solar:hamburger-menu-linear", {
@@ -104,7 +109,7 @@ export default function DashboardLayout({ children }) {
   });
 
   return (
-    <>
+    <LocalizationProvider>
       {/* Below md the sidebar is a drawer: one 56px bar with the menu control and the mark, no text. */}
       {!lgUp && (
         <Stack
@@ -171,9 +176,11 @@ export default function DashboardLayout({ children }) {
         </Suspense>
       </PaletteBoundary>
       <PaletteBoundary>
-        <CommandPalette host="app" />
+        <Suspense fallback={null}>
+          <CommandPalette host="app" />
+        </Suspense>
       </PaletteBoundary>
-    </>
+    </LocalizationProvider>
   );
 }
 
