@@ -41,7 +41,18 @@ spec:
             - name: http
               containerPort: 8060
               protocol: TCP
-          {{- with $e.extraEnv }}
+          {{- /* The network variables come from codeExecutor.allowNetwork and
+          networkPolicy.clusterCIDRs, which the NetworkPolicy follows too
+          (validate.yaml keeps them out of extraEnv). */}}
+          {{- $env := dict }}
+          {{- if $e.allowNetwork }}
+          {{- $_ := set $env "CODE_EXECUTOR_ALLOW_NETWORK" "true" }}
+          {{- end }}
+          {{- with .Values.networkPolicy.clusterCIDRs }}
+          {{- $_ := set $env "CODE_EXECUTOR_BLOCKED_CIDRS" (join "," .) }}
+          {{- end }}
+          {{- $env = merge $env ($e.extraEnv | default dict) }}
+          {{- with $env }}
           env:
             {{- include "futureagi.envMap" . | nindent 12 }}
           {{- end }}
@@ -63,8 +74,11 @@ spec:
           # nsjail creates Linux namespaces for each run, which needs a
           # privileged container. Each run gets its own PID, mount, user, IPC,
           # UTS and cgroup namespaces, rlimits and a read-only root, and runs
-          # as uid 0 with every capability dropped. There is no seccomp filter,
-          # and the run shares the pod's network (server.py passes nsjail -N).
+          # as an unprivileged uid with every capability dropped. There is no
+          # seccomp filter. Each run also has a network namespace of its own:
+          # no network at all unless codeExecutor.allowNetwork is true, and
+          # then only public IPv4 addresses on TCP 80 and 443, never the pod's
+          # loopback, private, metadata or cluster addresses, or IPv6.
           securityContext:
             privileged: true
 ---

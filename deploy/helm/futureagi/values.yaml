@@ -1104,8 +1104,16 @@ codeExecutor:
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { cpu: "2", memory: 1Gi }
-  # -- With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS.
-  allowInternetEgress: true
+  # -- [CODE_EXECUTOR_ALLOW_NETWORK] let eval code connect to public IPv4 addresses on TCP ports 80 and 443. Off (default): eval code has no network, and the sandbox's NetworkPolicy allows only DNS to the cluster's DNS pods (`dnsSelector`). On needs `networkPolicy.clusterCIDRs`: private, loopback, link-local, reserved and cloud metadata addresses, the cluster's pod and service CIDRs and all of IPv6 stay out of reach, in the sandbox and in its NetworkPolicy. The sandbox's own filter applies on every cluster; the NetworkPolicy takes effect only where the cluster enforces NetworkPolicy (for example GKE Dataplane V2 or the network policy add-on).
+  allowNetwork: false
+  dnsSelector:
+    # -- Namespace of the cluster's DNS pods, the only DNS server the sandbox's NetworkPolicy lets it reach.
+    namespace: kube-system
+    # -- Labels of the cluster's DNS pods in `dnsSelector.namespace`. The default matches kube-dns, and CoreDNS installs that keep the `k8s-app: kube-dns` label.
+    podLabels:
+      k8s-app: kube-dns
+  # -- Deprecated: use `allowNetwork`. Leave it empty (null). `true` without `allowNetwork: true` fails the render; otherwise it has no effect.
+  allowInternetEgress: null
   # -- Extra environment variables, as `NAME: value`.
   extraEnv: {}
   # -- Pod annotations.
@@ -1251,6 +1259,8 @@ networkPolicy:
   enabled: true
   # -- Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source.
   ingressFrom: []
+  # -- [CODE_EXECUTOR_BLOCKED_CIDRS] the cluster's pod and service CIDRs, which eval code must never reach. Required with `codeExecutor.allowNetwork`: the code sandbox blocks every entry, and its NetworkPolicy adds each IPv4 entry to the ranges its internet rule leaves out.
+  clusterCIDRs: []
 
 serviceAccount:
   # -- Create a ServiceAccount for the application pods.

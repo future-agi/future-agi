@@ -1,0 +1,13 @@
+# Over examples/bundled.yaml: the code sandbox with network access. Its
+# NetworkPolicy and environment are checked in hack/rendered_checks.py
+# (check_code_executor_network). Example CIDRs only; the IPv6 entry reaches
+# the executor's environment but not the IPv4 ipBlock.
+codeExecutor:
+  enabled: true
+  allowNetwork: true
+networkPolicy:
+  enabled: true
+  clusterCIDRs:
+    - 10.96.0.0/12
+    - 10.244.0.0/16
+    - fd00:10:96::/112

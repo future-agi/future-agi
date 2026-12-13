@@ -129,16 +129,16 @@ def application_postgres_reads(
             ):
                 opening = True
                 try:
+                    # This is the outermost transaction, so its commit ends the
+                    # transaction-local setting. Nothing runs on the cursor after
+                    # the statement: Django still has to fetch its rows.
                     with atomic():
                         opening = False
                         check()
                         raw_cursor = context["cursor"].cursor
                         _apply_characteristics(raw_cursor)
-                        prior = _read_prior_timeout(raw_cursor)
                         _apply_timeout(raw_cursor)
-                        result = execute(sql, params, many, context)
-                        _restore_timeout(raw_cursor, prior)
-                        return result
+                        return execute(sql, params, many, context)
                 finally:
                     opening = False
 

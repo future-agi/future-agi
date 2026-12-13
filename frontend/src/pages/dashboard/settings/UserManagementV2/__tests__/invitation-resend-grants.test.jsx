@@ -117,6 +117,7 @@ vi.mock("src/components/FromSearchSelectField", async () => {
   };
 });
 vi.mock("@mui/material", () => ({
+  Alert: ({ children }) => <div role="alert">{children}</div>,
   alpha: (color) => color,
   useTheme: () => ({ palette: { primary: { main: "blue", dark: "navy" } } }),
   Box: ({ children }) => <div>{children}</div>,

@@ -37,3 +37,18 @@ WEBHOOKS_SCHEDULES = [
         workflow_class=_RETENTION,
     ),
 ]
+
+WEBHOOKS_SCHEDULE_IDS: frozenset[str] = frozenset(
+    schedule.schedule_id for schedule in WEBHOOKS_SCHEDULES
+)
+
+
+def webhooks_schedules_enabled(*, hosted: bool | None = None) -> bool:
+    from webhooks.config import schedules_enabled
+
+    return schedules_enabled(hosted=hosted)
+
+
+def webhooks_schedules(*, hosted: bool | None = None) -> list[ScheduleConfig]:
+    """Return webhooks schedules when enabled on this install."""
+    return list(WEBHOOKS_SCHEDULES) if webhooks_schedules_enabled(hosted=hosted) else []

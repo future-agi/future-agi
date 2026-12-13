@@ -24,7 +24,7 @@ Three query modes:
 - ``build_time_series_query`` -- returns time-bucketed series
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -46,6 +46,12 @@ logger = structlog.get_logger(__name__)
 
 SPANS_TABLE = "spans"
 SESSION_REMAP_TABLE = "trace_session_id_remap"
+_HOUR_SECONDS = 3_600
+_DAY_SECONDS = 86_400
+_ROLLING_DAILY_METRICS = (
+    MonitorMetricTypeChoices.DAILY_COST,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+)
 
 # Time-series buckets: to epoch seconds, integer-divide by the frequency to
 # floor to the bucket boundary, back to DateTime (300s: 12:07:43 -> 12:05:00).
@@ -66,6 +72,14 @@ _EVAL_SPAN_BUCKET_EXPR = (
 _EVAL_NON_VALUE_STATUSES = ", ".join(
     f"'{s.value}'" for s in EvalEntryStatus if s is not EvalEntryStatus.COMPLETED
 )
+
+
+def _to_utc_ts(val: datetime) -> int:
+    """Convert a datetime into UTC Unix epoch seconds."""
+    parsed = _parse_dt(val)
+    if parsed is None:
+        raise ValueError(f"Invalid datetime value: {val!r}")
+    return int(parsed.replace(tzinfo=UTC).timestamp())
 
 
 def _pruned_window(start_param: str, end_param: str) -> str:
@@ -528,18 +542,24 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             MonitorMetricTypeChoices.TOKEN_USAGE,
             MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
             MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+            MonitorMetricTypeChoices.DAILY_COST,
         ):
             # Stats over calendar-aligned buckets. Empty result collapses to
-            # (0, 0), a single bucket to (value, 0), and no-token buckets are
-            # skipped via nullIf (v2 total_tokens is non-Nullable) — matching
-            # the old Python path. Buckets are on start_time (event time), the
-            # same axis as the window — no out-of-window trailing bucket.
+            # (0, 0), a single bucket to (value, 0), and no-token / no-cost
+            # buckets are skipped (v2 total_tokens and cost are non-Nullable) —
+            # matching the old Python path. Buckets are on start_time (event
+            # time), the same axis as the window — no out-of-window trailing
+            # bucket.
             bucket_fn = self.time_bucket_expr(interval_kind or "hour")
-            agg = (
-                "countIf(status = 'ERROR')"
-                if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS
-                else "nullIf(sum(total_tokens), 0)"
-            )
+            if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS:
+                agg = "countIf(status = 'ERROR')"
+            elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+                agg = (
+                    "CASE WHEN countIf(cost != 0) = 0 THEN NULL "
+                    "ELSE sum(toFloat64(cost)) END"
+                )
+            else:
+                agg = "nullIf(sum(total_tokens), 0)"
             query = f"""
                 SELECT
                     coalesce(ifNotFinite(avg(bucket_value), 0), 0) AS mean,
@@ -788,6 +808,126 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         else:
             query = "SELECT NULL AS timestamp, NULL AS value WHERE 1 = 0"
 
+        return query, params
+
+    @staticmethod
+    def supports_rolling_daily_frequency(frequency_seconds: int) -> bool:
+        """Return True when *frequency_seconds* aligns with one rolling-24h query."""
+        return (
+            isinstance(frequency_seconds, int)
+            and not isinstance(frequency_seconds, bool)
+            and frequency_seconds > 0
+            and (
+                frequency_seconds % _HOUR_SECONDS == 0
+                or _DAY_SECONDS % frequency_seconds == 0
+            )
+        )
+
+    def build_rolling_daily_time_series_query(
+        self,
+        metric_type: str,
+        scan_start: datetime,
+        end_time: datetime,
+        *,
+        first_bucket_start: datetime,
+        frequency_seconds: int,
+    ) -> tuple[str, dict[str, Any]]:
+        """Build a single query returning trailing-24h daily spend per bucket.
+
+        Aggregates spans once per aligned step across ``[scan_start, end_time)``,
+        fills empty steps so rolling totals carry across gaps, and computes each
+        bucket's trailing 24-hour sum with a ClickHouse ``RANGE`` window frame.
+        """
+        if metric_type not in _ROLLING_DAILY_METRICS:
+            raise ValueError(f"Unsupported rolling daily metric_type: {metric_type!r}")
+        if not self.supports_rolling_daily_frequency(frequency_seconds):
+            raise ValueError(
+                f"Unsupported rolling daily frequency_seconds: {frequency_seconds!r}"
+            )
+
+        params = dict(self.params)
+        params.update(self._filter_params)
+        params["start_time"] = _parse_dt(scan_start)
+        params["end_time"] = _parse_dt(end_time)
+        params["start_date"] = params["start_time"]
+
+        fill_start_ts = _to_utc_ts(scan_start)
+        fill_end_ts = _to_utc_ts(end_time)
+        first_bucket_ts = _to_utc_ts(first_bucket_start)
+        if fill_start_ts >= fill_end_ts:
+            return "SELECT NULL AS timestamp, NULL AS value WHERE 1 = 0", params
+
+        if metric_type == MonitorMetricTypeChoices.DAILY_COST:
+            sum_expr = "sum(toFloat64(cost))"
+            nonzero_expr = "countIf(cost != 0)"
+        else:
+            sum_expr = "sum(total_tokens)"
+            nonzero_expr = "countIf(total_tokens != 0)"
+
+        base_where = self._spans_base_where()
+        time_filter = f"AND {_pruned_window('start_time', 'end_time')}"
+        params["fill_start_ts"] = fill_start_ts
+        params["fill_end_ts"] = fill_end_ts
+
+        if frequency_seconds % _HOUR_SECONDS == 0:
+            step_seconds = _HOUR_SECONDS
+            window_preceding = _DAY_SECONDS - _HOUR_SECONDS
+            bucket_expr = "toDateTime(toStartOfHour(assumeNotNull(start_time)), 'UTC')"
+            bucket_alias = "hour"
+            bucket_offset = frequency_seconds - _HOUR_SECONDS
+            first_last_hour_ts = first_bucket_ts + bucket_offset
+            params["first_last_hour_ts"] = first_last_hour_ts
+            if bucket_offset == 0:
+                outer_select = "hour AS timestamp, value"
+                outer_where = "hour >= toDateTime(%(first_last_hour_ts)s, 'UTC')"
+            else:
+                outer_select = (
+                    f"toDateTime(toUnixTimestamp(hour) - {bucket_offset}, 'UTC') "
+                    "AS timestamp, value"
+                )
+                outer_where = (
+                    "hour >= toDateTime(%(first_last_hour_ts)s, 'UTC') "
+                    f"AND modulo(toUnixTimestamp(hour) - %(first_last_hour_ts)s, "
+                    f"{frequency_seconds}) = 0"
+                )
+        else:
+            step_seconds = frequency_seconds
+            window_preceding = _DAY_SECONDS - frequency_seconds
+            bucket_expr = (
+                f"toDateTime(intDiv(toUnixTimestamp(assumeNotNull(start_time)), "
+                f"{step_seconds}) * {step_seconds}, 'UTC')"
+            )
+            bucket_alias = "bucket"
+            params["first_output_ts"] = first_bucket_ts
+            outer_select = "bucket AS timestamp, value"
+            outer_where = "bucket >= toDateTime(%(first_output_ts)s, 'UTC')"
+
+        query = f"""
+            SELECT
+                {outer_select}
+            FROM (
+                SELECT
+                    {bucket_alias},
+                    if(sum(nonzero_cnt) OVER w = 0, NULL, sum(bucket_sum) OVER w) AS value
+                FROM (
+                    SELECT
+                        {bucket_expr} AS {bucket_alias},
+                        {sum_expr} AS bucket_sum,
+                        {nonzero_expr} AS nonzero_cnt
+                    FROM {SPANS_TABLE}
+                    {base_where}
+                      {time_filter}
+                    GROUP BY {bucket_alias}
+                    ORDER BY {bucket_alias} WITH FILL
+                        FROM toDateTime(%(fill_start_ts)s, 'UTC')
+                        TO toDateTime(%(fill_end_ts)s, 'UTC')
+                        STEP {step_seconds}
+                )
+                WINDOW w AS (ORDER BY toUnixTimestamp({bucket_alias}) RANGE BETWEEN {window_preceding} PRECEDING AND CURRENT ROW)
+            )
+            WHERE {outer_where}
+            ORDER BY timestamp
+        """
         return query, params
 
     def _build_eval_time_series_query(

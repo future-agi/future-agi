@@ -10,7 +10,7 @@
  */
 
 import PageHeader from "src/components/page-header";
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -688,31 +688,109 @@ export default function PricingPage() {
     loading: false,
     data: null,
     error: null,
+    unavailable: false,
   });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const previewRequestIdRef = useRef(0);
+  const previewAbortRef = useRef(null);
+
+  const resetPreviewState = useCallback(() => {
+    previewRequestIdRef.current += 1;
+    if (previewAbortRef.current) {
+      previewAbortRef.current.abort();
+      previewAbortRef.current = null;
+    }
+    setPreviewState({
+      loading: false,
+      data: null,
+      error: null,
+      unavailable: false,
+    });
+  }, []);
+
+  useEffect(
+    () => () => {
+      previewRequestIdRef.current += 1;
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+        previewAbortRef.current = null;
+      }
+    },
+    [],
+  );
 
   const fetchPlanPreview = useCallback(
     async (targetPlan, interval) => {
+      const requestId = ++previewRequestIdRef.current;
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
       const previewEndpoint = getBillingV2Endpoint("planPreview");
-      setPreviewState({ loading: true, data: null, error: null });
+      setPreviewState({
+        loading: true,
+        data: null,
+        error: null,
+        unavailable: false,
+      });
       try {
-        const res = await axios.post(previewEndpoint, {
-          plan: targetPlan,
-          billing_interval: interval,
-        });
+        const res = await axios.post(
+          previewEndpoint,
+          {
+            plan: targetPlan,
+            billing_interval: interval,
+          },
+          { signal: controller.signal },
+        );
+        if (
+          requestId !== previewRequestIdRef.current ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         setPreviewState({
           loading: false,
           data: res?.data?.result ?? null,
           error: null,
+          unavailable: false,
         });
       } catch (err) {
+        if (
+          requestId !== previewRequestIdRef.current ||
+          controller.signal.aborted ||
+          err?.code === "ERR_CANCELED" ||
+          err?.transportCode === "ERR_CANCELED" ||
+          err?.name === "CanceledError" ||
+          err?.name === "AbortError"
+        ) {
+          return;
+        }
+        const rawStatus =
+          err?.statusCode ?? err?.response?.status ?? err?.status;
+        const status = typeof rawStatus === "number" ? rawStatus : null;
+        if (status === 404 || status === 501) {
+          setPreviewState({
+            loading: false,
+            data: null,
+            error: null,
+            unavailable: true,
+          });
+          return;
+        }
+        const rawError =
+          err?.result ||
+          err?.response?.data?.result ||
+          err?.detail ||
+          err?.message;
         setPreviewState({
           loading: false,
           data: null,
           error:
-            err?.response?.data?.result ||
-            err?.message ||
-            "Could not calculate proration preview.",
+            typeof rawError === "string" && rawError.trim()
+              ? rawError
+              : "Could not calculate proration preview.",
+          unavailable: false,
         });
       }
     },
@@ -833,8 +911,10 @@ export default function PricingPage() {
     staleTime: 30_000,
   });
 
-  const closeDialog = () =>
+  const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
+    resetPreviewState();
+  };
 
   const upgradeMutation = useMutation({
     mutationFn: async ({ plan, billingInterval }) => {
@@ -950,11 +1030,16 @@ export default function PricingPage() {
 
   const closeUpgradeDialog = () => {
     setUpgradeDialog({ open: false, plan: null });
-    setPreviewState({ loading: false, data: null, error: null });
+    resetPreviewState();
   };
 
+  const canConfirmPreview =
+    !previewState.loading &&
+    !previewState.error &&
+    (Boolean(previewState.data) || previewState.unavailable);
+
   const handleUpgradeConfirm = () => {
-    if (previewState.loading || previewState.error || !previewState.data) return;
+    if (!canConfirmPreview) return;
     upgradeMutation.mutate({
       plan: upgradeDialog.plan,
       billingInterval: isAnnual ? "annual" : "monthly",
@@ -962,13 +1047,14 @@ export default function PricingPage() {
   };
 
   const handleDowngradeConfirm = () => {
-    if (previewState.loading || previewState.error || !previewState.data) return;
+    if (!canConfirmPreview) return;
     if (currentPlan !== "free" && currentPlan !== "payg") {
       removeMutation.mutate(currentPlan);
     } else if (currentPlan === "payg") {
       downgradeMutation.mutate();
     }
     setDowngradeOpen(false);
+    resetPreviewState();
   };
 
   const handleAddAddon = useCallback(
@@ -992,14 +1078,14 @@ export default function PricingPage() {
   }, [reinstateMutation]);
 
   const handleDialogConfirm = useCallback(() => {
-    if (previewState.loading || previewState.error || !previewState.data) return;
+    if (!canConfirmPreview) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
       addonMutation.mutate(plan);
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action, previewState.loading, previewState.error, previewState.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addonDialog.plan, addonDialog.action, canConfirmPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -1641,8 +1727,8 @@ export default function PricingPage() {
         actionButton="Confirm upgrade"
         color="primary"
         onClickAction={handleUpgradeConfirm}
-        isData={Boolean(previewState.data) && !previewState.error}
-        loading={upgradeMutation.isPending || previewState.loading}
+        isData={canConfirmPreview}
+        loading={upgradeMutation.isPending}
         preTitleIcon="solar:arrow-up-linear"
       >
         <DialogContent sx={{ px: 0 }}>
@@ -1770,7 +1856,7 @@ export default function PricingPage() {
               }
             >
               {previewState.error ||
-                "Confirming will open secure Stripe Checkout to finalize your upgrade."}
+                "The exact amount, including any proration, is shown by Stripe before you pay."}
             </Alert>
           )}
         </DialogContent>
@@ -1850,8 +1936,8 @@ export default function PricingPage() {
         }
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
-        isData={Boolean(previewState.data) && !previewState.error}
-        loading={isDialogLoading || previewState.loading}
+        isData={canConfirmPreview}
+        loading={isDialogLoading}
         preTitleIcon={
           ADDON_ICONS[addonDialog.plan] ||
           (addonDialog.action === "add"
@@ -1919,6 +2005,11 @@ export default function PricingPage() {
                       </Typography>
                     )}
                   </Stack>
+                ) : previewState.unavailable ? (
+                  <Alert severity="info" data-testid="addon-preview-fallback">
+                    The exact amount, including any proration, is shown by
+                    Stripe before you pay.
+                  </Alert>
                 ) : (
                   <Typography
                     typography="s2_1"
@@ -1998,6 +2089,14 @@ export default function PricingPage() {
                       </Stack>
                     )}
                 </Stack>
+              ) : previewState.unavailable ? (
+                <Alert
+                  severity="info"
+                  data-testid="addon-remove-preview-fallback"
+                >
+                  Your add-on will remain active until the end of the current
+                  billing period. Any billing adjustment is confirmed by Stripe.
+                </Alert>
               ) : (
                 <Typography
                   typography="s2_1"
@@ -2023,13 +2122,14 @@ export default function PricingPage() {
         open={downgradeOpen}
         onClose={() => {
           setDowngradeOpen(false);
-          setPreviewState({ loading: false, data: null, error: null });
+          resetPreviewState();
         }}
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
         preview={previewState.data}
         previewLoading={previewState.loading}
         previewError={previewState.error}
+        previewUnavailable={previewState.unavailable}
       />
     </Box>
   );

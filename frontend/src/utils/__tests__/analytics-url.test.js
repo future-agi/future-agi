@@ -23,6 +23,10 @@ describe("analyticsUrl", () => {
       `/auth/jwt/invitation/set-password/${USER}/${CODE}`,
       "/auth/jwt/invitation/set-password/:uuid/:token",
     ],
+    [
+      `https://app.example.test/invite/join/${USER}/${CODE}`,
+      "https://app.example.test/invite/join/:inviteId/:token",
+    ],
     [`/shared/${CODE}`, "/shared/:token"],
   ])("reports the link %s by its route pattern", (href, expected) => {
     expect(analyticsUrl(href)).toBe(expected);
@@ -32,6 +36,7 @@ describe("analyticsUrl", () => {
     "sso_token",
     "access_token",
     "refresh_token",
+    "handoff",
     "is_new_user",
     "saml_code",
     "oauth_code",
@@ -165,6 +170,17 @@ describe("analyticsUrl", () => {
     expect(analyticsUrl(text)).toBe(text);
   });
 
+  it("removes a sign-in handoff fragment and keeps the page's own kind filter", () => {
+    expect(
+      analyticsUrl(
+        `https://app.example.test/dashboard/develop#handoff=${CODE}&kind=sso&next=%2Fdashboard&is_new_user=true`,
+      ),
+    ).toBe("https://app.example.test/dashboard/develop");
+    expect(analyticsUrl("/dashboard/hub?kind=agent")).toBe(
+      "/dashboard/hub?kind=agent",
+    );
+  });
+
   it("removes a fragment that carries a sign-in parameter", () => {
     expect(
       analyticsUrl(`https://app.example.test/dashboard#sso_token=${CODE}`),
@@ -245,6 +261,11 @@ describe("pageViewPath", () => {
 });
 
 describe("ONE_TIME_SECRET_PARAMS", () => {
+  it("masks the sign-in handoff code", () => {
+    expect(ONE_TIME_SECRET_PARAMS.has("handoff")).toBe(true);
+    expect(ONE_TIME_PARAMS.has("handoff")).toBe(true);
+  });
+
   it("names only parameters that are also removed from page addresses", () => {
     expect(ONE_TIME_SECRET_PARAMS.size).toBeGreaterThan(0);
     expect(

@@ -21,7 +21,10 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
-from accounts.invite_tokens import invite_token_generator
+from accounts.invite_tokens import (
+    invite_join_token_generator,
+    invite_token_generator,
+)
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -655,6 +658,17 @@ def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
+def build_invite_join_link(user, offer):
+    """Build the link an existing account follows to accept ``offer``.
+
+    It goes only into the invite email sent to the account's own address,
+    never into an API response: following it is what shows the person
+    controls that address.
+    """
+    token = invite_join_token_generator.make_join_token(offer, user)
+    return f"{settings.APP_BASE_URL}/invite/join/{offer.pk}/{token}"
+
+
 def build_invite_links(invites):
     """Map each home organization's exact pending offer to its activation link."""
     from tfc.ee_gating import is_oss
@@ -734,7 +748,19 @@ def send_invite_email(
     }
     template = "existing_user_invite.html"
     link = None
-    if not existing.is_active:
+    if existing.is_active:
+        # An account that already exists joins from the link in this email,
+        # which only this address receives. The link is not returned in
+        # ``link``, which an admin may be shown. It is added for exactly the
+        # offers the link's view accepts for this account: pending, for this
+        # account, matched by address as OrganizationInvite.pending_for does.
+        if (
+            offer is not None
+            and offer.organization_id == organization.pk
+            and OrganizationInvite.pending_for(existing).filter(pk=offer.pk).exists()
+        ):
+            context["join_link"] = build_invite_join_link(existing, offer)
+    else:
         template = "invite_user.html"
         if (
             offer is not None
