@@ -659,6 +659,12 @@ test(
         await otherPage.goto("/dashboard/gateway/logs", {
           waitUntil: "domcontentloaded",
         });
+        // This organization has no requests, so the page shows its empty state in
+        // place of the grid and there are no column headers to read. Choose columns
+        // lists the columns that apply, in order, so the check below reads it.
+        await expect(
+          otherPage.getByText("No requests yet", { exact: true }),
+        ).toBeVisible({ timeout: UI_READY });
         const otherColumns = otherPage.getByRole("button", { name: "Columns" });
         await expect(otherColumns).toBeVisible({ timeout: UI_READY });
         await otherColumns.click();
@@ -670,13 +676,23 @@ test(
         ).toBeVisible({
           timeout: UI_READY,
         });
-        await expect(otherPage.locator(".ag-header-cell .ag-header-cell-text")).toHaveText(
-          DEFAULT_HEADERS,
-          {
-            useInnerText: true,
-            timeout: UI_READY,
-          },
+        // The defaults, not the copied record: it hides Provider, so applying it
+        // would leave Provider unchecked. Timestamp is locked, and its checkbox is
+        // named "Timestamp (always visible)".
+        const defaultChecked = DEFAULT_HEADERS.map((header) =>
+          header === "Timestamp" ? "Timestamp (always visible)" : header,
         );
+        await expect
+          .poll(
+            () =>
+              otherDialog
+                .getByRole("checkbox", { checked: true })
+                .evaluateAll((boxes) =>
+                  boxes.map((box) => box.getAttribute("aria-label") ?? ""),
+                ),
+            { timeout: UI_READY },
+          )
+          .toEqual(defaultChecked);
         await expect(otherPage.getByText(propertyName)).toHaveCount(0, {
           timeout: UI_READY,
         });
