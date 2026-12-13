@@ -55,7 +55,9 @@ def test_span_detail_fetch_failure_returns_a_fixed_error():
     assert result == ToolResult.error("Failed to fetch span detail.")
 
 
-def test_span_detail_project_lookup_failure_returns_not_found():
+def test_span_detail_project_lookup_failure_returns_a_fixed_error():
+    # A lookup that fails is not a span that is not there: the span detail
+    # answers unavailable, not "not found".
     org = object()
     span_id = "span-19"
     with (
@@ -69,6 +71,29 @@ def test_span_detail_project_lookup_failure_returns_not_found():
         )
 
     lookup.assert_called_once_with(organization=org)
+    assert result == ToolResult.error("Failed to fetch span detail.")
+
+
+def test_span_detail_of_a_span_that_is_not_there_returns_not_found():
+    eval_id = "span-not-there"
+    span_id = "span-29"
+    explorer.load_context_data(eval_id, "session", {})
+    try:
+        params = explorer.TraceExploreInput(
+            eval_id=eval_id, root="session", action="span_detail", query=span_id
+        )
+        context = ToolContext(user=None, organization=None, workspace=None)
+        with (
+            patch.object(
+                workspace_context, "get_current_organization", return_value=object()
+            ),
+            patch.object(explorer, "_fetch_full_span", return_value=None) as fetch,
+        ):
+            result = explorer.TraceExplorerTool().execute(params, context)
+    finally:
+        explorer.clear_context_data(eval_id)
+
+    fetch.assert_called_once_with(span_id, raise_unavailable=True)
     assert result == ToolResult.error(f"Span '{span_id}' not found")
 
 

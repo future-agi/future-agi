@@ -1160,7 +1160,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(
                     ValueError,
-                    "after 90 s of reading, the run's listings still do not show"
+                    "after 180 s of reading, the run's listings still do not show"
                     " job 'pytest shard 2', artifact collected-ids-main-2",
                 ),
             ):
@@ -1900,7 +1900,7 @@ class ListingSettleTest(unittest.TestCase):
             ["job 'backend / metrics shard 4'", "artifact collected-ids-metrics-4"],
         )
         self.assertEqual(pauses, list(checker.SETTLE_PAUSES))
-        self.assertEqual(sum(pauses), 90)
+        self.assertEqual(sum(pauses), 180)
         self.assertEqual(len(reads), 2 * (len(checker.SETTLE_PAUSES) + 1))
 
     def test_only_a_finished_job_of_this_attempt_counts(self):
@@ -2152,7 +2152,7 @@ class GhApiRetryTest(unittest.TestCase):
             "        verify_run()\n",
             source.split('if __name__ == "__main__":\n', 1)[1],
         )
-        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60)
         clock = FakeClock()
         run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
         with (

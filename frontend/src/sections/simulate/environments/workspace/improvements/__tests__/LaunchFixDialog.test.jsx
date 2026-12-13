@@ -388,7 +388,7 @@ describe("LaunchFixDialog", () => {
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
   });
 
-  it("writes variations first for fewer failing cases than a fix needs", async () => {
+  it("shows a warning Alert with exact math for fewer failing cases than a fix needs", async () => {
     const base = fixtureLaunchOptions("te-run-6");
     const few = base.suggested.target_scenario_keys.slice(0, 5);
     pinOptions({
@@ -396,12 +396,53 @@ describe("LaunchFixDialog", () => {
       suggested: { ...base.suggested, target_scenario_keys: few },
     });
     renderDialog();
+    const alert = await screen.findByTestId("epoch-variations-warning");
     expect(
-      await screen.findByText(
-        "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails. With fewer than 6 failing cases it can end with Limited validation at best and opens a draft pull request.",
+      within(alert).getByText(
+        "Writes variations first (below 12 failing scenarios)",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(
+        "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 15 variations (3 each) first, spending builder credits and time. At least 7 of 15 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best and opens a draft pull request, even if it reaches 12.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+  });
+
+  it("omits Limited validation at 6 failing cases and hides the warning Alert below 3 or at 12", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 6),
+      },
+    });
+    const { unmount } = renderDialog();
+    const alert = await screen.findByTestId("epoch-variations-warning");
+    expect(alert).toHaveTextContent(
+      "At least 6 of 18 variations must also fail",
+    );
+    expect(alert).not.toHaveTextContent("Limited validation");
+    unmount();
+
+    pinOptions(base);
+    const { unmount: unmountFull } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
+    unmountFull();
+
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 2),
+      },
+    });
+    renderDialog();
+    await screen.findByText(/Needs at least 3 failing cases/);
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
   });
 
   it("disables Start while the variations could not be written", async () => {
@@ -907,6 +948,7 @@ describe("LaunchFixDialog", () => {
       "cost_margin_pct",
       "locked_paths",
       "max_minutes",
+      "notify_me",
       "protected_scenario_keys",
       "reply_latency_margin_pct",
       "source_run_id",
@@ -914,6 +956,7 @@ describe("LaunchFixDialog", () => {
       "target_scenario_keys",
     ]);
     expect(body.source_run_id).toBe("te-run-6");
+    expect(body.notify_me).toBe(true);
     // An untraced agent: no model to lock, so the platform keeps its default;
     // the default margins, and no cost limit.
     expect("allowed_models" in body).toBe(false);
@@ -1282,5 +1325,33 @@ describe("LaunchFixDialog", () => {
         "openai/gpt-4o",
       ]);
     });
+  });
+
+  it("explains failed scenarios without a failing sub-goal when excluded_without_sub_goal_count > 0", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({ ...base, excluded_without_sub_goal_count: 0 });
+    const { unmount } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(
+      screen.queryByTestId("epoch-excluded-without-subgoal-note"),
+    ).toBeNull();
+    unmount();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 1 });
+    const { unmount: unmountOne } = renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "1 failed scenario has no failing sub-goal and can't be targeted by Epoch.",
+    );
+    unmountOne();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 2 });
+    renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "2 failed scenarios have no failing sub-goal and can't be targeted by Epoch.",
+    );
   });
 });

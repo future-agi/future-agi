@@ -985,13 +985,14 @@ describe("VersionsPanel", () => {
 
     state.versions = withSuite({ ...draft, status: "discarded" });
     rerender(<VersionsPanel env={ENV} />);
-    await waitFor(() =>
-      expect(screen.queryByText(/unsaved changes/)).toBeNull(),
-    );
-    // Its day goes with it, and the kind reads as empty.
-    expect(screen.queryByTestId("version-detail")).toBeNull();
-    expect(screen.queryByText("Oct 15")).toBeNull();
-    expect(screen.getByText("No scenario versions yet.")).toBeInTheDocument();
+    // The row, its changes and its day slide shut before they unmount.
+    await waitFor(() => {
+      expect(screen.queryByText(/unsaved changes/)).toBeNull();
+      // Its day goes with it, and the kind reads as empty.
+      expect(screen.queryByTestId("version-detail")).toBeNull();
+      expect(screen.queryByText("Oct 15")).toBeNull();
+      expect(screen.getByText("No scenario versions yet.")).toBeInTheDocument();
+    });
   });
 
   it("opens nothing for a link to a discarded version", () => {

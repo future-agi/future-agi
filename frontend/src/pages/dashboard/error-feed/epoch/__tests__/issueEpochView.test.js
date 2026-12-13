@@ -260,10 +260,33 @@ describe("a launched epoch", () => {
     expect(epochSentence(status)).toMatch(/Proven on the targets only/);
   });
 
+  it("surfaces the variations count failure on too_few_cases when variations already ran", () => {
+    const serverMsg =
+      "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+    expect(
+      epochSentence(
+        launched({
+          state: "too_few_cases",
+          failure: { code: "fix_targets_too_few", message: serverMsg },
+          check_runs: [{ label: "variations", state: "completed" }],
+        }),
+      ),
+    ).toBe(serverMsg);
+    expect(
+      epochSentence(
+        launched({
+          state: "too_few_cases",
+          check_runs: [{ label: "variations", state: "completed" }],
+        }),
+      ),
+    ).toMatch(/even after writing variations.*12-scenario minimum/);
+  });
+
   it.each([
     ["no_improvement", "No safe improvement", /Nothing changed/],
     ["not_reproduced", "Could not reproduce", /did not fail often enough/],
     ["out_of_budget", "Stopped at budget", /larger budget/],
+    ["out_of_time", "Stopped at time limit", /longer time limit/],
     ["stopped", "Stopped", /was stopped before any candidate ran/],
     ["too_few_cases", "Too few failing scenarios", /pick other traces/],
   ])("%s reads as %s and offers Run Epoch again", (state, label, text) => {
@@ -332,6 +355,7 @@ describe("a launched epoch", () => {
       "not_reproduced",
       "too_few_cases",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
     ].map((state) => epochIcon(launched({ state })).icon);
@@ -347,6 +371,7 @@ describe("a launched epoch", () => {
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "too_few_cases",
       "failed",
@@ -365,5 +390,69 @@ describe("a launched epoch", () => {
         /Verified|Inconclusive|Suggestion only|Improvement|\bFix\b|RSI/,
       );
     }
+  });
+
+  it("offers primary continue action on paused continuable epochs", () => {
+    const budgetPaused = launched({ state: "out_of_budget", continuable: true });
+    expect(primaryAction(budgetPaused)).toEqual({
+      kind: "continue",
+      label: "Continue epoch",
+    });
+    expect(epochSentence(budgetPaused)).toMatch(/Add credits or time to continue/);
+
+    const timePaused = launched({ state: "out_of_time", continuable: true });
+    expect(primaryAction(timePaused)).toEqual({
+      kind: "continue",
+      label: "Extend & continue",
+    });
+    expect(epochSentence(timePaused)).toMatch(/Add time to continue/);
+  });
+
+  it.each(["stopped", "failed", "no_improvement", "out_of_budget", "out_of_time"])(
+    "keeps a proven earlier winner shippable when %s is not continuable",
+    (state) => {
+      const status = launched({
+        state,
+        continuable: false,
+        candidates: [winner()],
+      });
+      expect(primaryAction(status)).toEqual({
+        kind: "ship",
+        label: "Ship Candidate 1",
+      });
+      expect(epochSentence(status)).toMatch(/ready to ship/);
+    },
+  );
+});
+
+describe("queued issue epoch position", () => {
+  it("shows queue position in epochLabel and queue reason in epochSentence", () => {
+    const orgLimited = launched({
+      state: "queued",
+      queue: {
+        position: 2,
+        ahead: 1,
+        reason: "org_limit",
+        estimated_wait_seconds: 240,
+      },
+    });
+    expect(epochLabel(orgLimited)).toBe("Queued (#2 in line)");
+    expect(epochSentence(orgLimited)).toBe(
+      "Epoch 3 is queued behind your running epochs.",
+    );
+
+    const platformLimited = launched({
+      state: "queued",
+      queue: {
+        position: 1,
+        ahead: 0,
+        reason: "platform_capacity",
+        estimated_wait_seconds: 120,
+      },
+    });
+    expect(epochLabel(platformLimited)).toBe("Queued (#1 in line)");
+    expect(epochSentence(platformLimited)).toBe(
+      "Epoch 3 is queued for platform capacity.",
+    );
   });
 });

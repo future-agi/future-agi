@@ -4,7 +4,6 @@ import { useLocation } from "react-router-dom";
 import {
   Box,
   Button,
-  Chip,
   FormControlLabel,
   IconButton,
   Link,
@@ -16,6 +15,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -81,10 +81,10 @@ function StopControl({ fix }) {
         title={`Stop ${fixName(fix)}?`}
         content={
           <Stack spacing={1}>
-            <Typography sx={{ typography: "s2" }}>
+            <Typography sx={{ typography: "s1" }}>
               {stopSummary(fix)}
             </Typography>
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
               Stopping ends the search without picking a candidate. The current
               version stays. The candidates that ran stay on this page; nothing
               more is spent.
@@ -272,10 +272,10 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
           </Typography>
           <FixStatusChip state={displayState(fix)} />
           {disposition && (
-            <Chip
-              size="small"
-              variant="outlined"
+            <StatusBadge
+              status={fix.closed_as || "neutral"}
               label={disposition}
+              size="sm"
               data-testid="epoch-disposition-chip"
             />
           )}

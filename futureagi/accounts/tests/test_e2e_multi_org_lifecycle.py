@@ -243,7 +243,7 @@ class TestOrgSwitching:
     @pytest.fixture
     def org_b_with_ws(self, user, organization):
         org_b = Organization.objects.create(name="Switch Target Org")
-        OrganizationMembership.no_workspace_objects.create(
+        membership_b = OrganizationMembership.no_workspace_objects.create(
             user=user,
             organization=org_b,
             role="Member",
@@ -258,6 +258,16 @@ class TestOrgSwitching:
             is_default=True,
             is_active=True,
             created_by=user,
+        )
+        # A seat in org B's default workspace: the switch names a workspace
+        # only when the member can use it.
+        WorkspaceMembership.no_workspace_objects.create(
+            user=user,
+            workspace=ws_b,
+            organization_membership=membership_b,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
         )
         return org_b, ws_b
 
