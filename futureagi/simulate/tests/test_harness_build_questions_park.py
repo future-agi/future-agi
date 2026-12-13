@@ -1792,3 +1792,67 @@ def test_exit_76_and_exit_79_coexistence_routes_exclusively(
     )
     assert gw79.reconcile_completed(attempt79) is job79
     assert calls79 == ["exit_79_checkpoint:79"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parked_answer_checks_workflow_outside_atomic_block_and_marks_409_retryable(
+    organization, workspace, user
+):
+    from django.db import connection
+
+    job, _attempt, conv = _parked_build_with_open_question(organization, workspace)
+    seen_atomic_states: list[bool] = []
+
+    def _running(job_id: str) -> bool:
+        assert job_id == str(job.id)
+        seen_atomic_states.append(connection.in_atomic_block)
+        return True
+
+    with (
+        patch(RUNNING, side_effect=_running),
+        patch(START) as start,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        answer_build_question(
+            conv,
+            question_id="q_0123456789abcdef",
+            value="agent/a.py",
+            user=user,
+            base_url="https://api.futureagi.test",
+        )
+
+    assert seen_atomic_states == [False]
+    assert exc_info.value.code == "build_still_stopping"
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.retryable is True
+    start.assert_not_called()
+
+
+def test_workflow_running_check_times_out_as_retryable_503(monkeypatch):
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+
+    from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+    from simulate.temporal import client as temporal_client
+
+    class _SlowHandle:
+        async def describe(self):
+            await asyncio.sleep(1.0)
+
+    class _SlowClient:
+        def get_workflow_handle(self, _workflow_id: str):
+            return _SlowHandle()
+
+    async def _fake_get_client():
+        return _SlowClient()
+
+    monkeypatch.setattr(temporal_client, "_WORKFLOW_DESCRIBE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("tfc.temporal.common.client.get_client", _fake_get_client)
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _refuse_while_workflow_exits(SimpleNamespace(id=uuid.uuid4()))
+
+    assert exc_info.value.code == "scheduler_unavailable"
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.retryable is True

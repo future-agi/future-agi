@@ -652,3 +652,53 @@ def test_simulation_run_never_inherits_or_resolves_pending_agent_version(
     with pytest.raises(HostedHarnessError) as exc_info:
         PlatformSecretResolver().resolve(run_job)
     assert exc_info.value.code == "credential_unavailable"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parked_secret_answer_checks_workflow_outside_atomic_block_and_marks_409_retryable(
+    organization, workspace, user, settings
+):
+    from django.db import connection
+
+    job, attempt, _parent_version, _sandbox = _make_versioned_job(
+        organization, workspace, user, settings
+    )
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.state = HostedHarnessAttempt.State.COMPLETED
+    attempt.save(update_fields=["cleanup_verified_at", "state"])
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": QID,
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload", "updated_at"])
+
+    seen_atomic_states: list[bool] = []
+
+    def _running(job_id: str) -> bool:
+        assert job_id == str(job.id)
+        seen_atomic_states.append(connection.in_atomic_block)
+        return True
+
+    with (
+        patch(RUNNING, side_effect=_running),
+        patch(START) as start,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        answer_build_secret(
+            job,
+            question_id=QID,
+            value=SECRET_VALUE,
+            user=user,
+            base_url="https://api.futureagi.test",
+        )
+
+    assert seen_atomic_states == [False]
+    assert exc_info.value.code == "build_still_stopping"
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.retryable is True
+    start.assert_not_called()
