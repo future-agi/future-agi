@@ -151,7 +151,7 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 	}
 
 	// Prime the ineligible model in the gateway store first so this test genuinely
-	// fails if the IsEligible(rc) gate before CheckConditional is reverted.
+	// Verifies that IsEligible(rc) gates CheckConditional before a 304 response.
 	primeMiniRC := models.AcquireRequestContext()
 	defer primeMiniRC.Release()
 	primeMiniRC.Metadata[tenant.MetadataKeyOrgID] = orgA
