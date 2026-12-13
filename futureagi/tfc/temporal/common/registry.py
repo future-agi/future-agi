@@ -873,6 +873,7 @@ def _ensure_activities_registered() -> None:
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
+            recover_hosted_harness_offline_delivery,
         )
         from simulate.temporal.activities.hosted_runner import (
             build_runner_job,
@@ -891,6 +892,7 @@ def _ensure_activities_registered() -> None:
             launch_hosted_harness_job,
             record_hosted_harness_launch_failure,
             poll_hosted_harness_attempt,
+            recover_hosted_harness_offline_delivery,
             cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
