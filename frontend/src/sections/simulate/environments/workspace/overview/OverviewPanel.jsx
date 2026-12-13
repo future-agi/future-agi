@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -61,7 +61,11 @@ import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
 import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
-import { hasNoWorld, isConnectOnly } from "../world/world.constants";
+import {
+  hasNoWorld,
+  isConnectOnly,
+  worldTablesOf,
+} from "../world/world.constants";
 import useApprovedDesign from "./useApprovedDesign";
 
 /**
@@ -153,10 +157,27 @@ export default function OverviewPanel({
   const imageRuntimeLabel = containerImage?.runtime
     ? containerImageRuntimeLabel(containerImage.runtime)
     : null;
+  const suppliedArtifactsLabel = (() => {
+    const src = containerImage?.artifactSources;
+    if (!src) return null;
+    const parts = [];
+    if (src.tables === "supplied") parts.push("Tables");
+    if (src.tools === "supplied") parts.push("Tools");
+    return parts.length > 0 ? `${parts.join(" & ")} (supplied)` : null;
+  })();
 
   const seeded = Boolean(backedWorld) && worldTables(env).length > 0;
   const startingData =
     Boolean(backedWorld) && !isConnectOnly(env) && env.baseEnvironment != null;
+  // Each starting-data table's typed columns, as the World tab reads them.
+  // Memoized: the grid re-indexes its rows whenever these change.
+  const tableColumns = useMemo(
+    () =>
+      Object.fromEntries(
+        worldTablesOf(env).map((table) => [table.name, table.fields]),
+      ),
+    [env],
+  );
 
   const amendments =
     (backedWorld
@@ -191,7 +212,10 @@ export default function OverviewPanel({
         <SeededDataCard env={env} />
       ) : null
     ) : (
-      <StartingDataCard baseEnvironment={env.baseEnvironment} />
+      <StartingDataCard
+        baseEnvironment={env.baseEnvironment}
+        tableColumns={tableColumns}
+      />
     );
   const hasWorldCards = Boolean(tablesCard) || hasDepends;
   const showWorld = !worldKnown || noWorld || hasWorldCards;
@@ -327,6 +351,12 @@ export default function OverviewPanel({
         ) : null}
         {imageRuntimeLabel ? (
           <Fact label={OVERVIEW_COPY.facts.runtime} value={imageRuntimeLabel} />
+        ) : null}
+        {suppliedArtifactsLabel ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.suppliedArtifacts}
+            value={suppliedArtifactsLabel}
+          />
         ) : null}
         {containerImage && onReinspectImage ? (
           <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>
@@ -494,13 +524,16 @@ export default function OverviewPanel({
         <WorldSkeleton wait={waits.world} />
       ) : noWorld ? (
         <Stack spacing={2} sx={{ mb: 3 }}>
-          <ConnectOnlyWorld env={env} />
+          <ConnectOnlyWorld env={env} bare />
           <DependsOnCard
             dependsOn={dependsOn}
             runtimeDependsOn={runtimeDependsOn}
           />
           {startingData && (
-            <StartingDataCard baseEnvironment={env.baseEnvironment} />
+            <StartingDataCard
+              baseEnvironment={env.baseEnvironment}
+              tableColumns={tableColumns}
+            />
           )}
         </Stack>
       ) : (
@@ -523,6 +556,7 @@ export default function OverviewPanel({
               <Grid item xs={12}>
                 <StartingDataCard
                   baseEnvironment={env.baseEnvironment}
+                  tableColumns={tableColumns}
                   title={OVERVIEW_COPY.startingTitle}
                 />
               </Grid>

@@ -32,6 +32,9 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
     middleware = JWTAuthMiddleware(consumer)
     validate = AsyncMock(return_value=(user, identity, "padded=="))
     monkeypatch.setattr(middleware, "get_user_from_token", validate)
+    # The support-session check reads the database, which this test does not use.
+    support = AsyncMock(return_value=False)
+    monkeypatch.setattr(middleware, "is_support_bearer", support)
     for protocols, query, selected in (
         ([], "workspace_id=w&token=padded%3D%3D", None),
         (["fi.auth.v1", "bearer.padded%3D%3D"], "workspace_id=w", "fi.auth.v1"),

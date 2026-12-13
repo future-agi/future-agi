@@ -110,6 +110,8 @@ vi.mock(
   () => ({ default: Null }),
 );
 
+import { getDatasetQueryKey } from "src/api/develop/develop-detail";
+import logger from "src/utils/logger";
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
 
@@ -165,15 +167,14 @@ const advance = async (ms) => {
   }
 };
 
-const renderGrid = () =>
+const createClient = () =>
+  new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5000 } },
+  });
+
+const renderGrid = (client = createClient()) =>
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: { queries: { retry: false, staleTime: 5000 } },
-        })
-      }
-    >
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <DevelopDataV2 datasetId="dataset-1" />
       </MemoryRouter>
@@ -193,6 +194,41 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("waits for a mounted grid before refreshing rows", async () => {
+    const client = createClient();
+    client.setQueryData(getDatasetQueryKey("dataset-1", 0, [], [], ""), {
+      data: { result: { datasetConfig: { isSdk: true }, table: [] } },
+    });
+    renderGrid(client);
+    await advance(6000);
+    expect(gridState.api).toBeNull();
+    expect(server.requests).toEqual(["columns:processing"]);
+  });
+
+  it("discards a manual row refresh that resolves after grid unmount", async () => {
+    const error = vi.spyOn(logger, "error");
+    try {
+      const view = renderGrid();
+      await advance(1000);
+      expect(gridRowIds()).toEqual(PLACEHOLDER_IDS);
+      const beforePoll = server.requests.length;
+      server.delayMs = (_request, kind) => (kind === "page" ? 3000 : 0);
+      await advance(5500);
+      expect(server.requests.slice(beforePoll)).toContain("page:processing");
+
+      view.unmount();
+      const afterUnmount = server.requests.length;
+      await advance(5000);
+      expect(server.requests).toHaveLength(afterUnmount);
+      expect(error).not.toHaveBeenCalledWith(
+        "[refreshRowsManual] failed",
+        expect.anything(),
+      );
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("replaces the placeholder rows once processing finishes", async () => {

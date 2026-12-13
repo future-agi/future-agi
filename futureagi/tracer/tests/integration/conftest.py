@@ -240,16 +240,18 @@ def ch_routes_on():
 @pytest.fixture
 def dual_writer(clean_ch, db):
     """Per-test seeder — retained for the smoke test only; real suites use
-    ``seeded_corpus`` (session-scoped)."""
+    ``seeded_corpus`` (module-scoped)."""
     from tracer.tests.integration._seed import DualWriter
 
     return DualWriter(ch=clean_ch, ch_database=settings.CLICKHOUSE["CH_DATABASE"])
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def integration_setup(django_db_setup, django_db_blocker, ch_schema):
-    """Session-scoped: commit org/user/workspace/project + seed corpus once,
-    outside the per-test transaction. Returns SimpleNamespace."""
+    """Module-scoped: commit org/user/workspace/project + seed corpus once per
+    module outside the per-test transaction. Module scope ensures pytest tears
+    down and re-seeds if xdist worksteal interleaves a ``django_db(transaction=True)``
+    test from another module (which flushes Postgres) on the same worker."""
     from types import SimpleNamespace
 
     from accounts.models.organization import Organization
@@ -397,11 +399,11 @@ def seeded_corpus(integration_setup, db):
     return integration_setup
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def voice_integration_setup(
     django_db_setup, django_db_blocker, ch_schema, integration_setup
 ):
-    """Session-scoped voice-only project + corpus for voiceCalls cases."""
+    """Module-scoped voice-only project + corpus for voiceCalls cases."""
     from types import SimpleNamespace
 
     from model_hub.models.ai_model import AIModel

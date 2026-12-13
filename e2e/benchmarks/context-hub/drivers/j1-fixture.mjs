@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -112,7 +112,9 @@ export async function prepare({ root, cohort, evidence, apiUrl = 'http://localho
     return response.json();
   };
   const email = `${prefix}@fixture.invalid`;
-  const password = `Synthetic-${prefix}!`;
+  // Signup refuses a password that resembles the account's email, so the owner's
+  // password is random, not built from the prefix the email carries.
+  const password = `Synthetic!${randomUUID()}`;
   await api('/accounts/e2e/clean-signup/', { email, full_name: 'Synthetic J1 owner', password });
   const tokens = await api('/accounts/token/', { email, password, remember_me: true });
   const user = await api('/accounts/user-info/', null, tokens.access);

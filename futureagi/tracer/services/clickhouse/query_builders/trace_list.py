@@ -237,6 +237,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         "project_id",
     ]
 
+    # Root identity select items that ``build(include_root_identity=True)``
+    # appends. Empty here, so the legacy statement is unchanged.
+    _root_replay_projection: str = ""
+
     def __init__(
         self,
         project_id: str | None = None,
@@ -263,6 +267,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         bounded_sampling_rate: float | None = None,
         eval_count_mode: bool = False,
         simulation_filter: str = SIMULATION_FILTER_INCLUDE,
+        use_display_trace_name: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id=project_id, project_ids=project_ids, **kwargs)
@@ -273,6 +278,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self.page_size = page_size
         self.filters = filters or []
         self.sort_params = sort_params or []
+        # Lists filter the name they display; graph membership uses the stored name.
+        self._use_display_trace_name = use_display_trace_name
         self._eval_config_ids_known = eval_config_ids is not None
         self.eval_config_ids = eval_config_ids or []
         self.project_version_id = project_version_id
@@ -434,6 +441,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return partition_trace_filter_plans(
             filters,
             filter_builder_cls=self._FILTER_BUILDER_CLS,
+            use_display_trace_name=self._use_display_trace_name,
         )
 
     def _has_simulation_filter(self) -> bool:
@@ -5224,12 +5232,60 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             f"          AND {column} < %(end_date)s + INTERVAL 1 DAY"
         )
 
+    def _latest_physical_root_fragment(self) -> str:
+        """Keep only the latest stored version of each physical root.
+
+        Unmerged versions of one root share the replacement key the content
+        replay addresses it by. Select the newest version per key before any
+        other predicate, so the deletion, window and project-version
+        predicates and the filters on the root row itself judge that row: an
+        older live version never stands in for a tombstone or for a newer
+        version that no longer matches. A filter leaf that tests the trace's
+        other spans (a ``trace_id IN`` subquery over the spans table) still
+        reads every stored version of those spans. The key buckets
+        ``start_time`` by hour, so the version scan pads the request window
+        by one hour on each side.
+        """
+        return f"""
+          AND (
+              project_id, observation_type, service_name,
+              toStartOfHour(start_time), trace_id, id, _peerdb_version
+          ) IN (
+              SELECT
+                  project_id, observation_type, service_name,
+                  toStartOfHour(start_time), trace_id, id,
+                  max(_peerdb_version)
+              FROM {self.TABLE}
+              WHERE {self.project_filter_sql()}
+                AND (parent_span_id IS NULL OR parent_span_id = '')
+                AND {TIME_FILTER_COLUMN} >= %(start_date)s - INTERVAL 1 HOUR
+                AND {TIME_FILTER_COLUMN} < %(end_date)s + INTERVAL 1 HOUR
+              GROUP BY
+                  project_id, observation_type, service_name,
+                  toStartOfHour(start_time), trace_id, id
+          )"""
+
     # ------------------------------------------------------------------
     # Phase 1: Paginated trace list
     # ------------------------------------------------------------------
 
-    def build(self) -> tuple[str, dict[str, Any]]:
+    def build(
+        self,
+        *,
+        include_root_identity: bool = False,
+        root_row_metrics: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-1 query for paginated root-span trace data.
+
+        Args:
+            include_root_identity: Also select ``_root_replay_projection``,
+                the root identity a content replay needs, and the exact
+                ``start_time`` it is keyed on.
+            root_row_metrics: Read only the latest version of each physical
+                root and compare root-only metric filters on that page row
+                itself, in the requested project version, rather than on any
+                root of the same trace id. Other system-metric span filters
+                then match only spans of the requested project version.
 
         Returns:
             A ``(query_string, params)`` tuple.  The query returns one row
@@ -5258,6 +5314,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
+            root_row_metrics=bool(root_row_metrics),
+            span_version_scope=bool(root_row_metrics and self.project_version_id),
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5308,6 +5366,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )
+        latest_fragment = (
+            self._latest_physical_root_fragment() if root_row_metrics else ""
+        )
 
         # Optional project_version_id filter (used by prototype tab)
         pv_fragment = ""
@@ -5323,8 +5384,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         # Configurable columns — only SELECT requested columns.
         # trace_id is always included.
+        custom_columns: list[str] = []
         if self.columns:
             valid = [c for c in self.columns if c in self.AVAILABLE_COLUMNS]
+            custom_columns = valid
             if "trace_id" not in valid:
                 valid.insert(0, "trace_id")
             if self.project_ids is not None and "project_id" not in valid:
@@ -5354,6 +5417,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             provider,
             trace_session_id,
             project_id"""
+        if include_root_identity and self._root_replay_projection:
+            identity_columns = [self._root_replay_projection]
+            if self.columns and "start_time" not in custom_columns:
+                # The replay identity is keyed on the exact root start time.
+                identity_columns.insert(0, "start_time")
+            select_clause = ",\n            ".join([select_clause, *identity_columns])
 
         # Phase 1: light columns only (no input/output/attrs/metadata).
         # Heavy columns are fetched in build_content_query() for just the
@@ -5368,6 +5437,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         # (multi-root traces, un-merged ReplacingMergeTree versions) are
         # rare; the view dedups the returned page by trace_id in Python,
         # keeping the first occurrence — the same row `LIMIT 1 BY` kept.
+        # With root_row_metrics the latest-version selection reads every
+        # root key in the padded window into one set before the top-N.
         query = f"""
         SELECT
             {select_clause}
@@ -5375,7 +5446,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         {self.project_where()}
           AND (parent_span_id IS NULL OR parent_span_id = '')
           AND {TIME_FILTER_COLUMN} >= %(start_date)s
-          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
+          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}{latest_fragment}
           {pv_fragment}
           {search_fragment}
           {filter_fragment}
@@ -5389,10 +5460,15 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         *,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        project_eval_config_ids: tuple[str, ...] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered trace ids only — same root-span predicate/window as build(),
         no pagination/order. Lets the eval resolver select the same traces this
         list endpoint returns.
+
+        ``project_eval_config_ids`` (eval resolver only): when given, eval
+        membership filters match only evals of these project eval configs, so
+        a trace id shared with another project cannot borrow its evals.
 
         ``created_at_floor`` (continuous eval tasks only): floor the root-span
         scan on CH arrival time (``created_at``) instead of event time
@@ -5432,6 +5508,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
+            strict_trace_project_correlation=project_eval_config_ids is not None,
+            trace_project_eval_config_ids=project_eval_config_ids,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5642,8 +5720,19 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
         return query, params
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]:
+    def build_count_query(
+        self,
+        *,
+        root_row_metrics: bool = False,
+        exact: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching traces (for pagination).
+
+        Args:
+            root_row_metrics: Count the same latest root rows with the same
+                predicates as ``build(root_row_metrics=True)``.
+            exact: Count distinct traces exactly (``uniqExact``) instead of
+                with the approximate ``uniq``.
 
         Returns:
             A ``(query_string, params)`` tuple returning a single count.
@@ -5668,6 +5757,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
+            root_row_metrics=bool(root_row_metrics),
+            span_version_scope=bool(root_row_metrics and self.project_version_id),
         )
         extra_where, extra_params = fb.translate(self.filters)
         # Counts can be requested before a page has populated self.params.
@@ -5697,6 +5788,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )
+        latest_fragment = (
+            self._latest_physical_root_fragment() if root_row_metrics else ""
+        )
 
         # Optional project_version_id filter
         pv_fragment = ""
@@ -5710,10 +5804,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             search_fragment = "AND trace_name ILIKE %(search)s"
             params["search"] = f"%{self.search}%"
 
+        count_function = "uniqExact" if exact else "uniq"
         count_identity = (
-            "uniq(project_id, trace_id)"
+            f"{count_function}(project_id, trace_id)"
             if self.project_ids is not None
-            else "uniq(trace_id)"
+            else f"{count_function}(trace_id)"
         )
         query = f"""
         SELECT {count_identity} AS total
@@ -5721,7 +5816,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         {self.project_where()}
           AND (parent_span_id IS NULL OR parent_span_id = '')
           AND {TIME_FILTER_COLUMN} >= %(start_date)s
-          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
+          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}{latest_fragment}
           {pv_fragment}
           {search_fragment}
           {filter_fragment}

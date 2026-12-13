@@ -23,6 +23,13 @@ export const testSplitKeys = (options) =>
     .filter((s) => s.split === "test")
     .map((s) => s.key);
 
+export function excludedWithoutSubGoalNote(count) {
+  if (!count || count <= 0) return null;
+  return count === 1
+    ? "1 failed scenario has no failing sub-goal and can't be targeted by Epoch."
+    : `${count} failed scenarios have no failing sub-goal and can't be targeted by Epoch.`;
+}
+
 export function heldBackNote(options) {
   if (options?.held_back_from !== "locked_version") return null;
   if (!options.locked_version_label) return null;
@@ -54,15 +61,30 @@ export function mustPassSummaryLine(summary, protectedCount) {
   return `Must-pass ${total} · ${rerun} re-run with each candidate`;
 }
 
-// With so few, too few cases can be held back to verify the fix, however well it
-// does: it ends with Limited validation at best, and a GitHub agent's pull request
-// is a draft.
+// Below cases_min, an epoch writes variations first, using credits and time,
+// and stops without proposing candidates unless originals + failing variations
+// reach cases_min. Fewer than verified_cases_min starting cases caps validation
+// at Limited validation at best even when it reaches cases_min.
 export function variationsNote(picked, limits, agentKind) {
   if (!needsVariations(picked, limits)) return null;
-  const note = `An epoch needs ${limits.cases_min} failing cases. It first writes ${limits.variations_per_case} variations of each, then fixes the ones the current version also fails.`;
-  if (picked >= limits.verified_cases_min) return note;
+  if (limits?.scenarios_min != null && picked < limits.scenarios_min)
+    return null;
+  if (limits?.cases_min == null || limits?.variations_per_case == null)
+    return null;
+  const needed = limits.cases_min - picked;
+  const max = picked * limits.variations_per_case;
+  const note =
+    `An epoch requires at least ${limits.cases_min} total failing scenarios (originals plus variations that fail) to search for a fix. ` +
+    `It writes up to ${max} variations (${limits.variations_per_case} each) first, spending builder credits and time. ` +
+    `At least ${needed} of ${max} variations must also fail or the epoch stops without proposing candidates.`;
+  if (
+    limits.verified_cases_min == null ||
+    picked >= limits.verified_cases_min
+  ) {
+    return note;
+  }
   const draft = agentKind === "github" ? " and opens a draft pull request" : "";
-  return `${note} With fewer than ${limits.verified_cases_min} failing cases it can end with Limited validation at best${draft}.`;
+  return `${note} With fewer than ${limits.verified_cases_min} starting failing cases it ends with Limited validation at best${draft}, even if it reaches ${limits.cases_min}.`;
 }
 
 // The platform's refusal that disables Start, as `{code, message}`: the fix

@@ -749,6 +749,24 @@ class TestIngestKeysStayOffTheKeysPage:
         assert OrgApiKey.all_objects.filter(organization=organization).count() == before
         assert not OrgApiKey.all_objects.filter(name="Smuggled Ingest Key").exists()
 
+    def test_generate_secret_key_cannot_create_a_system_key(
+        self, auth_client, organization
+    ):
+        from accounts.models.user import OrgApiKey
+
+        systems = OrgApiKey.all_objects.filter(organization=organization, type="system")
+        before = systems.count()
+
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "Requested System Key", "type": "system"},
+            format="json",
+        )
+
+        _assert_unknown_field(response, "type")
+        assert systems.count() == before
+        assert not OrgApiKey.all_objects.filter(name="Requested System Key").exists()
+
     def test_generate_secret_key_creates_a_user_key(self, auth_client, user):
         from accounts.models.user import OrgApiKey
 

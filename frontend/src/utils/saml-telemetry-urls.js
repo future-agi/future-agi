@@ -50,6 +50,8 @@ const hasCapabilityMarker = (value) =>
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
+// Shared with the Sentry Replay route rule (sentry-replay-routes.js).
+export const isSamlCallbackPath = isCallbackPath;
 const hasCallbackMarker = (value) => {
   // Error diagnostics can contain a URL rather than be one. Classify its
   // decoded pathname, not the whole message/query, just as for URL fields.

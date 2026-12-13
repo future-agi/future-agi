@@ -53,11 +53,12 @@ const observe = (count: number, extra = {}) => {
   return { onCreated, onBack };
 };
 
-const dataset = (count: number) => {
+const dataset = (count: number, allowProductionScenarios = true) => {
   const onCreated = vi.fn();
   wrap(
     <DraftSettings
       env={ENV}
+      allowProductionScenarios={allowProductionScenarios}
       kind="dataset"
       picks={{
         count,
@@ -81,7 +82,7 @@ beforeEach(() => {
 });
 
 describe("DraftSettings", () => {
-  it("names the picks, the goal and the drawer's environment, with no environment picker", () => {
+  it("names the picks and the drawer's environment, simplifies to 1 draft per trace, and collapses starting data", () => {
     observe(3);
 
     expect(screen.getByText("3 sessions from Observe")).toBeInTheDocument();
@@ -92,13 +93,21 @@ describe("DraftSettings", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Environment")).toBeNull();
+    // B1: GoalCards radio group is gone — 1 draft per trace.
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    // B2: Starting data collapsed into 1 line until Change is clicked.
     expect(
-      screen.getByRole("radio", { name: "Reproduce the failure" }),
-    ).toHaveAttribute("aria-checked", "true");
+      screen.getByText("When a trace has no starting state: Make it up"),
+    ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", {
-        name: "Create 3 drafts · reproduce the failure",
-      }),
+      screen.queryByLabelText("When the record has no starting state"),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(
+      screen.getByLabelText("When the record has no starting state"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Create 3 drafts" }),
     ).toBeEnabled();
     expect(
       screen.getByText("Drafts 3 sessions in one batch. It uses credits."),
@@ -130,31 +139,6 @@ describe("DraftSettings", () => {
     expect(screen.queryByText(/row-id-one/)).toBeNull();
   });
 
-  it("keeps the goals that come later disabled", () => {
-    observe(2);
-
-    for (const name of ["Replay the conversation", "Pull out a common pattern"])
-      expect(screen.getByRole("radio", { name })).toBeDisabled();
-    expect(screen.getAllByText("Comes later")).toHaveLength(2);
-  });
-
-  it("counts two drafts a source for variations, and warns in batches of 20", () => {
-    observe(15);
-
-    fireEvent.click(screen.getByRole("radio", { name: "Make variations" }));
-
-    expect(
-      screen.getByRole("button", {
-        name: "Create 30 drafts · make variations",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Drafts 30 variations of 15 sessions in 2 batches of 20. Each batch uses credits. You can stop at any time; drafts already made are kept.",
-      ),
-    ).toBeInTheDocument();
-  });
-
   it("shows the batch warning with real numbers before the click", () => {
     dataset(1284);
 
@@ -163,8 +147,6 @@ describe("DraftSettings", () => {
         "Drafts 1,284 rows in 65 batches of 20. Each batch uses credits. You can stop at any time; drafts already made are kept.",
       ),
     ).toBeInTheDocument();
-    // A dataset row is one request: no goal to pick.
-    expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Create 1,284 drafts" }),
     ).toBeInTheDocument();
@@ -182,11 +164,7 @@ describe("DraftSettings", () => {
       target: { value: "from-production, refunds ," },
     });
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Create 2 drafts · reproduce the failure",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Create 2 drafts" }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
     expect(post).toHaveBeenNthCalledWith(1, BASE, {
@@ -214,11 +192,7 @@ describe("DraftSettings", () => {
     };
     observe(45, { ids: [], selection });
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Create 45 drafts · reproduce the failure",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Create 45 drafts" }));
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     const body = post.mock.calls[0][1] as Record<string, unknown>;
@@ -245,6 +219,98 @@ describe("DraftSettings", () => {
     expect(body.production).toBe(false);
   });
 
+  it("disables dataset From production checkbox when workspace disallows production scenarios", () => {
+    dataset(4, false);
+    const production = screen.getByRole("checkbox", {
+      name: "From production",
+    });
+    expect(production).toBeDisabled();
+    expect(production).not.toBeChecked();
+  });
+
+  it("shows exact 3-trial reproduce estimate for Error Feed and submits error_feed body", async () => {
+    post.mockResolvedValue({ data: { id: IMPORT } });
+    const onCreated = vi.fn();
+    wrap(
+      <DraftSettings
+        env={ENV}
+        kind="error_feed"
+        picks={{
+          count: 2,
+          projectId: "p1",
+          projectName: "Support prod",
+          picks: [
+            { cluster_id: "ISS-10", source_id: "trace-1", unit: "trace" },
+            { cluster_id: "ISS-10", source_id: "trace-2", unit: "trace" },
+          ],
+          issueIds: ["ISS-10"],
+        }}
+        onCreated={onCreated}
+        onBack={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      screen.getByText(/3 trials per draft · 6 simulation trials total/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create 2 drafts" }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      BASE,
+      expect.objectContaining({
+        source_kind: "error_feed",
+        project_id: "p1",
+        reproduce: true,
+        picks: [
+          { cluster_id: "ISS-10", source_id: "trace-1", unit: "trace" },
+          { cluster_id: "ISS-10", source_id: "trace-2", unit: "trace" },
+        ],
+      }),
+    );
+  });
+
+  it("shows variations count and 1-trial reproduce estimate for Failing cases", async () => {
+    post.mockResolvedValue({ data: { id: IMPORT } });
+    const onCreated = vi.fn();
+    wrap(
+      <DraftSettings
+        env={ENV}
+        kind="failing_case"
+        picks={{
+          count: 2,
+          runId: "exec-1",
+          runNumber: 4,
+          scenarioKeys: ["sc-1", "sc-2"],
+          scenarioNames: ["Refund cancelled", "Cancel plan"],
+        }}
+        onCreated={onCreated}
+        onBack={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      screen.getByText(/1 trial per draft · 6 simulation trials total/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create 6 drafts" }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      BASE,
+      expect.objectContaining({
+        source_kind: "failing_case",
+        run_id: "exec-1",
+        scenario_keys: ["sc-1", "sc-2"],
+        variations_per_case: 3,
+        reproduce: true,
+      }),
+    );
+  });
+
   it("keeps a created import when drafting fails, and Retry only drafts", async () => {
     post
       .mockResolvedValueOnce({ data: { id: IMPORT } })
@@ -252,11 +318,7 @@ describe("DraftSettings", () => {
       .mockResolvedValueOnce({ data: { id: IMPORT } });
     const { onCreated } = observe(1);
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Create 1 draft · reproduce the failure",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Create 1 draft" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The import is saved, but drafting didn't start.",
@@ -277,11 +339,7 @@ describe("DraftSettings", () => {
     });
     const { onCreated } = observe(3);
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Create 3 drafts · reproduce the failure",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Create 3 drafts" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "An import takes up to 2,000 sessions.",
@@ -289,7 +347,6 @@ describe("DraftSettings", () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
-  // A 402 (credits used up) and a 429 (too many requests), as the API sends them.
   it.each([
     [
       402,
@@ -307,11 +364,7 @@ describe("DraftSettings", () => {
         .mockRejectedValueOnce(refusal);
       observe(1);
 
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: "Create 1 draft · reproduce the failure",
-        }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Create 1 draft" }));
 
       const alert = await screen.findByRole("alert");
       expect(alert).toHaveTextContent(
@@ -335,11 +388,7 @@ describe("DraftSettings", () => {
       .mockRejectedValueOnce({ message: "busy" });
     const { onBack } = observe(1);
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Create 1 draft · reproduce the failure",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Create 1 draft" }));
     await screen.findByRole("button", { name: "Retry" });
     const change = screen.getByRole("button", { name: "Change selection" });
     fireEvent.click(change);
@@ -364,9 +413,7 @@ describe("DraftSettings", () => {
     );
 
     expect(
-      within(slot).getByRole("button", {
-        name: "Create 1 draft · reproduce the failure",
-      }),
+      within(slot).getByRole("button", { name: "Create 1 draft" }),
     ).toBeInTheDocument();
     slot.remove();
   });

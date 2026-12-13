@@ -10,6 +10,8 @@ production side-by-side.
 
 from __future__ import annotations
 
+import re
+
 from django.test import override_settings
 
 from tracer.services.clickhouse.v2.query_builders.span_list import (
@@ -103,6 +105,22 @@ def test_build_content_query_uses_typed_json_overflow_column():
     assert "attributes_extra" in sql
     # Pagination via parameterized id list (or literal in v1 base)
     assert len(params) > 0 or "%(content_span_ids)s" in sql
+
+
+def test_build_content_query_reads_the_span_metadata_as_json_text():
+    # The span list reads the metadata for the simulation call link it may
+    # hold (not served): selected as JSON text under the row key ``metadata``,
+    # and carried by the latest-state collapse, so the outer select reads the
+    # winning row's column.
+    sql, params = _make_builder().build_content_query(span_ids=["sp1", "sp2"])
+
+    assert "toJSONString(metadata) AS metadata" in sql
+    packed = re.search(r"argMax\(tuple\(([^)]*)\), _version\)", sql)
+    assert packed is not None
+    assert "metadata" in [column.strip() for column in packed.group(1).split(",")]
+    assert re.search(r"_physical_winner\.\d+ AS metadata\b", sql)
+    assert "metadata_map" not in sql
+    assert params["candidate_span_ids"] == ("sp1", "sp2")
 
 
 def test_filter_compiler_class_yields_v2_columns():

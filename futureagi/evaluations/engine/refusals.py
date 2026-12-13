@@ -8,6 +8,22 @@ wrapped it on the way out.
 """
 
 INPUT_TOO_LARGE_NOT_SENT = "input_too_large_not_sent"
+# Not a refusal: the model call that makes the output to grade failed, so the
+# row is not measured either. Unlike a refusal, a retry may succeed.
+MODEL_CALL_FAILED = "model_call_failed"
+
+_REFUSAL_CLASS = ("ee.evals.llm.agent_evaluator.evaluator", "InputTooLargeNotSent")
+
+
+def _is_refusal_class(error: BaseException) -> bool:
+    """Whether ``error`` is the agent evaluator's own refusal, not just coded.
+
+    Its text is fixed by that class, so it is safe to show as it is. An error
+    from anywhere else that happens to carry the code is an ordinary failure.
+    """
+    return any(
+        (cls.__module__, cls.__name__) == _REFUSAL_CLASS for cls in type(error).__mro__
+    )
 
 
 def input_too_large_refusal(error: BaseException | None) -> BaseException | None:
@@ -24,7 +40,7 @@ def input_too_large_refusal(error: BaseException | None) -> BaseException | None
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if getattr(current, "code", None) == INPUT_TOO_LARGE_NOT_SENT:
+        if _is_refusal_class(current):
             return current
         args = getattr(current, "args", ())
         if args and isinstance(args[0], BaseException):
