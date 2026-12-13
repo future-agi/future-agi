@@ -2157,6 +2157,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
 
     [[part.section.row]]
+    keys = ["STORAGE_BUNDLED_SERVER"]
+    default = "S: `versitygw` (set by the image); unset elsewhere"
+    setups = ["S"]
+    text = "Which server the bundled object storage is. Standalone bundles VersityGW, whose bucket policies take no principal-type condition, so the app writes the private-prefix denial without one there. Read only with `STORAGE_BUNDLED=true` and `STORAGE_BACKEND=minio`; do not change."
+
+    [[part.section.row]]
     keys = ["PGSSLMODE"]
     default = "`prefer`"
     setups = ["S", "D", "H"]

@@ -136,6 +136,10 @@ ENV MALLOC_ARENA_MAX=2
 # Postgres -> ClickHouse change data capture without PeerDB: capture triggers
 # drained by the embedded Temporal worker. The backend's default is peerdb.
 ENV FI_CDC_MODE=outbox
+# The bundled object storage is VersityGW, not MinIO: with STORAGE_BUNDLED the
+# app writes its upload bucket's policy in the form VersityGW accepts
+# (tfc/utils/storage_client.py).
+ENV STORAGE_BUNDLED_SERVER=versitygw
 
 VOLUME ["/data"]
 EXPOSE 3000 8000 4317 4318 8080 9005

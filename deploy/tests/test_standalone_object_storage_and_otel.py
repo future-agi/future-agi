@@ -69,6 +69,17 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIn("chmod u-s,g-s /usr/local/bin/versitygw", dockerfile)
         self.assertIn("STORAGE_BACKEND=s3", dockerfile)
 
+    def test_standalone_image_names_its_bundled_object_storage(self):
+        # tfc/utils/storage_client.py writes the bucket policy in the form
+        # VersityGW accepts only when the image says that is what it bundles.
+        dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(dockerfile, r"(?m)^ENV STORAGE_BUNDLED_SERVER=versitygw$")
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn('STORAGE_BUNDLED: "true"', compose)
+        self.assertNotIn("STORAGE_BUNDLED_SERVER", compose)
+
     def test_gateway_otel_example_and_compose_forward_project_and_fi_keys(self):
         example = (ROOT / "agentcc-gateway" / "config.example.yaml").read_text(
             encoding="utf-8"

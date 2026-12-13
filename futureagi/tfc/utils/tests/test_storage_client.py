@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from minio import Minio
 from minio.error import S3Error
+from structlog.testing import capture_logs
 
 PROXY_ENV_KEYS = tuple(
     name
@@ -30,6 +31,7 @@ PROXY_ENV_KEYS = tuple(
 STORAGE_ENV_KEYS = (
     "STORAGE_BACKEND",
     "STORAGE_BUNDLED",
+    "STORAGE_BUNDLED_SERVER",
     "S3_ENDPOINT",
     "S3_ENDPOINT_URL",
     "S3_SECURE",
@@ -961,6 +963,234 @@ def test_an_unreadable_policy_is_read_again(monkeypatch):
     assert client.get_calls == 2
     (policy,) = client.set_calls
     _assert_agent_source_is_private(policy)
+
+
+def _whole_policy(storage_client, bucket="futureagi"):
+    """The policy a new S3 or MinIO bucket gets, key for key and in order."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": [f"arn:aws:s3:::{bucket}/*"],
+            },
+            {
+                "Sid": "PrivateObjectsNotAnonymous",
+                "Effect": "Deny",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": [
+                    f"arn:aws:s3:::{bucket}/{prefix}*"
+                    for prefix in storage_client.PRIVATE_PREFIXES
+                ],
+                "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}},
+            },
+        ],
+    }
+
+
+def _whole_versitygw_policy(storage_client, bucket="futureagi"):
+    """The same policy, its denial unconditional."""
+    policy = _whole_policy(storage_client, bucket)
+    del policy["Statement"][1]["Condition"]
+    return policy
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "s3"},
+        {"STORAGE_BACKEND": "minio"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED_SERVER": "versitygw"},
+        {
+            "STORAGE_BACKEND": "s3",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+        },
+    ],
+    ids=[
+        "s3",
+        "operators-minio",
+        "bundled-minio",
+        "standalone-image-on-operators-minio",
+        "standalone-image-on-s3",
+    ],
+)
+def test_s3_and_minio_new_bucket_policy_keeps_its_conditional_denial(env, monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, **env)
+    client = FakeBucketClient(exists=False)
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.policy == json.dumps(_whole_policy(storage_client))
+    _assert_agent_source_is_private(json.loads(client.policy))
+
+
+def _bundled_versitygw(monkeypatch):
+    """The VersityGW the Standalone image bundles, which its Dockerfile names."""
+    return reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        STORAGE_BUNDLED="true",
+        STORAGE_BUNDLED_SERVER="versitygw",
+    )
+
+
+def test_versitygw_new_bucket_denies_agent_source_without_a_condition(monkeypatch):
+    """VersityGW refuses a policy naming aws:principaltype, and applies a bucket
+    policy to unsigned requests only: the denial needs no condition there."""
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=False)
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+    assert _anonymous_statements(policy) == _read_only_policy()["Statement"]
+    (denial,) = _ours(policy)
+    assert "Condition" not in denial
+    assert set(denial["Resource"]) == PRIVATE_RESOURCES
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "s3"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"},
+        {
+            "STORAGE_BACKEND": "minio",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+        },
+    ],
+    ids=["s3", "bundled-minio", "bundled-versitygw"],
+)
+def test_a_refused_new_bucket_policy_is_logged_and_raised(env, monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, **env)
+    refusal = _s3_error("MalformedPolicy")
+    client = FakeBucketClient(exists=False, set_error=refusal)
+
+    with capture_logs() as records:
+        with pytest.raises(storage_client.BucketPolicyError) as raised:
+            storage_client.ensure_bucket(client, "futureagi")
+
+    assert raised.value.__cause__ is refusal
+    assert "'futureagi'" in str(raised.value)
+    (record,) = [
+        r for r in records if r["event"] == "storage_bucket_policy_write_failed"
+    ]
+    assert record["log_level"] == "error"
+    assert record["bucket"] == "futureagi"
+    assert record["error"] == str(refusal)
+
+
+def test_versitygw_bucket_left_without_a_policy_gets_it_on_the_next_upload(
+    monkeypatch,
+):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=False, set_error=RuntimeError("refused"))
+    with pytest.raises(storage_client.BucketPolicyError):
+        storage_client.ensure_bucket(client, "futureagi")
+    client.set_error = None
+    client.policy_error = _s3_error("NoSuchBucketPolicy")
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+
+
+def test_existing_versitygw_bucket_without_a_policy_gets_the_whole_policy(
+    monkeypatch,
+):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=True, policy_error=_s3_error("NoSuchBucketPolicy"))
+
+    with capture_logs() as records:
+        storage_client.ensure_bucket(client, "futureagi")
+        storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.get_calls == 1
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+    assert [r["event"] for r in records] == ["storage_bucket_policy_written"]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "minio"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED_SERVER": "versitygw"},
+    ],
+    ids=["operators-minio", "bundled-minio", "standalone-image-on-operators-minio"],
+)
+def test_other_minio_bucket_without_a_policy_is_left_private(env, monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, **env)
+    client = FakeBucketClient(exists=True, policy_error=_s3_error("NoSuchBucketPolicy"))
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.set_calls == []
+    assert client.get_calls == 1
+
+
+def test_versitygw_bucket_whose_policy_is_unreadable_is_not_written(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=True, policy_error=_s3_error("AccessDenied"))
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.set_calls == []
+    assert client.get_calls == 1
+
+
+def test_a_failed_versitygw_policy_write_is_tried_again(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FlakyBucketClient(
+        exists=True, policy_error=_s3_error("NoSuchBucketPolicy")
+    )
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.get_calls == 2
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+
+
+def test_versitygw_bucket_with_a_conditional_denial_gets_the_unconditional_one(
+    monkeypatch,
+):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(
+        exists=True, policy=json.dumps(_current_policy_as_minio_stores_it())
+    )
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    assert _anonymous_statements(policy) == _read_only_policy()["Statement"]
+    (denial,) = _ours(policy)
+    assert "Condition" not in denial
+    assert set(denial["Resource"]) == PRIVATE_RESOURCES
+
+
+def test_versitygw_bucket_with_the_current_policy_is_left_alone(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(
+        exists=True, policy=json.dumps(_whole_versitygw_policy(storage_client))
+    )
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.set_calls == []
 
 
 # Storage that is not the bundled MinIO keeps the policy its operator gave it.
