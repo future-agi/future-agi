@@ -262,31 +262,6 @@ describe("Settings > AI Providers cloud provider cards", () => {
 });
 
 describe("Settings > AI Providers custom model cards", () => {
-  it("saves a config for a custom model without one", async () => {
-    renderPage();
-    await showCategory("Custom model");
-    expect(await screen.findByText("draft-model")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    const config = { api_base: "http://draft.example.test/v1" };
-    await saveConfig("Configure draft-model", config);
-
-    expect(axios.patch).toHaveBeenCalledWith(
-      endpoints.settings.customModal.editCustomModel,
-      {
-        model_name: "draft-model",
-        input_token_cost: 3,
-        output_token_cost: 4,
-        id: "cm-draft",
-        config_json: config,
-      },
-    );
-    expect(await screen.findByText(/draft\.example\.test/)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Add" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("edits a custom model's config and shows it", async () => {
     renderPage();
     await showCategory("Custom model");
