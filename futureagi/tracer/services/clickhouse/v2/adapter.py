@@ -437,8 +437,8 @@ EXPECTED_PG_COLUMNS: tuple[str, ...] = (
 
 
 def _first_non_empty_attr(
-    span_attrs: dict[str, Any],
-    resource_attrs: dict[str, Any],
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None,
     keys: tuple[str, ...],
 ) -> str:
     for source in (span_attrs, resource_attrs):
@@ -471,9 +471,7 @@ def extract_environment(
     )
 
 
-def extract_release(
-    span_attrs: dict[str, Any], resource_attrs: dict[str, Any]
-) -> str:
+def extract_release(span_attrs: dict[str, Any], resource_attrs: dict[str, Any]) -> str:
     return _first_non_empty_attr(
         span_attrs,
         resource_attrs,
@@ -624,8 +622,7 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
             or extract_environment(s_map, resource_attrs)
         ),
         release=(
-            _as_str(pg_row.get("release"), "")
-            or extract_release(s_map, resource_attrs)
+            _as_str(pg_row.get("release"), "") or extract_release(s_map, resource_attrs)
         ),
     )
     return row

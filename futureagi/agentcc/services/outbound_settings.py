@@ -802,7 +802,7 @@ def _validate_upstream_entries(entries):
             continue
         for field in ("url", "endpoint"):
             raw_url = item.get(field)
-            if raw_url in (None, ""):
+            if raw_url is None or raw_url == "":
                 continue
             try:
                 ensure_mcp_or_a2a_upstream_url_allowed(
