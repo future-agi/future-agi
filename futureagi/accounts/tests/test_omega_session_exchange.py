@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+import base64
+import hashlib
+import json
 from unittest.mock import patch
 
 import pytest
-from cryptography.hazmat.primitives import serialization
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.conf import settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-import base64
-import hashlib
-import json
-from cryptography.fernet import Fernet
-from django.conf import settings
-from accounts.models import OrgApiKey, Organization, User
+from accounts.models import Organization, OrgApiKey, User
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -26,12 +24,9 @@ from accounts.omega_session import AUDIENCE, HostAssertionSigner
 
 def _ephemeral_signer() -> HostAssertionSigner:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
+    return HostAssertionSigner(
+        issuer="https://app.futureagi.com", key_id="test-kid-1", private_key=private_key
     )
-    return HostAssertionSigner(issuer="https://app.futureagi.com", key_id="test-kid-1", private_key=private_key)
 
 
 @pytest.mark.django_db
@@ -44,7 +39,9 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
         organization=org,
         is_active=True,
     )
-    ws = Workspace.objects.create(organization=org, name="Default", created_by=user, is_active=True)
+    ws = Workspace.objects.create(
+        organization=org, name="Default", created_by=user, is_active=True
+    )
     OrganizationMembership.objects.create(
         user=user, organization=org, role="owner", level=15, is_active=True
     )
@@ -58,9 +55,19 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
         is_active=True,
         last_used_at=timezone.now(),
     )
-    _sk = settings.SECRET_KEY.encode() if isinstance(settings.SECRET_KEY, str) else settings.SECRET_KEY
+    _sk = (
+        settings.SECRET_KEY.encode()
+        if isinstance(settings.SECRET_KEY, str)
+        else settings.SECRET_KEY
+    )
     _fkey = base64.b64encode(hashlib.sha256(_sk).digest())
-    bearer = Fernet(_fkey).encrypt(json.dumps({"id": str(token_row.pk), "user_id": str(user.pk)}).encode()).decode()
+    bearer = (
+        Fernet(_fkey)
+        .encrypt(
+            json.dumps({"id": str(token_row.pk), "user_id": str(user.pk)}).encode()
+        )
+        .decode()
+    )
 
     api_key = OrgApiKey.objects.create(
         organization=org,

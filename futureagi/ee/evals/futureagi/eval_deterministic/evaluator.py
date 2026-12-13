@@ -17,7 +17,6 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
 from agentic_eval.core_evals.fi_evals.eval_type import FutureAgiEvalTypeId
-from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.fi_model import Model
 
 logger = structlog.get_logger(__name__)

@@ -1230,7 +1230,9 @@ _TOOLS_NEGATIVE_FALLBACK_MAX = 1024
 _TOOLS_NEGATIVE_FALLBACK: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-def _set_tools_negative(playable: Playable, payload: dict[str, Any], ttl: int = _TOOLS_NEGATIVE_SECONDS) -> None:
+def _set_tools_negative(
+    playable: Playable, payload: dict[str, Any], ttl: int = _TOOLS_NEGATIVE_SECONDS
+) -> None:
     """Record a bounded TTL negative-cache entry in Redis and a bounded local fallback."""
     key = _tools_negative_key(playable)
     expires_at = time.time() + max(1, int(ttl))
@@ -1238,7 +1240,9 @@ def _set_tools_negative(playable: Playable, payload: dict[str, Any], ttl: int = 
     _cache_set(key, entry, max(1, int(ttl)))
     if len(_TOOLS_NEGATIVE_FALLBACK) >= _TOOLS_NEGATIVE_FALLBACK_MAX:
         now_ts = time.time()
-        expired = [k for k, (exp, _) in _TOOLS_NEGATIVE_FALLBACK.items() if exp <= now_ts]
+        expired = [
+            k for k, (exp, _) in _TOOLS_NEGATIVE_FALLBACK.items() if exp <= now_ts
+        ]
         for k in expired:
             _TOOLS_NEGATIVE_FALLBACK.pop(k, None)
         if len(_TOOLS_NEGATIVE_FALLBACK) >= _TOOLS_NEGATIVE_FALLBACK_MAX:
@@ -2336,7 +2340,9 @@ def _boot(
                 memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
                 disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
                 ttl_seconds=MAX_SESSION_SECONDS,
-                os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
+                os_user=str(
+                    getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
+                ),
                 labels={
                     "futureagi.rl_session": str(session.id),
                     **_surface_launch_labels(env_payload, contract=env_contract),
@@ -2347,7 +2353,7 @@ def _boot(
                 ),
             ),
             timeout=provider.create_timeout_seconds,
-            )
+        )
     except Exception:
         _revoke_rl_ephemeral_gateway_key(session.id)
         raise
@@ -3642,11 +3648,19 @@ def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
         except Exception as exc:  # noqa: BLE001 - fall back to default shape safely
             logger.debug("rl_sandbox_shape_lookup_fallback", error=str(exc))
     try:
-        vcpu_f = float(vcpu) if vcpu is not None and float(vcpu) > 0 else _DEFAULT_RL_SANDBOX_VCPU
+        vcpu_f = (
+            float(vcpu)
+            if vcpu is not None and float(vcpu) > 0
+            else _DEFAULT_RL_SANDBOX_VCPU
+        )
     except (TypeError, ValueError):
         vcpu_f = _DEFAULT_RL_SANDBOX_VCPU
     try:
-        ram_f = float(ram_gib) if ram_gib is not None and float(ram_gib) > 0 else _DEFAULT_RL_SANDBOX_RAM_GIB
+        ram_f = (
+            float(ram_gib)
+            if ram_gib is not None and float(ram_gib) > 0
+            else _DEFAULT_RL_SANDBOX_RAM_GIB
+        )
     except (TypeError, ValueError):
         ram_f = _DEFAULT_RL_SANDBOX_RAM_GIB
     return vcpu_f, ram_f
@@ -3661,11 +3675,15 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
     org_id = getattr(session, "organization_id", None)
     if not org_id:
         return 0
-    start_ts = getattr(session, "boot_started_at", None) or getattr(session, "created_at", None)
+    start_ts = getattr(session, "boot_started_at", None) or getattr(
+        session, "created_at", None
+    )
     end_ts = deleted_at or timezone.now()
     if start_ts is None or end_ts is None:
         return 0
-    elapsed_s = max(0.0, min(float(MAX_SESSION_SECONDS), (end_ts - start_ts).total_seconds()))
+    elapsed_s = max(
+        0.0, min(float(MAX_SESSION_SECONDS), (end_ts - start_ts).total_seconds())
+    )
     if elapsed_s <= 0.0:
         return 0
     vcpu, ram_gib = _rl_sandbox_allocated_shape(session)

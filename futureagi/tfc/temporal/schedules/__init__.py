@@ -12,9 +12,6 @@ Pattern:
 
 # Config (no temporalio)
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES
-from tfc.temporal.schedules.managed_tool_pricing import (
-    MANAGED_TOOL_PRICING_SCHEDULES,
-)
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
 from tfc.temporal.schedules.deployment_telemetry import (
@@ -24,6 +21,9 @@ from tfc.temporal.schedules.enterprise_heartbeat import (
     ENTERPRISE_HEARTBEAT_SCHEDULES,
 )
 from tfc.temporal.schedules.integrations import INTEGRATION_SCHEDULES
+from tfc.temporal.schedules.managed_tool_pricing import (
+    MANAGED_TOOL_PRICING_SCHEDULES,
+)
 from tfc.temporal.schedules.marketplace import MARKETPLACE_SCHEDULES
 from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
 from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES

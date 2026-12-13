@@ -1095,10 +1095,13 @@ def test_all_shared_available_models_match_litellm_gateway_within_1pct():
     gateway litellm.json must match within 1%; never skip when litellm.json is missing."""
     import json
     from pathlib import Path
+
     from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 
     repo_root = Path(__file__).resolve().parents[5]
-    litellm_path = repo_root / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json"
+    litellm_path = (
+        repo_root / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json"
+    )
     assert litellm_path.is_file(), f"litellm.json missing at {litellm_path}"
     litellm = json.loads(litellm_path.read_text())
 
@@ -1124,9 +1127,17 @@ def test_all_shared_available_models_match_litellm_gateway_within_1pct():
         if fa_in is None and fa_out is None:
             continue
         shared += 1
-        if fa_in is not None and gw_in is not None and _drifts(float(fa_in), float(gw_in) * 1e6):
+        if (
+            fa_in is not None
+            and gw_in is not None
+            and _drifts(float(fa_in), float(gw_in) * 1e6)
+        ):
             mismatches.append((name, "input", fa_in, round(float(gw_in) * 1e6, 6)))
-        if fa_out is not None and gw_out is not None and _drifts(float(fa_out), float(gw_out) * 1e6):
+        if (
+            fa_out is not None
+            and gw_out is not None
+            and _drifts(float(fa_out), float(gw_out) * 1e6)
+        ):
             mismatches.append((name, "output", fa_out, round(float(gw_out) * 1e6, 6)))
 
     assert shared >= 200, f"expected >=200 shared models, saw {shared}"

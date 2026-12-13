@@ -52,16 +52,26 @@ def test_monotonic_org_credit_push_and_bounded_sweep():
 
     # Bounded batch sweep respects MAX_CREDIT_SYNC_BATCH (100M+ scale safety #4178).
     acked = []
-    items = [OrgCreditPushItem(f"org-{i}", 1_000_000, 1) for i in range(MAX_CREDIT_SYNC_BATCH + 25)]
-    res = svc.sweep_pending_pushes(items, on_ack=acked.append, batch_limit=MAX_CREDIT_SYNC_BATCH + 100)
+    items = [
+        OrgCreditPushItem(f"org-{i}", 1_000_000, 1)
+        for i in range(MAX_CREDIT_SYNC_BATCH + 25)
+    ]
+    res = svc.sweep_pending_pushes(
+        items, on_ack=acked.append, batch_limit=MAX_CREDIT_SYNC_BATCH + 100
+    )
     assert len(res) == MAX_CREDIT_SYNC_BATCH
     assert len(acked) == MAX_CREDIT_SYNC_BATCH
 
 
 def test_auto_reload_fail_closed_invoice_org_and_no_zero_stub():
     assert is_auto_reload_available(env={}) is False
-    assert is_auto_reload_available(env={"BILLING_V2_AUTO_RELOAD_ENABLED": "false"}) is False
-    assert is_auto_reload_available(env={"BILLING_V2_AUTO_RELOAD_ENABLED": "true"}) is True
+    assert (
+        is_auto_reload_available(env={"BILLING_V2_AUTO_RELOAD_ENABLED": "false"})
+        is False
+    )
+    assert (
+        is_auto_reload_available(env={"BILLING_V2_AUTO_RELOAD_ENABLED": "true"}) is True
+    )
 
     assert_invoice_belongs_to_org("org-a", "org-a")
     with pytest.raises(PermissionError, match="invoice_org_mismatch"):

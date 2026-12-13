@@ -63,7 +63,9 @@ def test_go_gateway_price_table_matches_django_catalog_to_the_micro():
 
 
 def test_byo_and_managed_execution_fees_and_exa_zero_markup_rating():
-    byo_free = rate_managed_tool_call("custom-byo", is_managed=False, vendor_units=0, free_allowance_exhausted=False)
+    byo_free = rate_managed_tool_call(
+        "custom-byo", is_managed=False, vendor_units=0, free_allowance_exhausted=False
+    )
     assert byo_free == {
         "dimension": "mcp_byo_calls",
         "units": 1,
@@ -71,11 +73,15 @@ def test_byo_and_managed_execution_fees_and_exa_zero_markup_rating():
         "upstream_cost_micros": 0,
         "total_billed_micros": 0,
     }
-    byo_paid = rate_managed_tool_call("custom-byo", is_managed=False, vendor_units=0, free_allowance_exhausted=True)
+    byo_paid = rate_managed_tool_call(
+        "custom-byo", is_managed=False, vendor_units=0, free_allowance_exhausted=True
+    )
     assert byo_paid["execution_fee_micros"] == BYO_EXECUTION_FEE_MICROS == 240
     assert byo_paid["total_billed_micros"] == 240
 
-    exa_paid = rate_managed_tool_call("exa", is_managed=True, vendor_units=1, free_allowance_exhausted=True)
+    exa_paid = rate_managed_tool_call(
+        "exa", is_managed=True, vendor_units=1, free_allowance_exhausted=True
+    )
     assert exa_paid["dimension"] == "mcp_managed_calls"
     assert exa_paid["execution_fee_micros"] == MANAGED_EXECUTION_FEE_MICROS == 1500
     assert exa_paid["upstream_cost_micros"] == 5000

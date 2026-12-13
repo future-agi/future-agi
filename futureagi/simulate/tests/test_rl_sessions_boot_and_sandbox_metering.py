@@ -14,7 +14,9 @@ import pytest
 from simulate.services import rl_sessions
 
 
-def test_boot_exception_negative_caches_and_returns_terminal_non_retryable_error(monkeypatch):
+def test_boot_exception_negative_caches_and_returns_terminal_non_retryable_error(
+    monkeypatch,
+):
     rl_sessions._TOOLS_NEGATIVE_FALLBACK.clear()
     playable = SimpleNamespace(
         lock=None,
@@ -27,12 +29,18 @@ def test_boot_exception_negative_caches_and_returns_terminal_non_retryable_error
     closed = []
 
     fake_lock_mgr = SimpleNamespace(lock=lambda *a, **kw: nullcontext())
-    monkeypatch.setattr(rl_sessions, "get_distributed_lock_manager", lambda: fake_lock_mgr)
+    monkeypatch.setattr(
+        rl_sessions, "get_distributed_lock_manager", lambda: fake_lock_mgr
+    )
     monkeypatch.setattr(rl_sessions, "_cache_get", lambda _k: None)
     monkeypatch.setattr(rl_sessions, "_cache_set", lambda *_a, **_kw: None)
     monkeypatch.setattr(rl_sessions, "_cache_delete", lambda *_a, **_kw: None)
     monkeypatch.setattr(rl_sessions, "open_session_for", lambda *a, **kw: fake_session)
-    monkeypatch.setattr(rl_sessions, "ensure_booting", lambda _s: (_ for _ in ()).throw(RuntimeError("image pull failed")))
+    monkeypatch.setattr(
+        rl_sessions,
+        "ensure_booting",
+        lambda _s: (_ for _ in ()).throw(RuntimeError("image pull failed")),
+    )
     monkeypatch.setattr(rl_sessions, "close_session", closed.append)
     monkeypatch.setattr(rl_sessions.Playable, "of", staticmethod(lambda _x: playable))
 
@@ -75,5 +83,11 @@ def test_rl_session_emits_one_sandbox_vcpu_and_ram_event_set(monkeypatch):
     assert set(by_type) == {"sandbox_vcpu_seconds", "sandbox_ram_gib_seconds"}
     assert by_type["sandbox_vcpu_seconds"].amount == pytest.approx(480.0)
     assert by_type["sandbox_ram_gib_seconds"].amount == pytest.approx(960.0)
-    assert by_type["sandbox_vcpu_seconds"].event_id == f"rl-sandbox:{session.id}:sandbox_vcpu_seconds"
-    assert by_type["sandbox_ram_gib_seconds"].event_id == f"rl-sandbox:{session.id}:sandbox_ram_gib_seconds"
+    assert (
+        by_type["sandbox_vcpu_seconds"].event_id
+        == f"rl-sandbox:{session.id}:sandbox_vcpu_seconds"
+    )
+    assert (
+        by_type["sandbox_ram_gib_seconds"].event_id
+        == f"rl-sandbox:{session.id}:sandbox_ram_gib_seconds"
+    )

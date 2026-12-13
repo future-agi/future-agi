@@ -63,32 +63,199 @@ class ManagedToolPriceCard:
 
 
 VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
-    ManagedToolPriceCard("parallel-search", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://docs.parallel.ai/pricing"),
-    ManagedToolPriceCard("parallel-task", "task", "0.025", 0, LAST_VERIFIED_DATE, "https://docs.parallel.ai/pricing"),
-    ManagedToolPriceCard("exa", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://exa.ai/pricing"),
-    ManagedToolPriceCard("firecrawl", "page", "0.001", 0, LAST_VERIFIED_DATE, "https://www.firecrawl.dev/pricing"),
-    ManagedToolPriceCard("perplexity", "query", "0.005", 0, LAST_VERIFIED_DATE, "https://docs.perplexity.ai/guides/pricing"),
-    ManagedToolPriceCard("tavily", "search", "0.008", 0, LAST_VERIFIED_DATE, "https://tavily.com/#pricing"),
-    ManagedToolPriceCard("brave-search", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://brave.com/search/api/"),
-    ManagedToolPriceCard("jina-ai", "page", "0.001", 0, LAST_VERIFIED_DATE, "https://jina.ai/reader/#pricing"),
-    ManagedToolPriceCard("serper", "search", "0.001", 0, LAST_VERIFIED_DATE, "https://serper.dev/"),
-    ManagedToolPriceCard("serpapi", "search", "0.015", 0, LAST_VERIFIED_DATE, "https://serpapi.com/pricing"),
-    ManagedToolPriceCard("apify", "call", "0.010", 0, LAST_VERIFIED_DATE, "https://apify.com/pricing"),
-    ManagedToolPriceCard("browserbase", "session", "0.020", 0, LAST_VERIFIED_DATE, "https://www.browserbase.com/pricing"),
-    ManagedToolPriceCard("scrapegraphai", "page", "0.010", 0, LAST_VERIFIED_DATE, "https://scrapegraphai.com/pricing"),
-    ManagedToolPriceCard("spider-cloud", "page", "0.0005", 0, LAST_VERIFIED_DATE, "https://spider.cloud/pricing"),
-    ManagedToolPriceCard("wolfram-alpha", "query", "0.005", 0, LAST_VERIFIED_DATE, "https://products.wolframalpha.com/api/pricing"),
-    ManagedToolPriceCard("openweather", "call", "0.0015", 0, LAST_VERIFIED_DATE, "https://openweathermap.org/price"),
-    ManagedToolPriceCard("sec-edgar", "query", "0", 0, LAST_VERIFIED_DATE, "https://www.sec.gov/edgar/sec-api-documentation"),
-    ManagedToolPriceCard("kagi", "search", "0.025", 0, LAST_VERIFIED_DATE, "https://help.kagi.com/kagi/api/search.html"),
-    ManagedToolPriceCard("you-com", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://documentation.you.com/api-reference/pricing"),
-    ManagedToolPriceCard("diffbot", "page", "0.010", 0, LAST_VERIFIED_DATE, "https://www.diffbot.com/pricing/"),
-    ManagedToolPriceCard("scrapingbee", "page", "0.002", 0, LAST_VERIFIED_DATE, "https://www.scrapingbee.com/pricing/"),
-    ManagedToolPriceCard("zenrows", "page", "0.002", 0, LAST_VERIFIED_DATE, "https://www.zenrows.com/pricing"),
-    ManagedToolPriceCard("linkup", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://www.linkup.so/pricing"),
-    ManagedToolPriceCard("valyu", "search", "0.006", 0, LAST_VERIFIED_DATE, "https://www.valyu.network/pricing"),
-    ManagedToolPriceCard("arxiv-papers-mcp", "query", "0", 0, LAST_VERIFIED_DATE, "https://info.arxiv.org/help/api/index.html"),
-    ManagedToolPriceCard("noaa-weather-mcp", "query", "0", 0, LAST_VERIFIED_DATE, "https://www.weather.gov/documentation/services-web-api"),
+    ManagedToolPriceCard(
+        "parallel-search",
+        "search",
+        "0.005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://docs.parallel.ai/pricing",
+    ),
+    ManagedToolPriceCard(
+        "parallel-task",
+        "task",
+        "0.025",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://docs.parallel.ai/pricing",
+    ),
+    ManagedToolPriceCard(
+        "exa", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://exa.ai/pricing"
+    ),
+    ManagedToolPriceCard(
+        "firecrawl",
+        "page",
+        "0.001",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.firecrawl.dev/pricing",
+    ),
+    ManagedToolPriceCard(
+        "perplexity",
+        "query",
+        "0.005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://docs.perplexity.ai/guides/pricing",
+    ),
+    ManagedToolPriceCard(
+        "tavily",
+        "search",
+        "0.008",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://tavily.com/#pricing",
+    ),
+    ManagedToolPriceCard(
+        "brave-search",
+        "search",
+        "0.005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://brave.com/search/api/",
+    ),
+    ManagedToolPriceCard(
+        "jina-ai",
+        "page",
+        "0.001",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://jina.ai/reader/#pricing",
+    ),
+    ManagedToolPriceCard(
+        "serper", "search", "0.001", 0, LAST_VERIFIED_DATE, "https://serper.dev/"
+    ),
+    ManagedToolPriceCard(
+        "serpapi",
+        "search",
+        "0.015",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://serpapi.com/pricing",
+    ),
+    ManagedToolPriceCard(
+        "apify", "call", "0.010", 0, LAST_VERIFIED_DATE, "https://apify.com/pricing"
+    ),
+    ManagedToolPriceCard(
+        "browserbase",
+        "session",
+        "0.020",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.browserbase.com/pricing",
+    ),
+    ManagedToolPriceCard(
+        "scrapegraphai",
+        "page",
+        "0.010",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://scrapegraphai.com/pricing",
+    ),
+    ManagedToolPriceCard(
+        "spider-cloud",
+        "page",
+        "0.0005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://spider.cloud/pricing",
+    ),
+    ManagedToolPriceCard(
+        "wolfram-alpha",
+        "query",
+        "0.005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://products.wolframalpha.com/api/pricing",
+    ),
+    ManagedToolPriceCard(
+        "openweather",
+        "call",
+        "0.0015",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://openweathermap.org/price",
+    ),
+    ManagedToolPriceCard(
+        "sec-edgar",
+        "query",
+        "0",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.sec.gov/edgar/sec-api-documentation",
+    ),
+    ManagedToolPriceCard(
+        "kagi",
+        "search",
+        "0.025",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://help.kagi.com/kagi/api/search.html",
+    ),
+    ManagedToolPriceCard(
+        "you-com",
+        "search",
+        "0.005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://documentation.you.com/api-reference/pricing",
+    ),
+    ManagedToolPriceCard(
+        "diffbot",
+        "page",
+        "0.010",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.diffbot.com/pricing/",
+    ),
+    ManagedToolPriceCard(
+        "scrapingbee",
+        "page",
+        "0.002",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.scrapingbee.com/pricing/",
+    ),
+    ManagedToolPriceCard(
+        "zenrows",
+        "page",
+        "0.002",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.zenrows.com/pricing",
+    ),
+    ManagedToolPriceCard(
+        "linkup",
+        "search",
+        "0.005",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.linkup.so/pricing",
+    ),
+    ManagedToolPriceCard(
+        "valyu",
+        "search",
+        "0.006",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.valyu.network/pricing",
+    ),
+    ManagedToolPriceCard(
+        "arxiv-papers-mcp",
+        "query",
+        "0",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://info.arxiv.org/help/api/index.html",
+    ),
+    ManagedToolPriceCard(
+        "noaa-weather-mcp",
+        "query",
+        "0",
+        0,
+        LAST_VERIFIED_DATE,
+        "https://www.weather.gov/documentation/services-web-api",
+    ),
 )
 
 _CARD_INDEX: dict[str, ManagedToolPriceCard] = {
@@ -121,7 +288,9 @@ def rate_managed_tool_call(
     dimension = "mcp_managed_calls" if is_managed else "mcp_byo_calls"
     exec_fee = 0
     if free_allowance_exhausted:
-        exec_fee = MANAGED_EXECUTION_FEE_MICROS if is_managed else BYO_EXECUTION_FEE_MICROS
+        exec_fee = (
+            MANAGED_EXECUTION_FEE_MICROS if is_managed else BYO_EXECUTION_FEE_MICROS
+        )
     upstream_micros = 0
     if is_managed and vendor_units > 0:
         card = get_managed_tool_price_card(app_id)
@@ -160,7 +329,9 @@ def sync_managed_tool_price_cards(*, cache_backend: Any = None) -> dict[str, Any
 
     if cache_backend is not None:
         try:
-            cache_backend.set("agentcc:managed_tool_price_cards:v1", payload, timeout=86400)
+            cache_backend.set(
+                "agentcc:managed_tool_price_cards:v1", payload, timeout=86400
+            )
         except Exception as exc:  # noqa: BLE001 - cache backend failure must not hide payload
             logger.warning("managed_tool_pricing_cache_write_failed", error=str(exc))
 

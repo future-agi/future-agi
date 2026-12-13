@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 from django.core.exceptions import ValidationError
 
@@ -29,7 +27,10 @@ def test_paid_org_retention_never_falls_to_14_days():
 
 def test_single_retention_confirmation_field():
     assert rp.normalize_retention_confirmation({"confirm_shorten": True}) is True
-    assert rp.normalize_retention_confirmation({"confirm_shorten": False, "confirm": True}) is False
+    assert (
+        rp.normalize_retention_confirmation({"confirm_shorten": False, "confirm": True})
+        is False
+    )
     assert rp.normalize_retention_confirmation({"confirm": True}) is True
     assert rp.normalize_retention_confirmation({}) is False
 

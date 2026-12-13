@@ -24,13 +24,12 @@ class UsageConfig(AppConfig):
         Create usage entries after migrations are complete.
         This ensures tables exist before we try to insert data.
         """
-        from ee.usage.utils.usage_entries import create_usage_entries
-
         from django.core.management import call_command, get_commands
         from django.db import connection
 
         from ee.usage.models.usage import PlanEntitlement
         from ee.usage.services.config import BillingConfigError
+        from ee.usage.utils.usage_entries import create_usage_entries
 
         try:
             create_usage_entries()

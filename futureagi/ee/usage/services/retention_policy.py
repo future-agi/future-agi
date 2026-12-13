@@ -32,6 +32,7 @@ try:
         normalize_retention_data_type,
     )
 except ModuleNotFoundError:
+
     class GatewayLogStorageModeChoices:  # type: ignore[no-redef]
         OFF = "off"
         RAW_050 = "raw_050"
@@ -53,10 +54,15 @@ except ModuleNotFoundError:
 
     def normalize_gateway_log_storage_mode(mode: str | None) -> str:  # type: ignore[misc]
         val = str(mode or GatewayLogStorageModeChoices.RAW_050).strip().lower()
-        return val if val in ("off", "raw_050", "observe_100") else GatewayLogStorageModeChoices.RAW_050
+        return (
+            val
+            if val in ("off", "raw_050", "observe_100")
+            else GatewayLogStorageModeChoices.RAW_050
+        )
 
     def normalize_retention_data_type(data_type: str | None) -> str:  # type: ignore[misc]
         return str(data_type or "").strip().lower()
+
 
 logger = structlog.get_logger(__name__)
 
@@ -1406,7 +1412,9 @@ def effective_gateway_log_retention_days(
     return min(candidates) if candidates else None
 
 
-def effective_paid_org_retention_floor(plan: str | None, configured_days: int | None) -> int:
+def effective_paid_org_retention_floor(
+    plan: str | None, configured_days: int | None
+) -> int:
     """OME-2052: Paid orgs (Team/Business/Enterprise) must never fall back to 14-day free retention."""
     norm = str(plan or "developer").strip().lower()
     floor_days = PAID_ORG_MINIMUM_RETENTION_DAYS.get(norm, 14)
@@ -1462,7 +1470,9 @@ def assert_retention_deletion_worker_available() -> None:
         )
 
 
-def get_retention_admin_readonly_fields(base_readonly: tuple[str, ...] = ()) -> tuple[str, ...]:
+def get_retention_admin_readonly_fields(
+    base_readonly: tuple[str, ...] = (),
+) -> tuple[str, ...]:
     """OME-1660 AC1: Mark retention_days and pending_days read-only in Django admin
     when `_retention_deletion_worker_available()` is False."""
     if _retention_deletion_worker_available():

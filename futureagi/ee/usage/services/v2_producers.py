@@ -10,7 +10,9 @@ from ee.usage.services.emitter import emit
 
 
 def _deterministic_event_id(prefix: str, org_id: str, dedup_key: str) -> str:
-    digest = hashlib.sha256(f"{prefix}:{org_id}:{dedup_key}".encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha256(
+        f"{prefix}:{org_id}:{dedup_key}".encode("utf-8")
+    ).hexdigest()[:24]
     return f"{prefix}:{digest}"
 
 
@@ -29,7 +31,9 @@ def emit_memory_storage_gib_hours(
         org_id=str(org_id),
         event_type="memory_storage_gib_hours",
         amount=round(float(gib_hours), 6),
-        event_id=_deterministic_event_id("mem-storage", str(org_id), f"{namespace}:{window_id}"),
+        event_id=_deterministic_event_id(
+            "mem-storage", str(org_id), f"{namespace}:{window_id}"
+        ),
         properties={
             "namespace": namespace,
             "window_id": window_id,

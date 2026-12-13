@@ -49,7 +49,9 @@ def _authenticate_org_api_key(api_key: str, secret_key: str) -> OrgApiKey:
         .first()
     )
     stored_secret = str(getattr(key, "secret_key", "") or "")
-    matched = hmac.compare_digest(stored_secret.encode("utf-8"), secret_key.encode("utf-8"))
+    matched = hmac.compare_digest(
+        stored_secret.encode("utf-8"), secret_key.encode("utf-8")
+    )
     if key is None or not stored_secret or not matched:
         raise AuthenticationFailed("Invalid API key")
     expires_at = getattr(key, "expires_at", None)

@@ -1369,10 +1369,18 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
 
 
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
-    from simulate.services.harness_failure_attribution import (
-        Attribution,
-        attribution_enabled,
-    )
+    try:
+        from simulate.services.harness_failure_attribution import (
+            Attribution,
+            attribution_enabled,
+        )
+    except ModuleNotFoundError:
+
+        class Attribution:  # type: ignore[no-redef]
+            PLATFORM_INTERNAL = "platform_internal"
+
+        def attribution_enabled() -> bool:
+            return False
 
     if (
         attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
@@ -1596,6 +1604,7 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
     try:
         from simulate.services.harness_failure_attribution import attribution_enabled
     except ModuleNotFoundError:
+
         def attribution_enabled() -> bool:
             return False
 

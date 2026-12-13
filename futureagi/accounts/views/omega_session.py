@@ -109,14 +109,18 @@ class OmegaSessionExchangeView(APIView):
         organization = getattr(request.user, "organization", None)
         workspace = getattr(request, "workspace", None)
         if organization is None or workspace is None:
-            raise PermissionDenied("Current organization and workspace access is required")
+            raise PermissionDenied(
+                "Current organization and workspace access is required"
+            )
         _assert_selected_context(request, "X-Organization-Id", organization.pk)
         _assert_selected_context(request, "X-Workspace-Id", workspace.pk)
 
         auth_method = getattr(request, "omega_auth_method", None)
         if auth_method == API_KEY:
             if validated_data.get("count") is not None:
-                raise ValidationError({"count": ["Batch assertions require a browser session."]})
+                raise ValidationError(
+                    {"count": ["Batch assertions require a browser session."]}
+                )
             if validated_data.get("purpose") in HUMAN_ONLY_PURPOSES:
                 raise PermissionDenied("This purpose requires a browser session")
             key = OrgApiKey.objects.filter(
@@ -142,7 +146,11 @@ class OmegaSessionExchangeView(APIView):
         ):
             raise AuthenticationFailed("Invalid browser access token")
 
-        org_mgr = getattr(OrganizationMembership, "no_workspace_objects", OrganizationMembership.objects)
+        org_mgr = getattr(
+            OrganizationMembership,
+            "no_workspace_objects",
+            OrganizationMembership.objects,
+        )
         membership = (
             org_mgr.select_related("organization")
             .filter(user=request.user, organization=organization, is_active=True)
@@ -153,9 +161,13 @@ class OmegaSessionExchangeView(APIView):
             pk=workspace.pk, organization=organization, is_active=True
         ).first()
         if membership is None or current_workspace is None:
-            raise PermissionDenied("Current organization and workspace access is required")
+            raise PermissionDenied(
+                "Current organization and workspace access is required"
+            )
 
-        wsm_mgr = getattr(WorkspaceMembership, "no_workspace_objects", WorkspaceMembership.objects)
+        wsm_mgr = getattr(
+            WorkspaceMembership, "no_workspace_objects", WorkspaceMembership.objects
+        )
         workspace_membership = wsm_mgr.filter(
             user=request.user, workspace=workspace, is_active=True
         ).first()

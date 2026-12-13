@@ -75,7 +75,6 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
-from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
     MAX_KB_SIZE,
@@ -313,7 +312,10 @@ from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_limit_reached_response,
+)
 from model_hub.views.utils.evals import process_eval_for_single_row
 from model_hub.views.utils.utils import (
     get_recommendations,
@@ -1490,7 +1492,9 @@ class AddAsNewDataset(APIView):
                         or call_log_row.status
                         == APICallStatusChoices.RESOURCE_LIMIT.value
                     ):
-                        return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                        return dataset_row_limit_reached_response(
+                            ROW_LIMIT_REACHED_MESSAGE
+                        )
                     call_log_row.status = APICallStatusChoices.SUCCESS.value
                     call_log_row.save()
             # ---------------------------------------------------------

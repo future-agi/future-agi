@@ -68,7 +68,9 @@ def assert_invoice_belongs_to_org(invoice_org_id: str, request_org_id: str) -> N
         raise PermissionError("invoice_org_mismatch")
 
 
-def require_non_stub_tool_charge(charge_micros: int | None, *, tool_id: str, free_tool: bool = False) -> int:
+def require_non_stub_tool_charge(
+    charge_micros: int | None, *, tool_id: str, free_tool: bool = False
+) -> int:
     """OME-2052 item 6: Reject silent $0 stub fallback charges on paid managed tools."""
     if charge_micros is None:
         raise ValueError(f"missing tool price for {tool_id}; refusing $0 stub fallback")

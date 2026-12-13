@@ -35,9 +35,7 @@ class RLBillingPreflightError(RuntimeError):
 
     def __init__(self, report: RLBillingPreflightReport):
         self.report = report
-        super().__init__(
-            "RL billing preflight blocked: " + "; ".join(report.blockers)
-        )
+        super().__init__("RL billing preflight blocked: " + "; ".join(report.blockers))
 
 
 def run_rl_billing_preflight(
@@ -49,7 +47,9 @@ def run_rl_billing_preflight(
     """Inspect deployment mode, billing state, allowed models, and callback readiness."""
     source = env if env is not None else os.environ
     cloud_deployment = (source.get("CLOUD_DEPLOYMENT") or "").strip().upper()
-    deployment_mode = "cloud" if cloud_deployment and cloud_deployment != "FALSE" else "oss"
+    deployment_mode = (
+        "cloud" if cloud_deployment and cloud_deployment != "FALSE" else "oss"
+    )
     billing_flag = (source.get("BILLING_V2_ENABLED") or "").strip().lower()
     billing_enabled = deployment_mode == "cloud" or billing_flag in ("1", "true", "yes")
     callback_url = (
@@ -70,11 +70,17 @@ def run_rl_billing_preflight(
 
     blockers: list[str] = []
     if not billing_enabled:
-        blockers.append("billing_disabled: workspace billing is off in current deployment mode")
+        blockers.append(
+            "billing_disabled: workspace billing is off in current deployment mode"
+        )
     if not callback_ready:
-        blockers.append("callback_unconfigured: SIMULATE_RL_CALLBACK_URL / HOSTED_HARNESS_CALLBACK_BASE_URL is missing")
+        blockers.append(
+            "callback_unconfigured: SIMULATE_RL_CALLBACK_URL / HOSTED_HARNESS_CALLBACK_BASE_URL is missing"
+        )
     if not models:
-        blockers.append("no_allowed_models: configure at least one allowed model for RL billing lane")
+        blockers.append(
+            "no_allowed_models: configure at least one allowed model for RL billing lane"
+        )
 
     report = RLBillingPreflightReport(
         deployment_mode=deployment_mode,
@@ -110,8 +116,12 @@ def run_capped_rl_episode_fixture(
             "status_code": 402,
             "charged_usd": Decimal("0.0000"),
         }
-    vcpu_usd = (Decimal(str(sandbox_seconds)) * Decimal(str(vcpu)) / Decimal("3600")) * Decimal("0.048")
-    ram_usd = (Decimal(str(sandbox_seconds)) * Decimal(str(ram_gib)) / Decimal("3600")) * Decimal("0.015")
+    vcpu_usd = (
+        Decimal(str(sandbox_seconds)) * Decimal(str(vcpu)) / Decimal("3600")
+    ) * Decimal("0.048")
+    ram_usd = (
+        Decimal(str(sandbox_seconds)) * Decimal(str(ram_gib)) / Decimal("3600")
+    ) * Decimal("0.015")
     total_usd = (episode_model_usd + vcpu_usd + ram_usd).quantize(Decimal("0.0001"))
     if total_usd > max_credits:
         return {

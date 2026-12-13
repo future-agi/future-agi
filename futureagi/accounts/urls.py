@@ -13,12 +13,12 @@ from accounts.views.gcp_marketplace import (
     gcp_marketplace_verify_token,
 )
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
+from accounts.views.omega_session import OmegaSessionExchangeView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
     get_current_organization,
 )
-from accounts.views.omega_session import OmegaSessionExchangeView
 from accounts.views.organization_views import (
     CreateAdditionalOrganizationView,
     OrganizationCreateAPIView,
@@ -417,7 +417,7 @@ omega_session_urls = [
 
 urlpatterns = (
     omega_session_urls
-    +     auth_urls
+    + auth_urls
     + signup_urls
     + user_urls
     + keys_urls
