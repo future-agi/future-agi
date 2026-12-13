@@ -134,6 +134,7 @@ _KNOWN_PROVIDERS = (
     ProviderChoices.VAPI,
     ProviderChoices.BLAND,
     ProviderChoices.RETELL,
+    ProviderChoices.TWILIO,
 )
 
 

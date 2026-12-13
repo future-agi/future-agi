@@ -18,11 +18,13 @@ from simulate.serializers.websocket_fields import (
     WebsocketUrlField,
 )
 from simulate.services.agent_definition import (
+    KNOWLEDGE_BASE_NOT_FOUND,
     MASKED_VALUE,
     CredentialsNeedReentry,
     WebsocketFields,
     is_masked,
     merge_websocket_secrets,
+    scoped_knowledge_base_queryset,
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -40,6 +42,31 @@ def _validate_legacy_livekit_url(value):
 
 
 _LIVEKIT_URL_VALIDATOR = _validate_legacy_livekit_url
+
+
+def _scope_knowledge_base_field(serializer: serializers.Serializer) -> None:
+    kb_field = serializer.fields.get("knowledge_base")
+    if not isinstance(kb_field, serializers.PrimaryKeyRelatedField):
+        return
+    if isinstance(serializer.instance, AgentDefinition):
+        kb_field.queryset = scoped_knowledge_base_queryset(
+            agent=serializer.instance,
+        )
+        return
+    request = serializer.context.get("request")
+    if request is None:
+        return
+    user = getattr(request, "user", None)
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(user, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        workspace = getattr(user, "workspace", None)
+    kb_field.queryset = scoped_knowledge_base_queryset(
+        organization=organization,
+        workspace=workspace,
+    )
 
 
 def _extract_credentials_input(
@@ -200,6 +227,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Headers to be sent to the websocket server",
     )
+    knowledge_base = serializers.PrimaryKeyRelatedField(
+        queryset=KnowledgeBaseFile.objects.none(),
+        required=False,
+        allow_null=True,
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
+    )
 
     class Meta:
         model = AgentDefinition
@@ -242,6 +275,10 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "workspace",
             "observability_provider",
         ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _scope_knowledge_base_field(self)
 
     def to_internal_value(self, data):
         if isinstance(data, dict):
@@ -623,6 +660,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
         allow_null=True,
         default=None,
         many=False,
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
     )
 
     # LiveKit fields are write-only (see AgentDefinitionSerializer for the
@@ -680,24 +718,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        organization = None
-        instance = self.instance
-        request = self.context.get("request")
-        if (
-            isinstance(instance, AgentDefinition)
-            and getattr(instance, "organization", None)
-            and getattr(instance, "workspace", None)
-        ):
-            organization = instance.organization
-        if organization is None:
-            if request is not None and hasattr(request.user, "organization"):
-                organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-        else:
-            self.fields["knowledge_base"].queryset = KnowledgeBaseFile.objects.filter(
-                organization=organization
-            )
+        _scope_knowledge_base_field(self)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
