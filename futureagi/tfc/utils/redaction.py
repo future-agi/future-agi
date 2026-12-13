@@ -11,6 +11,21 @@ _URL_PASSWORD = re.compile(
 # ?password=... / &password=... -- redis-py and ClickHouse read it there too.
 _QUERY_PASSWORD = re.compile(r"(?P<head>[?&]password=)[^&#\s]*")
 
+# scheme://userinfo@host -- matches both user:password@ and token-only userinfo
+# (e.g. git/HTTP bearer tokens embedded in a URL). Runs greedily to the last
+# "@" inside the authority so email-as-username and "@" inside passwords are
+# fully redacted, while stopping at quotes, angle brackets, and delimiters so
+# adjacent JSON fields or text are never crossed.
+_URL_USERINFO = re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.\-]*://)[^/?#\s\"'<>]+@")
+# Sensitive credential query/fragment parameters (case-insensitive).
+_QUERY_CREDENTIAL = re.compile(
+    r"(?i)(?P<head>[?&#](?:password|passwd|pwd|token|access_token|refresh_token|"
+    r"id_token|auth_token|session_token|api_key|api-key|apikey|x-api-key|key|"
+    r"secret|client_secret|private_key|auth|authorization|sig|signature|"
+    r"x-amz-signature|x-amz-credential|x-amz-security-token|"
+    r"x-goog-signature|x-goog-credential)=)[^&#\s\"'<>]*"
+)
+
 
 def redact_url_credentials(text: str) -> str:
     """Mask every URL password in ``text``.
@@ -22,6 +37,17 @@ def redact_url_credentials(text: str) -> str:
     """
     text = _URL_PASSWORD.sub(r"\g<head>:***@", text)
     return _QUERY_PASSWORD.sub(r"\g<head>***", text)
+
+
+def redact_credential_urls(text: str) -> str:
+    """Replace embedded URL credentials and credential query parameters with ``[REDACTED]``.
+
+    Covers both ``scheme://user:password@host`` and ``scheme://token@host``
+    userinfo forms as well as credential-bearing query parameters, while
+    preserving non-credential URLs and query parameters.
+    """
+    text = _URL_USERINFO.sub(r"\g<head>[REDACTED]@", text)
+    return _QUERY_CREDENTIAL.sub(r"\g<head>[REDACTED]", text)
 
 
 def redact_secret(text: str, secret: str) -> str:
