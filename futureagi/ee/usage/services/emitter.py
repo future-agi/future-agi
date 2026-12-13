@@ -118,7 +118,7 @@ _DEFAULT_EMIT = emit
 
 def emit_with_ack(event: UsageEvent) -> bool:
     """Emit a usage event and return True iff it was written to the Redis Stream."""
-    current_emit = getattr(sys.modules[__name__], "emit")
+    current_emit = sys.modules[__name__].__dict__.get("emit")
     if current_emit is not _DEFAULT_EMIT:
         res: object = current_emit(event)
         return res is not False
