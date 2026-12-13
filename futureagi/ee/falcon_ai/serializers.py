@@ -43,10 +43,7 @@ class MessageSerializer(serializers.ModelSerializer):
                 if isinstance(item, dict) and item.get("id")
             ]
             by_id = (
-                {
-                    str(ff.id): ff
-                    for ff in FalconFile.objects.filter(id__in=file_ids)
-                }
+                {str(ff.id): ff for ff in FalconFile.objects.filter(id__in=file_ids)}
                 if file_ids
                 else {}
             )
