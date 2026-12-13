@@ -626,6 +626,27 @@ def _soft_delete_run_test_eval_configs(run_test):
     )
 
 
+def _environment_owned_refusal(gm, run_test):
+    """A 409 while an environment owns the run test, else None. Deleting it would
+    drop the environment's evals and hide its runs while it still accepts new ones.
+
+    Only the authored parent counts: deleting an environment hides it but leaves
+    its run jobs live, and those must not keep the run test undeletable."""
+    from simulate.models import HostedHarnessJob
+
+    owned = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test.id, environment__isnull=True
+    ).exists()
+    if not owned:
+        return None
+    return gm.custom_error_response(
+        status.HTTP_409_CONFLICT,
+        "This run test belongs to an environment, so it can't be deleted."
+        " Delete the environment instead.",
+        code="run_test_in_use",
+    )
+
+
 class RecordingVerdictUnavailable(RuntimeError):
     """Whether a read's runs keep their call recordings could not be answered."""
 
@@ -1100,6 +1121,10 @@ class RunTestDetailView(APIView):
             run_test = get_object_or_404(
                 RunTest, id=run_test_id, organization=user_organization, deleted=False
             )
+
+            refusal = _environment_owned_refusal(self.gm, run_test)
+            if refusal is not None:
+                return refusal
 
             # Soft delete the run test
             _soft_delete_run_test_eval_configs(run_test)
@@ -5092,6 +5117,10 @@ class RunTestDeleteView(APIView):
                 return self.gm.bad_request(
                     "Cannot delete a run test that has test executions currently running."
                 )
+
+            refusal = _environment_owned_refusal(self.gm, run_test)
+            if refusal is not None:
+                return refusal
 
             # Soft delete the run test
             _soft_delete_run_test_eval_configs(run_test)

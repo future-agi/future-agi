@@ -246,7 +246,7 @@ export default function AgentReadingState({ agent }) {
     );
   }
 
-  if (agent.foundCheck?.required && newest.check !== "failed") {
+  if (agent.foundCheck?.required && newest.check === "passed") {
     return (
       <>
         <Alert

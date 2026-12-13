@@ -9350,7 +9350,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -9678,7 +9680,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -10788,7 +10792,7 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
@@ -11012,7 +11016,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11122,6 +11127,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11217,10 +11225,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11475,7 +11580,7 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
@@ -11699,7 +11804,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11809,6 +11915,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11904,10 +12013,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -21777,7 +21983,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21866,7 +22072,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -22047,6 +22253,15 @@
               "month"
             ],
             "default": "day"
+          },
+          "query_mode": {
+            "title": "Query mode",
+            "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+            "type": "string",
+            "enum": [
+              "time_series",
+              "distribution"
+            ]
           },
           "metrics": {
             "type": "array",
@@ -22541,6 +22756,7 @@
             "project_ids",
             "time_range",
             "granularity",
+            "query_mode",
             "metrics",
             "filters",
             "breakdowns",

@@ -4383,6 +4383,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # failure; never rebuild telemetry from stale PostgreSQL rows.
             analytics = V2AnalyticsQueryService()
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            # A request that resolved no workspace queues no graph refresh.
+            graph_organization_id: str | None = (
+                str(project.organization_id)
+                if workspace_id and getattr(project, "organization_id", None)
+                else None
+            )
             try:
                 if metric_type == "SYSTEM_METRIC":
                     graph = fetch_system_metric_graph_ch(
@@ -4393,11 +4399,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         metric_id=metric_id,
                         observe_type="span",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
+                        organization_id=graph_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )
@@ -4410,11 +4412,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="span",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
+                        organization_id=graph_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )
@@ -4427,11 +4425,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="span",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
+                        organization_id=graph_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )

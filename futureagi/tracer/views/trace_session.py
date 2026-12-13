@@ -1995,7 +1995,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     req_data_config=req_data_config,
                     refresh=refresh,
                     wall_deadline_ms=graph_action_remaining_ms(deadline),
-                    organization_id=str(project.organization_id),
+                    # A request that resolved no workspace queues no refresh.
+                    organization_id=(
+                        str(project.organization_id)
+                        if getattr(request, "workspace", None)
+                        else None
+                    ),
                     workspace_id=(
                         str(request.workspace.id)
                         if getattr(request, "workspace", None)

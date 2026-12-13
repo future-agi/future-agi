@@ -37,6 +37,7 @@ from django.test import override_settings
 
 PROJECT_ID = "7c3a2b11-0000-4000-8000-00000000e001"
 ORGANIZATION_ID = "7c3a2b11-0000-4000-8000-00000000e0a1"
+WORKSPACE_ID = "7c3a2b11-0000-4000-8000-00000000e0b1"
 LO = datetime(2026, 9, 20, 0, 0, tzinfo=UTC)
 HI = LO + timedelta(hours=6)
 NAMESPACE = "observe-session-system-graph"
@@ -221,7 +222,9 @@ def _fetch(analytics, filters, metric_id="latency", **kwargs):
         filters=filters,
         interval="hour",
         req_data_config={"type": "SYSTEM_METRIC", "id": metric_id},
+        # As the view passes them: the request's organization and workspace.
         organization_id=ORGANIZATION_ID,
+        workspace_id=WORKSPACE_ID,
         **kwargs,
     )
 

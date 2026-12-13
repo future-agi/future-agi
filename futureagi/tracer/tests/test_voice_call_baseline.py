@@ -503,7 +503,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         trace_id=row["trace_id"],
         eval_config_ids_resolver=lambda _project_id: [],
         include_annotations=False,
-        deadline_ms=6000,
+        deadline_ms=trace_views.VOICE_CALL_DETAIL_DEADLINE_MS,
     )
     assert issued == ["detail identity row", "detail row"], issued
 

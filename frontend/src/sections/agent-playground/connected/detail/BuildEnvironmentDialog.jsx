@@ -396,14 +396,20 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     selectedAgentId: agent.id,
     refetchInterval: pollWhileChecking,
   });
-  const versions = useMemo(
+  const allVersions = useMemo(
     () =>
-      (list.data?.pages ?? [])
-        .flatMap((p) => p.results ?? [])
-        .map(toVersion)
-        .filter(readyToBuild),
+      (list.data?.pages ?? []).flatMap((p) => p.results ?? []).map(toVersion),
     [list.data],
   );
+  const versions = useMemo(
+    () => allVersions.filter(readyToBuild),
+    [allVersions],
+  );
+  const newestPending = useMemo(() => {
+    if (versions.length > 0) return null;
+    const newest = allVersions.find((v) => v.check !== "discarded") ?? null;
+    return newest?.check === "pending" ? newest : null;
+  }, [allVersions, versions.length]);
   const [versionId, setVersionId] = useState(agent.activeVersionId || "");
   const [name, setName] = useState(`${agent.name} environment`);
   const [scenarioText, setScenarioText] = useState(
@@ -446,6 +452,13 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // The version the preflight checked, read on its own: its failure says what fixes it.
   const checkedId = preflight.data?.version_id ?? null;
   const checked = useAgentVersion(agent.id, checkedId, { pollCheck: true });
+  const pendingVersion =
+    checked.data?.check === "pending" ? checked.data : newestPending;
+  const readingStep =
+    pendingVersion?.checkStep ??
+    (!version ? resolvedAgent.initialCheckStep ?? null : null);
+  const agentStillReading = readingStep === "reading";
+  const agentStillChecking = Boolean(pendingVersion || readingStep);
   const keyFailure = ["credentials_missing", "credentials_rejected"].includes(
     checked.data?.check === "failed" ? checked.data.checkFailure?.code : null,
   )
@@ -616,29 +629,37 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           ? "Name it first"
           : !scenarioCount
             ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
-            : !version
-              ? "Pick a version to build from"
-              : versionMissing
-                ? VERSION_MISSING_CHECKS[versionMissing.name]
-                : preflight.isLoading
-                  ? "Checking the version"
-                  : preflight.isError
-                    ? errorMessage(preflight.error)
-                    : rejectedKeys.length
-                      ? "Replace the rejected keys first"
-                      : preflight.data && !preflight.data.ok
-                        ? preflightInProgress
-                          ? "Wait for the checks to finish first"
-                          : preflightPending
-                            ? "Complete the pending checks first"
-                            : "Fix what the preflight found first"
-                        : "";
+            : agentStillReading
+              ? "This agent is still being read. Wait for reading to finish first."
+              : !version
+                ? preflightInProgress || agentStillChecking
+                  ? "Wait for the checks to finish first"
+                  : "Pick a version to build from"
+                : versionMissing
+                  ? VERSION_MISSING_CHECKS[versionMissing.name]
+                  : preflight.isLoading
+                    ? "Checking the version"
+                    : preflight.isError
+                      ? errorMessage(preflight.error)
+                      : rejectedKeys.length
+                        ? "Replace the rejected keys first"
+                        : preflight.data && !preflight.data.ok
+                          ? preflightInProgress
+                            ? "Wait for the checks to finish first"
+                            : preflightPending
+                              ? "Complete the pending checks first"
+                              : "Fix what the preflight found first"
+                          : agentStillChecking
+                            ? "Wait for the checks to finish first"
+                            : "";
   const canBuild =
     canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&
     !blocked &&
+    !agentStillChecking &&
+    !preflightInProgress &&
     !versionMissing &&
     !rejectedKeys.length &&
     !sources.blocked;
