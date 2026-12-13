@@ -77,7 +77,7 @@ _CHILD_SLOT_HEARTBEAT_SECONDS = float(
 async def _run_db(fn, /, *args, **kwargs):
     """Recycle the ORM connection and run ``fn`` on the query's own thread.
 
-    ``close_old_connections()`` must fire INSIDE the ``thread_sensitive``
+    ``close_old_connections()`` must fire INSIDE the worker
     executor thread that issues the query: Django connections are thread-local,
     so recycling from the async activity body heals the wrong thread and leaves
     the executor's stale (server-closed) handle in place.
@@ -85,9 +85,12 @@ async def _run_db(fn, /, *args, **kwargs):
 
     def _call():
         close_old_connections()
-        return fn(*args, **kwargs)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            close_old_connections()
 
-    return await sync_to_async(_call, thread_sensitive=True)()
+    return await sync_to_async(_call, thread_sensitive=False)()
 
 
 @activity.defn(name="build_runner_job")
@@ -1006,7 +1009,6 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
         )
 
     def _resolve() -> dict[str, str]:
-        close_old_connections()
         resolved: dict[str, str] = {}
         cache: dict[str, Any] = {}
         for ref in refs:
@@ -1020,7 +1022,7 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
                 resolved[str(key)] = str(value)
         return resolved
 
-    return await sync_to_async(_resolve, thread_sensitive=True)()
+    return await _run_db(_resolve)
 
 
 def _sink_env_bindings(job: dict[str, Any]) -> list[tuple[str, str]]:
@@ -1115,7 +1117,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                 resolved[str(key)] = str(value)
         return resolved
 
-    return await sync_to_async(_resolve, thread_sensitive=True)()
+    return await _run_db(_resolve)
 
 
 def _resolve_provider_credential(
