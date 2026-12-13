@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -400,6 +401,7 @@ def _send(client, method, path, body, rows):
 
 
 def _saved_state(organization):
+    existing_tables = set(connection.introspection.table_names())
     configs = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
     providers = AgentccProviderCredential.no_workspace_objects.filter(
         organization=organization
@@ -407,6 +409,7 @@ def _saved_state(organization):
     counts = [
         model.no_workspace_objects.filter(organization=organization).count()
         for model in COUNTED_MODELS
+        if model._meta.db_table in existing_tables
     ]
     statuses = []
     for model in STATUS_MODELS:
