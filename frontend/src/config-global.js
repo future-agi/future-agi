@@ -131,9 +131,9 @@ export const REACT_QUERY_DEVTOOLS_ENABLED =
   import.meta.env.VITE_REACT_QUERY_DEVTOOLS_ENABLED !== "false";
 export const GOOGLE_SITE_KEY = resolveGoogleSiteKey();
 export const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN;
-// Runtime > build-time. docker-entrypoint.sh does not write these, so a
-// deployment keeps its build's PostHog project; E2E flows that opt in to the
-// feature-flag mock add them to /config.js (e2e/lib/posthog-flags.ts).
+// Runtime > build-time. docker-entrypoint.sh writes these to /config.js only
+// when the container sets them, so a deployment that does not keeps its build's
+// PostHog project; the E2E PostHog cohort sets them to the flags mock.
 export const POSTHOG_KEY = readRuntimeString(
   "VITE_POSTHOG_KEY",
   import.meta.env.VITE_POSTHOG_KEY,

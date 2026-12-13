@@ -71,6 +71,16 @@ VITE_GROUND_TRUTH_DATASET_PAGE_SIZE
 VITE_DATASET_ROW_ADJACENCY_MAX_ROWS
 "
 
+# Written only when set to a non-empty value, after the names above. With
+# neither set, config.js is byte-for-byte what it is without this list, and the
+# build's own PostHog project stays in force (src/config-global.js reads a
+# non-blank runtime value first, then the build's). The E2E stack's PostHog
+# cohort sets both (e2e/stack/docker-compose.posthog-e2e.yml).
+OPTIONAL_CONFIG_NAMES="
+VITE_POSTHOG_KEY
+VITE_POSTHOG_HOST
+"
+
 write_config_entry() {
   config_name="$1"
   config_value=$(printenv "$config_name" 2>/dev/null || :)
@@ -86,6 +96,11 @@ if (: > "$CONFIG_PATH") 2>/dev/null; then
     printf '%s\n' 'window.__FUTURE_AGI_CONFIG__ = {'
     for config_name in $CONFIG_NAMES; do
       write_config_entry "$config_name"
+    done
+    for config_name in $OPTIONAL_CONFIG_NAMES; do
+      if [ -n "$(printenv "$config_name" 2>/dev/null || :)" ]; then
+        write_config_entry "$config_name"
+      fi
     done
     printf '%s\n' '};'
   } > "$CONFIG_PATH"
