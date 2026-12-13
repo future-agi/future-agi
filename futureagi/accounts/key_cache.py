@@ -51,10 +51,13 @@ def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
         return 0
     try:
         with _revocation_redis_client() as conn:
-            pipe = conn.pipeline(transaction=False)
-            for cache_key in cache_keys:
-                pipe.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
-            pipe.execute()
+            if len(cache_keys) == 1:
+                conn.publish(FI_AUTH_REVOKE_CHANNEL, cache_keys[0])
+            else:
+                pipe = conn.pipeline(transaction=False)
+                for cache_key in cache_keys:
+                    pipe.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
+                pipe.execute()
         return len(cache_keys)
     except Exception:
         logger.warning("fi_auth_revoke_publish_failed", exc_info=True)
