@@ -626,6 +626,8 @@ class AgentccGatewayViewSet(ViewSet):
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -633,9 +635,9 @@ class AgentccGatewayViewSet(ViewSet):
         permission_classes = list(self.permission_classes)
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permission_classes.append(IsOrgGatewayAdmin)
-        if self.action == "test_playground":
-            # The playground mints a gateway key for the user, so a session
-            # support started for the user may not run it, as with key create.
+        if self.action in ("test_playground", "read_mcp_resource", "get_mcp_prompt"):
+            # Playground key minting and admin MCP execution must not run from
+            # a support session started on behalf of a user.
             permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
@@ -2627,6 +2629,10 @@ class AgentccGatewayViewSet(ViewSet):
     @action(detail=True, methods=["post"], url_path="mcp-resources/read")
     def read_mcp_resource(self, request, pk=None):
         """Read an MCP resource through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can read MCP resources."
+            )
         org = self._current_org(request)
         if not org:
             return self._gm.bad_request("Organization context is required.")
@@ -2655,6 +2661,10 @@ class AgentccGatewayViewSet(ViewSet):
     @action(detail=True, methods=["post"], url_path="mcp-prompts/get")
     def get_mcp_prompt(self, request, pk=None):
         """Render an MCP prompt through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can render MCP prompts."
+            )
         org = self._current_org(request)
         if not org:
             return self._gm.bad_request("Organization context is required.")
