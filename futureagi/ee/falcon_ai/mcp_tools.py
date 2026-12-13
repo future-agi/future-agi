@@ -158,6 +158,64 @@ def _caller_connector_permissions(
     return True, can_write
 
 
+def _caller_has_connector_access(
+    connector: Any, caller: Any, workspace: Any = None
+) -> bool:
+    """Whether ``caller`` can still use ``connector``'s organization and
+    workspace, and ``workspace`` when given."""
+    can_access, _ = _caller_connector_permissions(connector, caller, workspace)
+    return can_access
+
+
+def check_connector_tool_attempt(
+    connector_id: Any,
+    tool_name: str,
+    caller: Any,
+    workspace: Any = None,
+    organization_id: Any = None,
+    expected_target: tuple[str, str] | None = None,
+) -> str | None:
+    """Return an unavailable message if ``connector_id``, ``tool_name``, or
+    ``caller`` access is no longer valid right now, else ``None``."""
+    from ee.falcon_ai.models import MCPConnector
+
+    qs = MCPConnector.objects.select_related("organization")
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+    if workspace is not None:
+        from model_hub.utils.workspace_scope import workspace_filter
+
+        qs = qs.filter(workspace_filter(workspace, field_name="workspace"))
+    try:
+        connector = qs.get(id=connector_id)
+    except MCPConnector.DoesNotExist:
+        return f"Tool '{tool_name}' is no longer available"
+
+    if (
+        expected_target is not None
+        and (connector.server_url, connector.transport) != expected_target
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    if not (
+        connector.is_active
+        and connector.is_verified
+        and any(
+            schema.get("name") == tool_name
+            for schema in _enabled_tool_schemas(connector)
+        )
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    can_access, can_write = _caller_connector_permissions(connector, caller, workspace)
+    if not can_access or (
+        not can_write and not _tool_name_is_read_only(connector, tool_name)
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    return None
+
+
 class MCPToolWrapper(BaseTool):
     """Wraps an external MCP tool so it looks like a native BaseTool.
 

@@ -31,6 +31,15 @@ class RequiredCoverage(unittest.TestCase):
             coverage['pattern']({'suites': []}, 'native')
 
     def test_registered_wheel_identity(self):
+        # The hosted default and the Blacksmith override are both this run's own runner.
+        for environment, runner in (
+            ("github", "ubuntu-24.04"),
+            ("blacksmith", "blacksmith-8vcpu-ubuntu-2404"),
+        ):
+            with self.subTest(environment=environment):
+                self.check_registered_wheel_identity(environment, runner)
+
+    def check_registered_wheel_identity(self, environment, runner):
         commit, sdk = 'a' * 40, 'b' * 40
         pair, wheel, application = 'c' * 64, 'd' * 64, 'e' * 64
         with tempfile.TemporaryDirectory() as tmp:
@@ -39,12 +48,12 @@ class RequiredCoverage(unittest.TestCase):
                 journey = case in ('j3', 'j4')
                 names = ['cold', 'configured'] if case == 'j4' else ['configured'] if journey else ['guest' if case == '063' else 'campaign']
                 records = [dict(name=n, status='completed' if journey else 'registered', product_head=commit, sdk_commit=sdk,
-                                environment='blacksmith', runner='blacksmith-8vcpu-ubuntu-2404', run_id='42',
+                                environment=environment, runner=runner, run_id='42',
                                 package_hashes=[wheel, application] if case == '063' else [wheel]) for n in names]
                 path = folder / ('skills-journey-' + case) / (case + '.json')
                 path.parent.mkdir()
-                path.write_text(json.dumps(dict(case=case, sha=commit, passed=True, count=1, environment='blacksmith',
-                                                runner='blacksmith-8vcpu-ubuntu-2404', run_id='42',
+                path.write_text(json.dumps(dict(case=case, sha=commit, passed=True, count=1, environment=environment,
+                                                runner=runner, run_id='42',
                                                 pair_sha256=pair, records=records)))
             def check():
                 return coverage['registered_passes'](folder, commit, sdk, pair, wheel, application, coverage['required_runs'](), '42')
@@ -69,15 +78,50 @@ class RequiredCoverage(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Wrong wheel'):
                     check()
             data['records'][0]['package_hashes'] = [wheel, application]
-            # Only this run's own Blacksmith journeys count; a GCP-labelled or
-            # another run's result is not evidence for this commit.
-            for field, bad in (('environment', 'gcp'), ('run_id', '43'), ('runner', 'blacksmith-16vcpu-ubuntu-2404')):
+            # Only this run's own runner journeys count; a GCP-labelled, an
+            # unknown runner or another run's result is not evidence for this commit.
+            for field, bad in (
+                ("environment", "gcp"),
+                ("run_id", "43"),
+                ("runner", "blacksmith-16vcpu-ubuntu-2404"),
+                ("runner", "ubuntu-latest"),
+                ("runner", "ubuntu-22.04"),
+                ("runner", "self-hosted"),
+            ):
                 path.write_text(json.dumps({**data, field: bad}))
                 with self.assertRaisesRegex(ValueError, 'Invalid or incomplete'):
                     check()
                 record = {**data['records'][0], field: bad}
                 path.write_text(json.dumps({**data, 'records': [record]}))
                 with self.assertRaisesRegex(ValueError, 'Invalid or incomplete'):
+                    check()
+            # Environment and runner are accepted only as one of the two exact pairs,
+            # never crossed, and every record must carry its file's own pair.
+            crossed = (
+                ("github", "blacksmith-8vcpu-ubuntu-2404"),
+                ("blacksmith", "ubuntu-24.04"),
+            )
+            if environment == "github":
+                other = ("blacksmith", "blacksmith-8vcpu-ubuntu-2404")
+            else:
+                other = ("github", "ubuntu-24.04")
+            for bad_environment, bad_runner in crossed:
+                pairs = dict(environment=bad_environment, runner=bad_runner)
+                records = [{**r, **pairs} for r in data["records"]]
+                for bad in (
+                    {**data, **pairs, "records": records},
+                    {**data, **pairs},
+                    {**data, "records": records},
+                ):
+                    path.write_text(json.dumps(bad))
+                    with self.assertRaisesRegex(ValueError, "Invalid or incomplete"):
+                        check()
+            # Each identity is valid alone, but a record must match its own file.
+            mixed = dict(environment=other[0], runner=other[1])
+            records = [{**r, **mixed} for r in data["records"]]
+            for bad in ({**data, "records": records}, {**data, **mixed}):
+                path.write_text(json.dumps(bad))
+                with self.assertRaisesRegex(ValueError, "Invalid or incomplete"):
                     check()
             path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, 'Actions run'):

@@ -1013,6 +1013,14 @@ def create_selected_harness_run(
         child_payload.pop("job_id", None)
         child_payload.pop("run_id", None)
 
+        from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
+            refuse_excessive_dial_calls,
+        )
+
+        refuse_disallowed_destination(child_payload)
+        refuse_excessive_dial_calls(child_payload)
+
         child, created = create_hosted_job(
             environment.organization,
             child_payload,

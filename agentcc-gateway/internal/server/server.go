@@ -83,6 +83,7 @@ type Server struct {
 	TenantStore      *tenant.Store
 	OrgProviderCache *providers.OrgProviderCache
 	asyncWorker      *async.Worker
+	asyncProviderFn  async.ProviderFunc
 	videoWorker      *lifecycle.Worker
 	videoExporter    otel.SpanExporter
 	videoInitErr     error
@@ -636,6 +637,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 	handlers.asyncWorker = asyncWorker
 	s.asyncWorker = asyncWorker
+	s.asyncProviderFn = asyncProviderFn
 	asyncWorker.Start()
 
 	// --- Phase 12A: Advanced routing initialization ---
