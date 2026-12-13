@@ -5102,7 +5102,10 @@ def _repository_agent_compatible(
                 alias for alias, value in _decoded_set(runtime).env.items() if value
             )
         except Exception:  # noqa: BLE001 - unreadable credentials fail closed
-            pass
+            logger.warning(
+                "harness_repository_agent_credentials_unreadable version=%s",
+                version.id,
+            )
     return all(alias in present for alias in required_aliases)
 
 
