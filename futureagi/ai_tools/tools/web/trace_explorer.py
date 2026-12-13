@@ -1041,9 +1041,11 @@ def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict |
 
     The span is served as its whole trace is: the trace is decided by every
     physical row of it, with one evidence read of its key, where the span
-    names a call or a simulation mark or the organization has any
-    simulation call; a withheld trace serves the span with no URL at all. A
-    read or lookup that fails serves no span: ``None``, or, with
+    names a call or a simulation mark (its resource attributes included) or
+    the organization has any simulation call, or else where one bounded probe
+    of its key finds a row of it with a resource mark path, as the lists
+    start the read; a withheld trace serves the span with no URL at all. A
+    probe, read or lookup that fails serves no span: ``None``, or, with
     ``raise_unavailable``, ``SpanReadUnavailable``, so that a caller can tell
     it from a span that is not there.
     """
@@ -1096,11 +1098,26 @@ def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict |
         metadata = full["metadata"]
         memo: dict = {}
         evidence: recordings.TraceEvidence | None = None
-        if recordings.spans_may_link_a_call(org, [(attributes, metadata)], memo):
+        starts = recordings.spans_may_link_a_call(
+            org,
+            [
+                (
+                    attributes,
+                    metadata,
+                    recordings.recording_resource_marks(span.resource_attrs),
+                )
+            ],
+            memo,
+        )
+        # One wall for the probe and the read, started after the lookup above.
+        deadline = ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
+        if starts or key in recordings.read_resource_marked_traces(
+            [key], execute=recordings.evidence_execute, deadline=deadline
+        ):
             evidence = recordings.read_trace_evidence(
                 [key],
                 execute=recordings.evidence_execute,
-                deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+                deadline=deadline,
                 memo=memo,
             )
         gate = recordings.TracePageRecordingGate(
