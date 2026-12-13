@@ -28,12 +28,6 @@ func newStreamState(model string) *streamState {
 
 // parseStreamData parses a Gemini SSE data payload and returns a StreamChunk.
 func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) {
-	// A failing upstream sends an error object in place of a chunk. Returned
-	// as an APIError so the read loop ends the stream with it.
-	if apiErr := parseStreamError(data); apiErr != nil {
-		return nil, apiErr
-	}
-
 	var resp geminiResponse
 	if err := json.Unmarshal([]byte(data), &resp); err != nil {
 		return nil, err
