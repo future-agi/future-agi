@@ -1068,6 +1068,13 @@ func flattenAttrs(m pcommon.Map) map[string]any {
 				}
 				return true
 			}
+		} else if text, keep, changed := adapter.NestedFileReadText(k, v); changed {
+			// Any other map or list is stored without the keys nested in
+			// it that name the namespace or a container by their own name.
+			if keep {
+				out[k] = text
+			}
+			return true
 		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
@@ -1278,6 +1285,14 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 					} else {
 						delete(attrs, key)
 					}
+				}
+			} else if cleaned, keep, changed := adapter.CheckNestedFileReadValue(key, value); changed {
+				// So is any other map or list, of the keys nested in it that
+				// name the namespace or a container by their own name.
+				if keep {
+					attrs[key] = cleaned
+				} else {
+					delete(attrs, key)
 				}
 			}
 		}

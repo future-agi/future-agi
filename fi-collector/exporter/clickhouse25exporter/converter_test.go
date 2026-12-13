@@ -386,6 +386,109 @@ func TestSpanEventsJSONChecksContainers(t *testing.T) {
 	}
 }
 
+// A key whose own name is in the namespace is evidence under any outer key,
+// in span, resource and event attributes: fi.skill holding
+// fi.skill.files_read.path, the same one level deeper, in a list item, in
+// eval_attributes and in container text. Keys outside the namespace stay.
+func TestConvertFileReadEvidenceNamedUnderAnOuterKey(t *testing.T) {
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	resource := rs.Resource().Attributes()
+	resource.PutEmptyMap("fi.skill").PutStr("fi.skill.files_read.path", "private-value")
+	resourceMeta := resource.PutEmptyMap("custom.meta")
+	resourceMeta.PutStr("fi.skill.files_read.path", "private-value")
+	resourceMeta.PutStr("note", "resource-kept")
+	resource.PutStr("fi", `{"fi.skill.files_read.path": "private-value", "other": "text-kept"}`)
+
+	attrs := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+	held := attrs.PutEmptyMap("fi.skill")
+	held.PutStr("fi.skill.files_read.path", "private-value")
+	held.PutStr("load", "skill-kept")
+	deeper := attrs.PutEmptyMap("fi").PutEmptyMap("skill").PutEmptyMap("fi.skill")
+	deeper.PutEmptyMap("fi.skill.files_read").PutStr("path", "private-value")
+	deeper.PutStr("load", "deep-kept")
+	item := attrs.PutEmptySlice("custom.items").AppendEmpty().SetEmptyMap()
+	item.PutStr("fi.skill.files_read.path", "private-value")
+	item.PutStr("name", "item-kept")
+	eval := attrs.PutEmptyMap("eval_attributes")
+	eval.PutEmptyMap("fi.skill").PutStr("fi.skill.files_read.path", "private-value")
+	eval.PutStr("kept", "eval-kept")
+	control := attrs.PutEmptyMap("custom.control")
+	control.PutEmptyMap("files_read").PutStr("path", "control-kept")
+	control.PutStr("other.files_read.path", "control-kept")
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private-value") {
+		t.Fatalf("file evidence named under an outer key reached storage: %s", wire)
+	}
+	for _, kept := range []string{"resource-kept", "text-kept", "skill-kept", "deep-kept", "item-kept", "eval-kept"} {
+		if !strings.Contains(string(wire), kept) {
+			t.Errorf("%s was not stored", kept)
+		}
+	}
+
+	resourceAttrs := rows[0]["resource_attrs"].(map[string]any)
+	if value, ok := resourceAttrs["fi.skill"]; ok {
+		t.Errorf("a resource container holding only evidence was stored: %#v", value)
+	}
+	extra := rows[0]["attributes_extra"].(map[string]any)
+	wantExtra := map[string]any{
+		"fi.skill":     map[string]any{"load": "skill-kept"},
+		"fi":           map[string]any{"skill": map[string]any{"fi.skill": map[string]any{"load": "deep-kept"}}},
+		"custom.items": []any{map[string]any{"name": "item-kept"}},
+		"custom.control": map[string]any{
+			"files_read":            map[string]any{"path": "control-kept"},
+			"other.files_read.path": "control-kept",
+		},
+	}
+	for key, want := range wantExtra {
+		if got := extra[key]; !reflect.DeepEqual(got, want) {
+			t.Errorf("attributes_extra[%q] = %#v, want %#v", key, got, want)
+		}
+	}
+	if got, ok := extra["eval_attributes"].(map[string]any); !ok || !reflect.DeepEqual(got, map[string]any{"kept": "eval-kept"}) {
+		t.Errorf("eval_attributes = %#v, want only the kept value", extra["eval_attributes"])
+	}
+}
+
+func TestSpanEventsJSONChecksKeysNamedUnderAnOuterKey(t *testing.T) {
+	events := ptrace.NewSpanEventSlice()
+	attrs := events.AppendEmpty().Attributes()
+	held := attrs.PutEmptyMap("fi.skill")
+	held.PutStr("fi.skill.files_read.path", "private-value")
+	held.PutStr("load", "map-kept")
+	item := attrs.PutEmptySlice("custom.items").AppendEmpty().SetEmptyMap()
+	item.PutStr("fi.skill.files_read.path", "private-value")
+	item.PutStr("name", "item-kept")
+	control := attrs.PutEmptyMap("custom.control")
+	control.PutEmptyMap("files_read").PutStr("path", "control-kept")
+
+	got := spanEventsJSON(events)
+	if strings.Contains(got, "private-value") {
+		t.Fatalf("file evidence named under an outer key was stored: %s", got)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil || len(decoded) != 1 {
+		t.Fatalf("span_events = %s (%v)", got, err)
+	}
+	stored, _ := decoded[0]["attributes"].(map[string]any)
+	want := map[string]any{
+		"fi.skill":       map[string]any{"load": "map-kept"},
+		"custom.items":   []any{map[string]any{"name": "item-kept"}},
+		"custom.control": map[string]any{"files_read": map[string]any{"path": "control-kept"}},
+	}
+	if !reflect.DeepEqual(stored, want) {
+		t.Fatalf("event attributes = %#v, want %#v", stored, want)
+	}
+}
+
 func TestConvertMinimalGenAISpan(t *testing.T) {
 	rows, err := Convert(buildOTLPSpan())
 	if err != nil {

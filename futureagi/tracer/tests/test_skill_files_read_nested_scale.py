@@ -15,7 +15,10 @@ from tracer.utils.skill_files_read import (
     ORDINAL_KEY,
     UNMANAGED_COUNT_KEY,
     _text_names_namespace,
+    events_as_sent,
     file_attributes_as_sent,
+    nonspan_attributes,
+    nonspan_attributes_as_sent,
     sanitize_skill_files_read,
 )
 from tracer.utils.trace_ingestion import _parse_otel_request
@@ -29,6 +32,8 @@ FIXTURE_PATH = (
     / "testdata"
     / "file_read_scale.json"
 )
+# Shared with the collector's Split tests (file_read_holders_test.go).
+NESTED_NAMES_PATH = FIXTURE_PATH.with_name("file_read_nested_names.json")
 
 
 def _scale_fixture():
@@ -352,3 +357,181 @@ def test_shared_fixture_holder_list_count_is_bounded_without_truncation():
             )
             assert len(cleaned["fi"]["skill"]) == expected_holders
             assert cleaned[ORDINAL_KEY] == list(range(MAX_ENTRIES))
+
+
+# Keys whose own name is in the namespace, or is a container key, nested under
+# an outer key whose path does not lead into the namespace: fi.skill holding
+# fi.skill.files_read.path is evidence as the same key is at the top.
+
+
+def _nested_name_cases():
+    return json.loads(NESTED_NAMES_PATH.read_text())["cases"]
+
+
+def _objects_from_text(values):
+    """Each top-level text value that holds a JSON object, read as that object:
+    the collector stores a cleaned container as text where Python stores the
+    object it reads as."""
+    result = {}
+    for key, value in values.items():
+        if isinstance(value, str):
+            try:
+                decoded = json.loads(value)
+            except ValueError:
+                decoded = None
+            if isinstance(decoded, dict):
+                value = decoded
+        result[key] = value
+    return result
+
+
+def test_shared_nested_name_cases_match_the_collector():
+    # The collector's Split tests read the same cases
+    # (TestSplitMatchesTheSharedNestedNameCases).
+    cases = _nested_name_cases()
+    assert cases
+    for case in cases:
+        expected = _objects_from_text(case["expected"])
+        attributes = case["attributes"]
+        direct = file_attributes_as_sent(attributes)
+        converted = file_attributes_as_sent(_parsed_wire_attributes(attributes))
+        for stored in (direct, converted):
+            assert PRIVATE_PATH not in json.dumps(stored), case["name"]
+            assert _objects_from_text(stored) == expected, case["name"]
+
+
+def test_the_exact_shape_alone_leaves_nothing_of_the_evidence():
+    attributes = {
+        "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH},
+        "kept": "yes",
+    }
+    assert file_attributes_as_sent(attributes) == {"kept": "yes"}
+    assert sanitize_skill_files_read(attributes) == {"kept": "yes"}
+    # OTLP conversion drops the nested key as it converts the container, which
+    # may then stay as an empty map; nothing of the evidence does.
+    converted = file_attributes_as_sent(_parsed_wire_attributes(attributes))
+    _assert_clean(converted)
+    assert converted["kept"] == "yes"
+
+
+def test_the_shape_one_level_deeper_and_split_by_a_nul_character():
+    attributes = {
+        "fi.skill": {
+            "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH, "load": "a"},
+            "meta": {"fi.skill.files\x00_read.path": PRIVATE_PATH, "note": "b"},
+        },
+    }
+    assert file_attributes_as_sent(attributes) == {
+        "fi.skill": {"fi.skill": {"load": "a"}, "meta": {"note": "b"}}
+    }
+
+
+def test_a_container_list_item_is_cleaned_item_by_item():
+    # The collector drops such a list whole; neither keeps the evidence.
+    attributes = {
+        "fi.skill": [{"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"}],
+    }
+    assert file_attributes_as_sent(attributes) == {"fi.skill": [{"load": "kept"}]}
+
+
+def test_nested_bounded_values_in_eval_attributes_keep_only_top_level_ones():
+    attributes = {
+        "eval_attributes": {
+            ORDINAL_KEY: [1],
+            "custom.meta": {ORDINAL_KEY: [2], UNMANAGED_COUNT_KEY: 3, "note": "kept"},
+            "fi.skill": {DROPPED_COUNT_KEY: 4, "load": "kept"},
+        },
+        ORDINAL_KEY: [5],
+    }
+    assert file_attributes_as_sent(attributes) == {
+        "eval_attributes": {
+            ORDINAL_KEY: [1],
+            "custom.meta": {"note": "kept"},
+            "fi.skill": {"load": "kept"},
+        },
+        ORDINAL_KEY: [5],
+    }
+
+
+def test_container_text_under_an_ordinary_key_is_read_and_cleaned():
+    text = json.dumps({"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"})
+    # Stored as the object the text reads as; the collector keeps it as text.
+    assert file_attributes_as_sent({"custom.meta": {"fi.skill": text}}) == {
+        "custom.meta": {"fi.skill": {"load": "kept"}}
+    }
+
+
+def test_nested_names_are_removed_from_resource_and_event_attributes():
+    held = {
+        "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"},
+        "custom.items": [{"fi.skill.files_read.path": PRIVATE_PATH, "name": "kept"}],
+        "kept": "yes",
+    }
+    expected = {
+        "fi.skill": {"load": "kept"},
+        "custom.items": [{"name": "kept"}],
+        "kept": "yes",
+    }
+    assert nonspan_attributes_as_sent(held) == expected
+    assert events_as_sent([{"name": "read", "attributes": held}]) == [
+        {"name": "read", "attributes": expected}
+    ]
+
+
+def test_the_exact_shape_reaches_no_stored_form():
+    row, ch = _stored(
+        {
+            "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"},
+            "eval_attributes": {
+                "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH},
+                "kept": "eval",
+            },
+            "kept": "top-level",
+        }
+    )
+    _assert_clean(row["span_attributes"])
+    _assert_clean(row["eval_attributes"])
+    _assert_clean(ch.attributes_extra)
+
+
+def test_ordinary_keys_outside_the_namespace_are_kept_as_sent():
+    attributes = {
+        "other.files_read.path": "kept-1",
+        "custom.meta": {
+            "files_read": {"path": "kept-2"},
+            "other.files_read.path": "kept-3",
+            "fi.skill.files_reader": "kept-4",
+        },
+        "custom.items": [{"files_read": "kept-5"}],
+        "fi.skill": {"load.files_read_count": "kept-6"},
+    }
+    assert file_attributes_as_sent(attributes) is attributes
+    assert nonspan_attributes_as_sent(attributes) is attributes
+    assert file_attributes_as_sent(_parsed_wire_attributes(attributes)) == attributes
+
+
+def test_eval_attributes_in_resource_and_event_attributes_are_cleaned():
+    # Resource and event attributes have no second pass for eval_attributes, so
+    # the map is cleaned where it stands, as the collector cleans it.
+    held = {
+        "eval_attributes": {
+            "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH},
+            "fi": {"skill": {"files_read": {"path": PRIVATE_PATH}}},
+            "kept": "x",
+        }
+    }
+    expected = {"eval_attributes": {"kept": "x"}}
+    assert nonspan_attributes_as_sent(held) == expected
+    assert nonspan_attributes(held) == expected
+    assert events_as_sent([{"name": "read", "attributes": held}]) == [
+        {"name": "read", "attributes": expected}
+    ]
+
+
+def test_container_names_holding_scalars_are_kept_at_any_depth():
+    attributes = {
+        "fi": 1,
+        "custom.meta": {"fi": 2, "fi.skill": True, "items": [{"fi": None}]},
+    }
+    assert sanitize_skill_files_read(attributes) is attributes
+    assert nonspan_attributes_as_sent(attributes) is attributes

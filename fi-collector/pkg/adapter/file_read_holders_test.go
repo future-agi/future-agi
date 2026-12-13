@@ -667,3 +667,205 @@ func TestSharedScaleFixtureMatchesCollectorBoundaries(t *testing.T) {
 		})
 	}
 }
+
+// nestedNameCase is a case of the fixture shared with the Python ingestion
+// tests: keys named in the namespace, or container keys, under an outer key
+// whose path does not lead into the namespace.
+type nestedNameCase struct {
+	Name       string         `json:"name"`
+	Attributes map[string]any `json:"attributes"`
+	Expected   map[string]any `json:"expected"`
+}
+
+func readNestedNameCases(t *testing.T) []nestedNameCase {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "file_read_nested_names.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []nestedNameCase `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Cases) == 0 {
+		t.Fatal("the shared fixture has no cases")
+	}
+	return fixture.Cases
+}
+
+// objectsFromText reads each top-level text value that holds a JSON object
+// as that object: Split stores a cleaned container as text where the Python
+// writers store the object it reads as.
+func objectsFromText(values map[string]any) map[string]any {
+	out := make(map[string]any, len(values))
+	for key, value := range values {
+		if text, ok := value.(string); ok {
+			var object map[string]any
+			if err := json.Unmarshal([]byte(text), &object); err == nil && object != nil {
+				out[key] = object
+				continue
+			}
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// The Python ingestion tests read the same fixture and must store the same
+// attributes (test_skill_files_read_nested_scale.py).
+func TestSplitMatchesTheSharedNestedNameCases(t *testing.T) {
+	for _, tc := range readNestedNameCases(t) {
+		t.Run(tc.Name, func(t *testing.T) {
+			attrs := pcommon.NewMap()
+			if err := attrs.FromRaw(tc.Attributes); err != nil {
+				t.Fatal(err)
+			}
+			attrsString := map[string]string{}
+			attrsNumber := map[string]float64{}
+			attrsBool := map[string]uint8{}
+			overflow := map[string]any{}
+			Split(attrs, attrsString, attrsNumber, attrsBool, overflow)
+			assertNoPath(t, attrsString, overflow)
+			if len(attrsNumber) != 0 || len(attrsBool) != 0 {
+				t.Fatalf("text values were stored as numbers or booleans: %v %v", attrsNumber, attrsBool)
+			}
+			stored := make(map[string]any, len(attrsString)+len(overflow))
+			for key, value := range attrsString {
+				stored[key] = value
+			}
+			for key, value := range overflow {
+				stored[key] = value
+			}
+			assertScaleJSON(t, objectsFromText(stored), objectsFromText(tc.Expected))
+		})
+	}
+}
+
+func TestSplitDropsEvidenceNamedUnderAnOuterKey(t *testing.T) {
+	cases := []struct {
+		name         string
+		build        func(pcommon.Map)
+		wantString   map[string]string
+		wantOverflow map[string]any
+	}{
+		{
+			name: "the exact shape, holding nothing else",
+			build: func(m pcommon.Map) {
+				m.PutEmptyMap("fi.skill").PutStr("fi.skill.files_read.path", privatePath)
+				m.PutStr("kept", "yes")
+			},
+			wantString:   map[string]string{"kept": "yes"},
+			wantOverflow: map[string]any{},
+		},
+		{
+			name: "the exact shape as container text, holding nothing else",
+			build: func(m pcommon.Map) {
+				m.PutStr("fi", `{"fi.skill.files_read.path": "`+privatePath+`"}`)
+				m.PutStr("kept", "yes")
+			},
+			wantString:   map[string]string{"kept": "yes"},
+			wantOverflow: map[string]any{},
+		},
+		{
+			name: "a nested name split by a NUL character",
+			build: func(m pcommon.Map) {
+				held := m.PutEmptyMap("fi.skill")
+				held.PutStr("fi.skill.files\x00_read.path", privatePath)
+				held.PutStr("load", "kept")
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"fi.skill": map[string]any{"load": "kept"}},
+		},
+		{
+			name: "an item of a container list, which is dropped whole",
+			build: func(m pcommon.Map) {
+				item := m.PutEmptySlice("fi.skill").AppendEmpty().SetEmptyMap()
+				item.PutStr("fi.skill.files_read.path", privatePath)
+				item.PutStr("load", "kept")
+				m.PutStr("kept", "yes")
+			},
+			wantString:   map[string]string{"kept": "yes"},
+			wantOverflow: map[string]any{},
+		},
+		{
+			name: "an ordinary map left with nothing else",
+			build: func(m pcommon.Map) {
+				deeper := m.PutEmptyMap("custom.meta").PutEmptyMap("deeper")
+				deeper.PutStr("fi.skill.files_read.path", privatePath)
+				m.PutStr("kept", "yes")
+			},
+			wantString:   map[string]string{"kept": "yes"},
+			wantOverflow: map[string]any{},
+		},
+		{
+			name: "a list item left empty stays an item",
+			build: func(m pcommon.Map) {
+				items := m.PutEmptySlice("custom.items")
+				items.AppendEmpty().SetEmptyMap().PutStr("fi.skill.files_read.path", privatePath)
+				items.AppendEmpty().SetStr("kept")
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.items": []any{map[string]any{}, "kept"}},
+		},
+		{
+			// Bounded values stay only at the top of the eval_attributes map.
+			name: "bounded values nested under eval_attributes",
+			build: func(m pcommon.Map) {
+				eval := m.PutEmptyMap("eval_attributes")
+				eval.PutEmptySlice("fi.skill.files_read.ordinal").AppendEmpty().SetInt(1)
+				nested := eval.PutEmptyMap("custom.meta")
+				nested.PutEmptySlice("fi.skill.files_read.ordinal").AppendEmpty().SetInt(2)
+				nested.PutInt("fi.skill.files_read.unmanaged_count", 3)
+				nested.PutStr("note", "kept")
+				eval.PutEmptyMap("fi.skill").PutInt("fi.skill.files_read.dropped_count", 4)
+			},
+			wantString: map[string]string{},
+			wantOverflow: map[string]any{"eval_attributes": map[string]any{
+				"fi.skill.files_read.ordinal": []any{int64(1)},
+				"custom.meta":                 map[string]any{"note": "kept"},
+			}},
+		},
+		{
+			name: "container text under an ordinary key",
+			build: func(m pcommon.Map) {
+				text := `{"fi.skill.files_read.path": "` + privatePath + `", "load": "kept"}`
+				m.PutEmptyMap("custom.meta").PutStr("fi.skill", text)
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.meta": map[string]any{"fi.skill": `{"load":"kept"}`}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attrsString, overflow := splitAttrs(tc.build)
+			assertNoPath(t, attrsString, overflow)
+			assertScaleJSON(t, attrsString, tc.wantString)
+			assertScaleJSON(t, overflow, tc.wantOverflow)
+		})
+	}
+}
+
+func TestSplitKeepsAnOrdinaryValueWithoutNestedNamesAsSent(t *testing.T) {
+	// Keys outside the namespace, and a container holding nothing of it,
+	// leave an ordinary value as it was sent.
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+		meta := m.PutEmptyMap("custom.meta")
+		meta.PutEmptyMap("files_read").PutStr("path", "kept-1")
+		meta.PutStr("other.files_read.path", "kept-2")
+		meta.PutStr("fi.skill.files_reader", "kept-3")
+		meta.PutEmptyMap("fi").PutStr("load", "kept-4")
+		m.PutEmptySlice("custom.items").AppendEmpty().SetEmptyMap().PutStr("files_read", "kept-5")
+	})
+	assertScaleJSON(t, attrsString, map[string]string{})
+	assertScaleJSON(t, overflow, map[string]any{
+		"custom.meta": map[string]any{
+			"files_read":            map[string]any{"path": "kept-1"},
+			"other.files_read.path": "kept-2",
+			"fi.skill.files_reader": "kept-3",
+			"fi":                    map[string]any{"load": "kept-4"},
+		},
+		"custom.items": []any{map[string]any{"files_read": "kept-5"}},
+	})
+}

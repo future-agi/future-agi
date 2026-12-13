@@ -111,6 +111,14 @@ func Split(
 				}
 				return true
 			}
+		} else if value, keep, changed := checkNestedFileRead(k, v); changed {
+			// Any other map or list loses the keys nested in it that name the
+			// namespace or a container by their own name. Only a map or a
+			// list changes, and both are stored in the overflow.
+			if keep {
+				overflow[k] = value
+			}
+			return true
 		}
 		if hasOverflowPrefix(k) {
 			overflow[k] = otelValueToJSON(v)

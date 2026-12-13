@@ -61,20 +61,55 @@ def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:
     return tuple(sorted({key for key in keys if reserved(key)}))
 
 
-def _without_file_evidence(attributes, prefix=""):
-    """Remove the reserved subtree, whether keys are dotted or expanded by CH.
+def _nested_value(value, prefix):
+    """Clean evidence in maps and arrays below an ordinary attribute key."""
+    if isinstance(value, dict):
+        cleaned = _without_file_evidence(value, prefix)
+        return cleaned, cleaned is not value
+    if not isinstance(value, list):
+        return value, False
+
+    cleaned = value
+    for index, item in enumerate(value):
+        nested, changed = _nested_value(item, prefix)
+        if not changed:
+            continue
+        if cleaned is value:
+            cleaned = list(value)
+        cleaned[index] = nested
+    return cleaned, cleaned is not value
+
+
+def _without_file_evidence(attributes, prefix="", *, legacy_eval=False):
+    """Remove reserved names at every decoded map or array depth.
 
     A ``fi`` or ``fi.skill`` value held as JSON text is decoded as a container
     is everywhere else; text that does not decode to an object cannot be shown
     free of evidence and is dropped. Text that repeats a key is written again
-    from what it reads as, so no earlier copy of a value stays."""
+    from what it reads as, so no earlier copy of a value stays. The key's own
+    stored name is checked in addition to its flattened path: an outer dotted
+    key must not hide a reserved evidence name.
+
+    ``legacy_eval`` leaves a top-level ``eval_attributes`` map to the caller's
+    second pass; callers without one clean it here like any other value."""
     result = attributes
     for key, value in attributes.items():
         # As stored: a container key split by NUL characters is still one.
+        stored_key = key.replace("\x00", "") if isinstance(key, str) else key
         path = f"{prefix}{key}".replace("\x00", "")
-        if path in CONTAINER_KEYS and isinstance(value, str):
+        holder = None
+        if stored_key in CONTAINER_KEYS:
+            holder = stored_key
+        elif path in CONTAINER_KEYS:
+            holder = path
+
+        if holder and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
-            cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
+            cleaned = (
+                _without_file_evidence(decoded, f"{holder}.")
+                if decoded
+                else None
+            )
             if decoded is not None and cleaned is decoded and not repeated:
                 # No evidence in it: the text stays as it was stored.
                 continue
@@ -83,16 +118,16 @@ def _without_file_evidence(attributes, prefix=""):
                     result = attributes.copy()
                 result[key] = _json_text(cleaned)
                 continue
-        elif path in CONTAINER_KEYS and isinstance(value, dict):
-            cleaned = _without_file_evidence(value, f"{path}.")
+        elif holder and isinstance(value, dict):
+            cleaned = _without_file_evidence(value, f"{holder}.")
             if cleaned is value:
                 continue
-        elif path in CONTAINER_KEYS and isinstance(value, list):
+        elif holder and isinstance(value, list):
             # A list of objects held at a container key: each object is the
             # container's value. Anything else in it cannot be shown free of
             # evidence, so the list is dropped.
             items = [
-                _without_file_evidence(item, f"{path}.")
+                _without_file_evidence(item, f"{holder}.")
                 if isinstance(item, dict)
                 else None
                 for item in value
@@ -100,10 +135,19 @@ def _without_file_evidence(attributes, prefix=""):
             if all(item is old for item, old in zip(items, value, strict=True)):
                 continue
             cleaned = None if any(item is None for item in items) else items
-        elif reserved(path):
+        elif legacy_eval and not prefix and stored_key == "eval_attributes":
+            # file_attributes_as_sent and stored_file_attributes sanitize this
+            # legacy attribute map in a second pass, where its bounded values
+            # are top-level values.
+            continue
+        elif reserved(path) or reserved(key):
+            # A container name holding a scalar is not evidence and is kept;
+            # container values were handled above.
             cleaned = None
         else:
-            continue
+            cleaned, changed = _nested_value(value, f"{path}.")
+            if not changed:
+                continue
         if result is attributes:
             result = attributes.copy()
         if cleaned:
@@ -116,7 +160,7 @@ def _without_file_evidence(attributes, prefix=""):
 def sanitize_skill_files_read(attributes: dict[str, Any]) -> dict[str, Any]:
     """Drop unknown keys and malformed values without retaining any emitter text."""
 
-    result: dict[str, Any] = _without_file_evidence(attributes)
+    result: dict[str, Any] = _without_file_evidence(attributes, legacy_eval=True)
     if result is attributes:
         return attributes
     ordinals = attributes.get(ORDINAL_KEY)

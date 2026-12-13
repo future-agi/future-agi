@@ -18,6 +18,11 @@ import (
 // file_attributes_as_sent in tracer/utils/skill_files_read.py): the two
 // container keys, and a legacy eval_attributes map, whether the value is an
 // object or JSON text. A value that holds none is stored as it was sent.
+//
+// A nested key is matched by its own name as well as by its key path, at any
+// depth of a map or a list: a key named in the namespace is evidence, and a
+// container key holds it, even under an outer dotted key whose path does not
+// lead into the namespace (fi.skill holding fi.skill.files_read.path).
 
 // isFileReadHolder reports whether key holds the namespace as a nested value.
 // NUL characters are removed first: the Postgres copy drops them from jsonb
@@ -181,33 +186,91 @@ func validJSONFileReadValue(key string, v any) bool {
 	}
 }
 
+// nestedHolder reports whether key, at key path path in a map whose keys have
+// the prefix prefix, holds the namespace as a nested value, and the key path
+// prefix of the values held under it. A container key is one by its own name
+// at any depth, as the Python checks match it (CONTAINER_KEYS), and is read
+// as it is at the top; a legacy eval_attributes map is one only at the top of
+// an attribute map.
+func nestedHolder(prefix, key, path string) (string, bool) {
+	if IsFileReadContainer(key) {
+		return holderPrefix(key), true
+	}
+	if path == "fi" || path == "fi.skill" || (prefix == "" && path == "eval_attributes") {
+		return holderPrefix(path), true
+	}
+	return "", false
+}
+
 // withoutFileEvidence returns attrs without the file-read namespace, whether
 // its keys are dotted or nested under a container, and whether anything was
-// taken out. At the top of an attribute map (prefix "") the bounded ordinals
-// and counts stay, as they do on the span itself.
+// taken out. A key is evidence when its key path or its own name is in the
+// namespace, and the values of every other key are checked the same way at
+// every depth. At the top of an attribute map (prefix "") the bounded
+// ordinals and counts stay, as they do on the span itself.
 func withoutFileEvidence(attrs map[string]any, prefix string) (map[string]any, bool) {
 	out := make(map[string]any, len(attrs))
 	changed := false
 	for k, v := range attrs {
 		path := strings.ReplaceAll(prefix+k, "\x00", "")
-		switch {
-		case path == "fi" || path == "fi.skill" || (prefix == "" && path == "eval_attributes"):
-			value, keep, didChange := holderValue(v, holderPrefix(path))
+		if inner, ok := nestedHolder(prefix, k, path); ok {
+			value, keep, didChange := holderValue(v, inner)
 			changed = changed || didChange
 			if keep {
 				out[k] = value
 			}
-		case IsFileReadKey(path):
+			continue
+		}
+		if IsFileReadKey(path) || IsFileReadKey(k) {
 			if prefix == "" && k == path && validJSONFileReadValue(path, v) {
 				out[k] = v
 			} else {
 				changed = true
 			}
-		default:
-			out[k] = v
+			continue
+		}
+		value, keep, didChange := ordinaryValue(v, path+".")
+		changed = changed || didChange
+		if keep {
+			out[k] = value
 		}
 	}
 	return out, changed
+}
+
+// ordinaryValue checks a value held under an ordinary key whose values have
+// the key path prefix inner, as the Python checks walk one (_nested_value): a
+// map is cleaned, each item of a list is checked in turn, and anything else,
+// text included, is kept as it is. It returns the value to store, whether to
+// keep the key, and whether the value changed. A map left empty is not kept;
+// one left empty inside a list stays an empty item.
+func ordinaryValue(v any, inner string) (any, bool, bool) {
+	switch value := v.(type) {
+	case map[string]any:
+		cleaned, changed := withoutFileEvidence(value, inner)
+		if !changed {
+			return v, true, false
+		}
+		return cleaned, len(cleaned) > 0, true
+	case []any:
+		var cleaned []any
+		for i, item := range value {
+			itemValue, _, itemChanged := ordinaryValue(item, inner)
+			if !itemChanged {
+				continue
+			}
+			if cleaned == nil {
+				cleaned = append([]any(nil), value...)
+			}
+			cleaned[i] = itemValue
+		}
+		if cleaned == nil {
+			return v, true, false
+		}
+		return cleaned, true, true
+	default:
+		return v, true, false
+	}
 }
 
 // holderValue checks a value held under a holder key whose values have the
@@ -304,7 +367,13 @@ func IsFileReadContainer(key string) bool {
 // as text (a map or a list written as JSON, as AsString writes it), whether
 // to keep the key, and whether the value changed.
 func FileReadContainerText(key string, v pcommon.Value) (string, bool, bool) {
-	value, keep, changed := checkFileReadHolder(key, v)
+	return checkedText(checkFileReadHolder(key, v))
+}
+
+// checkedText returns a checked value as text: a changed map or list written
+// as JSON. It passes on whether to keep the key and whether the value
+// changed, and drops a value that cannot be written.
+func checkedText(value any, keep, changed bool) (string, bool, bool) {
 	if !changed {
 		return "", true, false
 	}
@@ -326,4 +395,58 @@ func FileReadContainerText(key string, v pcommon.Value) (string, bool, bool) {
 // and whether the value changed.
 func CheckFileReadContainerValue(key string, value any) (any, bool, bool) {
 	return encodable(holderValue(value, holderPrefix(key)))
+}
+
+// namesNestedFileRead reports whether v, a map or a list, holds at any depth
+// a map key that names the namespace or a container key, by its own name with
+// NUL characters removed. It reads v in place, so the value of an ordinary
+// key that holds no such key is neither copied nor changed.
+func namesNestedFileRead(v pcommon.Value) bool {
+	switch v.Type() {
+	case pcommon.ValueTypeMap:
+		found := false
+		v.Map().Range(func(k string, item pcommon.Value) bool {
+			found = IsFileReadKey(k) || IsFileReadContainer(k) || namesNestedFileRead(item)
+			return !found
+		})
+		return found
+	case pcommon.ValueTypeSlice:
+		items := v.Slice()
+		for i := 0; i < items.Len(); i++ {
+			if namesNestedFileRead(items.At(i)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkNestedFileRead checks the value of an ordinary key, one that is not a
+// holder key, for keys nested in it that name the namespace or a container
+// by their own name: those are taken out as at the top of the map
+// (ordinaryValue). It returns the value to store, whether to keep the key,
+// and whether the value changed. A map or a list is read as otelValueToJSON
+// reads it for the overflow; text is not decoded.
+func checkNestedFileRead(key string, v pcommon.Value) (any, bool, bool) {
+	if !namesNestedFileRead(v) {
+		return nil, true, false
+	}
+	inner := strings.ReplaceAll(key, "\x00", "") + "."
+	return encodable(ordinaryValue(otelValueToJSON(v), inner))
+}
+
+// NestedFileReadText checks the value of an ordinary key as Split does
+// (checkNestedFileRead) and returns it as text (a map or a list written as
+// JSON, as AsString writes it), whether to keep the key, and whether the
+// value changed.
+func NestedFileReadText(key string, v pcommon.Value) (string, bool, bool) {
+	return checkedText(checkNestedFileRead(key, v))
+}
+
+// CheckNestedFileReadValue checks the value of an ordinary key in a map read
+// with AsRaw as Split checks it (checkNestedFileRead): it returns the value
+// to store, whether to keep the key, and whether the value changed.
+func CheckNestedFileReadValue(key string, value any) (any, bool, bool) {
+	inner := strings.ReplaceAll(key, "\x00", "") + "."
+	return encodable(ordinaryValue(value, inner))
 }
