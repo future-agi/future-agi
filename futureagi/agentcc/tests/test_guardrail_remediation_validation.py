@@ -422,6 +422,34 @@ def test_activate_allows_older_version_with_supported_remediation(
     assert AgentccOrgConfig.no_workspace_objects.get(id=old.id).is_active
 
 
+# Reading a stored version describes a bad remediation the same way a save
+# refuses it; depends on guardrail_remediation_error in
+# AgentccOrgConfigSerializer.to_representation.
+@pytest.mark.integration
+@pytest.mark.api
+def test_reading_stored_version_reports_mistyped_remediation(auth_client, organization):
+    old = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=False,
+        guardrails={"checks": {"pii-detection": _check("masc")}},
+    )
+    good = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=2,
+        is_active=True,
+        guardrails={"checks": {"pii-detection": _check("mask")}},
+    )
+    response = auth_client.get(f"/agentcc/org-configs/{old.id}/")
+    assert response.status_code == 200, response.json()
+    reason = response.json()["result"]["guardrail_remediation_error"]
+    assert "pii-detection" in reason
+    assert SUPPORT_MESSAGE in reason
+    response = auth_client.get(f"/agentcc/org-configs/{good.id}/")
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["guardrail_remediation_error"] is None
+
+
 def test_policy_update_allows_missing_remediation():
     check = _policy_data("mask")["checks"]
     del check[0]["config"]["remediation"]

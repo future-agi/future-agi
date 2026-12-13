@@ -258,6 +258,11 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             {"section": section, "keys": [first, later]}
             for section, first, later in guardrail_check_collisions(data["guardrails"])
         ]
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so older versions stay loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            data["guardrails"]
+        )
         return data
 
     class Meta:
