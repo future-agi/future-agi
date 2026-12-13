@@ -687,9 +687,9 @@ class StandaloneEvalView_v2(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            from tfc.ee_gates import ee_model_gate_for_template
+            from tfc.ee_gates import turing_oss_gate_for_template
 
-            gate_response = ee_model_gate_for_template(
+            gate_response = turing_oss_gate_for_template(
                 model,
                 template_id=eval_template.id,
                 eval_type=getattr(eval_template, "eval_type", None),

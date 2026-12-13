@@ -293,6 +293,7 @@ class TestSdkEvaluationFollowsTheRequestOrganization:
         clear_workspace_context()
         try:
             with (
+                patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
                 patch("evaluations.engine.run_eval", side_effect=engine),
                 patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
             ):

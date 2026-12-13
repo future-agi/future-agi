@@ -60,6 +60,7 @@ def test_sdk_policy_denial_is_not_500(
             limit=10,
         )
     with (
+        patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
         patch(
             "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
             return_value=ledger,
