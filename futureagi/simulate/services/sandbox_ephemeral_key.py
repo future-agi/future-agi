@@ -125,10 +125,26 @@ def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
         logger.debug("sandbox_ephemeral_key_cache_store_failed", run_id=run_id)
 
 
-def _pop_key_id(run_id: str) -> str | None:
-    with _ACTIVE_KEYS_LOCK:
-        key_id = _ACTIVE_KEY_IDS.pop(run_id, None)
+def _pop_key_id(run_id: str, *, expected_key_id: str | None = None) -> str | None:
     cache_key = f"{_CACHE_KEY_PREFIX}{run_id}"
+    with _ACTIVE_KEYS_LOCK:
+        if expected_key_id is not None:
+            current = _ACTIVE_KEY_IDS.get(run_id)
+            if current == expected_key_id:
+                _ACTIVE_KEY_IDS.pop(run_id, None)
+                key_id: str | None = expected_key_id
+            else:
+                key_id = None
+        else:
+            key_id = _ACTIVE_KEY_IDS.pop(run_id, None)
+    if expected_key_id is not None:
+        try:
+            cached = cache.get(cache_key)
+            if isinstance(cached, str) and cached.strip() == expected_key_id:
+                cache.delete(cache_key)
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_cache_delete_failed", run_id=run_id)
+        return key_id
     if key_id is None:
         try:
             cached = cache.get(cache_key)
@@ -244,12 +260,13 @@ def issue_ephemeral_sandbox_key(
 
 def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> bool:
     """Revoke the ephemeral gateway key issued for ``run_id`` (best-effort, idempotent)."""
-    resolved_id = (key_id or "").strip() or _pop_key_id(str(run_id))
+    explicit_id = (key_id or "").strip()
+    resolved_id = explicit_id or _pop_key_id(str(run_id))
     if not resolved_id:
         return False
-    # Ensure in-memory/cache state is cleared even when key_id was passed explicitly.
-    if key_id:
-        _pop_key_id(str(run_id))
+    # Only clear tracked state matching explicit_id so a late abort cannot erase a newer attempt's key.
+    if explicit_id:
+        _pop_key_id(str(run_id), expected_key_id=explicit_id)
 
     client = _build_gateway_admin_client()
     if client is None:

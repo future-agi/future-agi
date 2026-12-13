@@ -1830,16 +1830,16 @@ ALK_GUEST_SETTINGS = (
 )
 
 
-def _with_ephemeral_sandbox_key(
+def _mint_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-) -> dict[str, str]:
-    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+) -> tuple[dict[str, str], str | None]:
+    """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
-        return simulator_env
+        return simulator_env, None
     from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
 
     fallback_models = [
@@ -1862,10 +1862,27 @@ def _with_ephemeral_sandbox_key(
         ttl_seconds=ttl_seconds,
     )
     if ephemeral is None:
-        return simulator_env
+        return simulator_env, None
     updated = dict(simulator_env)
     updated["AGENTCC_API_KEY"] = ephemeral.api_key
     updated["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    return updated, ephemeral.key_id
+
+
+def _with_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
+    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+    updated, _key_id = _mint_ephemeral_sandbox_key(
+        simulator_env,
+        run_id=run_id,
+        ttl_seconds=ttl_seconds,
+        extra_models=extra_models,
+    )
     return updated
 
 
@@ -6418,12 +6435,7 @@ class HostedHarnessGateway:
             if (payload.get("agent") or {}).get("connector") == "hosted_agent"
             else ""
         )
-        simulator_env = _with_ephemeral_sandbox_key(
-            _platform_simulator_material(),
-            run_id=f"job-{job.id}",
-            ttl_seconds=_execution_ttl_seconds(payload["runtime"], self.client.name),
-            extra_models=(hosted_agent_model,) if hosted_agent_model else (),
-        )
+        simulator_env = _platform_simulator_material()
         if release is not None:
             # The manifest froze these at submission; a run never uses later settings.
             apply_frozen_simulator(simulator_env, release.simulator)
@@ -6722,6 +6734,9 @@ class HostedHarnessGateway:
             browser_provider_secrets=browser_provider_secrets,
             job=job,
         )
+        ephemeral_key_run_id = f"job-{job.id}"
+        minted_key_id: str | None = None
+        key_handed_off = False
         try:
             dispatch_payload = scope_dispatch_to_rerun(prepared_dispatch)
             if harness_build_questions.enabled(job):
@@ -6940,6 +6955,15 @@ class HostedHarnessGateway:
             ):
                 raise LaunchStopped()
 
+            # Mint after stale-attempt cleanup and slot/stop checks so deferrals do not
+            # orphan keys and superseded cleanup cannot revoke this attempt's key.
+            simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
+                simulator_env,
+                run_id=ephemeral_key_run_id,
+                ttl_seconds=ttl_seconds,
+                extra_models=(hosted_agent_model,) if hosted_agent_model else (),
+            )
+
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
             sandbox = None
             inline_rate_limit_retries = 0 if supports_capacity_deferral else 3
@@ -7138,15 +7162,14 @@ class HostedHarnessGateway:
                     attempt.save(
                         update_fields=["source_digest", "bundle_digest", "updated_at"]
                     )
-                    return (
-                        self._record_launch_failure(
-                            attempt,
-                            exc,
-                            sandbox=None,
-                            unverified_sandbox_id=unverified_id,
-                        ),
-                        True,
+                    failed_attempt = self._record_launch_failure(
+                        attempt,
+                        exc,
+                        sandbox=None,
+                        unverified_sandbox_id=unverified_id,
                     )
+                    key_handed_off = True
+                    return failed_attempt, True
 
             # Phase C: Verify ownership, activate slot, and atomically register attempt.
             if cancel_event is not None and cancel_event.is_set():
@@ -7289,7 +7312,13 @@ class HostedHarnessGateway:
                         snapshot_digest=registered_snapshot_digest,
                         attempt_id=pending_attempt_id,
                     )
-                    return self._end_stopped_launch(stopped_cap.attempt, sandbox), True
+                    stopped_attempt = self._end_stopped_launch(
+                        stopped_cap.attempt,
+                        sandbox,
+                        ephemeral_key_id=minted_key_id,
+                    )
+                    key_handed_off = True
+                    return stopped_attempt, True
                 try:
                     if self.client.delete(sandbox, timeout=120, wait=True):
                         release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
@@ -7322,10 +7351,18 @@ class HostedHarnessGateway:
                     _release_remote_browser_semaphore_best_effort(settled.attempt.job)
                 return settled.attempt, True
             capability = live_capability
+            key_handed_off = True
         except BaseException:
             if self._owns_launch_slot(slot_state["slot_id"], effective_abort):
                 _release_remote_browser_semaphore_best_effort(job)
             raise
+        finally:
+            if minted_key_id and not key_handed_off:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(ephemeral_key_run_id, key_id=minted_key_id)
 
         attempt = capability.attempt
         if checkpoint_fallback_from is not None:
@@ -7994,10 +8031,21 @@ class HostedHarnessGateway:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
             bundle_cache.release_certify_claim_best_effort(job)
-            return self._end_stopped_launch(attempt, sandbox), True
+            return (
+                self._end_stopped_launch(
+                    attempt, sandbox, ephemeral_key_id=minted_key_id
+                ),
+                True,
+            )
         except _LaunchCancelled:
             # Activity cancelled (e.g. heartbeat timeout): delete any local sandbox
             # handle without mutating job or attempt state so retry attempt #2 stays clean.
+            if minted_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(ephemeral_key_run_id, key_id=minted_key_id)
             deleted = False
             if sandbox is not None:
                 try:
@@ -8061,7 +8109,11 @@ class HostedHarnessGateway:
         return proceed
 
     def _end_stopped_launch(
-        self, attempt: HostedHarnessAttempt, sandbox: Any
+        self,
+        attempt: HostedHarnessAttempt,
+        sandbox: Any,
+        *,
+        ephemeral_key_id: str | None = None,
     ) -> HostedHarnessAttempt:
         """End a launch whose job had a Stop requested (or settled) between creating its
         sandbox and starting its guest: nothing more starts in the sandbox, and it is
@@ -8072,6 +8124,11 @@ class HostedHarnessGateway:
         sandbox was recorded (as the direct fallback cancel can) does not run again, and
         nothing else deletes it: the sandbox then lasts until its launch TTL ends.
         """
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
         deleted = False
         try:
             deleted = self.client.delete(sandbox, timeout=120, wait=True) is not False
@@ -8531,6 +8588,7 @@ class HostedHarnessGateway:
         provider_ref: str,
         *,
         slot_id: Any = None,
+        ephemeral_key_id: str | None = None,
     ) -> None:
         """Hand a late sandbox back to cleanup without changing a newer claim."""
         db_unavailable = False
@@ -8550,7 +8608,16 @@ class HostedHarnessGateway:
                 handed_back = 0
                 db_unavailable = True
             if handed_back:
-                if self._delete_chat_sandbox(provider_ref, conversation.id):
+                deleted_now = (
+                    self._delete_chat_sandbox(
+                        provider_ref,
+                        conversation.id,
+                        ephemeral_key_id=ephemeral_key_id,
+                    )
+                    if ephemeral_key_id is not None
+                    else self._delete_chat_sandbox(provider_ref, conversation.id)
+                )
+                if deleted_now:
                     retired.filter(provider_ref=provider_ref).update(provider_ref="")
                     if slot_id is not None:
                         try:
@@ -8565,7 +8632,17 @@ class HostedHarnessGateway:
         stop_detached_sandbox(
             conversation.id,
             provider_ref,
-            delete_now=lambda: self._delete_chat_sandbox(provider_ref, conversation.id),
+            delete_now=(
+                (
+                    lambda: self._delete_chat_sandbox(
+                        provider_ref,
+                        conversation.id,
+                        ephemeral_key_id=ephemeral_key_id,
+                    )
+                )
+                if ephemeral_key_id is not None
+                else (lambda: self._delete_chat_sandbox(provider_ref, conversation.id))
+            ),
         )
         if slot_id is not None and not db_unavailable:
             try:
@@ -8577,13 +8654,19 @@ class HostedHarnessGateway:
                     exc_info=True,
                 )
 
-    def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
+    def _delete_chat_sandbox(
+        self,
+        provider_ref: str,
+        conversation_id: Any,
+        *,
+        ephemeral_key_id: str | None = None,
+    ) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
         from simulate.services.sandbox_ephemeral_key import (
             revoke_ephemeral_sandbox_key,
         )
 
-        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}", key_id=ephemeral_key_id)
         try:
             deleted = bool(
                 self.client.delete(
@@ -8613,13 +8696,19 @@ class HostedHarnessGateway:
                 )
         return deleted
 
-    def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
+    def _discard_failed_chat_sandbox(
+        self,
+        sandbox: Any,
+        conversation_id: Any,
+        *,
+        ephemeral_key_id: str | None = None,
+    ) -> None:
         """Dispose of a sandbox that failed setup after taking the start claim."""
         from simulate.services.sandbox_ephemeral_key import (
             revoke_ephemeral_sandbox_key,
         )
 
-        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}", key_id=ephemeral_key_id)
         ref = str(sandbox.id)
         try:
             if self.client.delete(sandbox, timeout=120, wait=True):
@@ -8710,11 +8799,7 @@ class HostedHarnessGateway:
             if url_gym.is_website_job(job)
             else HostedSourceAcquirer().acquire(job)
         )
-        simulator_env = _with_ephemeral_sandbox_key(
-            _platform_simulator_material(),
-            run_id=f"chat-{conversation.id}",
-            ttl_seconds=_chat_idle_seconds(),
-        )
+        simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
         browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
@@ -8775,7 +8860,14 @@ class HostedHarnessGateway:
         )
         if chat_slot is None:
             raise SandboxCapacityDeferred("chat sandbox waiting for platform capacity")
+        chat_key_run_id = f"chat-{conversation.id}"
+        minted_chat_key_id: str | None = None
         try:
+            simulator_env, minted_chat_key_id = _mint_ephemeral_sandbox_key(
+                simulator_env,
+                run_id=chat_key_run_id,
+                ttl_seconds=ttl_seconds,
+            )
             with slot_lease_heartbeat(
                 chat_slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
             ):
@@ -8784,6 +8876,12 @@ class HostedHarnessGateway:
                     timeout=self.client.create_timeout_seconds,
                 )
         except SandboxCapacityError as exc:
+            if minted_chat_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(chat_key_run_id, key_id=minted_chat_key_id)
             if exc.unverified_sandbox_id:
                 activate_slot(
                     chat_slot.id,
@@ -8799,7 +8897,13 @@ class HostedHarnessGateway:
             raise SandboxCapacityDeferred(
                 str(exc), retry_after_seconds=float(exc.retry_after_seconds or 5.0)
             ) from exc
-        except Exception as exc:
+        except BaseException as exc:
+            if minted_chat_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(chat_key_run_id, key_id=minted_chat_key_id)
             unverified_id = getattr(exc, "unverified_sandbox_id", None)
             if unverified_id:
                 activate_slot(
@@ -8953,9 +9057,14 @@ class HostedHarnessGateway:
                         claim_ref,
                         str(sandbox.id),
                         slot_id=chat_slot.id,
+                        ephemeral_key_id=minted_chat_key_id,
                     )
                 else:
-                    self._discard_failed_chat_sandbox(sandbox, conversation.id)
+                    self._discard_failed_chat_sandbox(
+                        sandbox,
+                        conversation.id,
+                        ephemeral_key_id=minted_chat_key_id,
+                    )
 
     @staticmethod
     def _capture_diagnostics(
