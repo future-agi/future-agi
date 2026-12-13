@@ -12,6 +12,8 @@ expressions are code constants chosen from :mod:`fields` allowlists.
 
 from __future__ import annotations
 
+from tracer.services.clickhouse.v2.query_builders.filters import ClickHouseFilterBuilderV2
+
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -414,8 +416,8 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # so the public API groups exactly like the in-app charts.
     _GROUP_SQL = {
         "model": "toString(ifNull(model, ''))",
-        "environment": "toString(environment)",
-        "release": "toString(release)",
+        "environment": ClickHouseFilterBuilderV2._environment_expr(),
+        "release": ClickHouseFilterBuilderV2._release_expr(),
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
             "dictGetOrDefault('end_users_dict', 'user_id', "
@@ -463,7 +465,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # (schema 028) that the shared collapse does not know by name. Only the
     # metrics statement groups by them, so only it carries them in the winner
     # tuple; every other read of this builder keeps the shared column set.
-    _METRICS_PACKED_COLUMNS = ("environment", "release")
+    _METRICS_PACKED_COLUMNS = ("environment", "release", "attrs_string", "resource_attrs")
     _extra_packed_columns: tuple[str, ...] = ()
 
     def _latest_state_packed_columns(self, consumer_sql):  # type: ignore[override]

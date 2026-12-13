@@ -1757,11 +1757,12 @@ type EdgeConfig struct {
 
 // ControlPlaneConfig configures the connection to the Django control plane.
 type ControlPlaneConfig struct {
-	URL           string        `yaml:"url" json:"url"`                         // e.g. "http://localhost:8000"
-	AdminToken    string        `yaml:"admin_token" json:"-"`                   // shared secret for gateway ↔ Django auth
-	WebhookSecret string        `yaml:"webhook_secret" json:"-"`                // shared secret sent as X-Webhook-Secret header
-	SyncOnStartup bool          `yaml:"sync_on_startup" json:"sync_on_startup"` // pull all org configs on boot
-	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync; with a URL, clamped to (0, 60s]
+	URL            string        `yaml:"url" json:"url"`                           // e.g. "http://localhost:8000"
+	LogsWebhookURL string        `yaml:"logs_webhook_url" json:"logs_webhook_url"` // optional dedicated webhook service URL
+	AdminToken     string        `yaml:"admin_token" json:"-"`                     // shared secret for gateway ↔ Django auth
+	WebhookSecret  string        `yaml:"webhook_secret" json:"-"`                  // shared secret sent as X-Webhook-Secret header
+	SyncOnStartup  bool          `yaml:"sync_on_startup" json:"sync_on_startup"`   // pull all org configs on boot
+	SyncInterval   time.Duration `yaml:"sync_interval" json:"sync_interval"`       // periodic re-sync; with a URL, clamped to (0, 60s]
 
 	// KeySyncGrace is how long after a key is created through the admin API
 	// (POST /-/keys) a key sync whose list lacks it still keeps it. The app

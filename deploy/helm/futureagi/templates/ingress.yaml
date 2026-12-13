@@ -51,6 +51,15 @@ spec:
                   name: otlp-http
           {{- end }}
           {{- end }}
+          {{- if .Values.backend.logsWebhook.enabled }}
+          - path: /agentcc/webhook/logs/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "futureagi.component" (dict "root" . "component" "backend-logs-webhook") }}
+                port:
+                  name: http
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:

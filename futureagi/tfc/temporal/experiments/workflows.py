@@ -490,6 +490,7 @@ class RunExperimentWorkflow:
             # Wait for all child workflows AND evaluations to complete
             # First, gather all child workflow results
             prompt_results = []
+            child_failed = False
             for handle in child_workflow_handles:
                 try:
                     result = await handle
@@ -499,11 +500,26 @@ class RunExperimentWorkflow:
                     )
                     total_failed_rows += get_result_field(result, "failed_rows", 0)
                 except Exception:
+                    child_failed = True
                     total_failed_rows += 1
 
             # Wait for base evaluations to complete (they run in parallel)
             if eval_tasks:
                 await asyncio.gather(*eval_tasks, return_exceptions=True)
+
+            if child_failed:
+                try:
+                    await workflow.execute_activity(
+                        "cleanup_running_cells_activity",
+                        CleanupRunningCellsInput(experiment_id=input.experiment_id),
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=SETUP_RETRY_POLICY,
+                    )
+                except Exception:
+                    workflow.logger.warning(
+                        "cleanup_running_cells_activity failed after V1 child failure for experiment %s",
+                        input.experiment_id,
+                    )
 
             # Step 4: Check and update experiment status
             status_result = await workflow.execute_activity(
@@ -841,36 +857,53 @@ class ProcessAgentWorkflow:
 
     @workflow.run
     async def run(self, input: ProcessAgentWorkflowInput) -> ProcessAgentWorkflowOutput:
-        # Step 1: Setup agent columns + cells
-        setup_result = await workflow.execute_activity(
-            "setup_agent_activity",
-            SetupAgentInput(
-                experiment_id=input.experiment_id,
-                dataset_id=input.dataset_id,
-                experiment_agent_config_id=input.experiment_agent_config_id,
-                rerun_row_ids=input.rerun_row_ids,
-                failed_only=input.failed_only,
-            ),
-            start_to_close_timeout=timedelta(minutes=5),
-            retry_policy=SETUP_RETRY_POLICY,
-        )
-
-        if get_result_field(setup_result, "status") == "FAILED":
-            return ProcessAgentWorkflowOutput(
-                experiment_id=input.experiment_id,
-                experiment_agent_config_id=input.experiment_agent_config_id,
-                total_rows=0,
-                completed_rows=0,
-                failed_rows=0,
-                status="FAILED",
+        # Step 1: Setup agent columns + cells (or resume after continue-as-new)
+        if input.row_offset > 0 and input.row_ids:
+            experiment_dataset_id = input.experiment_dataset_id
+            graph_version_id = input.graph_version_id
+            node_column_mapping = dict(input.node_column_mapping)
+            terminal_column_ids = list(input.terminal_column_ids)
+            row_ids = list(input.row_ids)
+        else:
+            setup_result = await workflow.execute_activity(
+                "setup_agent_activity",
+                SetupAgentInput(
+                    experiment_id=input.experiment_id,
+                    dataset_id=input.dataset_id,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                    rerun_row_ids=input.rerun_row_ids,
+                    failed_only=input.failed_only,
+                ),
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=SETUP_RETRY_POLICY,
             )
 
-        experiment_dataset_id = get_result_field(setup_result, "experiment_dataset_id")
-        graph_version_id = get_result_field(setup_result, "graph_version_id")
-        node_column_mapping = get_result_field(setup_result, "node_column_mapping", {})
-        row_ids = get_result_field(setup_result, "row_ids", [])
-        total_rows = len(row_ids)
+            if get_result_field(setup_result, "status") == "FAILED":
+                return ProcessAgentWorkflowOutput(
+                    experiment_id=input.experiment_id,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                    total_rows=0,
+                    completed_rows=0,
+                    failed_rows=0,
+                    status="FAILED",
+                )
 
+            experiment_dataset_id = get_result_field(
+                setup_result, "experiment_dataset_id"
+            )
+            graph_version_id = get_result_field(setup_result, "graph_version_id")
+            node_column_mapping = get_result_field(
+                setup_result, "node_column_mapping", {}
+            )
+            row_ids = get_result_field(setup_result, "row_ids", [])
+            # Use terminal columns (end nodes) for eval; fallback to last column
+            terminal_column_ids = get_result_field(
+                setup_result, "terminal_column_ids", []
+            )
+            if not terminal_column_ids and node_column_mapping:
+                terminal_column_ids = [list(node_column_mapping.values())[-1]]
+
+        total_rows = len(row_ids)
         if total_rows == 0:
             return ProcessAgentWorkflowOutput(
                 experiment_id=input.experiment_id,
@@ -884,17 +917,18 @@ class ProcessAgentWorkflow:
         eval_template_ids = input.eval_template_ids
 
         # Step 2: Process rows in batches — only agent execution gates batches,
-        # evals are scheduled immediately via start_activity and never block agents
-        completed_count = 0
-        failed_count = 0
-        batch_size = input.max_concurrent_rows
+        # evals are batched per template per terminal column and drained before
+        # hitting pending-activity or Temporal history limits.
+        completed_count = input.completed_count
+        failed_count = input.failed_count
+        batch_size = max(1, input.max_concurrent_rows)
+        can_threshold = (
+            input.continue_as_new_batch_threshold or CONTINUE_AS_NEW_BATCH_THRESHOLD
+        )
+        batches_in_run = 0
         eval_handles = []
-        # Use terminal columns (end nodes) for eval; fallback to last column
-        terminal_column_ids = get_result_field(setup_result, "terminal_column_ids", [])
-        if not terminal_column_ids and node_column_mapping:
-            terminal_column_ids = [list(node_column_mapping.values())[-1]]
 
-        for batch_start in range(0, total_rows, batch_size):
+        for batch_start in range(input.row_offset, total_rows, batch_size):
             batch_end = min(batch_start + batch_size, total_rows)
             batch_row_ids = row_ids[batch_start:batch_end]
 
@@ -914,48 +948,91 @@ class ProcessAgentWorkflow:
 
             batch_results = await asyncio.gather(*agent_tasks, return_exceptions=True)
 
-            # Schedule evals for each row:
-            # - Completed rows: run eval normally against each terminal column
-            # - Failed rows: create eval cells in ERROR state with descriptive message
+            # Batch eval scheduling per terminal column per template:
+            # - Completed rows: one process_batch_template_eval_activity per
+            #   (terminal_col, eval_template) for the whole batch
+            # - Failed rows: one create_error_eval_cells_activity per terminal_col
+            batch_completed_row_ids = []
+            batch_failed_row_ids = []
             for row_id, result in zip(batch_row_ids, batch_results):
                 if not isinstance(result, Exception) and result == "COMPLETED":
                     completed_count += 1
-                    if eval_template_ids and terminal_column_ids:
-                        for eval_template_id in eval_template_ids:
-                            for eval_col_id in terminal_column_ids:
-                                eval_handles.append(
-                                    workflow.start_activity(
-                                        "process_batch_template_eval_activity",
-                                        ProcessBatchEvalInput(
-                                            row_ids=[row_id],
-                                            column_id=eval_col_id,
-                                            dataset_id=input.dataset_id,
-                                            experiment_id=input.experiment_id,
-                                            eval_template_id=eval_template_id,
-                                        ),
-                                        start_to_close_timeout=timedelta(hours=12),
-                                        heartbeat_timeout=timedelta(minutes=5),
-                                        retry_policy=ROW_PROCESSING_RETRY_POLICY,
-                                    )
-                                )
+                    batch_completed_row_ids.append(row_id)
                 else:
                     failed_count += 1
-                    if eval_template_ids and terminal_column_ids:
+                    batch_failed_row_ids.append(row_id)
+
+            if eval_template_ids and terminal_column_ids:
+                if batch_completed_row_ids:
+                    for eval_template_id in eval_template_ids:
                         for eval_col_id in terminal_column_ids:
                             eval_handles.append(
                                 workflow.start_activity(
-                                    "create_error_eval_cells_activity",
-                                    CreateErrorEvalCellsInput(
-                                        failed_row_ids=[row_id],
+                                    "process_batch_template_eval_activity",
+                                    ProcessBatchEvalInput(
+                                        row_ids=batch_completed_row_ids,
                                         column_id=eval_col_id,
                                         dataset_id=input.dataset_id,
                                         experiment_id=input.experiment_id,
-                                        eval_template_ids=eval_template_ids,
+                                        eval_template_id=eval_template_id,
                                     ),
-                                    start_to_close_timeout=timedelta(minutes=5),
-                                    retry_policy=SETUP_RETRY_POLICY,
+                                    start_to_close_timeout=timedelta(hours=12),
+                                    heartbeat_timeout=timedelta(minutes=5),
+                                    retry_policy=ROW_PROCESSING_RETRY_POLICY,
                                 )
                             )
+                if batch_failed_row_ids:
+                    for eval_col_id in terminal_column_ids:
+                        eval_handles.append(
+                            workflow.start_activity(
+                                "create_error_eval_cells_activity",
+                                CreateErrorEvalCellsInput(
+                                    failed_row_ids=batch_failed_row_ids,
+                                    column_id=eval_col_id,
+                                    dataset_id=input.dataset_id,
+                                    experiment_id=input.experiment_id,
+                                    eval_template_ids=eval_template_ids,
+                                ),
+                                start_to_close_timeout=timedelta(minutes=5),
+                                retry_policy=SETUP_RETRY_POLICY,
+                            )
+                        )
+
+            batches_in_run += 1
+            should_can = batch_end < total_rows and _should_continue_as_new(
+                batches_in_run, can_threshold
+            )
+
+            # Drain pending eval handles when approaching pending-activity cap or
+            # before continuing as new so no child activities are orphaned.
+            if eval_handles and (
+                should_can or len(eval_handles) >= MAX_PENDING_EVAL_ACTIVITIES
+            ):
+                await asyncio.gather(*eval_handles, return_exceptions=True)
+                eval_handles = []
+
+            if should_can:
+                workflow.continue_as_new(
+                    ProcessAgentWorkflowInput(
+                        experiment_id=input.experiment_id,
+                        dataset_id=input.dataset_id,
+                        experiment_agent_config_id=input.experiment_agent_config_id,
+                        eval_template_ids=list(eval_template_ids),
+                        max_concurrent_rows=input.max_concurrent_rows,
+                        task_queue=input.task_queue,
+                        rerun_row_ids=list(input.rerun_row_ids),
+                        failed_only=input.failed_only,
+                        row_offset=batch_end,
+                        experiment_dataset_id=experiment_dataset_id,
+                        graph_version_id=graph_version_id,
+                        node_column_mapping=node_column_mapping,
+                        terminal_column_ids=terminal_column_ids,
+                        row_ids=row_ids,
+                        completed_count=completed_count,
+                        failed_count=failed_count,
+                        continue_as_new_batch_threshold=input.continue_as_new_batch_threshold,
+                    )
+                )
 
         # All agent rows are done — update agent output column statuses immediately
         # so the UI reflects completion while evals may still be running

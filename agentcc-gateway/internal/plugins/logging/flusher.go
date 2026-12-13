@@ -1399,6 +1399,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 			f.spill = append(f.spill, records...) // spooled at the next flush
 			return
 		}
+		f.droppedRecords.Add(int64(len(records)))
 		slog.Warn("log flusher: buffer full, dropping records",
 			"dropped", len(records),
 		)
@@ -1409,6 +1410,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 		if f.spool != nil {
 			f.spill = append(f.spill, records[capacity:]...)
 		} else {
+			f.droppedRecords.Add(int64(len(records) - capacity))
 			slog.Warn("log flusher: partial re-enqueue, dropping excess",
 				"re_enqueued", capacity,
 				"dropped", len(records)-capacity,
@@ -1687,7 +1689,11 @@ func (f *LogFlusher) SpoolMetrics() []metrics.Family {
 }
 
 func FormatLogsWebhookURL(controlPlaneURL string) string {
-	return fmt.Sprintf("%s/agentcc/webhook/logs/", controlPlaneURL)
+	base := strings.TrimRight(strings.TrimSpace(controlPlaneURL), "/")
+	if strings.HasSuffix(base, "/agentcc/webhook/logs") {
+		return base + "/"
+	}
+	return fmt.Sprintf("%s/agentcc/webhook/logs/", base)
 }
 
 // refusedConnection reports whether err indicates a refused TCP connection.

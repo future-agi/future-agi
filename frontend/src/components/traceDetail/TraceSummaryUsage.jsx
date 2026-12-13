@@ -15,15 +15,13 @@ export default function TraceSummaryUsage({ summary, coverage }) {
     coverage?.coverage_unknown &&
     coverage.request_count > 0 &&
     moneySign(summary.total_cost) === 0;
+  const partialPrice = summary?.cost_status === "partial";
   const unknownPrice =
-    summary?.cost_status === "unknown" ||
-    summary?.price_known === false ||
-    summary?.unpriced === true ||
-    (!observedZero &&
-      moneySign(summary.total_cost) === 0 &&
-      Number(summary?.total_tokens ?? 0) > 0 &&
-      summary?.cost_is_explicit !== true &&
-      summary?.price_known !== true);
+    !partialPrice &&
+    (summary?.cost_status === "unknown" ||
+      summary?.price_known === false ||
+      summary?.unpriced === true ||
+      summary?.cost_is_unknown === true);
 
   return (
     <>
@@ -45,13 +43,19 @@ export default function TraceSummaryUsage({ summary, coverage }) {
         <Typography
           variant="caption"
           title={
-            unknownPrice
-              ? "Price unknown for this model — usage is unpriced rather than free."
-              : undefined
+            partialPrice
+              ? "Some spans use a model with an unknown price — total spend is partial."
+              : unknownPrice
+                ? "Price unknown for this model — usage is unpriced rather than free."
+                : undefined
           }
         >
           {coverage && "Observed cost: "}
-          {unknownPrice ? "Unknown price" : formatCost(summary.total_cost)}
+          {partialPrice
+            ? `${formatCost(summary.total_cost)} (+ unknown)`
+            : unknownPrice
+              ? "Unknown price"
+              : formatCost(summary.total_cost)}
         </Typography>
         {observedZero && (
           <Typography

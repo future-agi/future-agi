@@ -430,6 +430,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             "ifNull(resource_attrs.`langfuse.environment`.:String, '') != '', toString(resource_attrs.`langfuse.environment`.:String), "
             "ifNull(resource_attrs.`deployment.environment.name`.:String, '') != '', toString(resource_attrs.`deployment.environment.name`.:String), "
             "ifNull(resource_attrs.`deployment.environment`.:String, '') != '', toString(resource_attrs.`deployment.environment`.:String), "
+            "ifNull(resource_attrs.`environment`.:String, '') != '', toString(resource_attrs.`environment`.:String), "
             "'default'"
             ")"
         )

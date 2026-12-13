@@ -361,3 +361,25 @@ def test_bounded_list_postgres_reads_does_not_hold_transaction_across_clickhouse
         assert pg.in_atomic_block is False
 
     assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+
+
+def test_nested_scope_inside_release_after_statement_keeps_connection_free():
+    pg = FakePostgres(outer=False, timeout="750ms")
+    in_tx_states = []
+    with pg.scope(release_after_statement=True):
+        assert pg.execute("SELECT outer_before") == "SELECT outer_before"
+        in_tx_states.append(pg.in_atomic_block)
+        # Inner scope (e.g. _bounded_lookup) does not set release_after_statement
+        # and runs multiple statements; it must not pin the outer connection open.
+        with pg.scope(statement_timeout_ms=lambda: 500):
+            assert pg.execute("SELECT inner_1") == "SELECT inner_1"
+            in_tx_states.append(pg.in_atomic_block)
+            assert pg.execute("SELECT inner_2") == "SELECT inner_2"
+            in_tx_states.append(pg.in_atomic_block)
+        assert pg.execute("SELECT outer_after") == "SELECT outer_after"
+        in_tx_states.append(pg.in_atomic_block)
+    assert in_tx_states == [False, False, False, False]
+    assert pg.query_timeouts == ["0", "500", "500", "0"]
+    assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+    commits = [ev for ev, _ in pg.events if ev == "commit"]
+    assert len(commits) == 4
