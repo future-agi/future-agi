@@ -686,16 +686,42 @@ function callEvalResult(evalId, data, canonical) {
 // A transcript row's text. Voice rows carry a string; a hosted chat row's
 // `content` is a list of OpenAI-style `{role, content}` parts (strings or
 // `{text}` also occur). Always returns a string.
-function messageText(content) {
+function messageText(content, include) {
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content.map(messageText).filter(Boolean).join("\n");
+    return content
+      .map((part) => messageText(part, include))
+      .filter(Boolean)
+      .join("\n");
   }
   if (typeof content === "object") {
-    return messageText(content.content ?? content.text ?? "");
+    if (include && !include(content)) return "";
+    return messageText(content.content ?? content.text ?? "", include);
   }
   return String(content);
+}
+
+const NON_CONVERSATION_ROLES = new Set([
+  "tool",
+  "tool_calls",
+  "tool_call_result",
+  "function",
+  "world_actor",
+  "system",
+]);
+
+const NON_CONVERSATION_CONTENT_KINDS = new Set([
+  "tool_calls",
+  "tool_call_result",
+  "system",
+]);
+
+function isConversationPart(part) {
+  return (
+    !NON_CONVERSATION_CONTENT_KINDS.has(String(part.kind || "").toLowerCase()) &&
+    !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
+  );
 }
 
 /**
@@ -708,23 +734,25 @@ export function mapCallDetail(raw) {
   if (!raw) return null;
 
   const isChat = raw.simulation_call_type === "text";
-  const turns = callTranscript(raw).map((t) => ({
-    role: normalizeRole(t.speaker_role),
-    speakerName: t.speaker_name || "",
-    actorId: t.actor_id || "",
-    actorRole: t.actor_role || "",
-    channel: t.channel || "",
-    text: messageText(t.content),
-    at: t.start_time_seconds ?? null,
-    toolCalls: t.tool_calls ?? null,
-    toolLabel: t.tool_label ?? null,
+  const transcriptRows = callTranscript(raw);
+  const turns = transcriptRows.map((row) => ({
+    role: normalizeRole(row.speaker_role),
+    speakerName: row.speaker_name || "",
+    actorId: row.actor_id || "",
+    actorRole: row.actor_role || "",
+    channel: row.channel || "",
+    text: messageText(row.content),
+    at: row.start_time_seconds ?? null,
+    toolCalls: row.tool_calls ?? null,
+    toolLabel: row.tool_label ?? null,
   }));
 
-  const words = turns.reduce(
-    (a, s) =>
-      a + (s.text ? s.text.trim().split(/\s+/).filter(Boolean).length : 0),
-    0,
-  );
+  const words = transcriptRows.reduce((total, row, index) => {
+    const role = turns[index].role || normalizeRole(row.role);
+    if (NON_CONVERSATION_ROLES.has(role)) return total;
+    const text = messageText(row.content, isConversationPart);
+    return total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0);
+  }, 0);
 
   const aiPct = raw.agent_talk_percentage ?? null;
   const evalMetrics = withScoringStatus(
