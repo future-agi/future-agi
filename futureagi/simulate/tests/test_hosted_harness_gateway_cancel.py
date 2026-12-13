@@ -13,6 +13,7 @@ from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.hosted_harness import create_hosted_job, register_attempt
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.sandbox_reads import answer_read, refuse_read
 
 
 class _InFlight:
@@ -103,7 +104,7 @@ class _Sandbox:
         self.polls = 0
         self.fs = SimpleNamespace(
             upload_file=lambda *_args, **_kwargs: None,
-            download_file=self._download,
+            download_file=refuse_read,
         )
         self.process = SimpleNamespace(
             exec=self._exec, get_session_command=self._session_command
@@ -111,12 +112,15 @@ class _Sandbox:
 
     def _exec(self, command, **kwargs):
         self.timeouts.append(kwargs.get("timeout"))
+        if (
+            read := answer_read(
+                {gateway_module._ENTRYPOINT_COMMAND_ID_FILE: b"command-1"}, command
+            )
+        ) is not None:
+            assert kwargs.get("timeout")
+            return read
         if "pkill -TERM" in command:
             self.order.append("sigterm")
-
-    def _download(self, path, timeout=None):
-        assert path == gateway_module._ENTRYPOINT_COMMAND_ID_FILE and timeout
-        return b"command-1"
 
     def _session_command(self, session_id, command_id, request_timeout=None):
         assert (session_id, command_id) == (
