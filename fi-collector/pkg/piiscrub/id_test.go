@@ -317,6 +317,87 @@ func TestSignedStructuredIDLeafRefusalDropsIdentity(t *testing.T) {
 	}
 }
 
+// A refused map key and a request-budget refusal leave the same unsigned
+// marker as a refused leaf, so under a signer they drop the identity too,
+// and the work counters do not report a mask that was never stored.
+func TestSignedStructuredIDKeyAndBudgetRefusalDropsIdentity(t *testing.T) {
+	sign := NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
+	capKey := strings.Repeat(":: ", 10_001) + "reader@example.org"
+	for _, tc := range []struct {
+		name           string
+		noBudget       bool
+		build          func(pcommon.Value)
+		capped, budget int // counters without a signer
+		check          func(pcommon.Value) bool
+	}{
+		{"invalid UTF-8 map key", false, func(v pcommon.Value) {
+			m := v.SetEmptyMap()
+			m.PutStr("plan", "blue")
+			m.PutStr("\xff", "member")
+		}, 0, 0, func(v pcommon.Value) bool {
+			m := v.Map()
+			_, renamed := m.Get(UnscannableValue)
+			_, kept := m.Get("\xff")
+			return v.Type() == pcommon.ValueTypeMap && m.Len() == 2 && renamed && !kept
+		}},
+		{"map key past the per-value cap", false, func(v pcommon.Value) {
+			m := v.SetEmptyMap()
+			m.PutStr("plan", "blue")
+			m.PutStr(capKey, "member")
+		}, 1, 0, func(v pcommon.Value) bool {
+			m := v.Map()
+			_, renamed := m.Get(UnscannableValue)
+			_, kept := m.Get(capKey)
+			return v.Type() == pcommon.ValueTypeMap && m.Len() == 2 && renamed && !kept
+		}},
+		{"request budget spent on a leaf", true, func(v pcommon.Value) {
+			s := v.SetEmptySlice()
+			s.AppendEmpty().SetStr("member")
+			s.AppendEmpty().SetStr("reader@example.org")
+		}, 0, 1, func(v pcommon.Value) bool {
+			s := v.Slice()
+			return v.Type() == pcommon.ValueTypeSlice && s.Len() == 2 &&
+				s.At(0).Str() == "member" && s.At(1).Str() == UnscannableValue
+		}},
+	} {
+		for _, keyed := range []bool{false, true} {
+			rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+			attrs := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+			attrs.PutStr("langfuse.user.id", "member")
+			attrs.PutStr("user.id.hash", "member")
+			tc.build(attrs.PutEmpty("user.id"))
+			c := NewCache()
+			if tc.noBudget {
+				req := requestWithNoAllowance()
+				c = NewCacheWithBudget(&req)
+			}
+			if keyed {
+				c.sign = sign
+			}
+			st, err := ScrubResourceSpansWithStats(rs, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, hasLangfuse := attrs.Get("langfuse.user.id")
+			_, hasHash := attrs.Get("user.id.hash")
+			id, hasID := attrs.Get("user.id")
+			if keyed {
+				if hasID || hasHash || hasLangfuse || st.DroppedIdentities != 1 || st.Unscannable != 0 ||
+					c.MaskedByCap() != 0 || c.MaskedByBudget() != 0 {
+					t.Errorf("%s: a keyed ID kept an unsigned marker: %+v cap=%d budget=%d",
+						tc.name, st, c.MaskedByCap(), c.MaskedByBudget())
+				}
+				continue
+			}
+			if !hasID || !hasHash || !hasLangfuse || st.DroppedIdentities != 0 || st.Unscannable != 1 ||
+				c.MaskedByCap() != tc.capped || c.MaskedByBudget() != tc.budget || !tc.check(id) {
+				t.Errorf("%s: without a signer the marker must stay in place: %+v cap=%d budget=%d",
+					tc.name, st, c.MaskedByCap(), c.MaskedByBudget())
+			}
+		}
+	}
+}
+
 func TestEndUserIDRefusalMasksWholeValue(t *testing.T) {
 	sign := NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
 	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
