@@ -22,7 +22,7 @@ const UI_READY = 60_000;
 // its box is "Select <run label>", and the label's text is clicked). The run page's route, only read to confirm where
 // the clicks landed: frontend/src/routes/sections/dashboard.jsx (environments/:envId, runs/:testId/:executionId).
 const NAV_ENVIRONMENT = 'Environment';
-const ENV_SEARCH = 'Search by name, agent or status';
+const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 const RUNS_TAB = /^Runs\b/;
 const RUN_BOX_PREFIX = 'Select ';
 const RUN_ROW_BOX = new RegExp(`^${RUN_BOX_PREFIX}`);
