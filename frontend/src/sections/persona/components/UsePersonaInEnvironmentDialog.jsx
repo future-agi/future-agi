@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -17,6 +16,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { paths } from "src/routes/paths";
@@ -66,7 +66,7 @@ export default function UsePersonaInEnvironmentDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <ClosableDialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Use {persona?.name || "persona"} in environment</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
@@ -159,7 +159,7 @@ export default function UsePersonaInEnvironmentDialog({
           Cancel
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
