@@ -884,6 +884,18 @@ func TestSplitChecksJSONTextUnderAnOrdinaryKey(t *testing.T) {
 			wantOverflow: map[string]any{"custom.note": `{"load":"kept"}`},
 		},
 		{
+			name:         "between separators Python strips",
+			build:        func(m pcommon.Map) { m.PutStr("custom.note", "\x1c"+evidence+"\x1f") },
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `{"load":"kept"}`},
+		},
+		{
+			name:         "in a list that opens with a number",
+			build:        func(m pcommon.Map) { m.PutStr("custom.note", "[0, "+evidence+"]") },
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `[0,{"load":"kept"}]`},
+		},
+		{
 			name: "with the mark written as a JSON escape",
 			build: func(m pcommon.Map) {
 				m.PutStr("custom.note", `{"fi.skill.files`+`\`+`u005fread.path": "`+privatePath+`", "load": "kept"}`)
@@ -954,6 +966,9 @@ func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
 		"after leading whitespace":        " \n\t" + cut,
 		"after a separator Python strips": "\x1c" + cut,
 		"after a NUL character":           "\x00" + cut,
+		"a list opening with a number":    "[0, " + cut,
+		"a list opening with a word":      "[ true, " + cut,
+		"a list opening with NaN":         "[NaN, " + evidence + "]",
 		"quoted prose":                    `"see files_read"`,
 		"encoded three times":             scaleEncodedText(evidence, 2),
 		"an escaped mark, cut short":      `{"fi.skill.files` + `\` + `u005fread.path": "` + privatePath,
@@ -981,6 +996,8 @@ func TestSplitKeepsProseThatMentionsTheNamespace(t *testing.T) {
 		"List the keys under fi.skill.files_read before you answer.",
 		`see files` + `\` + `u005fread`,
 		"[INFO] files_read: 3 files",
+		"[note] files_read is listed",
+		"[nullable] files_read",
 	} {
 		t.Run(text, func(t *testing.T) {
 			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
