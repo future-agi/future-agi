@@ -66,9 +66,11 @@ simulation call, or is unknown, or a row of the page names a call or a
 simulation mark (``spans_may_link_a_call``); elsewhere each row is gated by
 its own links. The trace row list, whose rows name nothing of their spans,
 also starts it where one bounded probe finds a span of its traces with a
-resource mark path (``read_resource_marked_traces``). A read or a probe that
-fails or runs out of time raises ``TraceEvidenceUnavailable``: no verdict is
-reached, and the read it serves is unavailable rather than served.
+resource mark path (``read_resource_marked_traces``), and so do the span
+detail by physical reference, the eval playground's span context, and the AI
+trace explorer's span read, which serve one span of a trace. A read or a
+probe that fails or runs out of time raises ``TraceEvidenceUnavailable``: no
+verdict is reached, and the read it serves is unavailable rather than served.
 
 Every Postgres lookup a gate asks runs in a transaction of its own, under its
 own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
