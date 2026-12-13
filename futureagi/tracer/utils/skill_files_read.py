@@ -232,6 +232,22 @@ def _without_file_evidence(attributes, prefix="", *, legacy_eval=False):
 # does not name the namespace, and is emptied when it does.
 _MAX_WALK_DEPTH = 64
 
+# Only the end of *outer* can join a key into the namespace: the path above was
+# checked at every level, so a new match takes in the current key, and no
+# reserved pattern is longer than 21 characters. The path passed down keeps its
+# last 64 characters only, behind a "~" that no pattern holds (so a cut path
+# never reads as starting with the namespace), and the walk stays linear in the
+# size of a map however long the keys above it are.
+_OUTER_KEPT = 64
+
+
+def _outer_below(dotted):
+    """*outer* for the values below a key whose joined path is *dotted*."""
+    outer = f"{dotted}."
+    if len(outer) > _OUTER_KEPT:
+        outer = "~" + outer[-_OUTER_KEPT:]
+    return outer
+
 
 def _without_nested_file_evidence_list(values, depth=0, outer=""):
     """Clean the maps, lists and text inside an ordinary list read from storage.
@@ -305,10 +321,11 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
     the namespace is read as container text is, and stays text. Keys in
     *keep* are left for the caller at this level.
 
-    *outer* is the dotted path of the ordinary keys above this map. It only
-    decides whether a key is reserved: ``{"x.fi.skill": {"files_read": ...}}``
-    names the namespace once its keys are joined, though neither key does on
-    its own. It never makes an ordinary map a container."""
+    *outer* is the dotted path of the ordinary keys above this map, cut to its
+    end (``_outer_below``). It only decides whether a key is reserved:
+    ``{"x.fi.skill": {"files_read": ...}}`` names the namespace once its keys
+    are joined, though neither key does on its own. It never makes an ordinary
+    map a container."""
     if depth > _MAX_WALK_DEPTH:
         return _unread(attributes, {})
     below = depth + 1
@@ -358,10 +375,11 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
                 continue
         elif isinstance(value, dict | list):
             # An ordinary map or list: walked on its own, and kept.
+            inner = _outer_below(dotted)
             cleaned = (
-                _without_nested_file_evidence(value, depth=below, outer=f"{dotted}.")
+                _without_nested_file_evidence(value, depth=below, outer=inner)
                 if isinstance(value, dict)
-                else _without_nested_file_evidence_list(value, below, f"{dotted}.")
+                else _without_nested_file_evidence_list(value, below, inner)
             )
             if cleaned is not value:
                 if result is attributes:
@@ -370,7 +388,9 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
             continue
         elif isinstance(value, str):
             # Ordinary text: checked as container text is, and kept as text.
-            cleaned = _without_nested_file_evidence_text(value, below, f"{dotted}.")
+            cleaned = _without_nested_file_evidence_text(
+                value, below, _outer_below(dotted)
+            )
             if cleaned is value:
                 continue
         else:
@@ -402,17 +422,28 @@ def _sanitize_read_file_attributes(attributes):
     return result
 
 
-def stored_attribute_value(value):
+def stored_attribute_value(value, *, key=None):
     """A decoded stored map or list without evidence at any depth, or *value*
     itself when it holds none. Text is checked as ordinary text in a map is:
     as it is unless it names the namespace. Any other value is returned as it
-    is."""
+    is.
+
+    Given *key*, *value* is checked as the value of that key in a stored map
+    is (``nonspan_attributes`` on ``{key: value}``): one level down, with the
+    key joined above it, so ``{"files_read": ...}`` held under ``x.fi.skill``
+    names the namespace. *key* is one that value reads accept, so it is never
+    reserved nor a container itself (``reserved_value_key``)."""
+    if key is None:
+        depth, outer = 0, ""
+    else:
+        # As stored: COPY drops NUL characters from jsonb keys.
+        depth, outer = 1, _outer_below(key.replace("\x00", ""))
     if isinstance(value, dict):
-        return _without_nested_file_evidence(value)
+        return _without_nested_file_evidence(value, depth=depth, outer=outer)
     if isinstance(value, list):
-        return _without_nested_file_evidence_list(value)
+        return _without_nested_file_evidence_list(value, depth, outer)
     if isinstance(value, str):
-        return _without_nested_file_evidence_text(value)
+        return _without_nested_file_evidence_text(value, depth, outer)
     return value
 
 

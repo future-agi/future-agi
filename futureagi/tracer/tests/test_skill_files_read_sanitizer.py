@@ -1432,6 +1432,9 @@ UNREAD_TEXT = [
     json.dumps(json.dumps(EVIDENCE_TEXT)),
     json.dumps(NESTED_NAME + "=" + PATHS[0]),
     "\x00" + EVIDENCE_TEXT[:-2],
+    # A list cut short after a scalar.
+    "[1, " + EVIDENCE_TEXT[:-2],
+    "[NaN, " + EVIDENCE_TEXT[:-2],
 ]
 
 
@@ -1441,6 +1444,10 @@ UNREAD_TEXT = [
         "a note on files_read",
         "files_read = []\nfor path in files_read: pass",
         "[INFO] files_read: 3 files",
+        "[2026-12-13 05:16:00] files_read: 3 files",
+        "[note] files_read",
+        "[nullable] files_read",
+        "[0x1f] files_read",
     ],
 )
 def test_prose_or_code_that_mentions_the_name_is_served_as_stored(text):
@@ -1468,6 +1475,40 @@ def test_unread_text_naming_the_namespace_is_not_served(text):
         {"name": "read", "attributes": served},
         "",
     ]
+
+
+@pytest.mark.parametrize(
+    "text,looks",
+    [
+        ('{"a": 1', True),
+        ('"quoted', True),
+        ("[[", True),
+        ('[ "a', True),
+        ("[0, {", True),
+        ("[true,", True),
+        ("[NaN, {", True),
+        ("[1]", True),
+        ("[ -1.5e-3 , 2", True),
+        ("[-Infinity]", True),
+        ("\x00 [\x00\n{", True),
+        ("[2026-12-13 05:16:00] files_read", False),
+        ("[INFO] files_read", False),
+        ("[note] files_read", False),
+        ("[nullable] files_read", False),
+        ("[0x1f] files_read", False),
+        ("[1.] files_read", False),
+        ("[] files_read", False),
+        ("plain files_read", False),
+        ("", False),
+    ],
+)
+def test_text_looks_like_json_by_one_rule(text, looks):
+    """After NUL characters and leading whitespace: an object, a quoted string,
+    or a list opening with an object, a list, a quoted string, or a scalar
+    followed by "," or "]". The collector must read text by the same rule."""
+    from tracer.utils.skill_files_read import _looks_like_json
+
+    assert _looks_like_json(text) is looks
 
 
 def test_ordinary_text_with_nothing_to_take_out_is_served_as_stored():

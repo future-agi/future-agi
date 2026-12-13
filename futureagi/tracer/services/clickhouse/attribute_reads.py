@@ -53,6 +53,7 @@ from tracer.utils.filter_operators import (
 )
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
+    _text_names_namespace,
     reserved_value_key,
     stored_attribute_value,
 )
@@ -1149,7 +1150,8 @@ _LATEST_JSON_TARGET_SQL = """
 
 # The latest-state replays that hydrate an attribute's values. A value read
 # (``read_values``, ``read_value_cursor_page``) passes the rows of each through
-# the recording gate before any count or cursor reads them.
+# the file-read evidence check and the recording gate before any count or
+# cursor reads them.
 _VALUE_TARGET_SQLS = (
     _LATEST_TARGET_SQL,
     _LATEST_TYPED_TARGET_SQL,
@@ -1162,10 +1164,13 @@ _TEXT_VALUE_LANES = (
 )
 
 
-def _withhold_file_evidence_values(rows: list[dict[str, Any]]) -> None:
-    """Check, in place, each text lane of a replayed row the way every other
-    read path checks a stored value (``stored_attribute_value``), before any
-    count, cursor or search reads it.
+def _withhold_file_evidence_values(
+    rows: list[dict[str, Any]], attribute_key: str
+) -> None:
+    """Check, in place, each text lane of a replayed row of a value read the
+    way every other read path checks a stored value (``stored_attribute_value``
+    on the value of ``attribute_key``), before any count, cursor or search
+    reads it.
 
     Text that names the skill file-read namespace, stored under an ordinary key
     before writers cleaned it, is served cleaned; when it cannot be shown free
@@ -1179,21 +1184,21 @@ def _withhold_file_evidence_values(rows: list[dict[str, Any]]) -> None:
         if row.get("string_present"):
             text = row.get("string_value")
             if isinstance(text, str):
-                cleaned = stored_attribute_value(text)
+                cleaned = stored_attribute_value(text, key=attribute_key)
                 if cleaned is not text:
                     row["string_value"] = cleaned
         if row.get("legacy_present"):
             raw = row.get("legacy_value_raw")
             # The legacy lane holds each value JSON-encoded: check the value it
-            # encodes, not the encoding. Text with neither the name nor an escape
-            # cannot name the namespace, so it is not decoded.
-            if not isinstance(raw, str) or ("files_read" not in raw and "\\" not in raw):
+            # encodes, not the encoding. Text that does not name the namespace,
+            # with its escapes resolved, cannot hold it, so it is not decoded.
+            if not isinstance(raw, str) or not _text_names_namespace(raw):
                 continue
             try:
                 value = json.loads(raw)
             except (TypeError, ValueError, RecursionError):
                 value = raw
-            cleaned = stored_attribute_value(value)
+            cleaned = stored_attribute_value(value, key=attribute_key)
             if cleaned is value:
                 continue
             if cleaned in ("", None) or cleaned == {} or cleaned == []:
@@ -1201,6 +1206,7 @@ def _withhold_file_evidence_values(rows: list[dict[str, Any]]) -> None:
                 row["legacy_value_raw"] = ""
             else:
                 row["legacy_value_raw"] = json.dumps(cleaned, separators=(",", ":"))
+
 
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
@@ -2336,17 +2342,18 @@ class AttributeReadSelector:
             raise IncompleteLatestStateReplay(
                 "Attribute candidate latest-state replay was incomplete"
             )
-        if attribute_key is not None and sql in _VALUE_TARGET_SQLS:
-            # After the latest-state replay, before any count, cursor or search:
-            # values stored with file-read evidence are served as every other
-            # read path serves them.
-            _withhold_file_evidence_values(rows)
         if (
             self._gates_values
             and attribute_key is not None
             and sql in _VALUE_TARGET_SQLS
         ):
-            # After the latest-state replay, before any count or cursor.
+            # After the latest-state replay, before any count, cursor or search
+            # of a value read (both value reads set ``_gates_values`` before
+            # any replay): values stored with file-read evidence are served as
+            # every other read path serves them, then values holding a URL of
+            # a withheld trace are left out. A key read serves no value, so
+            # its rows keep each lane as stored and a key keeps its presence.
+            _withhold_file_evidence_values(rows, attribute_key)
             self._withhold_recording_values(rows, attribute_key)
         for row in rows:
             # The flag only starts the evidence read; no row serves it.
