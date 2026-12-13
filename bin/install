@@ -1008,22 +1008,38 @@ record_mode
 # The telemetry notice comes first: the first account's email is part of
 # the registration.
 #
-# A source build's image tags are written first: a compose override can compute
-# a project name or a telemetry setting from them (name:
-# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads, the
-# project check and the account prompt all see the configuration the stack
-# will start with, and nothing later in .env changes whether telemetry is on.
+# A source build's image tags reach the notice through the environment: a
+# compose override can compute a project name or a telemetry setting from them
+# (name: ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and
+# the project check see the configuration the stack will start with. They are
+# written to .env only once the build has succeeded, so a failed build or an
+# interrupt (Ctrl-C at the account prompt) leaves .env's tags as they were. A
+# tag the shell already exports wins, as it does for Compose.
+SOURCE_TAG_KEYS=()
 if (( FROM_SOURCE == 1 )); then
-  set_env_var FUTURE_AGI_VERSION local
+  SOURCE_TAG_KEYS=(FUTURE_AGI_VERSION)
   if (( DISTRIBUTED == 1 )); then
     # The distributed stack tags these images separately.
-    set_env_var FRONTEND_VERSION local
-    set_env_var AGENTCC_GATEWAY_VERSION local
-    set_env_var FI_COLLECTOR_VERSION local
+    SOURCE_TAG_KEYS+=(FRONTEND_VERSION AGENTCC_GATEWAY_VERSION FI_COLLECTOR_VERSION)
   fi
-  ok "FUTURE_AGI_VERSION=local written to .env"
+  # Refuse now, not after the build, when .env cannot take a tag.
+  for key in "${SOURCE_TAG_KEYS[@]}"; do
+    env_can_set_var "$key" || die "Cannot write $key to .env (reason above)."
+  done
 fi
-telemetry_notice
+
+# Runs COMMAND with each source tag exported as `local`, unless the shell
+# exports it already; the exports end when COMMAND returns.
+with_source_tags() { # COMMAND...
+  local key
+  if (( ${#SOURCE_TAG_KEYS[@]} > 0 )); then
+    for key in "${SOURCE_TAG_KEYS[@]}"; do
+      if ! _env_exported "$key"; then local -x "$key=local"; fi
+    done
+  fi
+  "$@"
+}
+with_source_tags telemetry_notice
 
 readonly ACCOUNT_SKIPPED="skipped"
 readonly ACCOUNT_CREATED="created"
@@ -1113,6 +1129,10 @@ if (( FROM_SOURCE == 1 )); then
   else
     build_local_images standalone
   fi
+  for key in "${SOURCE_TAG_KEYS[@]}"; do
+    set_env_var "$key" local
+  done
+  ok "FUTURE_AGI_VERSION=local written to .env"
 fi
 
 # ---------------- pull images ----------------

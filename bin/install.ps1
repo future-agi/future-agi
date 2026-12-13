@@ -793,26 +793,49 @@ if ($vmProbeRan) {
 Save-Mode
 
 # ---- source image tags (-FromSource) ----
-# Written before the telemetry notice: a compose override can compute a project
-# name or a telemetry setting from them (name: ${FUTURE_AGI_VERSION:-futureagi}),
-# so the render the notice reads, the project check and the account prompt all
-# see the configuration the stack will start with, and nothing later in .env
-# changes whether telemetry is on.
+# They reach the telemetry notice through the environment: a compose override
+# can compute a project name or a telemetry setting from them (name:
+# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and the
+# project check see the configuration the stack will start with. They are
+# written to .env only once the build has succeeded, so a failed build or an
+# interrupt (Ctrl+C at the account prompt) leaves .env's tags as they were. A
+# tag the shell already sets wins, as it does for Compose.
+$SourceTagKeys = @()
 if ($FromSource) {
-  Set-EnvValue 'FUTURE_AGI_VERSION' 'local'
+  $SourceTagKeys = @('FUTURE_AGI_VERSION')
   if ($IsDistributed) {
     # The distributed stack tags these images separately.
-    Set-EnvValue 'FRONTEND_VERSION' 'local'
-    Set-EnvValue 'AGENTCC_GATEWAY_VERSION' 'local'
-    Set-EnvValue 'FI_COLLECTOR_VERSION' 'local'
+    $SourceTagKeys += @('FRONTEND_VERSION', 'AGENTCC_GATEWAY_VERSION', 'FI_COLLECTOR_VERSION')
   }
-  Ok "FUTURE_AGI_VERSION=local written to .env"
+  # Refuse now, not after the build, when .env cannot take a tag.
+  foreach ($key in $SourceTagKeys) {
+    $refusal = Get-EnvWriteRefusal $key
+    if ($refusal) { Die "Cannot write $key to .env: $refusal" }
+  }
+}
+
+# Runs Command with each source tag set to `local` in the environment, unless
+# the shell sets it already; those are removed again when Command ends.
+function Invoke-WithSourceTags {
+  param([scriptblock]$Command)
+  $added = @()
+  try {
+    foreach ($key in $SourceTagKeys) {
+      if ($null -eq [Environment]::GetEnvironmentVariable($key)) {
+        [Environment]::SetEnvironmentVariable($key, 'local')
+        $added += $key
+      }
+    }
+    & $Command
+  } finally {
+    foreach ($key in $added) { [Environment]::SetEnvironmentVariable($key, $null) }
+  }
 }
 
 # ---- collect first-user creds (up-front so the rest runs unattended) ----
 # The telemetry notice comes first: the first account's email is part of the
 # registration.
-Show-TelemetryNotice
+Invoke-WithSourceTags { Show-TelemetryNotice }
 
 # Terminal input carries raw bytes, so a stray escape sequence (Shift+Tab emits
 # ESC [ Z) travels into create_user and the sign-in banner.
@@ -898,6 +921,8 @@ if (-not $SkipUserCreation -and -not $NonInteractive) {
 if ($FromSource) {
   Step "Building images from this checkout"
   Build-LocalImages $IsDistributed
+  foreach ($key in $SourceTagKeys) { Set-EnvValue $key 'local' }
+  Ok "FUTURE_AGI_VERSION=local written to .env"
 }
 
 # ---- pull ----

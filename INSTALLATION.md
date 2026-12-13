@@ -1113,6 +1113,22 @@ release this way; one whose version keys are set, by you or by `./bin/update`,
 keeps running those versions until you change the keys (or use
 `./bin/update`, below).
 
+When you upgrade from an earlier release, note these changes:
+
+- An install with telemetry turned off sends nothing, no registration
+  included. Earlier releases still sent one registration, without email
+  addresses.
+- Every installer run makes `.env` private: it is rewritten owner-only
+  (`0600`), and a `.env` that is a symlink is replaced by a private file
+  holding the same values.
+- The installer stops when `.env` has a quoted value that is never closed, or
+  text after a closing quote that is not another assignment (Docker Compose
+  cannot read such a file either). The message names the line number, never a
+  value; fix that line by hand and run the installer again.
+- `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
+  other image tags) to `.env` only after the images are built, so a failed or
+  interrupted build keeps the tags `.env` had.
+
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
 the bootstrap Job migrates before any Deployment is rolled. See the

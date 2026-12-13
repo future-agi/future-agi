@@ -408,14 +408,15 @@ file_name() {
 }
 
 # The name: of a docker-compose.override.yml COMPOSE_FILE lists, with its
-# ${FUTURE_AGI_VERSION:-futureagi} read from .env.
+# ${FUTURE_AGI_VERSION:-futureagi} read as Compose reads it: from the
+# environment, even empty, else from .env.
 override_name() {
   local name
   case ":$compose_file:" in *:docker-compose.override.yml:*) ;; *) return 0 ;; esac
   name=$(file_name docker-compose.override.yml)
   case "$name" in
     '${FUTURE_AGI_VERSION:-futureagi}')
-      name=$(dotenv_value FUTURE_AGI_VERSION)
+      name=${FUTURE_AGI_VERSION-$(dotenv_value FUTURE_AGI_VERSION)}
       name=${name:-futureagi} ;;
   esac
   printf '%s' "$name"
@@ -436,11 +437,12 @@ project() {
 # YAML `config` below lists them.
 stack_services() {
   local version collector frontend gateway
-  version=$(env_value FUTURE_AGI_VERSION)
+  # As in Compose: an image tag from the environment, even empty, wins over .env.
+  version=${FUTURE_AGI_VERSION-$(env_value FUTURE_AGI_VERSION)}
   collector=${FI_COLLECTOR_VERSION-$(dotenv_value FI_COLLECTOR_VERSION)}
   if printf '%s' "$compose_file" | grep -q 'docker-compose.distributed.yml'; then
-    frontend=$(env_value FRONTEND_VERSION)
-    gateway=$(env_value AGENTCC_GATEWAY_VERSION)
+    frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
+    gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
     printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-latest}" \
       "backend futureagi/future-agi:${version:-latest}" \
       "fi-collector futureagi/fi-collector:${collector:-local}" \
@@ -464,8 +466,9 @@ stack_services() {
 override_env() {
   local entry fallback version
   [ -f docker-compose.override.yml ] || return 0
-  version=$(dotenv_value FUTURE_AGI_VERSION)
-  # A value written ${FUTURE_AGI_VERSION:-X} is the tag in .env, else X.
+  version=${FUTURE_AGI_VERSION-$(dotenv_value FUTURE_AGI_VERSION)}
+  # A value written ${FUTURE_AGI_VERSION:-X} is the tag from the environment
+  # or .env, else X.
   override_entries "$1" | while IFS= read -r entry; do
     case "$entry" in
       *'${FUTURE_AGI_VERSION:-'*'}')
@@ -592,14 +595,13 @@ if [ "$1" = "compose" ]; then
       fi
       # The resolved config for the stack COMPOSE_FILE selects, as `docker
       # compose config` prints it: services at two spaces, their keys at four.
-      version=$(env_value FUTURE_AGI_VERSION)
-      # As in Compose: FI_COLLECTOR_VERSION from the shell, even empty, wins
-      # over .env.
+      # As in Compose: an image tag from the shell, even empty, wins over .env.
+      version=${FUTURE_AGI_VERSION-$(env_value FUTURE_AGI_VERSION)}
       collector=${FI_COLLECTOR_VERSION-$(dotenv_value FI_COLLECTOR_VERSION)}
       printf 'name: futureagi\nservices:\n'
       if printf '%s' "$compose_file" | grep -q 'docker-compose.distributed.yml'; then
-        frontend=$(env_value FRONTEND_VERSION)
-        gateway=$(env_value AGENTCC_GATEWAY_VERSION)
+        frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
+        gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
         set -- "agentcc-gateway futureagi/agentcc-gateway:${gateway:-latest}" \
           "backend futureagi/future-agi:${version:-latest}" \
           "fi-collector futureagi/fi-collector:${collector:-local}" \
@@ -739,6 +741,8 @@ case "$1" in
     exit 0 ;;
   build)
     printf '%s\n' "$*" >> "$state/build.log"
+    # FAGI_STUB_BUILD=fail: every `docker build` fails.
+    [ "${FAGI_STUB_BUILD:-ok}" = fail ] && exit 1
     exit 0 ;;
   run)
     # Preflight probes: the Docker VM's size, then the bind-mount check.
@@ -2500,6 +2504,8 @@ def test_from_source_stops_when_its_tag_renames_the_project(tmp_path: Path) -> N
     assert "Nothing was started." in stderr
     assert not (state / "pull.argv").exists()
     assert not (state / "up.argv").exists()
+    # Stopped before the build: .env never got the tag.
+    assert "FUTURE_AGI_VERSION" not in _env_values(repo)
 
 
 def test_from_source_tags_are_final_before_the_telemetry_notice(
@@ -2535,6 +2541,50 @@ def test_from_source_tags_are_final_before_the_telemetry_notice(
     assert stdout.index("this install registers with") < stdout.index(
         "Building images from this checkout"
     )
+
+
+# Release tags an earlier install pinned in .env, which a source build that
+# never finishes must leave as they were.
+PINNED_TAGS = {
+    "FUTURE_AGI_VERSION": "v1.2.3",
+    "FRONTEND_VERSION": "v1.2.3",
+    "AGENTCC_GATEWAY_VERSION": "v1.2.4",
+    "FI_COLLECTOR_VERSION": "v1.2.5",
+}
+
+
+@pytest.mark.parametrize("distributed", [False, True], ids=["standalone", "distributed"])
+def test_a_failed_source_build_leaves_the_pinned_tags_in_env(
+    tmp_path: Path, distributed: bool
+) -> None:
+    """The tags are written only once the build has succeeded, so a failed
+    build leaves .env pinned to the release it had, and private."""
+    script, environment, state = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_BUILD="fail"
+    )
+    repo = script.parents[1]
+    env = repo / ".env"
+    env.write_text(
+        SANDBOX_ENV_EXAMPLE
+        + "".join(f"{key}={value}\n" for key, value in PINNED_TAGS.items()),
+        encoding="utf-8",
+    )
+    env.chmod(0o644)
+    args = ["--from-source", "--skip-user-creation"]
+    if distributed:
+        args.insert(0, "--distributed")
+
+    code, stdout, stderr = _run_installer(script, environment, *args)
+
+    assert code == 1, stdout + stderr
+    assert "Building futureagi/future-agi:local failed" in stderr
+    assert "this install registers with" in stdout
+    values = _env_values(repo)
+    for key, value in PINNED_TAGS.items():
+        assert values[key] == value, key
+    assert (env.stat().st_mode & 0o777) == 0o600
+    assert "FUTURE_AGI_VERSION=local written to .env" not in stdout
+    assert not (state / "pull.argv").exists()
 
 
 def test_a_render_that_fails_first_and_names_another_project_later_stops_the_install(
@@ -7155,7 +7205,7 @@ def test_power_shell_from_source_stops_when_its_tag_renames_the_project(
             "function Build-LocalImages { param($Distributed) }",
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
             _power_shell_section(installer, "source image tags (-FromSource)"),
-            "Show-TelemetryNotice",
+            "Invoke-WithSourceTags { Show-TelemetryNotice }",
             "Write-Output 'went on'",
         ],
     )
@@ -7166,6 +7216,53 @@ def test_power_shell_from_source_stops_when_its_tag_renames_the_project(
         "installer checked project futureagi"
     ) in result.stdout
     assert "went on" not in result.stdout
+
+
+@pytest.mark.parametrize("distributed", [False, True], ids=["standalone", "distributed"])
+def test_power_shell_failed_source_build_leaves_the_pinned_tags_in_env(
+    tmp_path: Path, distributed: bool
+) -> None:
+    """install.ps1 from .env through the build, the notice and a failing
+    `docker build` included: .env keeps the release tags it had, stays
+    private, and the notice's tags are gone from the environment."""
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+    dotenv = SANDBOX_ENV_EXAMPLE + "".join(
+        f"{key}={value}\n" for key, value in PINNED_TAGS.items()
+    )
+
+    result, repo, state = _power_shell_install_parts(
+        tmp_path,
+        [
+            "Set-Content -LiteralPath '.env.example' -Value @('BACKEND_PORT=8000')",
+            "& chmod 644 .env",
+            f"$FromSource = $true; $IsDistributed = ${str(distributed).lower()}",
+            "function Append-Log { param($m) }",
+            f". '{INSTALL_LIB / 'build-local.ps1'}'",
+            _power_shell_section(installer, ".env"),
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, "source image tags (-FromSource)"),
+            "Invoke-WithSourceTags { Show-TelemetryNotice }",
+            "Write-Output \"env after notice: [$env:FUTURE_AGI_VERSION]\"",
+            _power_shell_section(installer, "build from source (-FromSource)"),
+            "Write-Output 'went on'",
+        ],
+        dotenv=dotenv,
+        FAGI_STUB_BUILD="fail",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Building futureagi/future-agi:local failed" in result.stdout
+    assert "this install registers with" in result.stdout
+    assert "env after notice: []" in result.stdout
+    assert "went on" not in result.stdout
+    assert "FUTURE_AGI_VERSION=local written to .env" not in result.stdout
+    values = _env_values(repo)
+    for key, value in PINNED_TAGS.items():
+        assert values[key] == value, key
+    env = repo / ".env"
+    assert (env.stat().st_mode & 0o777) == 0o600
+    assert (state / "build.log").exists()
 
 
 def test_power_shell_installer_names_containers_left_on_after_up(
