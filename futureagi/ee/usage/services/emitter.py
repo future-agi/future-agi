@@ -112,33 +112,9 @@ def emit(event: UsageEvent) -> None:
 
 
 def emit_with_ack(event: UsageEvent) -> bool:
-    """Emit a usage event and return True if written to the Redis Stream."""
+    """Emit a usage event and return True iff it was written to the Redis Stream."""
     if not settings.USAGE_EVENTS_ENABLED:
         return False
-
-    global _consumer_started
-    if not _consumer_started:
-        try:
-            from temporalio.common import WorkflowIDConflictPolicy
-
-            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
-            from tfc.temporal.common.client import (
-                _run_async_in_sync_context,
-                get_client_sync,
-            )
-
-            client = get_client_sync()
-            _run_async_in_sync_context(
-                client.start_workflow(
-                    UsageConsumerWorkflow.run,
-                    id="usage-consumer-v2",
-                    task_queue="usage-queue",
-                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-                )
-            )
-            _consumer_started = True
-        except Exception as exc:
-            logger.debug("usage_consumer_lazy_start_skipped", error=str(exc))
 
     try:
         data = {
@@ -156,7 +132,7 @@ def emit_with_ack(event: UsageEvent) -> bool:
 
         get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
         return True
-    except Exception:
+    except (redis.RedisError, OSError, RuntimeError, ValueError, TypeError):
         logger.error(
             "usage_emit_failed",
             org_id=event.org_id,

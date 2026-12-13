@@ -1559,24 +1559,28 @@ class EvaluationRunner:
                         else f"{self.replace_column_id}:{row.id}"
                     ),
                 ):
+                    event_props = {
+                        "source": self.source,
+                        "source_id": str(
+                            self.source_id
+                            or (
+                                str(self.user_eval_metric.template.id)
+                                if self.user_eval_metric
+                                else ""
+                            )
+                        ),
+                        **token_usage_properties(_token_usage),
+                    }
+                    if raw_llm_cost is None and _pricing_source == "unknown":
+                        event_props["pricing_source"] = "unknown"
+                    else:
+                        event_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
                             amount=credits,
-                            properties={
-                                "source": self.source,
-                                "source_id": str(
-                                    self.source_id
-                                    or (
-                                        str(self.user_eval_metric.template.id)
-                                        if self.user_eval_metric
-                                        else ""
-                                    )
-                                ),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
         except Exception:

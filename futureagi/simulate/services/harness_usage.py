@@ -2413,7 +2413,7 @@ def _emit_sandbox_runtime_delta(
     try:
         from ee.usage.schemas.event_types import V2BillingEventType
         from ee.usage.schemas.events import UsageEvent
-        from ee.usage.services.emitter import emit
+        from ee.usage.services.emitter import emit_with_ack
     except ImportError:
         return False
 
@@ -2442,8 +2442,6 @@ def _emit_sandbox_runtime_delta(
     ram_gib_seconds = float((delta_dec * ram_gib).quantize(Decimal("0.000001")))
     delivered_any = False
     if vcpu_seconds > 0:
-        from ee.usage.services.emitter import emit_with_ack
-
         res = emit_with_ack(
             UsageEvent(
                 event_id=str(
@@ -2460,8 +2458,6 @@ def _emit_sandbox_runtime_delta(
             return False
         delivered_any = True
     if ram_gib_seconds > 0:
-        from ee.usage.services.emitter import emit_with_ack
-
         res = emit_with_ack(
             UsageEvent(
                 event_id=str(
