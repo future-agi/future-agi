@@ -77,7 +77,7 @@ def test_key_sync_accepts_both_tokens_from_the_startup_environment():
 
         factory = APIRequestFactory()
         view = APIKeyBulkView.as_view()
-        with patch("agentcc.views.api_key_bulk.gateway_loadable_keys", return_value=[]):
+        with patch("agentcc.views.api_key_bulk._walk_keys", return_value=[]):
             for token, want in [("old", 200), ("new", 200), ("other", 403)]:
                 request = factory.get(
                     "/agentcc/api-keys/bulk/", HTTP_AUTHORIZATION=f"Bearer {token}"
