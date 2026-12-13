@@ -215,13 +215,17 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	// the key locally so any replica that holds it revokes it promptly.
 	if h.revocationPublisher != nil {
 		if err := h.revocationPublisher.Publish(r.Context(), keyID); err != nil && !revokedLocally {
-			models.WriteError(w, models.ErrServiceUnavailable("failed to broadcast key revocation"))
+			models.WriteError(w, models.ErrServiceUnavailableWithCode("revocation_broadcast_failed", "failed to broadcast key revocation"))
 			return
 		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	if !revokedLocally {
+		w.Write([]byte(`{"status":"revoked","held_locally":false,"code":"revocation_broadcast_sent"}`))
+		return
+	}
 	w.Write([]byte(`{"status":"revoked"}`))
 }
 

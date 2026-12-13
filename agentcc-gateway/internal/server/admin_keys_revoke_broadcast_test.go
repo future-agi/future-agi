@@ -39,8 +39,8 @@ func TestRevokeKey_BroadcastsWhenKeyAbsentLocally(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body["status"] != "revoked" {
-		t.Fatalf("expected status=revoked, got %v", body["status"])
+	if body["status"] != "revoked" || body["held_locally"] != false || body["code"] != "revocation_broadcast_sent" {
+		t.Fatalf("expected distinct non-local revocation body, got %v", body)
 	}
 	if len(pub.published) != 1 || pub.published[0] != "other-replica-key" {
 		t.Fatalf("expected broadcast for other-replica-key, got %v", pub.published)
@@ -61,6 +61,18 @@ func TestRevokeKey_BroadcastFailureWhenKeyAbsentLocally(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status 503, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	var errResp struct {
+		Error struct {
+			Type string `json:"type"`
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("decode 503 response: %v", err)
+	}
+	if errResp.Error.Code != "revocation_broadcast_failed" || errResp.Error.Type != "server_error" {
+		t.Fatalf("expected server_error/revocation_broadcast_failed, got %+v", errResp.Error)
 	}
 	if len(pub.published) != 1 || pub.published[0] != "other-replica-key" {
 		t.Fatalf("expected broadcast attempt for other-replica-key, got %v", pub.published)
@@ -92,6 +104,13 @@ func TestRevokeKey_LocalSuccessBroadcasts(t *testing.T) {
 
 	if revokeRec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d; body: %s", revokeRec.Code, revokeRec.Body.String())
+	}
+	var localBody map[string]any
+	if err := json.Unmarshal(revokeRec.Body.Bytes(), &localBody); err != nil {
+		t.Fatalf("decode local revoke response: %v", err)
+	}
+	if len(localBody) != 1 || localBody["status"] != "revoked" {
+		t.Fatalf("expected plain {status:revoked} for local revoke, got %v", localBody)
 	}
 	if len(pub.published) != 1 || pub.published[0] != keyID {
 		t.Fatalf("expected broadcast for %s, got %v", keyID, pub.published)
