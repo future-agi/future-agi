@@ -1138,6 +1138,18 @@ in this repository) and want to use it through this install. The whole path is:
    ```
 
    A workspace explicitly denied or opted out gets `404 product_not_admitted`.
+   Admitting `sandboxes` in Future AGI also requires Omega EE to have its sandbox
+   runtime enabled:
+   - **Single-node self-host:** run Omega EE with the `selfhost` profile or a local
+     container binding (`OMEGA_CONTAINER_SANDBOX=1` or
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`, with `OMEGA_WORKSPACE_SANDBOXES=1`).
+     No `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is required on a single node.
+   - **Two-machine setup (dedicated sandbox host):** declare
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and the
+     sandbox-host daemon, and follow Omega EE `docs/sandboxes/SECOND-MACHINE.md` to
+     configure the sandbox-host role, TLS, CA (`OMEGA_WORKSPACE_SANDBOX_REMOTE_CA_FILE`),
+     remote host URL (`OMEGA_WORKSPACE_SANDBOX_REMOTE_HOST`), and host console key
+     (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
 5. **Host-events shared secret and route policy.** The gateway fetches Omega EE's
    live route manifest from `GET /host/console-route-manifest` (signed with
    `OMEGA_HOST_EVENTS_SECRETS_FILE`) and applies the route policy named by

@@ -21,6 +21,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from ee.falcon_ai import mcp_proxy, views_connectors
 from ee.falcon_ai.credentials import encrypt_falcon_token
 from ee.falcon_ai.models import MCPConnector
+from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED
 from ee.falcon_ai.tests import test_connector_calls_through_the_address_check as calls
 
 pytestmark = pytest.mark.django_db
@@ -30,8 +31,6 @@ persistent_test_key = calls.persistent_test_key
 hosted = calls.hosted
 names = calls.names
 connects = calls.connects
-
-from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED
 
 HEADER_NAME_REFUSED = f"auth_header_name: {HEADER_NOT_ALLOWED}"
 STORED_URL = f"https://{calls.TOOLS_HOST}/mcp"
