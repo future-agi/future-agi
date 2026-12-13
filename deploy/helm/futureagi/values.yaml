@@ -976,7 +976,7 @@ agentccGateway:
         api_format: openai
         default_timeout: 60s
         max_concurrent: 1024
-        conn_pool_size: 256
+        conn_pool_size: 1024
         models:
           - gpt-4o
           - gpt-4o-mini

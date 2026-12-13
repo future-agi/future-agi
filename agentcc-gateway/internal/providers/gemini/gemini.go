@@ -709,7 +709,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
 	}
 
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return &semaphoreReadCloser{ReadCloser: p.filterNativeStream(httpReq, resp.Body, sentSecret), release: p.releaseSemaphore}, resp.StatusCode, nil
 }
 
 // doGenAIRequest is a shared helper for non-streaming native GenAI requests.
