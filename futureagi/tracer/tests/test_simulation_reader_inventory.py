@@ -1461,6 +1461,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder._eval_rows_source": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
+        "MonitorMetricsQueryBuilder.build_rolling_daily_time_series_query": (
+            _MONITOR_STATEMENT
+        ),
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
     },
     "tracer.services.clickhouse.query_builders.session_analytics": {
