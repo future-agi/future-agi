@@ -132,7 +132,9 @@ func readJSONLayers(text string, checkRepeats bool) (any, bool, bool) {
 		if !ok {
 			break
 		}
-		s = strings.TrimSpace(s)
+		// Python's str.strip(), which the Python checks use: it also strips the
+		// ASCII separators U+001C to U+001F that strings.TrimSpace keeps.
+		s = strings.TrimFunc(s, pythonSpace)
 		if s == "" {
 			return nil, false, false
 		}
@@ -177,8 +179,8 @@ func readJSONText(text string) (any, bool, bool) {
 // looksLikeJSON reports whether text starts as JSON text holding an object, a
 // list or a quoted string does, after leading whitespace and with NUL
 // characters ignored: text cut short, quoted, or encoded more than twice. A list
-// counts only when it opens with an object, a list or text. The Python checks
-// (_looks_like_json) test the same characters.
+// counts when it opens with a JSON value (opensJSONValue), so a log line such
+// as "[INFO] ..." does not. The Python checks (_looks_like_json) test the same.
 func looksLikeJSON(text string) bool {
 	text = strings.TrimLeftFunc(strings.ReplaceAll(text, "\x00", ""), pythonSpace)
 	if text == "" {
@@ -188,12 +190,34 @@ func looksLikeJSON(text string) bool {
 	case '{', '"':
 		return true
 	case '[':
-		// A list that can hold an object, a list or text; not a log line
-		// such as "[INFO] ...".
-		rest := strings.TrimLeftFunc(text[1:], pythonSpace)
-		return rest != "" && (rest[0] == '{' || rest[0] == '[' || rest[0] == '"')
+		return opensJSONValue(strings.TrimLeftFunc(text[1:], pythonSpace))
 	}
 	return false
+}
+
+// opensJSONValue reports whether text starts with a JSON value as Python's json
+// module reads one: an object, a list, text, a number, or one of the words
+// true, false, null, NaN and Infinity.
+func opensJSONValue(text string) bool {
+	if text == "" {
+		return false
+	}
+	if c := text[0]; c == '{' || c == '[' || c == '"' || c == '-' || (c >= '0' && c <= '9') {
+		return true
+	}
+	for _, word := range []string{"true", "false", "null", "NaN", "Infinity"} {
+		if strings.HasPrefix(text, word) {
+			rest := text[len(word):]
+			if rest == "" || !isWordByte(rest[0]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // pythonSpace reports whether r is whitespace to Python's str.lstrip:

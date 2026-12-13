@@ -94,15 +94,22 @@ def _nested_value(value, prefix):
     return cleaned, cleaned is not value
 
 
+# A JSON value as the json module reads one: an object, a list, text, a number,
+# or one of the words true, false, null, NaN and Infinity.
+_JSON_VALUE_START = re.compile(
+    r'(?:[\[{"\-0-9]|(?:true|false|null|NaN|Infinity)(?![A-Za-z0-9_]))'
+)
+
+
 def _looks_like_json(text):
     """Whether *text* starts as JSON text holding an object, a list or a quoted
     string does: text cut short, quoted, or encoded more than twice. A list
-    counts when it opens with an object, a list or text, so a log line such as
+    counts when it opens with a JSON value, so a log line such as
     ``[INFO] ...`` does not. NUL characters are ignored."""
     text = text.replace("\x00", "").lstrip()
     if text[:1] in ("{", '"'):
         return True
-    return text[:1] == "[" and text[1:].lstrip()[:1] in ("{", "[", '"')
+    return text[:1] == "[" and bool(_JSON_VALUE_START.match(text[1:].lstrip()))
 
 
 def _nested_text(text, prefix):
