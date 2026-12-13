@@ -1098,8 +1098,9 @@ class TestWorkspaceDeleteAPI:
     def test_delete_workspace_revokes_each_of_its_gateway_keys_on_the_gateway(
         self, auth_client, organization, workspace, second_workspace
     ):
-        """The delete itself revokes every live key scoped to the workspace on the
-        gateway and records it revoked; other workspaces' keys are untouched."""
+        """The delete itself revokes every key scoped to the workspace on the
+        gateway, including one already marked revoked, and records each revoked;
+        other workspaces' keys are untouched."""
         first = _gateway_key(organization, second_workspace, "gw-first")
         second = _gateway_key(organization, second_workspace, "gw-second")
         done = _gateway_key(
@@ -1114,12 +1115,142 @@ class TestWorkspaceDeleteAPI:
             )
 
         assert response.status_code == status.HTTP_200_OK
-        assert sorted(gateway.revoked) == ["gw-first", "gw-second"]
+        assert sorted(gateway.revoked) == ["gw-done", "gw-first", "gw-second"]
         for key in (first, second, done):
             key.refresh_from_db()
             assert key.status == _KEY.REVOKED
         elsewhere.refresh_from_db()
         assert elsewhere.status == _KEY.ACTIVE
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
+    def test_delete_workspace_is_refused_while_the_gateway_keeps_a_revoked_key(
+        self, auth_client, organization, second_workspace
+    ):
+        """A key already marked revoked whose gateway revoke is still not confirmed
+        keeps the workspace as it was, so the delete can be retried; the key stays
+        marked revoked."""
+        key = _gateway_key(
+            organization, second_workspace, "gw-revoked-held", status=_KEY.REVOKED
+        )
+        gateway = _Gateway(refuse={"gw-revoked-held": 502})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        key.refresh_from_db()
+        assert key.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
+
+    def test_delete_workspace_revokes_live_keys_before_resending_revoked_ones(
+        self, auth_client, organization, second_workspace
+    ):
+        """Keys not yet revoked are revoked before any revoked key is sent again,
+        so a refused resend of an older key does not keep a live key active."""
+        _gateway_key(
+            organization, second_workspace, "gw-old-revoked", status=_KEY.REVOKED
+        )
+        live = _gateway_key(organization, second_workspace, "gw-live")
+        gateway = _Gateway(refuse={"gw-old-revoked": 502})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert gateway.revoked == ["gw-live"]
+        live.refresh_from_db()
+        assert live.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
+
+    def test_delete_workspace_completes_when_a_revoked_key_cannot_be_recorded(
+        self, auth_client, organization, second_workspace
+    ):
+        """A key already marked revoked whose resend the gateway answers without
+        recording it for every replica (an older gateway's key id), or records by
+        key id, lets the delete complete; each is audited as resent, with no
+        status change."""
+        from accounts.models.audit_log import AuditLog
+
+        legacy = _gateway_key(
+            organization, second_workspace, "key_7", status=_KEY.REVOKED
+        )
+        recorded = _gateway_key(
+            organization, second_workspace, "gw-revoked-recorded", status=_KEY.REVOKED
+        )
+        gateway = _Gateway(
+            refuse={
+                "key_7": (503, "revocation_not_broadcast"),
+                "gw-revoked-recorded": (503, "key_not_held_tombstoned"),
+            }
+        )
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+        for key, code in (
+            (legacy, "revocation_not_broadcast"),
+            (recorded, "key_not_held_tombstoned"),
+        ):
+            key.refresh_from_db()
+            assert key.status == _KEY.REVOKED
+            (entry,) = AuditLog.no_workspace_objects.filter(target_id=key.id)
+            assert entry.changes == {}
+            assert entry.metadata["resent"] is True
+            assert entry.metadata["gateway_error_code"] == code
+
+    def test_delete_workspace_is_refused_while_a_revoked_minted_key_is_not_recorded(
+        self, auth_client, organization, second_workspace
+    ):
+        """A key already marked revoked with an id the gateway mints, whose resend
+        the gateway could not record for every replica this time, keeps the
+        workspace as it was, so the delete is retried."""
+        minted_id = "key_" + "0123456789abcdef01234567"
+        key = _gateway_key(
+            organization, second_workspace, minted_id, status=_KEY.REVOKED
+        )
+        gateway = _Gateway(refuse={minted_id: (503, "revocation_not_broadcast")})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        key.refresh_from_db()
+        assert key.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
+
+    def test_delete_workspace_completes_when_the_gateway_lacks_a_revoked_key(
+        self, auth_client, organization, second_workspace
+    ):
+        """A key already marked revoked that the gateway does not hold (404) lets
+        the delete complete."""
+        key = _gateway_key(
+            organization, second_workspace, "gw-revoked-gone", status=_KEY.REVOKED
+        )
+        gateway = _Gateway(refuse={"gw-revoked-gone": 404})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        key.refresh_from_db()
+        assert key.status == _KEY.REVOKED
         second_workspace.refresh_from_db()
         assert second_workspace.is_active is False
 

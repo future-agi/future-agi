@@ -1,4 +1,5 @@
 import hashlib
+import re
 from typing import TYPE_CHECKING
 
 import structlog
@@ -362,44 +363,69 @@ def revoke_user_keys(user_id, organization_id):
 # revocation by key id that every replica reads when it checks a credential
 # (agentcc-gateway RevokeKey, TombstoneUnheldKeyID).
 KEY_NOT_HELD_TOMBSTONED = "key_not_held_tombstoned"
+# The gateway revoked the key where it held it, or held nothing to revoke, but
+# could not record the revocation for every replica (agentcc-gateway RevokeKey).
+REVOCATION_NOT_BROADCAST = "revocation_not_broadcast"
+# The key id form the gateway's admin API mints, which it can record by key id
+# for every replica (agentcc-gateway newKeyID, TombstoneUnheldKeyID).
+_MINTED_GATEWAY_KEY_ID = re.compile(r"key_[0-9a-f]{24}")
 
 
-def _revoke_for_retirement(client, api_key):
+def _revoke_for_retirement(client, api_key, *, resend=False):
     """Revoke ``api_key`` on the gateway for a delete, and return whether the
     delete may go on. A 2xx and a 404 (the gateway does not hold the key) do, as
     always. A 503 whose code says the receiving replica did not hold the key and
     recorded its revocation for every replica does too, and is audited as not
     confirmed at the gateway. Any other gateway error is raised and the key is
-    left as it was."""
+    left as it was.
+
+    ``resend`` is set for a key already marked revoked, whose revoke is sent
+    again. For it a 503 ``revocation_not_broadcast`` on a key id the gateway
+    does not mint (one issued by an older gateway, which it cannot record for
+    every replica) is audited and the delete goes on, since that key would
+    answer it on every retry. For a minted key id the same answer means the
+    record could not be written this time, so it is raised and retried."""
     try:
         client.revoke_key(api_key.gateway_key_id)
     except GatewayClientError as e:
         if e.status_code == 404:
             return
         if e.status_code == 503 and e.error_code == KEY_NOT_HELD_TOMBSTONED:
-            _audit_unconfirmed_retirement(api_key, e)
+            _audit_unconfirmed_retirement(api_key, e, resend=resend)
+            return
+        if (
+            resend
+            and e.status_code == 503
+            and e.error_code == REVOCATION_NOT_BROADCAST
+            and not _MINTED_GATEWAY_KEY_ID.fullmatch(api_key.gateway_key_id or "")
+        ):
+            _audit_unconfirmed_retirement(api_key, e, resend=resend)
             return
         raise
 
 
-def _audit_unconfirmed_retirement(api_key, error):
+def _audit_unconfirmed_retirement(api_key, error, *, resend=False):
     """Record that a key was retired while the gateway did not confirm it held
-    and revoked it: the error class and code only, never the gateway's text."""
+    and revoked it: the error class and code only, never the gateway's text. A
+    key already marked revoked records no status change and is marked resent."""
     from accounts.models.audit_log import AuditAction, AuditScope
     from tfc.utils.audit import log_audit
 
+    metadata = {
+        "gateway_key_id": api_key.gateway_key_id,
+        "gateway_unconfirmed": True,
+        "gateway_error_class": type(error).__name__,
+        "gateway_error_code": error.error_code,
+    }
+    if resend:
+        metadata["resent"] = True
     log_audit(
         organization=api_key.organization,
         action=AuditAction.GATEWAY_KEY_REVOKED,
         scope=AuditScope.ORGANIZATION,
         target_id=api_key.id,
-        changes={"status": AgentccAPIKey.REVOKED},
-        metadata={
-            "gateway_key_id": api_key.gateway_key_id,
-            "gateway_unconfirmed": True,
-            "gateway_error_class": type(error).__name__,
-            "gateway_error_code": error.error_code,
-        },
+        changes={} if resend else {"status": AgentccAPIKey.REVOKED},
+        metadata=metadata,
     )
     logger.warning(
         "gateway_key_retired_unconfirmed",
@@ -428,27 +454,41 @@ def retire_key(api_key):
 
 def retire_workspace_keys(workspace):
     """
-    Revoke on the Go gateway every key scoped to ``workspace`` that is not
-    revoked yet, marking each one revoked as soon as the gateway confirms it.
+    Revoke on the Go gateway every key scoped to ``workspace``, marking each one
+    revoked as soon as the gateway confirms it.
 
-    A gateway that does not hold a key (404, or a replica that did not hold it
-    and recorded its revocation for every replica) counts as revoked. Any other
-    gateway error raises ``GatewayClientError`` at that key: the keys revoked
-    before it stay revoked, and it and the ones after it are left as they were.
-    Returns how many keys were revoked.
+    Keys not yet revoked come first. Keys already marked revoked are then sent
+    to the gateway again: a single revoke marks its key revoked even when the
+    gateway did not confirm it, and a revoke is safe to repeat. A gateway that
+    does not hold a key (404, or a replica that did not hold it and recorded its
+    revocation for every replica) counts as revoked; for a key already marked
+    revoked, so does a revocation the gateway could not record for every
+    replica. Any other gateway error raises ``GatewayClientError`` at that key:
+    the keys revoked before it stay revoked, and it and the ones after it are
+    left as they were. Returns how many keys were newly marked revoked.
     """
     keys = AgentccAPIKey.no_workspace_objects.filter(
         workspace=workspace, deleted=False
-    ).exclude(status=AgentccAPIKey.REVOKED)
+    )
+    # Read before the first loop marks keys revoked, so none is sent twice.
+    already_revoked = list(
+        keys.filter(status=AgentccAPIKey.REVOKED).order_by("created_at", "id")
+    )
     client = None
     revoked = 0
-    for api_key in keys.order_by("created_at", "id"):
+    for api_key in keys.exclude(status=AgentccAPIKey.REVOKED).order_by(
+        "created_at", "id"
+    ):
         if api_key.gateway_key_id:
             client = client or get_gateway_client()
             _revoke_for_retirement(client, api_key)
         api_key.status = AgentccAPIKey.REVOKED
         api_key.save(update_fields=["status", "updated_at"])
         revoked += 1
+    for api_key in already_revoked:
+        if api_key.gateway_key_id:
+            client = client or get_gateway_client()
+            _revoke_for_retirement(client, api_key, resend=True)
     return revoked
 
 
