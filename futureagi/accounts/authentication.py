@@ -48,7 +48,11 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
-from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.api_key_user import (
+    INVALID_API_KEY_MESSAGE,
+    TWO_FACTOR_EXEMPT_KEY_TYPES,
+    api_key_user,
+)
 from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
@@ -573,8 +577,20 @@ class APIKeyAuthentication(BaseAuthentication):
         self._set_workspace_context(request, user)
 
     def _enforce_org_2fa(self, request, user):
-        """Enforce organization Require-2FA policy for DRF-authenticated requests."""
+        """Enforce organization Require-2FA policy for DRF-authenticated requests.
+
+        A machine key (system, coding agent, RL trainer) is never checked against
+        the acting user's second factor: no block and no grace headers. A personal
+        key and a signed-in user are checked.
+        """
         from accounts.middleware.require_2fa import evaluate_org_2fa
+
+        org_api_key = getattr(request, "org_api_key", None)
+        if (
+            org_api_key is not None
+            and getattr(org_api_key, "type", None) in TWO_FACTOR_EXEMPT_KEY_TYPES
+        ):
+            return
 
         org = getattr(request, "organization", None)
         decision, grace_end = evaluate_org_2fa(request, user, org)
@@ -1232,6 +1248,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
         self._set_api_key_context(request, user, org_api_key)
+        # The organization's Require-2FA policy applies as on the X-Api-Key path.
+        self._enforce_org_2fa(request, user)
         return user, None
 
 
