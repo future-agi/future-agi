@@ -876,8 +876,10 @@ def _ensure_activities_registered() -> None:
             recover_hosted_harness_offline_delivery,
         )
         from simulate.temporal.activities.hosted_runner import (
+            acquire_hosted_runner_slot,
             build_runner_job,
             finalize_hosted_execution,
+            release_hosted_runner_slot,
             run_hosted_sdk_job,
         )
         from simulate.temporal.activities.remote_browser_sweeper import (
@@ -887,6 +889,8 @@ def _ensure_activities_registered() -> None:
 
         hosted_runner_activities: list[Callable] = [
             build_runner_job,
+            acquire_hosted_runner_slot,
+            release_hosted_runner_slot,
             run_hosted_sdk_job,
             finalize_hosted_execution,
             launch_hosted_harness_job,
