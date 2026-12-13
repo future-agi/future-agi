@@ -11,6 +11,7 @@ import pytest
 
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.packages import file_sha256, manifest_digest
+from model_hub.services.skills_hub.v11 import runner
 from model_hub.services.skills_hub.v11.grading import (
     bounded_schema_matches,
     file_coverage,
@@ -21,7 +22,6 @@ from model_hub.services.skills_hub.v11.grading import (
     validate_judge_output,
     validate_schema,
 )
-from model_hub.services.skills_hub.v11 import runner
 from model_hub.services.skills_hub.v11.inventory import (
     bind_findings,
     build_inventory,
