@@ -379,4 +379,38 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("local 403 resolution denials never fall back via models[]", func(t *testing.T) {
+		rc := &models.RequestContext{}
+		rc.Routing.Models = []string{"blocked/model", "openai/gpt-4o-mini"}
+		blockedURLErr := &models.APIError{
+			Status:  http.StatusForbidden,
+			Code:    "provider_base_url_blocked",
+			Message: "provider base_url is not allowed",
+		}
+		modelDeniedErr := &models.APIError{
+			Status:  http.StatusForbidden,
+			Code:    "model_not_available",
+			Message: "model is not available for this key",
+		}
+		badCfgErr := &models.APIError{
+			Status:  http.StatusBadRequest,
+			Code:    "provider_configuration_error",
+			Message: "invalid provider configuration",
+		}
+		notFoundErr := models.ErrNotFound("model_not_found", "model not found")
+
+		if requestResolutionFallbackErr(rc, nil, blockedURLErr) {
+			t.Fatal("provider_base_url_blocked (403) must not trigger resolution fallback")
+		}
+		if requestResolutionFallbackErr(rc, nil, modelDeniedErr) {
+			t.Fatal("model_not_available (403) must not trigger resolution fallback")
+		}
+		if requestResolutionFallbackErr(rc, nil, badCfgErr) {
+			t.Fatal("provider_configuration_error (400) must not trigger resolution fallback")
+		}
+		if !requestResolutionFallbackErr(rc, nil, notFoundErr) {
+			t.Fatal("404 model_not_found must still trigger resolution fallback when models[] is set")
+		}
+	})
 }
