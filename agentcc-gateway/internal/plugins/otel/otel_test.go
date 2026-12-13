@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -319,6 +320,67 @@ func TestPlugin_GuardrailRefusalOmitsBodies(t *testing.T) {
 		if strings.HasPrefix(key, "input.") || strings.HasPrefix(key, "output.") || strings.Contains(key, ".message.") {
 			t.Errorf("refused span included body attribute %q", key)
 		}
+	}
+}
+
+func TestPlugin_GuardrailRefusalOmitsCallerAttributesAndEndpointInput(t *testing.T) {
+	for _, includeBodies := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include_bodies=%v", includeBodies), func(t *testing.T) {
+			exp := &captureExporter{}
+			p := New(config.OTelConfig{
+				Enabled:        true,
+				SampleRate:     1.0,
+				IncludeBodies:  includeBodies,
+				CaptureHeaders: []string{"x-custom-*"},
+			})
+			p.exporter = exp
+
+			rc := rcWithBodies()
+			rc.EndpointType = "speech"
+			rc.SpeechRequest = &models.SpeechRequest{
+				Model: "tts-1",
+				Input: "spoken caller text",
+			}
+			rc.Metadata["tenant_note"] = "caller-dimension"
+			rc.CustomMetadataKeys = []string{"tenant_note"}
+			rc.CallerExtras = map[string]any{
+				"custom_prompt": "extra-body-value",
+			}
+			rc.RequestHeaders = http.Header{
+				"X-Custom-Note": []string{"header-value"},
+			}
+
+			// ProcessRequest runs at priority 34 before pre-stage guardrails (priority 50).
+			p.ProcessRequest(context.Background(), rc)
+
+			// Pre-stage guardrail refuses and short-circuits the request.
+			rc.Flags.GuardrailTriggered = true
+			rc.Flags.ShortCircuited = true
+			rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
+
+			p.ProcessResponse(context.Background(), rc)
+
+			spans := exp.Spans()
+			if len(spans) != 1 {
+				t.Fatalf("got %d spans, want 1", len(spans))
+			}
+			attrs := spans[0].Attributes
+			if attrs["agentcc.guardrail_triggered"] != true {
+				t.Fatal("expected agentcc.guardrail_triggered=true on refusal span")
+			}
+			for key := range attrs {
+				if strings.HasPrefix(key, "input.") ||
+					strings.HasPrefix(key, "output.") ||
+					strings.Contains(key, ".message.") ||
+					strings.HasPrefix(key, "agentcc.body.") ||
+					key == "metadata" ||
+					strings.HasPrefix(key, "agentcc.metadata.") ||
+					strings.HasPrefix(key, "http.request.header.") ||
+					key == "gen_ai.audio.transcript" {
+					t.Errorf("refused span included disallowed attribute %q=%v", key, attrs[key])
+				}
+			}
+		})
 	}
 }
 

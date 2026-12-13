@@ -297,13 +297,20 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		p.metrics.ErrorCount.Add(1)
 	}
 
-	// Dimensions for non-chat endpoints. Unlike bodies these are small and
-	// carry no user content beyond what the request already declares, so they
-	// are not gated on include_bodies.
-	p.attachEndpointAttributes(span, rc)
+	guardrailRefused := rc.Flags.GuardrailTriggered && rc.Flags.ShortCircuited
+	if guardrailRefused {
+		// Pre-stage guardrails run after ProcessRequest; remove caller-supplied
+		// attributes attached earlier so refused spans omit request input.
+		scrubCallerAttributes(span)
+	} else {
+		// Dimensions for non-chat endpoints. Unlike bodies these are small and
+		// carry no user content beyond what the request already declares, so they
+		// are not gated on include_bodies.
+		p.attachEndpointAttributes(span, rc)
 
-	if p.includeBodies && !(rc.Flags.GuardrailTriggered && rc.Flags.ShortCircuited) {
-		p.attachBodies(span, rc)
+		if p.includeBodies {
+			p.attachBodies(span, rc)
+		}
 	}
 
 	span.End()
@@ -314,6 +321,21 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// scrubCallerAttributes removes caller-supplied metadata, extra body fields,
+// and captured request headers from a span before export.
+func scrubCallerAttributes(span *otelpkg.Span) {
+	for k := range span.Attributes {
+		if k == "metadata" ||
+			k == metadataDroppedAttr ||
+			k == bodyDroppedAttr ||
+			strings.HasPrefix(k, metadataAttrPrefix) ||
+			strings.HasPrefix(k, bodyAttrPrefix) ||
+			strings.HasPrefix(k, headerAttrPrefix) {
+			delete(span.Attributes, k)
+		}
+	}
 }
 
 // spanError is the error text a span carries. A decision's is its code and

@@ -126,6 +126,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
 		if err != nil {
+			rc.Flags.GuardrailTriggered = true
 			return pipeline.ResultError(err)
 		}
 
