@@ -1,62 +1,55 @@
-import http from "node:http";
-import { randomUUID } from "node:crypto";
+import http from 'node:http';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const PORT = Number(process.env.PORT || 8080);
-const TOOLBOX =
-  process.env.TOOLBOX_URL || `http://mock-daytona:${PORT}/toolbox`;
-const READING_DIR = "/work/reading";
-// Only the agent-reading session is served here; harness launch sessions
-// (e.g. alk-entrypoint in SIM-E2E-067) intentionally 404 so parity launches
-// settle deterministically as sandbox_launch_failed on the mock stack.
-const READING_SESSION = "agent-reading";
+const TOOLBOX = process.env.TOOLBOX_URL || `http://mock-daytona:${PORT}/toolbox`;
+const READING_DIR = '/work/reading';
+// Only the agent-reading session (plus pinned benchmark / uploaded-bundle sessions below)
+// is served here; other harness launch sessions intentionally 404 for SIM-E2E-067 parity.
+const READING_SESSION = 'agent-reading';
 
 const SCAN = {
-  schema_version: "futureagi.agent-scan.v1",
-  status: "found",
+  schema_version: 'futureagi.agent-scan.v1',
+  status: 'found',
   commit_sha: null,
   truncated: false,
   error: null,
-  agents: [
-    {
-      name: "support_agent",
-      subfolder: "",
-      entry: "main.py",
-      framework: { name: "langgraph", version: null, label: null },
-      confidence: "high",
-      evidence: ["main.py"],
-      env_names: ["ACME_API_KEY"],
-      estimates: { tools: 0, prompt_files: 0 },
-    },
-  ],
+  agents: [{
+    name: 'support_agent',
+    subfolder: '',
+    entry: 'main.py',
+    framework: { name: 'langgraph', version: null, label: null },
+    confidence: 'high',
+    evidence: ['main.py'],
+    env_names: ['ACME_API_KEY'],
+    estimates: { tools: 0, prompt_files: 0 },
+  }],
 };
 
 const AGENT = {
-  sdk_version: "e2e-mock",
+  sdk_version: 'e2e-mock',
   agent: {
-    schema_version: "1.0",
-    type: "chat",
-    kind: "source",
-    name: "support_agent",
+    schema_version: '1.0',
+    type: 'chat',
+    kind: 'source',
+    name: 'support_agent',
     provider_ref: null,
-    behaviour: [
-      {
-        id: "main",
-        shape: "external",
-        instructions: "You answer support questions.",
-        tools: [],
-        transitions: [],
-      },
-    ],
+    behaviour: [{ id: 'main', shape: 'external', instructions: 'You answer support questions.',
+      tools: [], transitions: [] }],
     tools: [],
     model: null,
     voice: null,
     telephony: [],
     supports: [],
     direction_answer: null,
-    gaps: ["flow_not_described"],
-    instrumentation: "traceai",
+    gaps: ['flow_not_described'],
+    instrumentation: 'traceai',
     extension: {},
-    setup_hash: `sh1:${"e".repeat(64)}`,
+    setup_hash: `sh1:${'e'.repeat(64)}`,
   },
 };
 
@@ -68,26 +61,21 @@ const FILES = {
 };
 
 const sandboxes = new Map();
-const sessions = new Map();
 const calls = [];
+const journal = [];
+const sessions = new Map();
+// The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
+// keep only that small file, never uploaded bundles.
+const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
+const uploads = new Map();
+// Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch, except the
+// pinned benchmark job below, keeps failing at create_session (404), which SIM-E2E-067's
+// parity check relies on.
+const bundleSandboxes = new Set();
 
 function reply(res, status, body) {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
-}
-
-function errorReply(res, status, message, path) {
-  return reply(res, status, {
-    message,
-    path,
-    statusCode: status,
-    timestamp: new Date().toISOString(),
-  });
-}
-
-function empty(res, status) {
-  res.writeHead(status);
-  res.end();
 }
 
 async function readBody(req) {
@@ -96,260 +84,249 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-async function readJson(req) {
-  const raw = (await readBody(req)).toString();
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function decodeSegment(raw) {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-}
-
-function sandbox(id, labels = {}, state = "started") {
+function sandbox(id, labels = {}, state = 'started') {
   return {
-    id,
-    organizationId: "e2e-org",
-    name: id,
-    user: "svc-control",
-    env: {},
-    labels,
-    public: false,
-    networkBlockAll: false,
-    target: "e2e",
-    cpu: 1,
-    gpu: 0,
-    memory: 1,
-    disk: 1,
-    state,
+    id, organizationId: 'e2e-org', name: id, user: 'svc-control', env: {}, labels, public: false,
+    networkBlockAll: false, target: 'e2e', cpu: 1, gpu: 0, memory: 1, disk: 1, state,
     toolboxProxyUrl: TOOLBOX,
   };
 }
 
-function multipart(paths) {
-  const boundary = `e2e-${randomUUID()}`;
-  const parts = paths.map((path) => {
-    const content = FILES[path];
-    if (content === undefined) {
-      return (
-        `--${boundary}\r\nContent-Disposition: form-data; name="error"; filename="${path}"\r\n` +
-        "Content-Type: application/json\r\n\r\n" +
-        JSON.stringify({
-          message: `no such file: ${path}`,
-          statusCode: 404,
-          code: "FILE_NOT_FOUND",
-        }) +
-        "\r\n"
-      );
+// Only this pinned, two-task subset has guest output fixtures. A different benchmark job
+// (including a different subset of the same benchmark) still has no session routes.
+const BENCHMARK = { benchmark_id: 'bfcl-v3-simple', upstream_revision: 'bfcl-v3.0' };
+const TASKS = ['bfcl-simple-1', 'bfcl-simple-kf'];
+const SESSION = 'alk-harness';
+const OUTPUT_FILE = '/tmp/benchmark-output.tar.gz';
+
+// Recognizes the pinned benchmark job from its /work/job.json and retains no part of it.
+// The command id read-back and uploaded-bundle jobs are kept by the bulk-upload route itself.
+async function receiveUpload(box, body, contentType) {
+  // Ignore archives and secret uploads.
+  if (!contentType?.startsWith('multipart/form-data') || !body.includes('job.json')) return;
+  try {
+    const form = await new Response(body, { headers: { 'content-type': contentType } }).formData();
+    for (const [field, file] of form) {
+      if (typeof file === 'string') continue;
+      if (field === '/work/job.json' || ['/work/job.json', 'job.json'].includes(file.name)) {
+        const job = JSON.parse(await file.text()).metadata?.benchmark_job;
+        if (job?.schema_version === 'futureagi.benchmark-job.v1'
+            && job.benchmark_id === BENCHMARK.benchmark_id && job.upstream_revision === BENCHMARK.upstream_revision
+            && job.is_subset && JSON.stringify(job.selected_task_ids) === JSON.stringify(TASKS)
+            && ['parity', 'seal'].includes(job.action)) box.action = job.action;
+      }
     }
-    return (
-      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${path}"\r\n` +
-      "Content-Type: application/octet-stream\r\n\r\n" +
-      JSON.stringify(content) +
-      "\r\n"
-    );
+  } catch {
+    // Not this fixture's job document.
+  }
+}
+
+// Pack only the constant fixture members below, never uploaded bytes, filenames or commands.
+function tarGz(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'benchmark-output-'));
+  try {
+    for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
+    return execFileSync('tar', ['-czf', '-', '-C', dir, ...Object.keys(files)]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function canonical(value) {
+  return Buffer.from(JSON.stringify(value, (_, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item));
+}
+
+function sealedRelease(manifestName, core, memberName, document) {
+  const bytes = canonical(document);
+  const record = { path: memberName, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const encoded = canonical(record);
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64BE(BigInt(encoded.length));
+  const digest = 'sha256:' + createHash('sha256').update(canonical(core)).update(length).update(encoded).digest('hex');
+  const manifest = { ...core, files: [record], digest };
+  return { digest, archive: tarGz({ [manifestName]: canonical(manifest), [memberName]: bytes }) };
+}
+
+function benchmarkOutput(action) {
+  const result = { schema_version: 'futureagi.benchmark-job-result.v1', status: 'completed', action, ...BENCHMARK };
+  const rows = TASKS.map((task, i) => ({ task, upstream: i ? 'fail' : 'pass', hosted: i ? 'fail' : 'pass',
+    match: true, known_failure: i === 1 }));
+  const parity = { is_matched: true, matched: rows.length, total: rows.length, known_failures: 1,
+    known_failure_task: TASKS[1], known_failure_matched: true, verification_mode: 'bundled_reference_suite',
+    source_mode: 'bundled_reference_suite', world_runtime: 'function_calling_world',
+    fixture_digest: 'sha256:' + createHash('sha256').update(canonical(rows)).digest('hex') };
+  if (action === 'parity') {
+    const parity_report = { ...BENCHMARK, ...parity, rows, reference_agent: 'fixture-reference', mismatch: null,
+      determinism: 'deterministic', deterministic_checks: ['ast_function_name', 'ast_argument_equivalence'],
+      llm_judged_checks: [], determinism_note: '', non_deterministic_pinning: null };
+    return tarGz({ 'result.json': canonical({ ...result, parity_report }) });
+  }
+  const release = { ...BENCHMARK, release_id: 'bfcl-v3-simple-2', source: 'public_benchmark', is_subset: true };
+  const env = sealedRelease('release.json', { ...release, schema_version: 'futureagi.environment-release.v1',
+    is_locked: true, parity }, 'tools.json', []);
+  const personas = TASKS.map(task => ({ scenario_key: task, name: task, split: 'test',
+    situation: 'Select the requested function.', outcome: 'The function matches the reference.' }));
+  const suite = sealedRelease('suite.json', {
+    ...release, schema_version: 'futureagi.suite-release.v1', environment: { digest: env.digest },
+    scenarios: TASKS.map(key => ({ key, origin: 'base', split: 'test' })),
+  }, 'provision.json', { personas });
+  return tarGz({
+    'result.json': canonical({ ...result, environment_archive: 'environment_release.tar.gz', suite_archive: 'suite_release.tar.gz' }),
+    'environment_release.tar.gz': env.archive,
+    'suite_release.tar.gz': suite.archive,
   });
-  return {
-    boundary,
-    body: Buffer.from(parts.join("") + `--${boundary}--\r\n`),
-  };
+}
+
+// Bytes, not strings: the benchmark fixture output is a binary archive.
+function multipart(sandboxId, paths) {
+  const files = sandboxes.get(sandboxId)?.files;
+  const boundary = `e2e-${randomUUID()}`;
+  const parts = [];
+  for (const path of paths) {
+    // The benchmark fixture's own files, then a kept command id, then the reading files.
+    const kept = uploads.get(`${sandboxId}:${path}`);
+    const content = files?.get(path) ?? (kept === undefined ? undefined : Buffer.from(kept))
+      ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+    const type = content === undefined ? 'error' : 'file';
+    const mime = content === undefined ? 'application/json' : 'application/octet-stream';
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${type}"; filename="${path}"\r\n`
+      + `Content-Type: ${mime}\r\n\r\n`));
+    parts.push(content ?? Buffer.from(JSON.stringify({ message: `no such file: ${path}`, statusCode: 404, code: 'FILE_NOT_FOUND' })));
+    parts.push(Buffer.from('\r\n'));
+  }
+  parts.push(Buffer.from(`--${boundary}--\r\n`));
+  return { boundary, body: Buffer.concat(parts) };
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
   calls.push(`${req.method} ${path}`);
-  if (path === "/health") return reply(res, 200, { ok: true });
-  if (path === "/calls" && req.method === "GET")
-    return reply(res, 200, { calls });
+  if (path === '/health') return reply(res, 200, { ok: true });
+  // Published only on loopback by docker-compose.e2e.yml.
+  if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
+  if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
 
-  if (path === "/api/sandbox" && req.method === "POST") {
-    const body = await readJson(req);
-    if (body === null) return errorReply(res, 400, "invalid json body", path);
+  if (path === '/api/sandbox' && req.method === 'POST') {
+    const body = JSON.parse((await readBody(req)).toString() || '{}');
     const id = `e2e-${randomUUID()}`;
-    sandboxes.set(id, body.labels || {});
+    sandboxes.set(id, { labels: body.labels || {}, files: new Map() });
     return reply(res, 200, sandbox(id, body.labels));
   }
   const control = path.match(/^\/api\/sandbox\/([^/]+)(\/toolbox-proxy-url)?$/);
   if (control) {
-    const id = decodeSegment(control[1]);
-    if (id === null) return errorReply(res, 400, "invalid sandbox id", path);
-    const proxy = control[2];
+    const [, id, proxy] = control;
     if (proxy) return reply(res, 200, { url: TOOLBOX });
-    if (req.method === "DELETE") {
+    if (req.method === 'DELETE') {
       sandboxes.delete(id);
-      sessions.delete(id);
-      return reply(res, 200, sandbox(id, {}, "destroyed"));
+      return reply(res, 200, sandbox(id, {}, 'destroyed'));
     }
-    if (!sandboxes.has(id))
-      return errorReply(res, 404, "sandbox not found", path);
-    return reply(res, 200, sandbox(id, sandboxes.get(id)));
+    if (!sandboxes.has(id)) return reply(res, 404, { message: 'sandbox not found', statusCode: 404 });
+    return reply(res, 200, sandbox(id, sandboxes.get(id).labels));
   }
 
   const toolbox = path.match(/^\/toolbox\/([^/]+)(\/.*)$/);
   if (toolbox) {
-    const sandboxId = decodeSegment(toolbox[1]);
-    if (sandboxId === null)
-      return errorReply(res, 400, "invalid sandbox id", path);
-    const route = toolbox[2];
-    if (route === "/files/bulk-upload" && req.method === "POST") {
+    const [, sandboxId, route] = toolbox;
+    const box = sandboxes.get(sandboxId);
+    const record = (body) => journal.push({
+      sandboxId, jobId: box?.labels['futureagi.job'] ?? null,
+      command: body.command, sequence: journal.length,
+    });
+    if (route === '/process/session' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString() || '{}');
+      const isReading = body.sessionId === READING_SESSION;
+      if (!isReading && !bundleSandboxes.has(sandboxId) && !box?.action) {
+        return reply(res, 404, { message: 'process sessions are not mocked' });
+      }
+      // The pinned benchmark job gets only its entrypoint session.
+      if (!isReading && !bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
+        return reply(res, 404, { message: 'process sessions are not mocked' });
+      }
+      sessions.set(`${sandboxId}:${body.sessionId}`, []);
+      return reply(res, 200, { sessionId: body.sessionId });
+    }
+    const session = route.match(/^\/process\/session\/([^/]+)(?:\/(.*))?$/);
+    if (session) {
+      const [, sessionId, action] = session;
+      const key = `${sandboxId}:${sessionId}`;
+      if (!sessions.has(key)) return reply(res, 404, { message: 'session not found' });
+      if (action === 'exec' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req)).toString());
+        record(body);
+        const cmdId = randomUUID();
+        const isReading = sessionId === READING_SESSION;
+        sessions.get(key).push(
+          isReading
+            ? { id: cmdId, command: body.command, exitCode: 0 }
+            : { id: cmdId, command: body.command }
+        );
+        // No guest runs in this mock: leave non-reading commands pending, never invent certification success.
+        // Only the pinned benchmark job's entrypoint ends, with its constant fixture output (command/ below).
+        if (box?.action && sessionId === SESSION
+            && body.command?.includes('python -m fi.alk.bench.hosted_benchmark_entrypoint ')) box.cmdId = cmdId;
+        return reply(res, 200, { cmdId, output: '', stdout: '', stderr: '' });
+      }
+      if (req.method === 'GET') {
+        if (action?.endsWith('/logs')) return reply(res, 200, { output: '', stdout: '', stderr: '' });
+        if (action?.startsWith('command/')) {
+          const command = sessions.get(key).find((one) => one.id === action.split('/')[1]);
+          if (command && box?.cmdId && command.id === box.cmdId) {
+            // The benchmark guest has exited. Its packed output is now readable by the gateway.
+            try {
+              if (!box.files.has(OUTPUT_FILE)) box.files.set(OUTPUT_FILE, benchmarkOutput(box.action));
+            } catch {
+              return reply(res, 500, { message: 'could not pack benchmark fixture', statusCode: 500 });
+            }
+            return reply(res, 200, { id: box.cmdId, command: 'benchmark', exitCode: 0 });
+          }
+          return command ? reply(res, 200, command) : reply(res, 404, { message: 'command not found' });
+        }
+        return reply(res, 200, { sessionId, commands: sessions.get(key) });
+      }
+      if (req.method === 'DELETE') { sessions.delete(key); return reply(res, 200, {}); }
+    }
+    if (route === '/files/upload' && req.method === 'POST') {
       await readBody(req);
       return reply(res, 200, {});
     }
-    if (route === "/process/execute" && req.method === "POST") {
-      await readBody(req);
-      return reply(res, 200, { exitCode: 0, result: "" });
+    if (route === '/files/bulk-upload' && req.method === 'POST') {
+      // The body is read once: the benchmark fixture and the bundle-job reading below both parse it.
+      const body = await readBody(req);
+      if (box?.labels['futureagi.job']) await receiveUpload(box, body, req.headers['content-type']);
+      try {
+        const form = await new Response(body, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+        for (const [key, value] of form) {
+          const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
+          if (index !== undefined && value === COMMAND_ID_FILE) {
+            uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+          }
+          if (index !== undefined && value === '/work/job.json') {
+            try {
+              if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+            } catch { /* not a job document */ }
+          }
+        }
+      } catch {
+        // An upload that is not a readable form is accepted and kept nowhere; a throw here would stop the mock.
+      }
+      return reply(res, 200, {});
     }
-    if (route === "/process/session" && req.method === "POST") {
-      if (!sandboxes.has(sandboxId))
-        return errorReply(res, 404, "sandbox not found", path);
-      const body = await readJson(req);
-      if (body === null) return errorReply(res, 400, "invalid json body", path);
-      const { sessionId } = body;
-      if (typeof sessionId !== "string" || !sessionId) {
-        return errorReply(res, 400, "sessionId is required", path);
-      }
-      if (sessionId !== READING_SESSION) {
-        return errorReply(
-          res,
-          404,
-          `mock-daytona does not serve session ${sessionId}`,
-          path,
-        );
-      }
-      let sandboxSessions = sessions.get(sandboxId);
-      if (!sandboxSessions) {
-        sandboxSessions = new Map();
-        sessions.set(sandboxId, sandboxSessions);
-      }
-      if (sandboxSessions.has(sessionId)) {
-        return errorReply(
-          res,
-          409,
-          `session already exists: ${sessionId}`,
-          path,
-        );
-      }
-      sandboxSessions.set(sessionId, new Map());
-      return empty(res, 201);
+    if (route === '/process/execute' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString());
+      record(body);
+      return reply(res, 200, { exitCode: 0, result: '' });
     }
-    const sessionRoute = route.match(/^\/process\/session\/([^/]+)$/);
-    if (sessionRoute) {
-      if (!sandboxes.has(sandboxId))
-        return errorReply(res, 404, "sandbox not found", path);
-      const sessionId = decodeSegment(sessionRoute[1]);
-      if (sessionId === null)
-        return errorReply(res, 400, "invalid session id", path);
-      const sandboxSessions = sessions.get(sandboxId);
-      const session = sandboxSessions?.get(sessionId);
-      if (!session) {
-        return errorReply(res, 404, `session not found: ${sessionId}`, path);
-      }
-      if (req.method === "GET") {
-        const commands = Array.from(
-          session.values(),
-          ({ id, command, exitCode }) => ({
-            id,
-            command,
-            exitCode,
-          }),
-        );
-        return reply(res, 200, { sessionId, commands });
-      }
-      if (req.method === "DELETE") {
-        sandboxSessions.delete(sessionId);
-        return empty(res, 204);
-      }
-    }
-    const sessionExec = route.match(/^\/process\/session\/([^/]+)\/exec$/);
-    if (sessionExec && req.method === "POST") {
-      if (!sandboxes.has(sandboxId))
-        return errorReply(res, 404, "sandbox not found", path);
-      const sessionId = decodeSegment(sessionExec[1]);
-      if (sessionId === null)
-        return errorReply(res, 400, "invalid session id", path);
-      const session = sessions.get(sandboxId)?.get(sessionId);
-      if (!session) {
-        return errorReply(res, 404, `session not found: ${sessionId}`, path);
-      }
-      const body = await readJson(req);
-      if (body === null) return errorReply(res, 400, "invalid json body", path);
-      if (typeof body.command !== "string") {
-        return errorReply(res, 400, "command is required", path);
-      }
-      const isAsync = Boolean(body.runAsync ?? body.async);
-      const cmdId = `cmd-${randomUUID()}`;
-      session.set(cmdId, {
-        id: cmdId,
-        command: body.command,
-        exitCode: 0,
-        output: "",
-        stdout: "",
-        stderr: "",
-      });
-      return reply(res, isAsync ? 202 : 200, {
-        cmdId,
-        exitCode: isAsync ? null : 0,
-        output: "",
-        stdout: "",
-        stderr: "",
-      });
-    }
-    const sessionCommand = route.match(
-      /^\/process\/session\/([^/]+)\/command\/([^/]+)(\/logs)?$/,
-    );
-    if (sessionCommand && req.method === "GET") {
-      if (!sandboxes.has(sandboxId))
-        return errorReply(res, 404, "sandbox not found", path);
-      const sessionId = decodeSegment(sessionCommand[1]);
-      const commandId = decodeSegment(sessionCommand[2]);
-      if (sessionId === null || commandId === null) {
-        return errorReply(res, 400, "invalid session or command id", path);
-      }
-      const wantsLogs = Boolean(sessionCommand[3]);
-      const cmd = sessions.get(sandboxId)?.get(sessionId)?.get(commandId);
-      if (!cmd) {
-        return errorReply(res, 404, `command not found: ${commandId}`, path);
-      }
-      if (wantsLogs) {
-        return reply(res, 200, {
-          output: cmd.output,
-          stdout: cmd.stdout,
-          stderr: cmd.stderr,
-        });
-      }
-      return reply(res, 200, {
-        id: cmd.id,
-        command: cmd.command,
-        exitCode: cmd.exitCode,
-      });
-    }
-    if (route === "/files/bulk-download" && req.method === "POST") {
-      const bodyJson = await readJson(req);
-      if (bodyJson === null)
-        return errorReply(res, 400, "invalid json body", path);
-      const { paths = [] } = bodyJson;
-      const { boundary, body } = multipart(paths);
-      res.writeHead(200, {
-        "content-type": `multipart/form-data; boundary=${boundary}`,
-      });
+    if (route === '/files/bulk-download' && req.method === 'POST') {
+      const { paths = [] } = JSON.parse((await readBody(req)).toString() || '{}');
+      const { boundary, body } = multipart(sandboxId, paths);
+      res.writeHead(200, { 'content-type': `multipart/form-data; boundary=${boundary}` });
       return res.end(body);
     }
   }
-  return errorReply(
-    res,
-    404,
-    `mock-daytona has no route ${req.method} ${path}`,
-    path,
-  );
+  return reply(res, 404, { message: `mock-daytona has no route ${req.method} ${path}`, statusCode: 404 });
 });
 
-server.listen(PORT, "0.0.0.0");
+server.listen(PORT, '0.0.0.0');

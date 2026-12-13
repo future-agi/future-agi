@@ -71,10 +71,22 @@ def ask_summary(
                 "answer_type": question["answer_type"],
                 "labels": question.get("labels") or [],
                 "kinds": [kind for _, kind in question.get("inputs") or []],
+                "configured_eval": _configured_eval(question),
                 "counts": counts[question["key"]],
             }
             for question in ask.questions
         ],
+    }
+
+
+def _configured_eval(question: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The eval a configured question ran and what each input read, by kind; None for
+    a typed question (and for an ask kept before this was stored)."""
+    if not question.get("configured"):
+        return None
+    return {
+        "name": question["name"],
+        "mapping": dict(question.get("inputs") or []),
     }
 
 

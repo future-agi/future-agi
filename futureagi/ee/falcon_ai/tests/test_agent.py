@@ -16,6 +16,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.models import Skill
 from ee.falcon_ai.modes import CORE_TOOLS
 
 
@@ -179,6 +180,43 @@ class TestAgentRun:
             if c[0][0].get("type") == "iteration_start"
         ]
         assert len(iter_calls) >= 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("selected", "override", "expect_search"),
+        [(True, None, True), (False, None, False), (True, [], False)],
+    )
+    async def test_selected_skill_tools_on_dataset_turn(
+        self, falcon_context, conversation, selected, override, expect_search
+    ):
+        skill = Skill(
+            name="Source Check",
+            instructions="Look up a public reference.",
+            tool_names=["web_search"],
+        )
+        agent = AgentLoop(falcon_context, conversation)
+        agent._load_mcp_tools = AsyncMock(return_value=[])
+        agent._load_memories = AsyncMock(return_value=[])
+        requests = []
+
+        async def stream(messages, tools=None):
+            requests.append({tool["function"]["name"] for tool in tools or []})
+            yield {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
+
+        agent.llm_client.stream_completion = stream
+        await agent.run(
+            "Search the web for a reference",
+            [],
+            AsyncMock(),
+            context_page="datasets",
+            skill=skill if selected else None,
+            tools_override=override,
+        )
+
+        assert agent.mode == "datasets"
+        candidates = {tool.name for tool in agent._all_tools}
+        assert ("web_search" in candidates) is expect_search
+        assert ("web_search" in requests[0]) is expect_search
 
     @pytest.mark.asyncio
     async def test_llm_error_handling(self, falcon_context, conversation):
@@ -615,6 +653,9 @@ class TestApiKeyCreatedFromFalcon:
         consumer = FalconAIConsumer()
         consumer.user = falcon_context.user
         consumer.organization = falcon_context.organization
+        consumer.organization_id = str(falcon_context.organization.pk)
+        consumer.workspace = falcon_context.workspace
+        consumer.scope = {"user": falcon_context.user}
         await consumer._save_assistant_message(
             str(conversation.id), result, mode=result["mode"]
         )

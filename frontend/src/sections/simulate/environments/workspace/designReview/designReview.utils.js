@@ -57,7 +57,12 @@ export function removedItems(review) {
       const [collection, labelKey] = COLLECTIONS[edit.kind];
       const item = (review[collection] || []).find((one) => one.id === edit.id);
       return (
-        item && { editId: edit.edit_id, kind: edit.kind, label: item[labelKey] }
+        item && {
+          editId: edit.edit_id,
+          kind: edit.kind,
+          id: edit.id,
+          label: item[labelKey],
+        }
       );
     })
     .filter(Boolean);

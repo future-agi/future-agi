@@ -286,6 +286,20 @@ INTERACTIVE_READ_SETTING_SPECS = {
             ),
             ("EXACT_GRAPH_TRACE_CLASSIFIER_MAX_THREADS", 8, 1, 32),
             ("EXACT_GRAPH_SESSION_READ_MAX_THREADS", 4, 1, 32),
+            # Row cap of the one Sessions graph statement that sums every live
+            # member span's usage (cost/token charts). The largest valid window
+            # on record is 207,479,677 physical rows over twelve months: one
+            # full read of it fits, repeated or wider reads fail the refresh.
+            (
+                "EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ",
+                250_000_000,
+                1_000_000,
+                2_000_000_000,
+            ),
+            # Server execution cap of that statement, kept strictly below
+            # GRAPH_BACKGROUND_WALL_MS; it also sizes the statement's
+            # single-flight slot.
+            ("EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS", 60_000, 1_000, 120_000),
             (
                 "INTERACTIVE_READ_DEFAULT_MAX_RESPONSE_UNITS",
                 2 * 1024**2,
@@ -1145,6 +1159,13 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS"],
         "background graph wall cannot exceed the reviewed ClickHouse ceiling",
     )
+    if (
+        values["EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS"]
+        >= values["GRAPH_BACKGROUND_WALL_MS"]
+    ):
+        raise ValueError(
+            "EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS must be less than GRAPH_BACKGROUND_WALL_MS"
+        )
     _require_at_most(
         values["DASHBOARD_FILTER_VALUE_SEARCH_PAGE_SIZE"],
         values["DASHBOARD_FILTER_VALUE_MAX_PAGE_SIZE"],

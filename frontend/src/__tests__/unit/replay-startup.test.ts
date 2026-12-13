@@ -3,10 +3,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import { createSentryReplay } from "src/utils/sentry-replay";
-import {
-  filterReplayRecordingEvent,
-  scrubSamlRecordingEvent,
-} from "src/utils/saml-telemetry-urls";
+import { scrubSamlRecordingEvent } from "src/utils/saml-telemetry-urls";
 
 vi.mock("@sentry-internal/replay", () => ({
   replayIntegration: vi.fn(() => ({ name: "Replay" })),
@@ -48,10 +45,13 @@ describe("Replay after the committed frame", () => {
       getClient: vi.fn((): typeof client | undefined => client),
     };
     const logger = { warn: vi.fn() };
+    const applyReplayRouteRule = vi.fn();
     const mount = runInNewContext(`${component}; AfterFirstPaint;`, {
       React: { useEffect: (callback: typeof effect) => (effect = callback) },
       Sentry,
       logger,
+      applyReplayRouteRule,
+      window: { location: { pathname: "/dashboard/insights/p1/ask" } },
       loadReplay,
       requestAnimationFrame,
       cancelAnimationFrame,
@@ -67,6 +67,7 @@ describe("Replay after the committed frame", () => {
       client,
       options,
       logger,
+      applyReplayRouteRule,
     };
   }
 
@@ -81,6 +82,11 @@ describe("Replay after the committed frame", () => {
     expect(state.Sentry.addIntegration).toHaveBeenCalledExactlyOnceWith({
       name: "Replay",
     });
+    // The page open when Replay arrives is checked against the route rule.
+    expect(state.applyReplayRouteRule).toHaveBeenCalledExactlyOnceWith(
+      "/dashboard/insights/p1/ask",
+    );
+    expect(state.logger.warn).not.toHaveBeenCalled();
     state.effect();
     await vi.runAllTimersAsync();
     expect(state.loadReplay).toHaveBeenCalledOnce();
@@ -179,7 +185,8 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      beforeAddRecordingEvent: filterReplayRecordingEvent,
+      block: ["[data-sentry-block]"],
+      beforeAddRecordingEvent: expect.any(Function),
     });
     const clean = historyFrame("/dashboard?keep=1");
     expect(filter(clean)).toEqual(clean);
@@ -301,5 +308,50 @@ describe("Replay after the committed frame", () => {
     expect(init).toContain("replaysSessionSampleRate: 0.1");
     expect(init).toContain("replaysOnErrorSampleRate: 1.0");
     expect(init).not.toContain("replayIntegration(");
+  });
+});
+
+// The route component main.jsx mounts inside the router, run as shipped.
+const routeStart = main.indexOf("function ReplayRoute()");
+const routeEnd = main.indexOf("// Schedule from a committed React tree", routeStart);
+const routeComponent = main.slice(routeStart, routeEnd);
+
+describe("the shipped Replay route hook", () => {
+  function mountAt(pathname: string) {
+    const calls: string[] = [];
+    let effect!: () => void;
+    const record =
+      (name: string) =>
+      (...args: unknown[]) =>
+        calls.push(`${name}:${String(args[0])}`);
+    const ReplayRoute = runInNewContext(`${routeComponent}; ReplayRoute;`, {
+      React: {
+        useLayoutEffect: (callback: () => void, deps: unknown[]) => {
+          effect = callback;
+          expect(deps).toEqual([pathname]);
+        },
+      },
+      useLocation: () => ({ pathname }),
+      noteSentryReplayPath: record("note"),
+      syncPostHogReplay: record("posthog"),
+      applyReplayRouteRule: record("rule"),
+    });
+    expect(ReplayRoute()).toBe(null);
+    effect();
+    return calls;
+  }
+
+  it.each([
+    "/dashboard/insights/p1/ask",
+    "/saml2_auth/acs/",
+    "/dashboard/projects",
+  ])("applies the route rule with the new path on %s", (pathname) => {
+    // Token pages are noted before any recording decision, then PostHog and
+    // Sentry Replay each apply their own rule to the new path.
+    expect(mountAt(pathname)).toEqual([
+      `note:${pathname}`,
+      `posthog:${pathname}`,
+      `rule:${pathname}`,
+    ]);
   });
 });

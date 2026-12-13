@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 247
+expected_tool_count: 249
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -1051,6 +1051,26 @@ tools:
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/"}
     access: write
     open_world: true
+  # rl runs: train-split RL runs calling the trainer's model
+  - name: create_rl_run
+    group: simulation
+    description: Start a train-split RL run whose agent calls your model at policy.base_url (must be a public HTTPS URL). Supply the target env_name and a unique idempotency_key; reuse the same idempotency_key to repeat the call safely without starting a duplicate run. Runs episodes in sandboxes and may incur usage charges.
+    operation: {method: POST, path: "/simulate/api/rl/v1/runs/"}
+    access: write
+    open_world: true
+    idempotent: true
+    idempotency_header: true
+    requires_api_key: true
+    required: [env_name]
+  - name: list_rl_run_episodes
+    group: simulation
+    description: Return an RL run's episodes and state; episode transcripts are omitted from the MCP response.
+    operation: {method: GET, path: "/simulate/api/rl/v1/runs/{run_id}/episodes/"}
+    access: read
+    requires_api_key: true
+    pagination:
+      limit: {maximum: 100}
+    response: {unwrap: null, omit: [episodes.transcript]}
   # epoch: Debug failures, evidence imports and Epoch, the loop from a failing run
   # to a shipped change. `entitlement` hides a tool from organizations whose plan
   # lacks the feature its REST view checks.
@@ -1366,7 +1386,7 @@ tools:
     access: read
   - name: publish_skill
     group: skills
-    description: Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence.
+    description: 'Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.'
     operation: {method: POST, path: "/model-hub/skills/publish/"}
     access: write
   - name: set_skill_label

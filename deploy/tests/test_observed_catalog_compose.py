@@ -324,6 +324,20 @@ class ComposeContractTests(unittest.TestCase):
                 )
             )
 
+    def test_consumer_retention_follows_the_topic_retention(self):
+        for override, expected in (
+            ({}, "259200000"),
+            ({"PROPERTY_CATALOG_KAFKA_RETENTION_MS": "86400000"}, "86400000"),
+        ):
+            with self.subTest(override=override):
+                services = compose(**override)["services"]
+                consumer = services["fi-property-catalog-consumer"]["environment"]
+                init = services["property-catalog-topic-init"]["environment"]
+                self.assertEqual(
+                    consumer["FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS"], expected
+                )
+                self.assertEqual(init["PROPERTY_CATALOG_KAFKA_RETENTION_MS"], expected)
+
     def test_explicit_new_topic_and_group_are_wired_without_environment_labels(self):
         config = compose(
             OBSERVED_CATALOG_KAFKA_TOPIC="customer.observed-attributes.v1",

@@ -10,9 +10,11 @@ import posthog from "posthog-js";
 // only read it through `useSkillTracesEnabled()` or `isSkillTracesEnabled()`.
 //
 // The flag is OFF unless one of these turns it on:
-//   1. the deployment build sets VITE_SKILL_TRACES=on (or true/1), which is
-//      how the standalone e2e stack and self-hosted installs enable it, since
-//      PostHog is not initialised there;
+//   1. the container environment (window.__FUTURE_AGI_CONFIG__.VITE_SKILL_TRACES,
+//      written by frontend/docker-entrypoint.sh) or deployment build sets
+//      VITE_SKILL_TRACES=on (or true/1), which is how the E2E stack and
+//      self-hosted installs enable it, since PostHog is not initialised there.
+//      A non-empty runtime value overrides the build setting;
 //   2. the PostHog feature flag `skillTraces` is on for the workspace.
 // Tests use `setSkillTracesOverride(true | false | null)`.
 //
@@ -29,10 +31,18 @@ const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
 const listeners = new Set();
 
-function buildSetting() {
+function configuredSetting() {
   try {
-    const value = import.meta.env.VITE_SKILL_TRACES;
-    return ON_VALUES.has(String(value ?? "").trim().toLowerCase());
+    const runtime =
+      typeof window !== "undefined" ? window.__FUTURE_AGI_CONFIG__ : undefined;
+    const runtimeValue = String(runtime?.VITE_SKILL_TRACES ?? "").trim();
+    const value =
+      runtimeValue !== "" ? runtimeValue : import.meta.env.VITE_SKILL_TRACES;
+    return ON_VALUES.has(
+      String(value ?? "")
+        .trim()
+        .toLowerCase(),
+    );
   } catch {
     return false;
   }
@@ -41,9 +51,11 @@ function buildSetting() {
 /** Synchronous read, for helpers that are not hooks (for example traces.js). */
 export function isSkillTracesEnabled() {
   if (override !== null) return override;
-  if (buildSetting()) return true;
+  if (configuredSetting()) return true;
   try {
-    return Boolean(posthog?.__loaded && posthog.isFeatureEnabled(SKILL_TRACES_FLAG));
+    return Boolean(
+      posthog?.__loaded && posthog.isFeatureEnabled(SKILL_TRACES_FLAG),
+    );
   } catch {
     return false;
   }
@@ -66,7 +78,9 @@ export function useSkillTracesEnabled() {
     listeners.add(update);
     let unsubscribe;
     try {
-      unsubscribe = posthog?.__loaded ? posthog.onFeatureFlags(update) : undefined;
+      unsubscribe = posthog?.__loaded
+        ? posthog.onFeatureFlags(update)
+        : undefined;
     } catch {
       unsubscribe = undefined;
     }

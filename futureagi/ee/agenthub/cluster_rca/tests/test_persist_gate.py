@@ -18,6 +18,7 @@ kind is refused, against a real ``TraceErrorGroup`` row, and drive the real
 persist step the worker thread calls — not just the gate helper.
 """
 
+import threading
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -456,6 +457,33 @@ class TestAgentFlagsTheTextItProduced:
         assert result.synthesis_is_last_resort is False, (
             "a model-authored synthesis must persist even after a budget exit"
         )
+
+    @pytest.mark.parametrize("when", ["during_model_call", "starting_synthesis"])
+    def test_stop_without_a_tool_call_returns_only_incurred_cost(self, when):
+        agent = self._loop_agent()
+        agent._stop_event = threading.Event()
+
+        def model(*args, **kwargs):
+            if when == "during_model_call":
+                agent._stop_event.set()
+            response = self._reply(finish="stop")
+            response.cost_usd = 0.125
+            return response
+
+        def observe(kind, payload):
+            if when == "starting_synthesis" and kind == "reasoning":
+                agent._stop_event.set()
+
+        agent.on_event = observe
+        with patch(
+            "ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=model
+        ) as llm:
+            result = agent.run()
+
+        llm.assert_called_once()
+        assert result.cost_usd == 0.125
+        assert result.synthesis is None
+        assert result.terminated_reason == "stopped"
 
     def test_stopped_run_carries_no_synthesis(self):
         agent = self._loop_agent()
