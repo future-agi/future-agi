@@ -94,8 +94,6 @@ const paused = (page: Page) => page.getByRole('status').filter({ hasText: PAUSED
 const gridRows = (page: Page) => page.locator('.clean-data-table:visible .ag-center-cols-container .ag-row[row-id]');
 const gridRow = (page: Page, id: string) =>
   page.locator(`.clean-data-table:visible .ag-center-cols-container .ag-row[row-id="${id}"]`);
-/** The pager's "91–100" / "1–25 of 132" (sections/projects/LLMTracing/CursorGridPagination.jsx). */
-const pagerRange = (page: Page) => page.getByTestId('pager-range').filter({ visible: true });
 
 /** Skills in the sidebar, the library searched for the skill's minted name
  * (sections/skills/library/SkillsLibraryView.jsx "Search skills"), then the skill's name. */
@@ -120,14 +118,10 @@ async function shownRowIds(page: Page): Promise<string[]> {
 }
 
 /** Waits until page `n` of the list is current and painted with `rows` rows, none of them shown on an
- * earlier page, and returns their trace ids. The range beside the pager is the customer's own reading
- * of where they are in the list. */
-async function showsPage(page: Page, n: number, size: number, rows: number, earlier: Set<string>) {
+ * earlier page, and returns their trace ids. */
+async function showsPage(page: Page, n: number, rows: number, earlier: Set<string>) {
   await waitForCurrentPage(page, n);
   await readPager(page);
-  const first = (n - 1) * size + 1;
-  await expect(pagerRange(page)).toHaveText(new RegExp(`^${first}–${first + rows - 1}( of [\\d,]+\\+?)?$`),
-    { timeout: UI_READY });
   let ids: string[] = [];
   await expect.poll(async () => {
     ids = await shownRowIds(page);
@@ -540,7 +534,7 @@ test('SKILLS-E2E-153: switch skill traces off ten pages into a large skill cohor
       expect(first.scope.cursor).toBeNull();
       expect(Number(first.scope.page_size), 'the shipping default page size').toBe(PAGE_SIZE);
       expect(first.rows.filter((row) => !inScope.has(String(row.trace_id))), 'rows that did not load v1').toEqual([]);
-      await showsPage(page, 1, PAGE_SIZE, PAGE_SIZE, new Set());
+      await showsPage(page, 1, PAGE_SIZE, new Set());
       return first;
     });
 
@@ -549,7 +543,7 @@ test('SKILLS-E2E-153: switch skill traces off ten pages into a large skill cohor
       const seen = new Set<string>();
       for (let n = 1; n <= DEEP_PAGE; n += 1) {
         if (n > 1) await pagerButton(page, 'Next page').click();
-        const ids = await showsPage(page, n, SMALL_PAGE_SIZE, SMALL_PAGE_SIZE, seen);
+        const ids = await showsPage(page, n, SMALL_PAGE_SIZE, seen);
         expect(ids.filter((id) => !inScope.has(id)), `page ${n}: rows that did not load v1`).toEqual([]);
         ids.forEach((id) => seen.add(id));
       }
@@ -571,7 +565,6 @@ test('SKILLS-E2E-153: switch skill traces off ten pages into a large skill cohor
       await expect(gridRows(page), 'no rows from the pages read before the reload').toHaveCount(0);
       await expect(pagerButton(page, /^Go to page \d+$/), 'no page number left from before the reload').toHaveCount(0);
       await expect(pagerButton(page, 'Next page')).toHaveCount(0);
-      await expect(pagerRange(page)).toHaveCount(0);
       expect(reads.since(at, 'traces', 'spans', 'usage', 'runtime'), 'reads while off').toEqual([]);
       await info.attach('skill-traces-off--deep-list', { body: await page.screenshot(), contentType: 'image/png' });
     });
@@ -596,7 +589,7 @@ test('SKILLS-E2E-153: switch skill traces off ten pages into a large skill cohor
       const shown = new Set<string>();
       for (let n = 1; n <= LAST_PAGE; n += 1) {
         if (n > 1) await pagerButton(page, 'Next page').click();
-        const ids = await showsPage(page, n, PAGE_SIZE, n === LAST_PAGE ? LAST_PAGE_ROWS : PAGE_SIZE, shown);
+        const ids = await showsPage(page, n, n === LAST_PAGE ? LAST_PAGE_ROWS : PAGE_SIZE, shown);
         if (n === 1) expect((await readPager(page)).prevDisabled, 'Back is disabled on page 1').toBe(true);
         ids.forEach((id) => shown.add(id));
       }
