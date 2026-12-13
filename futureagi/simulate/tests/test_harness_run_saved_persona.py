@@ -10,6 +10,10 @@ import pytest
 
 from simulate.models import CallExecution
 from simulate.models.agent_definition import AgentTypeChoices
+from simulate.models.persona import Persona
+from simulate.serializers.harness_environment import (
+    HarnessEnvironmentListQuerySerializer,
+)
 from simulate.serializers.harness_job import HarnessRunCreateSerializer
 from simulate.services import alk_simulate_ingestion, hosted_harness, hosted_runner
 
@@ -29,21 +33,17 @@ def test_harness_run_create_serializer_accepts_optional_persona_id():
     assert "persona_id" in s_bad.errors
 
 
-def test_resolve_run_persona_checks_scope_and_channel_compatibility():
-    org_id = uuid4()
-    ws_id = uuid4()
-    pid = uuid4()
-    env = SimpleNamespace(organization_id=org_id, workspace_id=ws_id)
-
-    spanish_chat_persona = SimpleNamespace(
+def _valencia_persona(pid):
+    """A real (unsaved) Persona model instance, so model field names are checked."""
+    return Persona(
         id=pid,
         name="V08 Valencia",
         description="Spanish-speaking retail banking customer",
         simulation_type=AgentTypeChoices.TEXT,
-        gender="female",
-        age_group="25-32",
-        location="Spain",
-        profession="Engineer",
+        gender=["female"],
+        age_group=["25-32"],
+        location=["Spain", "Portugal"],
+        occupation=["Engineer"],
         personality=["Direct and concise"],
         communication_style=["Formal and polite"],
         languages=["Spanish"],
@@ -52,6 +52,54 @@ def test_resolve_run_persona_checks_scope_and_channel_compatibility():
         verbosity="concise",
         multilingual=False,
     )
+
+
+def test_serialize_run_persona_reads_real_persona_model_fields():
+    pid = uuid4()
+    data = hosted_harness.serialize_run_persona(_valencia_persona(pid))
+    assert data == {
+        "id": str(pid),
+        "name": "V08 Valencia",
+        "simulation_type": AgentTypeChoices.TEXT,
+        "description": "Spanish-speaking retail banking customer",
+        "gender": "female",
+        "age_group": "25-32",
+        "location": "Spain",
+        "occupation": "Engineer",
+        "profession": "Engineer",
+        "personality": ["Direct and concise"],
+        "communication_style": ["Formal and polite"],
+        "languages": ["Spanish"],
+        "tone": "polite",
+        "verbosity": "concise",
+        "multilingual": False,
+    }
+
+    # Empty list fields are left out rather than stored as "[]".
+    sparse = Persona(
+        id=pid,
+        name="Sparse",
+        simulation_type=AgentTypeChoices.TEXT,
+        gender=[],
+        age_group=None,
+        location=["", "Canada"],
+        occupation=[],
+    )
+    sparse_data = hosted_harness.serialize_run_persona(sparse)
+    assert "gender" not in sparse_data
+    assert "age_group" not in sparse_data
+    assert "occupation" not in sparse_data
+    assert "profession" not in sparse_data
+    assert sparse_data["location"] == "Canada"
+
+
+def test_resolve_run_persona_checks_scope_and_channel_compatibility():
+    org_id = uuid4()
+    ws_id = uuid4()
+    pid = uuid4()
+    env = SimpleNamespace(organization_id=org_id, workspace_id=ws_id)
+
+    spanish_chat_persona = _valencia_persona(pid)
 
     qs = MagicMock()
     qs.filter.return_value.filter.return_value.first.return_value = spanish_chat_persona
@@ -65,6 +113,8 @@ def test_resolve_run_persona_checks_scope_and_channel_compatibility():
     assert resolved["name"] == "V08 Valencia"
     assert resolved["languages"] == ["Spanish"]
     assert resolved["simulation_type"] == AgentTypeChoices.TEXT
+    assert resolved["location"] == "Spain"
+    assert resolved["occupation"] == "Engineer"
 
     # Channel mismatch: chat persona on voice environment -> 400
     with (
@@ -199,3 +249,31 @@ def test_hosted_runner_personas_for_scenarios_applies_saved_persona():
     assert len(cases) == 1
     assert cases[0]["persona"]["name"] == "V08 Valencia"
     assert cases[0]["persona"]["languages"] == ["Spanish"]
+
+
+def test_hosted_runner_reads_saved_persona_from_execution_metadata():
+    run_persona = {"id": str(uuid4()), "name": "V08 Valencia", "location": "Spain"}
+    execution = SimpleNamespace(
+        execution_metadata={"persona": run_persona, "persona_id": run_persona["id"]}
+    )
+    assert hosted_runner._saved_run_persona(execution) == run_persona
+    assert (
+        hosted_runner._saved_run_persona(SimpleNamespace(execution_metadata={})) is None
+    )
+    assert (
+        hosted_runner._saved_run_persona(SimpleNamespace(execution_metadata=None))
+        is None
+    )
+
+
+def test_environment_list_query_accepts_use_persona_dialog_params():
+    # The Personas page "Use in environment" dialog lists completed chat/voice environments.
+    for agent_type in ("chat", "voice"):
+        query = HarnessEnvironmentListQuerySerializer(
+            data={"agent_type": agent_type, "status": "completed", "limit": 50}
+        )
+        assert query.is_valid(), query.errors
+    bad = HarnessEnvironmentListQuerySerializer(
+        data={"agent_type": "text", "status": "ready"}
+    )
+    assert not bad.is_valid()

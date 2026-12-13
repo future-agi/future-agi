@@ -26,8 +26,10 @@ function channelLabel(simulationType) {
   return simulationType === AGENT_TYPES.VOICE ? "voice" : "chat";
 }
 
+// The environments list filters on agent_type voice/chat and status completed
+// (a built environment), the same values the Environments list sends.
 function environmentAgentType(simulationType) {
-  return simulationType === AGENT_TYPES.VOICE ? "voice" : "text";
+  return simulationType === AGENT_TYPES.VOICE ? "voice" : "chat";
 }
 
 export default function UsePersonaInEnvironmentDialog({
@@ -45,7 +47,7 @@ export default function UsePersonaInEnvironmentDialog({
     queryFn: () =>
       listHarnessEnvironments({
         agentType,
-        status: "ready",
+        status: "completed",
         search: search.trim() || undefined,
         limit: 50,
       }),
@@ -121,8 +123,7 @@ export default function UsePersonaInEnvironmentDialog({
                 const envId = env.job_id || env.id;
                 const title = env.name || env.overview?.name || envId;
                 const agentName = env.agent_name || env.agent?.name || "";
-                const count =
-                  env.scenarios_count ?? env.scenario_count ?? null;
+                const count = env.scenarios_count ?? env.scenario_count ?? null;
                 const secondary = [
                   agentName,
                   count != null

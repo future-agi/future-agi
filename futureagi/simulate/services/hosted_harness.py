@@ -2761,15 +2761,15 @@ def serialize_run_persona(persona: Any) -> dict[str, Any]:
     }
     if persona.description:
         data["description"] = str(persona.description).strip()
-    if persona.gender:
-        data["gender"] = str(persona.gender).strip()
-    if persona.age_group:
-        data["age_group"] = str(persona.age_group).strip()
-    if persona.location:
-        data["location"] = str(persona.location).strip()
-    if persona.profession:
-        data["occupation"] = str(persona.profession).strip()
-        data["profession"] = str(persona.profession).strip()
+    # gender, age_group, location and occupation are JSON lists on the model; the
+    # scenario persona reads each as one text value, so take the first entry the
+    # way Persona.to_voice_mapper_dict does.
+    for field in ("gender", "age_group", "location", "occupation"):
+        value = _first_persona_text(getattr(persona, field, None))
+        if value:
+            data[field] = value
+    if data.get("occupation"):
+        data["profession"] = data["occupation"]
     if persona.personality:
         data["personality"] = list(persona.personality)
     if persona.communication_style:
@@ -2778,13 +2778,24 @@ def serialize_run_persona(persona: Any) -> dict[str, Any]:
         data["languages"] = list(persona.languages)
     if persona.accent:
         data["accent"] = list(persona.accent)
-    if getattr(persona, "tone", None):
+    if persona.tone:
         data["tone"] = str(persona.tone).strip()
-    if getattr(persona, "verbosity", None):
+    if persona.verbosity:
         data["verbosity"] = str(persona.verbosity).strip()
-    if getattr(persona, "multilingual", None) is not None:
+    if persona.multilingual is not None:
         data["multilingual"] = bool(persona.multilingual)
     return data
+
+
+def _first_persona_text(value: Any) -> str:
+    """The first non-empty entry of a persona list field as text ("" if none)."""
+    if isinstance(value, (list, tuple)):
+        for entry in value:
+            text = str(entry or "").strip()
+            if text:
+                return text
+        return ""
+    return str(value or "").strip()
 
 
 def resolve_run_persona(

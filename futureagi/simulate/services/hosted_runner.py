@@ -371,15 +371,10 @@ def build_start_runner_job(
         return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
-    run_test_metadata = getattr(run_test, "metadata", None)
     dataset = _personas_for_scenarios(
         scenarios,
         selected_keys=selected_keys,
-        run_persona=(
-            run_test_metadata.get("persona")
-            if isinstance(run_test_metadata, dict)
-            else None
-        ),
+        run_persona=_saved_run_persona(test_execution),
     )
 
     spec = {
@@ -433,6 +428,13 @@ def build_start_runner_job(
         },
     }
     return job
+
+
+def _saved_run_persona(test_execution: Any) -> dict[str, Any] | None:
+    """The saved persona a run was started with, as create_selected_harness_run stores it."""
+    metadata = getattr(test_execution, "execution_metadata", None)
+    persona = metadata.get("persona") if isinstance(metadata, dict) else None
+    return persona if isinstance(persona, dict) and persona else None
 
 
 def _load_scenarios(scenario_ids: list[str]) -> list[Scenarios]:

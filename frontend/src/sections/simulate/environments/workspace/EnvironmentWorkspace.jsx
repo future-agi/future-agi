@@ -502,6 +502,9 @@ export default function EnvironmentWorkspace() {
       },
       { replace: true },
     );
+    // Fires once per arrival: the URL params it reads are cleared above, so the
+    // mutation, repeats lock and router state must not re-open the plan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlOpenRun, urlPersonaId, backed, env?.id, building, buildFailed]);
 
   // Keyed by the re-run's versions, seed, and preselected persona, which it reads only when it mounts.

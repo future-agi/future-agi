@@ -150,11 +150,7 @@ export default function RunDialog({
     setPersonaId(initialPersonaId || "");
   }, [initialPersonaId]);
   const envPersonaChannel =
-    env?.agentType === "voice"
-      ? "voice"
-      : env?.agentType
-        ? "text"
-        : null;
+    env?.agentType === "voice" ? "voice" : env?.agentType ? "text" : null;
   const hasQueryClient = Boolean(useContext(QueryClientContext));
   const [savedPersonas, setSavedPersonas] = useState([]);
   const [overrides, setOverrides] = useState(() =>
@@ -1118,63 +1114,63 @@ export default function RunDialog({
         />
       ) : null}
       <RunPlanDrawer
-      open={open}
-      request={request}
-      heading={
-        selection?.running > 0 ? COPY.runCount(selection.running) : undefined
-      }
-      subtitle={RUN_PLAN_COPY.subtitle(
-        env?.name,
-        environment && named(environment),
-      )}
-      busy={fixActive}
-      locked={submitting}
-      collapsed={collapsed}
-      onCollapsedChange={onCollapsedChange}
-      overBeside={overBeside}
-      onClose={onClose}
-      footer={(close) => (
-        <>
-          <Button
-            variant="outlined"
-            onClick={close}
-            disabled={submitting}
-            sx={{ color: "text.primary", borderColor: "divider" }}
-          >
-            {COPY.cancel}
-          </Button>
-          <CustomTooltip
-            show={pairChecking}
-            size="small"
-            arrow
-            title={READY_TO_RUN_COPY.states.checking}
-          >
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                onClick={submit}
-                disabled={!canSubmit}
-                data-testid="run-submit"
-                startIcon={<Iconify icon="solar:play-bold" width={16} />}
-              >
-                {runLabel}
-              </Button>
-            </span>
-          </CustomTooltip>
-        </>
-      )}
-    >
-      {(close) => (
-        <>
-          {body(close)}
-          {dialogError && (
-            <Typography role="alert" sx={STOP_SX} data-testid="run-error">
-              {errorText}
-            </Typography>
-          )}
-        </>
-      )}
+        open={open}
+        request={request}
+        heading={
+          selection?.running > 0 ? COPY.runCount(selection.running) : undefined
+        }
+        subtitle={RUN_PLAN_COPY.subtitle(
+          env?.name,
+          environment && named(environment),
+        )}
+        busy={fixActive}
+        locked={submitting}
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+        overBeside={overBeside}
+        onClose={onClose}
+        footer={(close) => (
+          <>
+            <Button
+              variant="outlined"
+              onClick={close}
+              disabled={submitting}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              {COPY.cancel}
+            </Button>
+            <CustomTooltip
+              show={pairChecking}
+              size="small"
+              arrow
+              title={READY_TO_RUN_COPY.states.checking}
+            >
+              <span>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  onClick={submit}
+                  disabled={!canSubmit}
+                  data-testid="run-submit"
+                  startIcon={<Iconify icon="solar:play-bold" width={16} />}
+                >
+                  {runLabel}
+                </Button>
+              </span>
+            </CustomTooltip>
+          </>
+        )}
+      >
+        {(close) => (
+          <>
+            {body(close)}
+            {dialogError && (
+              <Typography role="alert" sx={STOP_SX} data-testid="run-error">
+                {errorText}
+              </Typography>
+            )}
+          </>
+        )}
       </RunPlanDrawer>
     </>
   );

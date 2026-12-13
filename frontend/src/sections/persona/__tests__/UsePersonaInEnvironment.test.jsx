@@ -20,13 +20,16 @@ vi.mock("src/auth/hooks", () => ({
 }));
 
 const listHarnessEnvironments = vi.fn();
-vi.mock("src/api/simulate-environments/harnessEnvironments", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    listHarnessEnvironments: (...args) => listHarnessEnvironments(...args),
-  };
-});
+vi.mock(
+  "src/api/simulate-environments/harnessEnvironments",
+  async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+      ...actual,
+      listHarnessEnvironments: (...args) => listHarnessEnvironments(...args),
+    };
+  },
+);
 
 const SPANISH_CHAT_PERSONA = {
   id: "persona-valencia-1",
@@ -55,7 +58,9 @@ const { default: PersonaListView } = await import("../PersonaListView");
 const renderList = (ui) =>
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
       {ui}
     </QueryClientProvider>,
@@ -88,8 +93,8 @@ describe("Saved persona Use in environment flow", () => {
 
     await waitFor(() =>
       expect(listHarnessEnvironments).toHaveBeenCalledWith({
-        agentType: "text",
-        status: "ready",
+        agentType: "chat",
+        status: "completed",
         search: undefined,
         limit: 50,
       }),
@@ -114,10 +119,14 @@ describe("Saved persona Use in environment flow", () => {
       name: "Use in environment",
     });
     await user.click(drawerUseBtn);
-    expect(await screen.findByTestId("use-persona-env-env-banking")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("use-persona-env-env-banking"),
+    ).toBeInTheDocument();
   });
 
   it("keeps the Personas tab subtitle aligned with the shipped Use in environment action", () => {
-    expect(ENVIRONMENTS_HEADER.personasSubtitle).toContain("Use in environment");
+    expect(ENVIRONMENTS_HEADER.personasSubtitle).toContain(
+      "Use in environment",
+    );
   });
 });
