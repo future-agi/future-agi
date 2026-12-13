@@ -33,6 +33,8 @@ import SyntheticMoreAction from "src/sections/develop-detail/_compat/sections/co
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getCreatedRowsDatasetId } from "./createDatasetRowsResponse";
+import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
+import { EVIDENCE_COPY } from "src/sections/simulate/environments/evidence/evidence.constants";
 import CustomTooltip from "src/components/tooltip";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
 import AssignSplitsMenu from "../DataTab/Splits/AssignSplitsMenu";
@@ -972,6 +974,17 @@ const LatestSelectionBar = () => {
                     {runButton}
                     {duplicateButton}
                     {addToDatasetMenu}
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="primary"
+                      startIcon={<Iconify icon="solar:test-tube-linear" width={16} />}
+                      disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}
+                      onClick={() => setIsEvidence(true)}
+                      sx={{ whiteSpace: "nowrap" }}
+                    >
+                      {EVIDENCE_COPY.action}
+                    </Button>
                     {deleteButton}
                   </>
                 )}
@@ -1024,7 +1037,18 @@ const LatestSelectionBar = () => {
         </CustomDialog>
       )}
 
-      {confirmDelete && (
+      {isEvidence ? (
+        <CreateEnvironmentTestDialog
+          open
+          onClose={() => setIsEvidence(false)}
+          datasetId={dataset}
+          sourceKind="dataset"
+          ids={toggledNodes}
+          selectedAllRows={selectAll}
+        />
+      ) : null}
+
+            {confirmDelete && (
         <CustomDialog
           title={`Delete Row${selectedCount > 1 ? "s" : ""}`}
           color="error"

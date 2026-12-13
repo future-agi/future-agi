@@ -48,8 +48,8 @@ def request_workspace_filter(request=None, field_name="workspace"):
     from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
 
     workspace = request_workspace(request)
-    if workspace is None and withholds_workspace_rows(request):
-        return no_workspace_q()
+    if workspace is None and (request is not None or withholds_workspace_rows()):
+        return no_workspace_q(request)
     return explicit_workspace_filter(workspace, field_name)
 
 
@@ -69,8 +69,8 @@ def eval_picker_workspace_filter(request=None, field_name="workspace"):
         return empty_workspace_filter()
     workspace = request_workspace(request)
     if workspace is None:
-        if withholds_workspace_rows(request):
-            return no_workspace_q()
+        if request is not None or withholds_workspace_rows():
+            return no_workspace_q(request)
         return Q()
     return Q(**{field_name: workspace}) | Q(**{f"{field_name}__isnull": True})
 

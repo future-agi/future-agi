@@ -90,9 +90,8 @@ export const getDataGridView = (datasetId) =>
  * matches the grid.
  */
 export function getDataGridFilters(datasetId) {
-  const columnFilters = useDevelopFilterStore
-    .getState()
-    .filters.filter(validateFilter)
+  const columnFilters = (useDevelopFilterStore.getState()?.filters || [])
+    .filter(validateFilter)
     .map(transformFilter);
   return [...columnFilters, ...systemFilters(getDataGridView(datasetId))].map(
     datasetReadFilter,

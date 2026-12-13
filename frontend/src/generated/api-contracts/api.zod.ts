@@ -16870,6 +16870,29 @@ export const ModelHubAnnotationQueuesRemoveLabelResponse = zod.object({
   }),
 });
 
+export const ModelHubAnnotationQueuesRemoveMemberParams = zod.object({
+  id: zod
+    .string()
+    .uuid()
+    .describe("A UUID string identifying this annotation queue."),
+});
+
+export const ModelHubAnnotationQueuesRemoveMemberBody = zod.object({
+  member_id: zod.string().uuid(),
+});
+
+export const modelHubAnnotationQueuesRemoveMemberResponseStatusDefault = true;
+
+export const ModelHubAnnotationQueuesRemoveMemberResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesRemoveMemberResponseStatusDefault),
+  result: zod.object({
+    removed: zod.boolean(),
+    member_id: zod.string().uuid(),
+  }),
+});
+
 export const ModelHubAnnotationQueuesRestoreParams = zod.object({
   id: zod
     .string()

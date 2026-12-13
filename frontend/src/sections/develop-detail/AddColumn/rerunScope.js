@@ -9,7 +9,10 @@ export const RERUN_EVERY_ROW_LINE = "Save re-runs every row.";
  * declare `scope`, so editing an existing column never sends an unknown field
  * that triggers HTTP 400 (OME-1866).
  */
-export const SUPPORTED_RERUN_SCOPE_DEFINITIONS = Object.freeze([]);
+export const SUPPORTED_RERUN_SCOPE_DEFINITIONS = Object.freeze([
+  RERUN_OPERATION_BODY,
+  EDIT_RUN_PROMPT_BODY,
+]);
 
 /** Return true only when the server contract for `definition` accepts `scope`. */
 export const rerunScopeSupported = (

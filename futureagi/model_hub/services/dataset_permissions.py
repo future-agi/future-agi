@@ -276,18 +276,6 @@ def enforce_dataset_operation(request, view, route_kwargs):
         return  # These endpoints have their own self-service/admin rules.
     permission = operation_permission(request, view)
     if permission == "score":
-        workspace = request_workspace(request)
-        level = (
-            get_effective_workspace_level(getattr(request, "user", None), workspace.pk)
-            if workspace is not None
-            else 0
-        ) or 0
-        if level < Level.MEMBER:
-            sharing.fail(
-                403,
-                "Viewers can't score review items. Ask a workspace member.",
-                missing_permission="score",
-            )
         # Scoring needs View on the dataset, plus the handler's queue-role checks.
         permission = "view"
     if request_organization(request) is None:

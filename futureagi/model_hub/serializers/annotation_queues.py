@@ -1720,21 +1720,6 @@ class AssignItemsSerializer(StrictInputSerializer):
         default="add",
     )
 
-    def to_internal_value(self, data):
-        if hasattr(data, "keys") and "user_id" in data:
-            data = data.copy()
-            if "user_ids" in data or "action" in data:
-                raise serializers.ValidationError(
-                    {"user_id": ["Use either user_id or user_ids/action, not both."]}
-                )
-            user_id = data["user_id"]
-            del data["user_id"]
-            # Only explicit null means unassign in the released client.
-            # An assignment must add a user without replacing other assignees.
-            data["user_ids"] = [] if user_id is None else [user_id]
-            data["action"] = "set" if user_id is None else "add"
-        return super().to_internal_value(data)
-
 
 class DiscussionCommentRequestSerializer(StrictInputSerializer):
     comment = serializers.CharField(required=False, allow_blank=True)

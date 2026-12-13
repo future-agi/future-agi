@@ -3221,6 +3221,7 @@ def assign_items_to_all_annotators(queue, items, *, deadline_check=None):
     """Assign every item to every queue member with the annotator role."""
     from model_hub.models.annotation_queues import (
         QueueItemAssignment,
+        active_queue_annotators,
         annotation_queue_role_q,
     )
 
@@ -3234,7 +3235,7 @@ def assign_items_to_all_annotators(queue, items, *, deadline_check=None):
     if queue.mode == "pairwise":
         roles.extend([AnnotatorRole.REVIEWER.value, AnnotatorRole.MANAGER.value])
     annotator_ids = list(
-        queue.queue_annotators.filter(deleted=False)
+        active_queue_annotators(queue, queue.queue_annotators.filter(deleted=False))
         .filter(annotation_queue_role_q(*roles))
         .values_list("user_id", flat=True)
         .distinct()
@@ -3288,6 +3289,7 @@ def auto_assign_items(queue, items, *, deadline_check=None):
     """Assign items to annotators based on queue strategy. Mutates items in-place."""
     from model_hub.models.annotation_queues import (
         QueueItem,
+        active_queue_annotators,
         annotation_queue_role_q,
     )
 
@@ -3296,7 +3298,7 @@ def auto_assign_items(queue, items, *, deadline_check=None):
     if queue.mode == "pairwise":
         roles.extend([AnnotatorRole.REVIEWER.value, AnnotatorRole.MANAGER.value])
     annotator_ids = list(
-        queue.queue_annotators.filter(deleted=False)
+        active_queue_annotators(queue, queue.queue_annotators.filter(deleted=False))
         .filter(annotation_queue_role_q(*roles))
         .values_list("user_id", flat=True)
         .distinct()
