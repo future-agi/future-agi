@@ -245,6 +245,27 @@ func TestToolCallIDSignatureForms(t *testing.T) {
 	}
 }
 
+// Routing reads both id forms this adapter writes as signed (the eligibility
+// tool_history rule uses the "-sig-" id pinned here), and no other id.
+func TestPackToolCallIDFormIsSigned(t *testing.T) {
+	const id = "call_0123456789abcdef"
+	safe := packToolCallID(id, "Zm9vYmFy")
+	if safe != "call_0123456789abcdef-sig-Zm9vYmFy" {
+		t.Fatalf("packed id = %q, want the id routing's tool_history test uses", safe)
+	}
+	legacy := packToolCallID(id, "sig with spaces:and/colons")
+	for _, signed := range []string{safe, legacy, id + toolCallIDDelim + thoughtSig} {
+		if !IsSignedToolCallID(signed) {
+			t.Errorf("IsSignedToolCallID(%q) = false, want true", signed)
+		}
+	}
+	for _, unsigned := range []string{id, "toolu_01-sig-abcd", "call_weather", id + toolCallIDDelim} {
+		if IsSignedToolCallID(unsigned) {
+			t.Errorf("IsSignedToolCallID(%q) = true, want false", unsigned)
+		}
+	}
+}
+
 // Ids written before the id form changed are still read.
 func TestLegacyToolCallIDStillCarriesSignature(t *testing.T) {
 	legacy := "call_0123456789abcdef" + toolCallIDDelim + thoughtSig
