@@ -74,6 +74,12 @@ MAX_TIMEOUT = 60
 MB = 1024 * 1024
 MAX_OUTPUT_BYTES = 1 * MB
 
+# Outbound network access is disabled by default so untrusted code evals cannot
+# reach cloud metadata (169.254.169.254), loopback, or internal services.
+CODE_EXECUTOR_ALLOW_NETWORK = os.environ.get(
+    "CODE_EXECUTOR_ALLOW_NETWORK", ""
+).strip().lower() in ("1", "true", "yes")
+
 # Fallback (no nsjail) limits, the same budget the nsjail flags below set.
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
 # included), so it bounds what a run can fork rather than being per run.
@@ -187,7 +193,7 @@ if sys.argv[7] != "-":
     # landlock_create_ruleset: handled_access_fs 0, handled_access_net
     attr = struct.pack("QQ", 0, BIND_TCP | CONNECT_TCP)
     ruleset = syscall(444, attr, len(attr), 0)
-    for port in sys.argv[7].split(","):
+    for port in (p for p in sys.argv[7].split(",") if p.strip()):
         # landlock_add_rule
         syscall(445, ruleset, RULE_NET_PORT, struct.pack("QQ", CONNECT_TCP, int(port)), 0)
     no_new_privs = [ctypes.c_ulong(value) for value in (1, 0, 0, 0)]
@@ -257,7 +263,7 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
         str(NSJAIL_RUN_GID),
         *_cgroupv2_pids_flags(),
         *limits,
-        "-N",  # Allow network access — code can fetch URLs
+        *(["-N"] if CODE_EXECUTOR_ALLOW_NETWORK else []),
         "-R",
         "/",  # Bind-mount root read-only
         "-T",
@@ -373,7 +379,11 @@ def _run_contained(
                 [PYTHON_PATH, "-I", "-c", _LIMITS_LAUNCHER]
                 + [str(limit) for limit in limits]
                 + [
-                    ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
+                    (
+                        ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
+                        if CODE_EXECUTOR_ALLOW_NETWORK
+                        else ""
+                    )
                     if LANDLOCK_TCP_RULES
                     else "-"
                 ]
@@ -493,11 +503,93 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         return {"status": "error", "data": f"Error: {e}"}
 
 
+_PYTHON_NETWORK_AUDIT_GUARD = """
+def _install_network_guard(allow_public_egress: bool = False):
+    import ipaddress as _ipaddress
+    import sys as _sys
+
+    _BLOCKED_HOSTS = frozenset({
+        "localhost",
+        "localhost.localdomain",
+        "metadata.google.internal",
+        "metadata.goog",
+        "metadata",
+        "instance-data",
+    })
+
+    def _is_blocked_ip(host: str) -> bool:
+        h = host.strip().strip("[]").split("%", 1)[0].lower()
+        if not h or h in _BLOCKED_HOSTS or h.endswith(".internal") or h.endswith(".local"):
+            return True
+        try:
+            ip = _ipaddress.ip_address(h)
+        except ValueError:
+            # Single-label hostnames (postgres, redis, clickhouse, temporal, gateway)
+            return "." not in h
+        if isinstance(ip, _ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or str(ip) in ("169.254.169.254", "fd00:ec2::254")
+        )
+
+    def _extract_host(event: str, args: tuple) -> str:
+        if event in ("socket.connect", "socket.bind") and len(args) >= 2:
+            addr = args[1]
+            if isinstance(addr, tuple) and addr:
+                return str(addr[0])
+            return str(addr)
+        if event in ("socket.sendto", "socket.sendmsg") and args:
+            addr = args[-1]
+            if isinstance(addr, tuple) and addr:
+                return str(addr[0])
+        if event == "socket.getaddrinfo" and args:
+            return str(args[0] or "")
+        if event == "http.client.connect" and len(args) >= 2:
+            return str(args[1] or "")
+        if event == "urllib.Request" and args:
+            from urllib.parse import urlparse
+            return urlparse(str(args[0])).hostname or ""
+        return ""
+
+    _NET_EVENTS = frozenset({
+        "socket.connect",
+        "socket.bind",
+        "socket.sendto",
+        "socket.sendmsg",
+        "socket.getaddrinfo",
+        "http.client.connect",
+        "urllib.Request",
+    })
+
+    def _audit_hook(event, args):
+        if event not in _NET_EVENTS:
+            return
+        if not allow_public_egress:
+            raise PermissionError("Outbound network access is disabled in code evaluation")
+        host = _extract_host(event, args)
+        if _is_blocked_ip(host):
+            raise PermissionError(
+                f"Outbound network access to restricted host {host!r} is blocked in code evaluation"
+            )
+
+    _sys.addaudithook(_audit_hook)
+"""
+
+
 def _build_python_script(code: str, input_data: dict) -> str:
     """Build self-contained Python eval script."""
     input_json = json.dumps(input_data, default=str)
+    allow_net = bool(CODE_EXECUTOR_ALLOW_NETWORK)
     return f"""
 import json, sys, inspect
+{_PYTHON_NETWORK_AUDIT_GUARD}
+_install_network_guard(allow_public_egress={allow_net!r})
 
 def main():
     input_data = json.loads({repr(input_json)})

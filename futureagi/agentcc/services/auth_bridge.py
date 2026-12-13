@@ -284,6 +284,57 @@ def revoke_key(api_key):
     return api_key, gateway_failed
 
 
+def revoke_user_keys(user_id, organization_id):
+    """Revoke all active gateway API keys owned by ``user_id`` in ``organization_id``.
+
+    Marks keys locally as REVOKED immediately (security-first) and pushes each
+    revocation to the Go gateway. Gateway errors are logged so member removal
+    or deactivation never fails closed on a transient gateway outage.
+    Returns ``(revoked_count, gateway_failures)``.
+    """
+    active_keys = list(
+        AgentccAPIKey.no_workspace_objects.filter(
+            user_id=user_id,
+            organization_id=organization_id,
+            status=AgentccAPIKey.ACTIVE,
+            deleted=False,
+        )
+    )
+    if not active_keys:
+        return 0, 0
+
+    from accounts.models.audit_log import AuditAction, AuditScope
+    from tfc.utils.audit import log_audit
+
+    revoked_count = 0
+    gateway_failures = 0
+    for api_key in active_keys:
+        _, gateway_failed = revoke_key(api_key)
+        revoked_count += 1
+        if gateway_failed:
+            gateway_failures += 1
+        try:
+            log_audit(
+                organization=api_key.organization,
+                action=AuditAction.GATEWAY_KEY_REVOKED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=api_key.id,
+                changes={"status": AgentccAPIKey.REVOKED},
+                metadata={
+                    "key_prefix": api_key.key_prefix,
+                    "gateway_key_id": api_key.gateway_key_id,
+                    "gateway_failed": gateway_failed,
+                    "reason": "member_deactivated_or_removed",
+                },
+            )
+        except Exception:  # noqa: BLE001 - audit failure must not undo revocation
+            logger.warning(
+                "gateway_key_revoke_audit_failed",
+                key_id=api_key.gateway_key_id,
+            )
+    return revoked_count, gateway_failures
+
+
 # The gateway replica that answered did not hold the key, and wrote a durable
 # revocation by key id that every replica reads when it checks a credential
 # (agentcc-gateway RevokeKey, TombstoneUnheldKeyID).

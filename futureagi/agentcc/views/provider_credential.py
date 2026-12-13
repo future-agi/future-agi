@@ -14,6 +14,7 @@ from urllib3.exceptions import ReadTimeoutError
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
@@ -187,6 +188,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {"create", "update", "partial_update", "destroy", "rotate"}
+    )
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permission_classes.append(IsOrgGatewayAdmin)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         """The organization's provider credentials this request's workspace reads.
