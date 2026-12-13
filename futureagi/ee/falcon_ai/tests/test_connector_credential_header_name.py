@@ -31,10 +31,9 @@ hosted = calls.hosted
 names = calls.names
 connects = calls.connects
 
-HEADER_NAME_REFUSED = (
-    "This header name can't be used for a connector's credential. "
-    "Choose another header name."
-)
+from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED
+
+HEADER_NAME_REFUSED = f"auth_header_name: {HEADER_NOT_ALLOWED}"
 STORED_URL = f"https://{calls.TOOLS_HOST}/mcp"
 
 # Header names the address check drops from a connector call.

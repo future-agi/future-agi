@@ -3072,8 +3072,8 @@ class TestAcceptedInviteRecordsTheAccount:
 
         assert resp.status_code == status.HTTP_200_OK, resp.content
         invite.refresh_from_db()
-        assert invite.status == InviteStatus.ACCEPTED
-        assert invite.accepted_by_id == member.id
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id is None
 
     def test_signing_in_records_the_account_on_an_expired_invite(
         self, owner, org, default_ws

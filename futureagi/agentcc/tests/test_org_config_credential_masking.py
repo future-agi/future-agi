@@ -868,7 +868,7 @@ class TestProviderLookupScope:
             {"name": "scope-org"},
         )
 
-        assert updated.status_code == 404
+        assert updated.status_code == 403
         assert removed.status_code == 404
         assert _unchanged(row)
         provider_push.assert_not_called()

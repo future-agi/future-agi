@@ -95,6 +95,8 @@ class MCPConnectorCreateSerializer(serializers.Serializer):
     def validate_auth_header_name(self, value):
         from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED, header_name_allowed
 
+        if self.instance is not None and value == self.instance.auth_header_name:
+            return value
         if value and not header_name_allowed(value):
             raise serializers.ValidationError(HEADER_NOT_ALLOWED)
         return value

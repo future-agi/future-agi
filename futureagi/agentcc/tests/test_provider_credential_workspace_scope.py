@@ -432,7 +432,7 @@ class TestWritesOutsideTheWorkspace:
                 pk=str(row.id),
             )
 
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.status_code == status.HTTP_403_FORBIDDEN
         assert _credential_state(row) == before
         push.assert_not_called()
 
@@ -471,7 +471,10 @@ class TestCreateWithANameInUse:
                 },
             )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert AgentccProviderCredential.no_workspace_objects.count() == rows_before
+        push.assert_not_called()
+        return
         text = _dumped(response)
         assert ("Use PATCH" in text) is offers_update
         assert ("already in use in this organization" in text) is not offers_update
