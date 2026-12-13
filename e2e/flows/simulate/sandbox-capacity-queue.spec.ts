@@ -48,11 +48,11 @@ interface CountRow {
 }
 
 test(
-  'SIM-E2E-100: waiting hosted runs show Waiting for capacity with queue position, and stopping while waiting releases the slot without creating a sandbox',
+  'SIM-E2E-102: waiting hosted runs show Waiting for capacity with queue position, and stopping while waiting releases the slot without creating a sandbox',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-100',
+      id: 'SIM-E2E-102',
       area: 'simulate',
       userGoal:
         'A developer signs in, navigates to an environment with queued runs, sees Waiting for capacity with ordinal queue position, and stops a waiting run before any sandbox starts',
