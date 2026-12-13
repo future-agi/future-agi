@@ -9,6 +9,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
 )
@@ -46,6 +47,12 @@ func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, header
 	// Each attempt gets a fresh scrub budget and discards its project caches.
 	// With one permitted restart, at most 2 * MaxRequestFindings candidates
 	// can be admitted, even if both generations require a full scan.
+	//
+	// The names pricing reads are saved once per request, before the first
+	// scrub, and every attempt reuses that record: a restart adds spans it has
+	// not seen but never replaces a saved name. The record stays in memory
+	// with the request's context.
+	ctx = pricingname.WithSavedNames(ctx, pricingname.NewSavedNames())
 	for attempt := 0; ; attempt++ {
 		prepared, err := s.prepareExportAttempt(ctx, decode, headers, held)
 		if err == nil {

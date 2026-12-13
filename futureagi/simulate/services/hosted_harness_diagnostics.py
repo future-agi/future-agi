@@ -9,6 +9,7 @@ import logging
 import re
 import shlex
 import zlib
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -68,10 +69,12 @@ _SENSITIVE_ASSIGNMENT = re.compile(
     [^"',}\s]+
     """
 )
-_PRIVATE_KEY = re.compile(
-    r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----",
-    re.DOTALL,
-)
+# Private key blocks are found by _redact_private_keys. A lazy BEGIN...END pattern
+# scanned to the end of the text for every BEGIN header without an END (quadratic).
+# The lookaheads list every header, including one that starts in the dashes of the
+# header before it, which a plain finditer would skip.
+_PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN [^-\n]*PRIVATE KEY-----))")
+_PRIVATE_KEY_END = re.compile(r"(?=(-----END [^-\n]*PRIVATE KEY-----))")
 _JWT_TOKEN = re.compile(
     r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
@@ -227,6 +230,30 @@ def _secret_fragments(values: Iterable[str]) -> list[str]:
 def _normalize_log_text(text: str) -> str:
     without_ansi = _ANSI_ESCAPE.sub("", str(text or ""))
     return without_ansi.translate(_CONTROL_CHARACTER_TRANSLATION)
+
+
+def _redact_private_keys(text: str) -> str:
+    """Replace each BEGIN header through the first END header after it.
+
+    The spans are those of the lazy BEGIN...END pattern: the next block starts at or
+    after the end of the previous one, and a BEGIN with no END after it is kept.
+    """
+    ends = [(match.start(1), match.end(1)) for match in _PRIVATE_KEY_END.finditer(text)]
+    end_starts = [end_start for end_start, _ in ends]
+    parts: list[str] = []
+    covered = 0
+    for begin in _PRIVATE_KEY_BEGIN.finditer(text):
+        head = begin.start(1)
+        if head < covered:
+            continue
+        index = bisect_left(end_starts, begin.end(1))
+        if index == len(ends):
+            # Every later BEGIN header ends further on, so none has an END either.
+            break
+        parts.extend((text[covered:head], "[REDACTED PRIVATE KEY]"))
+        covered = ends[index][1]
+    parts.append(text[covered:])
+    return "".join(parts)
 
 
 def _redact(text: str, secret_fragments: Iterable[str]) -> str:
