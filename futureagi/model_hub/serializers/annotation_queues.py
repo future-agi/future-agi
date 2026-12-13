@@ -46,8 +46,14 @@ from model_hub.utils.annotation_queue_helpers import (
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
 
-_RECORDING_GATED_SOURCE_TYPES = frozenset(
-    {QueueItemSourceType.OBSERVATION_SPAN.value, QueueItemSourceType.TRACE.value}
+_TRACER_RECORDING_GATED_SOURCE_TYPES = frozenset(
+    {
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE.value,
+    }
+)
+_RECORDING_GATED_SOURCE_TYPES = _TRACER_RECORDING_GATED_SOURCE_TYPES | frozenset(
+    {QueueItemSourceType.CALL_EXECUTION.value}
 )
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
@@ -508,22 +514,23 @@ class QueueItemListSerializer(serializers.ListSerializer):
         # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
         # The span and trace items of the page are read whether captured or not:
         # a preview quotes their content, so it is served as the content is, by
-        # one gate primed for the page (the evidence of each trace read once).
-        tracer_items = [
+        # one gate primed for the page (the evidence of each trace read once,
+        # and the runs of the page's calls asked once).
+        gated_items = [
             item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
         ]
         needed = [
             item
             for item in items
             if not item.source_preview
-            or item.source_type in _RECORDING_GATED_SOURCE_TYPES
+            or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
         ]
         ch_cache = CollectorSourceCache.for_items(needed)
         self.context["ch_source_cache"] = ch_cache
         gate = SourceRecordingGate(
             unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
         )
-        gate.prime(tracer_items, ch_cache)
+        gate.prime(gated_items, ch_cache)
         self.context["preview_recording_gate"] = gate
         return super().to_representation(items)
 
@@ -607,9 +614,10 @@ class QueueItemSerializer(serializers.ModelSerializer):
         preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
         if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
             return preview
-        # A span or trace preview quotes the start of the content, so it is
-        # served as the content is: with no URL at all where its run keeps no
-        # recordings. The page's gate is shared; a single item gets its own.
+        # A span or trace preview quotes the start of the content, and a call
+        # preview is the call's, so each is served as the content is: with no
+        # URL at all where its run keeps no recordings. The page's gate is
+        # shared; a single item gets its own.
         gate = self.context.get("preview_recording_gate")
         if gate is None:
             gate = SourceRecordingGate(
