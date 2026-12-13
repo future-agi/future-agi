@@ -7,7 +7,7 @@ import { fmtScore } from "src/sections/common/format/fmt";
 import { HeaderMenuButton } from "src/sections/common/ux/oneview";
 import OpenInEvalsLink from "src/sections/common/EvalHandoffs/OpenInEvalsLink";
 
-const SORT_ICON = { asc: "mdi:arrow-up", desc: "mdi:arrow-down" };
+const SORT_ICON = { asc: "solar:arrow-up-linear", desc: "solar:arrow-down-linear" };
 
 /**
  * EL#10: direction is a trend glyph, never an arrow, so it cannot be read as
@@ -24,7 +24,7 @@ const BetterGlyph = ({ higherIsBetter }) => {
         sx={{ display: "inline-flex", flexShrink: 0, color: "text.disabled" }}
       >
         <Iconify
-          icon={higherIsBetter ? "mdi:trending-up" : "mdi:trending-down"}
+          icon={higherIsBetter ? "solar:graph-up-linear" : "solar:graph-down-linear"}
           width={14}
         />
       </Box>

@@ -47,7 +47,7 @@ class ExperimentScheduleWriteSerializer(serializers.Serializer):
 
         try:
             validate_webhook_url(value, resolve=False, https_only=True)
-        except Exception:
+        except Exception:  # noqa: BLE001
             raise serializers.ValidationError(
                 "webhook_url must be a public https URL."
             ) from None

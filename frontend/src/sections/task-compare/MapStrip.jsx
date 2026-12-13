@@ -64,7 +64,7 @@ export default function MapStrip({ width, onWidth, onHide, ...ribbon }) {
               onClick={(e) => setMenu(e.currentTarget)}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
-              <Iconify icon="mdi:dots-horizontal" width={16} />
+              <Iconify icon="solar:menu-dots-bold" width={16} />
             </IconButton>
           </KeyHintTooltip>
           <Menu
@@ -85,7 +85,7 @@ export default function MapStrip({ width, onWidth, onHide, ...ribbon }) {
                 sx={{ typography: "s2", minWidth: 220 }}
               >
                 <ListItemIcon>
-                  {width === v ? <Iconify icon="mdi:check" width={16} /> : null}
+                  {width === v ? <Iconify icon="solar:check-linear" width={16} /> : null}
                 </ListItemIcon>
                 <ListItemText
                   primary={label}
@@ -101,7 +101,7 @@ export default function MapStrip({ width, onWidth, onHide, ...ribbon }) {
               sx={{ typography: "s2" }}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:eye-off-outline" width={16} />
+                <Iconify icon="solar:eye-closed-linear" width={16} />
               </ListItemIcon>
               <ListItemText primaryTypographyProps={{ typography: "s2" }}>
                 Hide map

@@ -55,7 +55,7 @@ const StepperForExperiment = ({ issues = [] }) => {
         if (isWarn)
           marker = (
             <Iconify
-              icon="mdi:alert"
+              icon="solar:danger-triangle-bold"
               width={14}
               sx={{ color: "warning.dark" }}
             />

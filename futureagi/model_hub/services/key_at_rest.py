@@ -198,7 +198,7 @@ def warn_if_not_encrypted(**where):
     process while it is unset or made up per process (what a local or compose
     install without a key expects). Never logs a key or the variable's
     value."""
-    global _warned_no_stable_key
+    global _warned_no_stable_key  # noqa: PLW0603
     problem = key_problem()
     if problem is None:
         return
@@ -262,7 +262,7 @@ def legacy_decode(stored):
     so it never worked and is kept as stored)."""
     try:
         return base64.b64decode(stored)[_LEGACY_SALT_BYTES:].decode()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return stored
 
 
@@ -290,7 +290,7 @@ def _read_once(stored):
         token = stored[len(ENCRYPTED_PREFIX) :]
         try:
             data = CredentialManager.decrypt(token.encode("utf-8"))
-        except Exception:
+        except Exception:  # noqa: BLE001
             data = None
         if isinstance(data, dict) and isinstance(data.get("v"), str):
             return CIPHERTEXT, data["v"]

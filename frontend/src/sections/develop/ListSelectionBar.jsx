@@ -89,7 +89,7 @@ export default function ListSelectionBar({
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
               onClick={onCompare}
               disabled={count > 3}
               sx={btn}

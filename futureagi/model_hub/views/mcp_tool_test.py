@@ -131,9 +131,14 @@ class McpServerSpecSerializer(serializers.Serializer):
         return data
 
 
+class McpToolListResultSerializer(serializers.Serializer):
+    tools = serializers.ListField(child=serializers.DictField(), required=False)
+    server = serializers.CharField(required=False, allow_blank=True)
+
+
 class McpToolListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = serializers.JSONField()
+    result = McpToolListResultSerializer()
 
 
 class McpToolCallRequestSerializer(serializers.Serializer):
@@ -155,9 +160,15 @@ class McpToolCallRequestSerializer(serializers.Serializer):
         return cleaned
 
 
+class McpToolCallResultSerializer(serializers.Serializer):
+    content = serializers.ListField(child=serializers.DictField(), required=False)
+    is_error = serializers.BooleanField(required=False)
+    output = serializers.JSONField(required=False)
+
+
 class McpToolCallResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = serializers.JSONField()
+    result = McpToolCallResultSerializer()
 
 
 def _make_workspace_secret_resolver(request):

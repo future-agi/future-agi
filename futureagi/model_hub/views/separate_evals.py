@@ -4091,8 +4091,9 @@ class EvalTemplateImportView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(
-        request_body=EvaluatorDocumentSerializer,
+    @validated_request(
+        EvaluatorDocumentSerializer,
+        strict_request_validation=False,
         responses={
             200: EvalTemplateCreateResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
@@ -8727,8 +8728,8 @@ class EvalPlayGroundAPIView(APIView):
                                 _s.trace_id, _s.project_id
                             ),
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch span {_span_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001
+                    logger.warning(f"Failed to fetch span {_span_id}: {_e}")  # noqa: G004
             if trace_context is None and _trace_id:
                 try:
                     from model_hub.services.eval_trace_context import resolve_eval_trace

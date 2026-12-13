@@ -529,7 +529,7 @@ def sweep_stale(now=None):
             else:
                 finish(evaluation, VersionEvaluation.Status.FAILED, "execution_failed")
             ended += 1
-        except Exception:
+        except Exception:  # noqa: BLE001
             logger.warning("version_evaluation_sweep_failed")
     # Belt and braces: a terminal row never keeps its ciphertext.
     VersionEvaluation.objects.filter(
@@ -564,7 +564,7 @@ def run_evaluator_version(template, version, inputs, organization_id, workspace_
                 version_number=version.version_number,
             )
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         return "error", None
     if result.failure:
         return "error", None
@@ -711,7 +711,7 @@ def _run_case(evaluation, run, item, token, scope):
         result = _call_agent(evaluation, token, item)
     except OriginRefused:
         result = {"output": None, "error": {"code": ENDPOINT_ORIGIN}}
-    except Exception:
+    except Exception:  # noqa: BLE001
         result = {"output": None, "error": {"code": "agent_call"}}
     try:
         if result.get("error") is not None or result.get("output") is None:

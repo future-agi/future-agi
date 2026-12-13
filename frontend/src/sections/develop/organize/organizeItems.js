@@ -10,21 +10,21 @@ export const ORGANIZE_ITEMS = Object.freeze([
     surface: "list.organize.metadata",
     label: "Metadata…",
     command: "Set metadata…",
-    icon: "mdi:tag-text-outline",
+    icon: "solar:tag-horizontal-linear",
   },
   {
     kind: "folder",
     surface: "list.organize.folders",
     label: "Move to folder…",
     command: "Move to folder…",
-    icon: "mdi:folder-move-outline",
+    icon: "solar:folder-path-connect-linear",
   },
   {
     kind: "agents",
     surface: "list.organize.agents",
     label: "Agents…",
     command: "Attach to agents…",
-    icon: "mdi:robot-outline",
+    icon: "solar:cpu-bolt-linear",
   },
 ]);
 

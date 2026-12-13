@@ -242,7 +242,7 @@ export default function A2aRunForm({
     <RunCardShell
       icon={
         <Iconify
-          icon="mdi:card-account-details-outline"
+          icon="solar:user-id-linear"
           width={16}
           sx={{ color: "text.secondary" }}
         />

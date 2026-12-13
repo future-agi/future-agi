@@ -1,9 +1,9 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import {
   Alert,
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -146,7 +146,7 @@ export function RunControlDialog({ experimentId, onClose }) {
     }
   };
   return (
-    <Dialog
+    <ClosableDialog
       open
       onClose={busy ? undefined : onClose}
       fullWidth
@@ -221,7 +221,7 @@ export function RunControlDialog({ experimentId, onClose }) {
           Close
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

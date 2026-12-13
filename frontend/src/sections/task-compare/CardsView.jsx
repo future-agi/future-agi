@@ -81,7 +81,7 @@ export default function CardsView({
         sx={{ mb: 1.5, flexWrap: "wrap", rowGap: 1 }}
       >
         <Iconify
-          icon="mdi:view-grid-outline"
+          icon="solar:widget-2-linear"
           width={18}
           sx={{ color: "text.secondary" }}
         />
@@ -102,7 +102,7 @@ export default function CardsView({
               onClick={() => onPromote(defaultIds)}
               disabled={defaultIds.length < 2}
               aria-label={ctaLabel}
-              startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
             >
               {`Compare the ${defaultIds.length} most different`}
             </Button>

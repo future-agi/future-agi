@@ -428,7 +428,7 @@ function rowMenuItems(node, data, ctx) {
       {
         id: "open",
         label: "Open experiment",
-        icon: "mdi:open-in-app",
+        icon: "solar:square-top-down-linear",
         shortcut: "open",
         href: first.experiment_id
           ? experimentUrl(ctx.datasetId, first.experiment_id, {
@@ -441,7 +441,7 @@ function rowMenuItems(node, data, ctx) {
       {
         id: "compare",
         label: compareLabel(compare, runs.length),
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         disabled: !!compare.error,
         reason: compare.error ?? compare.reason ?? undefined,
         href: compare.error
@@ -456,7 +456,7 @@ function rowMenuItems(node, data, ctx) {
             {
               id: "rerun",
               label: "Rerun all runs",
-              icon: "mdi:refresh",
+              icon: "solar:refresh-linear",
               disabled: !canRunOf(ctx),
               reason: canRunOf(ctx) ? undefined : runTip(ctx),
               run: () =>
@@ -470,7 +470,7 @@ function rowMenuItems(node, data, ctx) {
       {
         id: "delete",
         label: "Delete experiment",
-        icon: "mdi:trash-can-outline",
+        icon: "solar:trash-bin-trash-linear",
         danger: true,
         disabled: !ctx.canDelete,
         reason: ctx.canDelete ? undefined : deleteTip(ctx),
@@ -496,7 +496,7 @@ function rowMenuItems(node, data, ctx) {
     {
       id: "open",
       label: "Open",
-      icon: "mdi:open-in-app",
+      icon: "solar:square-top-down-linear",
       shortcut: "open",
       href: runOpenUrl(ctx.datasetId, data) ?? undefined,
       disabled: !runOpenUrl(ctx.datasetId, data),
@@ -504,7 +504,7 @@ function rowMenuItems(node, data, ctx) {
     {
       id: "side",
       label: sideBySideLabel(data),
-      icon: "mdi:view-split-vertical",
+      icon: "solar:sidebar-minimalistic-linear",
       href: side ?? undefined,
       disabled: !side,
       reason: sideBySideDisabledReason(data, ctx) ?? undefined,
@@ -525,7 +525,7 @@ function rowMenuItems(node, data, ctx) {
           {
             id: "rerun",
             label: "Rerun",
-            icon: "mdi:refresh",
+            icon: "solar:refresh-linear",
             disabled: !canRunOf(ctx) || external,
             reason: !canRunOf(ctx)
               ? runTip(ctx)
@@ -538,7 +538,7 @@ function rowMenuItems(node, data, ctx) {
             // R4 (lane Rb): Ra's dialog (model, prompt, recipe, rows), ⇧R.
             id: "rerunChanges",
             label: "Rerun with changes…",
-            icon: "mdi:tune-variant",
+            icon: "solar:tuning-2-linear",
             shortcut: "rerunWithChanges",
             disabled: !canRunOf(ctx),
             reason: canRunOf(ctx) ? undefined : runTip(ctx),
@@ -549,7 +549,7 @@ function rowMenuItems(node, data, ctx) {
     {
       id: "delete",
       label: runCount > 1 ? `Delete experiment (${runCount} runs)` : "Delete",
-      icon: "mdi:trash-can-outline",
+      icon: "solar:trash-bin-trash-linear",
       danger: true,
       disabled: !ctx.canDelete,
       reason: ctx.canDelete ? undefined : deleteTip(ctx),
@@ -1353,7 +1353,7 @@ const LeaderboardGrid = forwardRef(
                   "&:hover": { bgcolor: "action.hover" },
                 }}
               >
-                <Iconify icon="mdi:chevron-right" width={16} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={16} />
               </IconButton>
             </CustomTooltip>
           </Box>

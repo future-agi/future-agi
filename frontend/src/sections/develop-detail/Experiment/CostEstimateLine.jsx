@@ -129,7 +129,7 @@ const CostEstimateLine = ({ control, setValue }) => {
         sx={{ minWidth: 0 }}
       >
         <Iconify
-          icon={amber ? "mdi:alert-outline" : "mdi:cash-multiple"}
+          icon={amber ? "solar:danger-triangle-linear" : "solar:dollar-minimalistic-linear"}
           width={16}
           sx={{ color: amber ? "amber.700" : "text.secondary", flexShrink: 0 }}
         />

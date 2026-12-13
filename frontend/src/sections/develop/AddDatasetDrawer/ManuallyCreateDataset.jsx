@@ -324,12 +324,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
                 color="primary"
                 loading={isPending}
                 disabled={!valid}
-                sx={{
-                  "&.Mui-disabled": {
-                    bgcolor: (t) => `${t.palette.primary.main}66`,
-                    color: "common.white",
-                  },
-                }}
+
               >
                 Create dataset
               </LoadingButton>

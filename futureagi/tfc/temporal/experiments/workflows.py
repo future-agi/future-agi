@@ -1134,7 +1134,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 experiment_agent_config_id=experiment_agent_config_id,
                 native_context=native_context,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             result = "FAILED"
         if result != "COMPLETED":
             settled = await workflow.execute_activity(
@@ -2196,7 +2196,7 @@ class RerunCellsV2Workflow:
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     pass
 
             # On failure, mark experiment as failed

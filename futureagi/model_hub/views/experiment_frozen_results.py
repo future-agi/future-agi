@@ -1,18 +1,23 @@
-"""Tenant-scoped REST views for E753-6 frozen experiment results snapshots & diffs."""
-
 from __future__ import annotations
 
-from uuid import UUID
+from rest_framework import serializers
 
-from django.db import transaction
-from django.http import Http404
-from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
+from tfc.utils.api_contracts import validated_request
 
-from model_hub.models.experiments import ExperimentRun, ExperimentsTable
-from model_hub.services.experiment_frozen_results import (
+"""Tenant-scoped REST views for E753-6 frozen experiment results snapshots & diffs."""
+
+
+from uuid import UUID  # noqa: E402
+
+from django.db import transaction  # noqa: E402
+from django.http import Http404  # noqa: E402
+from rest_framework.exceptions import PermissionDenied  # noqa: E402
+from rest_framework.permissions import IsAuthenticated  # noqa: E402
+from rest_framework.response import Response  # noqa: E402
+from rest_framework.views import APIView  # noqa: E402
+
+from model_hub.models.experiments import ExperimentRun, ExperimentsTable  # noqa: E402
+from model_hub.services.experiment_frozen_results import (  # noqa: E402
     DEFAULT_NOISE_THRESHOLD,
     FrozenResultsError,
     check_experiment_tenant_scope,
@@ -22,9 +27,9 @@ from model_hub.services.experiment_frozen_results import (
     get_frozen_snapshot,
     list_frozen_snapshots,
 )
-from model_hub.utils.json_parser import BoundedJSONParser
-from model_hub.utils.workspace_scope import scoped_dataset_queryset
-from tfc.routers import primary_required
+from model_hub.utils.json_parser import BoundedJSONParser  # noqa: E402
+from model_hub.utils.workspace_scope import scoped_dataset_queryset  # noqa: E402
+from tfc.routers import primary_required  # noqa: E402
 
 try:
     from tfc.utils.tenant_scope import caller_organization, caller_workspace
@@ -83,6 +88,13 @@ def _require_write_access(request):
         raise PermissionDenied("Workspace write access required")
 
 
+class ExperimentFrozenResultCreateSerializer(serializers.Serializer):
+    label = serializers.CharField(required=False, allow_blank=True, default="")
+    run_id = serializers.CharField(required=False, allow_null=True)
+    rows = serializers.ListField(child=serializers.DictField(), required=False)
+    metrics = serializers.DictField(required=False)
+
+
 class ExperimentFrozenResultsListView(APIView):
     """List or create immutable frozen results snapshots for one experiment."""
 
@@ -103,6 +115,9 @@ class ExperimentFrozenResultsListView(APIView):
         )
 
     @primary_required
+    @validated_request(
+        ExperimentFrozenResultCreateSerializer, strict_request_validation=False
+    )
     def post(self, request, experiment_id):
         _require_write_access(request)
         if not isinstance(request.data, dict):

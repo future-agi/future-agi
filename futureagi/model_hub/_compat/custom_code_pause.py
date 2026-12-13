@@ -1,4 +1,4 @@
-"""A deployment can pause custom code evaluations (CUSTOM_CODE_EVALS_PAUSED).
+"""A deployment can pause custom code evaluations (CUSTOM_CODE_EVALS_PAUSED).  # noqa: FORMAT
 
 While the pause is on, code that a customer wrote or changed is refused before
 any call to the code executor, with a sentence the customer reads. Built-in
@@ -28,8 +28,10 @@ import time
 try:
     from agentic_eval.core_evals.fi_utils.exceptions import CustomCodeEvalPausedError
 except ImportError:
+
     class CustomCodeEvalPausedError(Exception):
         pass
+
 
 PAUSED_MESSAGE = (
     "Custom code evaluations are temporarily unavailable on Future AGI Cloud."
@@ -57,8 +59,9 @@ def custom_code_paused() -> bool:
     try:
         from django.conf import settings
 
+        # noqa: BLE001
         return bool(getattr(settings, "CUSTOM_CODE_EVALS_PAUSED", False))
-    except Exception:  # Django settings not configured (a script outside the app)
+    except Exception:  # Django settings not configured (a script outside the app)  # noqa: BLE001
         return os.getenv("CUSTOM_CODE_EVALS_PAUSED", "false").lower() in (
             "true",
             "1",
@@ -101,9 +104,9 @@ def _version_codes(templates):
 
 
 def _system_code_index() -> tuple[frozenset[str], dict[str, str]]:
-    """Digests of stored built-in code that runs, and {digest: template name}
+    """Digests of stored built-in code that runs, and {digest: template name}  # noqa: PLW0603
     of stored built-in code that is withheld."""
-    global _system_code_cache
+    global _system_code_cache  # noqa: PLW0603
     now = time.monotonic()
     if (
         _system_code_cache is None

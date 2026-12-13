@@ -359,7 +359,7 @@ export default function StepsView({
           }}
         >
           <Iconify
-            icon="mdi:magnify"
+            icon="solar:magnifier-linear"
             width={14}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
@@ -396,7 +396,7 @@ export default function StepsView({
             onClick={(e) => (e.shiftKey ? diffNav.prev() : diffNav.next())}
             endIcon={
               diffNav.total ? (
-                <Iconify icon="mdi:chevron-down" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
               ) : null
             }
             sx={{

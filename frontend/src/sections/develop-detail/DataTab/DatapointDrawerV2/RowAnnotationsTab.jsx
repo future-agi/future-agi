@@ -37,11 +37,11 @@ import {
 } from "./annotationsModel";
 
 const AGREE_TONE = {
-  agree: { light: ["green", 700], dark: ["green", 400], icon: "mdi:check-all" },
+  agree: { light: ["green", 700], dark: ["green", 400], icon: "solar:check-read-linear" },
   split: {
     light: ["amber", 700],
     dark: ["amber", 500],
-    icon: "mdi:call-split",
+    icon: "solar:branching-paths-up-linear",
   },
 };
 const toneColor = (tone) => (t) => {
@@ -292,7 +292,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
           variant="outlined"
           color={annotating ? "primary" : "inherit"}
           disabled={!canEdit}
-          startIcon={<Iconify icon="mdi:pencil-outline" width={16} />}
+          startIcon={<Iconify icon="solar:pen-linear" width={16} />}
           onClick={() => setAnnotating((a) => !a)}
         >
           {annotating ? "Close annotation form" : "Annotate"}
@@ -301,7 +301,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
           size="small"
           variant="outlined"
           color="inherit"
-          startIcon={<Iconify icon="mdi:tray-arrow-down" width={16} />}
+          startIcon={<Iconify icon="solar:inbox-in-linear" width={16} />}
           onClick={(e) => onAddToQueue(e.currentTarget)}
           sx={{ borderColor: "divider" }}
         >
@@ -401,7 +401,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
         !annotating && (
           <EmptyState
             compact
-            icon="mdi:tag-outline"
+            icon="solar:tag-linear"
             title="No annotations yet"
             body="Label this row (correct? quality?) so experiments can be checked against people, not only judges."
             actions={
@@ -409,7 +409,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
                 ? [
                     {
                       label: "Annotate",
-                      icon: "mdi:pencil-outline",
+                      icon: "solar:pen-linear",
                       onClick: () => setAnnotating(true),
                     },
                   ]

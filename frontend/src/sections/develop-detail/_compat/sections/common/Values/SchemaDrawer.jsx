@@ -1,9 +1,9 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   Drawer,
@@ -70,9 +70,9 @@ const isUserColumn = (c) =>
     : !SKIP_ORIGINS.has(c?.origin_type);
 const KIND_ORDER = ["string", "number", "boolean", "object", "array", "null"];
 const KIND_COLOR = {
-  string: "blue.500",
-  number: "green.500",
-  boolean: "purple.500",
+  string: "info.main",
+  number: "success.main",
+  boolean: "primary.main",
   object: "grey.600",
   array: "grey.500",
   null: "grey.300",
@@ -153,7 +153,7 @@ const InferredRow = ({ entry, depth = 0, expandable, open, onToggle }) => (
         <Box sx={{ width: 14, flexShrink: 0, display: "flex" }}>
           {expandable && (
             <Iconify
-              icon={open ? "eva:chevron-down-fill" : "eva:chevron-right-fill"}
+              icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
               width={14}
             />
           )}
@@ -508,7 +508,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           variant="text"
           color="inherit"
           disabled={isFetching}
-          startIcon={<Iconify icon="mdi:refresh" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
           onClick={() => {
             setRefreshedAt(Date.now());
             refetch();
@@ -518,7 +518,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           Refresh
         </Button>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Stack>
       {isError && (
@@ -546,7 +546,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           disabled={!data}
           onChange={(_, v) => v && setTab(v)}
           sx={{
-            "& .MuiToggleButton-root": { py: 0.25, px: 1.25, typography: "s2" },
+            
           }}
         >
           <ToggleButton value="inferred">Inferred</ToggleButton>
@@ -692,8 +692,6 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 onChange={(_, v) => v && setFormat(v)}
                 sx={{
                   "& .MuiToggleButton-root": {
-                    py: 0.125,
-                    px: 1,
                     typography: "s3",
                   },
                 }}
@@ -729,7 +727,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 size="small"
                 variant="text"
                 color="inherit"
-                startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+                startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
                 onClick={() =>
                   downloadJson(`${name}-schema.json`, {
                     $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -778,15 +776,15 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 aria-label="Schema enforcement"
                 sx={{ flexWrap: "wrap" }}
               >
-                <ToggleButton value="off" sx={{ typography: "s3", px: 1.25 }}>
+                <ToggleButton value="off">
                   Off
                 </ToggleButton>
-                <ToggleButton value="check" sx={{ typography: "s3", px: 1.25 }}>
+                <ToggleButton value="check">
                   Preview mismatches
                 </ToggleButton>
                 <ToggleButton
                   value="reject"
-                  sx={{ typography: "s3", px: 1.25 }}
+                  
                 >
                   Reject edits and imports that don&apos;t match
                 </ToggleButton>
@@ -810,11 +808,11 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                   <Iconify
                     icon={
                       failing.length
-                        ? "mdi:alert-outline"
-                        : "mdi:check-circle-outline"
+                        ? "solar:danger-triangle-linear"
+                        : "solar:check-circle-linear"
                     }
                     width={16}
-                    sx={{ color: failing.length ? "amber.500" : "green.600" }}
+                    sx={{ color: failing.length ? "warning.main" : "success.main" }}
                   />
                   <Typography
                     typography="s2"
@@ -925,7 +923,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
         rowIds={inspectedRowIds}
         onClose={() => setInspectedRowIds(null)}
       />
-      <Dialog
+      <ClosableDialog
         open={Boolean(confirm)}
         onClose={() => setConfirm(null)}
         maxWidth="xs"
@@ -988,7 +986,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
               : "Enable preview"}
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </Drawer>
   );
 };

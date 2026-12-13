@@ -228,7 +228,7 @@ export const NameCell = ({ row, query }) => {
               sx={{ display: "inline-flex", flexShrink: 0 }}
             >
               <Iconify
-                icon="mdi:lock-outline"
+                icon="solar:lock-linear"
                 width={14}
                 sx={{ color: "text.secondary" }}
               />
@@ -757,15 +757,15 @@ export const OwnerCell = ({ row }) =>
   );
 
 const SOURCE = {
-  build: { label: "Build", icon: "mdi:database-outline" },
-  demo: { label: "Sample", icon: "mdi:star-outline" },
-  observe: { label: "Observe", icon: "mdi:transit-connection-variant" },
-  sdk: { label: "SDK", icon: "mdi:code-braces" },
+  build: { label: "Build", icon: "solar:database-linear" },
+  demo: { label: "Sample", icon: "solar:star-linear" },
+  observe: { label: "Observe", icon: "solar:routing-2-linear" },
+  sdk: { label: "SDK", icon: "solar:code-linear" },
 };
 export const SourceCell = ({ value }) => {
   const s = SOURCE[value] ?? {
     label: value ?? DASH,
-    icon: "mdi:database-outline",
+    icon: "solar:database-linear",
   };
   return (
     <Stack direction="row" alignItems="center" gap={0.5}>
@@ -804,7 +804,7 @@ const allRowMenuItems = ({
   return [
     {
       label: "Open",
-      icon: "mdi:open-in-app",
+      icon: "solar:square-top-down-linear",
       run: actions.open,
       keys: ["Enter"],
     },
@@ -813,7 +813,7 @@ const allRowMenuItems = ({
       ? [
           {
             label: "Open experiments",
-            icon: "mdi:flask-outline",
+            icon: "solar:test-tube-linear",
             run: actions.openExperiments,
           },
         ]
@@ -822,7 +822,7 @@ const allRowMenuItems = ({
       ? [
           {
             label: "New experiment…",
-            icon: "mdi:plus",
+            icon: "solar:add-linear",
             run: actions.newExperiment,
             disabled: !run.ok,
             reason: run.reason,
@@ -832,7 +832,7 @@ const allRowMenuItems = ({
     { divider: true, key: "d1" },
     {
       label: "Edit details…",
-      icon: "mdi:pencil-outline",
+      icon: "solar:pen-linear",
       run: actions.edit,
       disabled: !edit.ok,
       reason: edit.reason,
@@ -842,7 +842,7 @@ const allRowMenuItems = ({
       ? [
           {
             label: row?.starred ? "Unstar" : "Star",
-            icon: row?.starred ? "mdi:star-off-outline" : "mdi:star-outline",
+            icon: row?.starred ? "solar:star-linear" : "solar:star-linear",
             run: actions.star,
           },
         ]
@@ -878,13 +878,13 @@ const allRowMenuItems = ({
     // action. Only the dialog's advanced formats need dataset.export.
     {
       label: "Download…",
-      icon: "mdi:download",
+      icon: "solar:download-minimalistic-linear",
       run: actions.download,
       disabled: !download.ok,
       reason: download.reason,
     },
-    { label: "Copy link", icon: "mdi:link-variant", run: actions.copyLink },
-    { label: "Copy dataset id", icon: "mdi:content-copy", run: actions.copyId },
+    { label: "Copy link", icon: "solar:link-linear", run: actions.copyLink },
+    { label: "Copy dataset id", icon: "solar:copy-linear", run: actions.copyId },
     { divider: true, key: "d2" },
     {
       label: "Delete…",
@@ -1035,7 +1035,7 @@ export const RowMenu = ({ row, actions, canEdit, canDelete }) => {
             setAnchor(e.currentTarget);
           }}
         >
-          <Iconify icon="mdi:dots-vertical" width={18} />
+          <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
         </IconButton>
       </CustomTooltip>
       <RowMenuList

@@ -8,7 +8,6 @@ import { useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -76,7 +75,7 @@ function DatasetPickerDialog({ open, onClose, onPick }) {
   // previous dialog still holds focus).
   const searchRef = useRef(null);
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -124,7 +123,7 @@ function DatasetPickerDialog({ open, onClose, onPick }) {
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifier-linear"
                   width={18}
                   sx={{ color: "text.disabled" }}
                 />
@@ -204,7 +203,7 @@ function DatasetPickerDialog({ open, onClose, onPick }) {
           )}
         </List>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -290,7 +289,7 @@ function RunOnRowsButtonInner({
         >
           {iconOnly ? (
             <IconButton size="small" aria-label={label} onClick={onClick}>
-              <Iconify icon="mdi:play-circle-outline" width={18} />
+              <Iconify icon="solar:play-circle-linear" width={18} />
             </IconButton>
           ) : (
             <Button
@@ -300,7 +299,7 @@ function RunOnRowsButtonInner({
               onClick={onClick}
               startIcon={
                 toast ? undefined : (
-                  <Iconify icon="mdi:play-circle-outline" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={16} />
                 )
               }
               sx={{

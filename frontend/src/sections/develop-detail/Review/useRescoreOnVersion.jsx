@@ -64,7 +64,7 @@ export default function useRescoreOnVersion(datasetId) {
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="mdi:refresh" width={16} />}
+        startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
         onClick={door.run}
         data-testid="corrections-rescore"
       >

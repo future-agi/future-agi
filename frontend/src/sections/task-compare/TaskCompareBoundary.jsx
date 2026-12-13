@@ -79,7 +79,7 @@ function Fallback({ error, resetErrorBoundary, datasetId, report }) {
     >
       <Stack spacing={1.25} alignItems="center" sx={{ maxWidth: 520 }}>
         <Iconify
-          icon="mdi:alert-circle-outline"
+          icon="solar:danger-circle-linear"
           width={28}
           sx={{ color: "error.main" }}
         />
@@ -106,7 +106,7 @@ function Fallback({ error, resetErrorBoundary, datasetId, report }) {
                 variant="outlined"
                 disabled={!traceId}
                 onClick={() => setTraceOpen(true)}
-                startIcon={<Iconify icon="mdi:file-tree-outline" width={16} />}
+                startIcon={<Iconify icon="solar:layers-minimalistic-linear" width={16} />}
               >
                 Open raw trace
               </Button>
@@ -117,7 +117,7 @@ function Fallback({ error, resetErrorBoundary, datasetId, report }) {
             variant="contained"
             color="primary"
             onClick={back}
-            startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
           >
             Back to the list
           </Button>

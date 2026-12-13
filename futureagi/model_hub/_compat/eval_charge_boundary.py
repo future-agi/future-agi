@@ -1,10 +1,13 @@
-"""Observe charge-capable calls during one synchronous evaluator execution."""
+"""Observe charge-capable calls during one synchronous evaluator execution."""  # noqa: FORMAT
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator  # noqa: I001
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch, track_paid_dispatch
+from agentic_eval.core.utils.paid_dispatch import (
+    mark_paid_dispatch,
+    track_paid_dispatch,
+)
 
 
 @dataclass

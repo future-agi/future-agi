@@ -178,8 +178,8 @@ class ScopedProjectRelatedField(serializers.PrimaryKeyRelatedField):
             raise
 
 
-# The limits a label with stored answers may loosen but not tighten, by label
-# type: (minimum setting, maximum setting, the sentence an edit is refused with).
+# The limits a label with stored answers may loosen but not tighten, by
+# label type: (minimum setting, maximum setting, the sentence an edit is refused with).
 STORED_ANSWER_LIMITS = {
     AnnotationTypeChoices.TEXT.value: (
         "min_length",

@@ -265,7 +265,7 @@ def _copy(key: str | None, fallback: str) -> str:
         return fallback
     try:
         from tfc.utils.error_codes import err_dict
-    except Exception:
+    except Exception:  # noqa: BLE001
         return fallback
     value = err_dict.get(key)
     return str(value[0]) if value else fallback
@@ -276,7 +276,7 @@ def billing_url_default() -> str:
         from django.conf import settings
 
         return getattr(settings, BILLING_URL_SETTING, None) or DEFAULT_BILLING_URL
-    except Exception:
+    except Exception:  # noqa: BLE001
         return DEFAULT_BILLING_URL
 
 
@@ -908,7 +908,7 @@ def _safe_text(item: Any) -> str:
         return item
     try:
         return str(item)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return ""
 
 
@@ -928,7 +928,7 @@ def _retry_after_of(item: Any) -> int | float | None:
             continue
         try:
             value = headers.get("retry-after") or headers.get("Retry-After")
-        except Exception:
+        except Exception:  # noqa: BLE001, S112
             continue
         seconds = _retry_seconds(value)
         if seconds is not None:
@@ -984,7 +984,7 @@ def _gateway_header(headers: Any, name: str) -> tuple[bool, Any]:
             for key, value in headers.items():
                 if isinstance(key, str) and key.lower() == name:
                     return True, value
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
     return False, None
 
@@ -1077,14 +1077,14 @@ def link_gateway_stream_response(call: ManagedCall) -> None:
             gateway_request_id=call.gateway_request_id,
             billed_cost_hint=None,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         # Do not discard paid output on a bookkeeping outage. SENT is durable
         # even if both this link and the best-effort UNKNOWN write fail.
         try:
             ledger.mark_pending_hold(
                 call.hold_id, gateway_request_id=call.gateway_request_id
             )
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
         logger.warning(
             "managed_stream_link_failed",
@@ -1735,7 +1735,7 @@ _loaded_ledger: tuple[str, Any] | None = None
 
 def configure_credit_ledger(port: Any) -> None:
     """Install the real ledger port (the one swap point); ``None`` clears it."""
-    global _ledger_override
+    global _ledger_override  # noqa: PLW0603
     with _registry_lock:
         _ledger_override = port
 
@@ -1743,7 +1743,7 @@ def configure_credit_ledger(port: Any) -> None:
 @contextlib.contextmanager
 def use_credit_ledger(port: Any):
     """Install ``port`` for the duration of the block (tests)."""
-    global _ledger_override
+    global _ledger_override  # noqa: PLW0603
     with _registry_lock:
         previous = _ledger_override
         _ledger_override = port
@@ -1762,12 +1762,12 @@ def get_credit_ledger() -> Any:
 
 
 def _ledger_from_settings() -> Any:
-    global _loaded_ledger
+    global _loaded_ledger  # noqa: PLW0603
     try:
         from django.conf import settings
 
         path = getattr(settings, LEDGER_SETTING, None)
-    except Exception:
+    except Exception:  # noqa: BLE001
         path = None
     if not path:
         return _UNCONFIGURED
@@ -1779,7 +1779,7 @@ def _ledger_from_settings() -> Any:
         target = getattr(importlib.import_module(module_name), attr)
         is_port = all(hasattr(target, name) for name in ("hold", "settle", "release"))
         port = target if is_port and not isinstance(target, type) else target()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.error(
             "credit_ledger_port_load_failed",
             setting=LEDGER_SETTING,
@@ -1808,7 +1808,7 @@ def _with_hold_display(refusal: ManagedCallRefusal, source: Any) -> ManagedCallR
         )
         if sdk_shaped:
             refusal.gateway_display = managed_gateway_display(source)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     return refusal
 
@@ -2006,7 +2006,7 @@ def route_operation(purpose: str) -> str:
 @contextlib.contextmanager
 def use_route_resolver(resolver: Any):
     """Install a payer-route resolver for the block (tests: a routing double)."""
-    global _route_resolver_override
+    global _route_resolver_override  # noqa: PLW0603
     with _registry_lock:
         previous = _route_resolver_override
         _route_resolver_override = resolver
@@ -2201,7 +2201,7 @@ def estimate_call_cost(
             amount = _to_decimal(cost_info.get("total_cost"))
         else:
             amount = None
-    except Exception:
+    except Exception:  # noqa: BLE001
         amount = None
     if amount is None or amount <= 0:
         return FALLBACK_HOLD_ESTIMATE
@@ -2239,13 +2239,13 @@ def _usage_dict(usage: Any) -> dict | None:
         if callable(dump):
             try:
                 data = dump()
-            except Exception:
+            except Exception:  # noqa: BLE001, S112
                 continue
             if isinstance(data, dict):
                 return data
     try:
         return dict(usage)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return {
             k: getattr(usage, k)
             for k in ("prompt_tokens", "completion_tokens", "total_tokens")
@@ -2268,7 +2268,7 @@ def cost_from_response(model_name: str | None, response: Any) -> Decimal | None:
                 amount = _to_decimal(cost_info.get("total_cost"))
                 if amount is not None and amount >= 0:
                     return amount
-        except Exception:
+        except Exception:  # noqa: BLE001
             logger.warning("credit_cost_from_usage_failed", model=model_name)
     hidden = getattr(response, "_hidden_params", None)
     if isinstance(hidden, dict):
@@ -2295,7 +2295,7 @@ def record_hold_excess_incident(*, organization_id, request_id, model, excess) -
             model=model,
             excess=str(excess),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -2377,7 +2377,7 @@ def reconcile_pending_hold(
                     raise CreditHoldStateError(
                         "settlement correction was not confirmed"
                     )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 # No settle/release fallback: the prior provisional debit is
                 # authoritative, including when an adjustment acknowledgement
                 # was lost. A later snapshot decides whether to retry.
@@ -2388,7 +2388,7 @@ def reconcile_pending_hold(
                         request_id=held.get("request_id"),
                         error_type=type(exc).__name__,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
                 raise CreditHoldStateError(
                     "provisional settlement needs reconciliation"
@@ -2580,7 +2580,7 @@ class ManagedCall:
                     request_id=self.request_id,
                     gateway_request_id=self.gateway_request_id,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
     def event_id(self, meter: str) -> str:
@@ -2730,14 +2730,14 @@ class _HoldSession:
         if explicit_dispatch_id:
             try:
                 claim_dispatch_once = getattr(ledger, "claim_dispatch_once", None)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 raise ManagedCallAlreadyCompletedError() from None
             if not callable(claim_dispatch_once):
                 # OSS-direct support is only for a port with no callable method.
                 # Do not try a second primitive after a port claim fails.
                 try:
                     from agentcc.services.dispatch_claims import claim_dispatch_once
-                except Exception:
+                except Exception:  # noqa: BLE001
                     raise ManagedCallAlreadyCompletedError() from None
                 if not callable(claim_dispatch_once):
                     raise ManagedCallAlreadyCompletedError()
@@ -2780,7 +2780,7 @@ class _HoldSession:
                     if connection.in_atomic_block:
                         raise ManagedCallAlreadyCompletedError()
                     claimed = claim_dispatch_once(call.idempotency_key)
-                except Exception:
+                except Exception:  # noqa: BLE001
                     raise ManagedCallAlreadyCompletedError() from None
                 if claimed is not True:
                     raise ManagedCallAlreadyCompletedError()
@@ -2924,7 +2924,7 @@ class _HoldSession:
             except CreditHoldStateError as exc:
                 last_error = exc
                 break
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 logger.warning(
                     "credit_settle_attempt_failed",
@@ -2970,7 +2970,7 @@ class _HoldSession:
             self.ledger.mark_pending_hold(
                 self.call.hold_id, gateway_request_id=self.call.gateway_request_id
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             # The creation-time metadata still makes abandoned holds discoverable
             # at TTL through list_pending_holds, even after a lost marker write.
             _SAFETY.suspend(
@@ -3011,7 +3011,7 @@ class _HoldSession:
         call = self.call
         try:
             self.ledger.release(call.hold_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             call.status = "release_failed"
             logger.error(
                 "credit_release_failed",
@@ -3493,7 +3493,7 @@ def prime_direct_route(
         return None
     try:
         scope.route_for(model_name, purpose)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.info(
             "credit_route_prime_failed", purpose=purpose, error_type=type(exc).__name__
         )
@@ -3657,7 +3657,7 @@ def refusal_message(exc: BaseException) -> str:
     code = _single_refusal_code(item)
     try:
         from tfc.utils.error_codes import err_dict, get_specific_error_message
-    except Exception:
+    except Exception:  # noqa: BLE001
         return str(item)
     if code == "RESOURCE_LIMIT":
         code = "ENTITLEMENT_LIMIT"
@@ -3772,7 +3772,7 @@ def legacy_billing_installed() -> bool:
         module = importlib.import_module(LEGACY_BILLING_MODULE)
     except ImportError:
         return False
-    except Exception:
+    except Exception:  # noqa: BLE001
         return True
     return getattr(module, "log_and_deduct_cost_for_api_request", None) is not None
 

@@ -1,3 +1,4 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import { formatExactMoney } from "src/sections/common/format/money";
 // the interface contract-8a (lane w3-rows-in A9): Generate rows into the draft. Opened from
 // Add rows › Generate rows and the selection's `Generate more like these`.
@@ -46,7 +47,6 @@ import RunOnRowsButton from "src/sections/develop-detail/_compat/sections/common
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { IMPORTS_PATH } from "src/sections/common/AddData/mappingModel";
 import { isLaunchBuild, isSurfaceShown } from "src/launch/launchSwitch";
-import { ClosableDialog } from "src/components/custom-dialog";
 
 /** `useGenerateRows.getState().open({datasetId, rowIds})` opens the dialog. */
 export const useGenerateRows = create((set) => ({
@@ -293,7 +293,7 @@ function Body({ request, onClose, onBusyChange }) {
               <Button
                 size="small"
                 color="inherit"
-                sx={{ fontWeight: 600 }}
+                
                 onClick={() => {
                   closeSnackbar(key);
                   useVersionDialogs.getState().openSave(datasetId);
@@ -487,7 +487,7 @@ function Body({ request, onClose, onBusyChange }) {
                           data-testid="generate-regenerate"
                           aria-label="Regenerate this row"
                         >
-                          <Iconify icon="mdi:refresh" width={16} />
+                          <Iconify icon="solar:refresh-linear" width={16} />
                         </IconButton>
                       </CustomTooltip>
                     )}

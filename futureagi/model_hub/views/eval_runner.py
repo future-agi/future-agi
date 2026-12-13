@@ -1,3 +1,4 @@
+import inspect
 import json
 import re
 import traceback
@@ -25,6 +26,7 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 try:
     from agentic_eval.core_evals.fi_utils.custom_code_pause import (
@@ -2581,9 +2583,9 @@ class EvaluationRunner:
                             else:
                                 setattr(cell, key, val)
                         cell.status = status
-                        cell.save()
+                        cell.save()  # noqa: BLE001
                         return
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001
                         logger.error(f"{e}")
 
             try:
@@ -3086,11 +3088,22 @@ class EvaluationRunner:
         if row is None:
             from evaluations.engine.formatting import format_eval_value
 
+            fmt_kwargs = {
+                "choice_scores": choice_scores,
+                "multi_choice": choices["multi_choice"],
+            }
+            fmt_sig = inspect.signature(format_eval_value)
+            if not any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in fmt_sig.parameters.values()
+            ):
+                fmt_kwargs = {
+                    k: v for k, v in fmt_kwargs.items() if k in fmt_sig.parameters
+                }
             return format_eval_value(
                 result_data,
                 self.eval_template,
-                choice_scores=choice_scores,
-                multi_choice=choices["multi_choice"],
+                **fmt_kwargs,
             )
         output_type = result_data.get("output")
         # If choice_scores exist, force choices processing
@@ -3716,6 +3729,14 @@ class EvaluationRunner:
             "use_working_copy": getattr(self, "use_working_copy", False),
             "actor_user_id": self.actor_user_id,
         }
+        sig = inspect.signature(create_eval_instance)
+        if not any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in sig.parameters.values()
+        ):
+            create_kwargs = {
+                k: v for k, v in create_kwargs.items() if k in sig.parameters
+            }
         instance, criteria = create_eval_instance(**create_kwargs)
 
         # Preserve side effects that dataset path reads via self
@@ -4248,7 +4269,7 @@ class EvaluationRunner:
 
                 _cancel_requested = evaluation_tracker.should_cancel(
                     self.user_eval_metric.id
-                )
+                )  # noqa: G004
             except Exception:
                 _cancel_requested = False
 
@@ -4258,7 +4279,7 @@ class EvaluationRunner:
                     future.result()
                     success += 1
                 except Exception as e:
-                    logger.exception(f"Error processing row: {str(e)}")
+                    logger.exception(f"Error processing row: {str(e)}")  # noqa: G004
                     fail += 1
                     if _cancel_requested:
                         # User stopped this eval — leave the "Evaluation
@@ -4434,7 +4455,7 @@ class EvaluationRunner:
             context = (getattr(self, "source_configs", None) or {}).get("http_context")
             with http_evaluation_write(context):
                 if self._http_row_recorded(row):
-                    return
+                    return  # noqa: G004
                 if self._stopped_before_call(dataset, column, row):
                     return
             if context is not None:
@@ -4444,7 +4465,7 @@ class EvaluationRunner:
             response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
         except Exception as e:
-            logger.error(f"Error processing row {row.id}: {str(e)}")
+            logger.error(f"Error processing row {row.id}: {str(e)}")  # noqa: G004
             raise e
         finally:
             if token is not None:
@@ -4491,8 +4512,15 @@ class EvaluationRunner:
             ) is not None:
                 return self._process_and_create_cell(row, mappings, dataset, column)
             # Process the evaluation result for the specific row
+            proc_kwargs = {}
+            proc_sig = inspect.signature(self._process_eval_result)
+            if "selected_row" in proc_sig.parameters or any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in proc_sig.parameters.values()
+            ):
+                proc_kwargs["selected_row"] = self.is_only_eval
             response, status, value = self._process_eval_result(
-                row, mappings, selected_row=self.is_only_eval
+                row, mappings, **proc_kwargs
             )
             self._create_cell(dataset, column, row, response, value, status)
 

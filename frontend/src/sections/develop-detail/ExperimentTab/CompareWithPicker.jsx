@@ -95,7 +95,7 @@ export default function CompareWithPicker({
             onClick={(e) => setAnchor(e.currentTarget)}
             sx={{ ml: -0.5 }}
           >
-            <Iconify icon="mdi:chevron-down" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
           </IconButton>
         </CustomTooltip>
       )}
@@ -175,7 +175,7 @@ export default function CompareWithPicker({
             data-testid="compare-with-other-dataset"
           >
             <ListItemIcon>
-              <Iconify icon="mdi:key-link" width={18} />
+              <Iconify icon="solar:key-linear" width={18} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s2" }}>
               {MATCH_LABEL}

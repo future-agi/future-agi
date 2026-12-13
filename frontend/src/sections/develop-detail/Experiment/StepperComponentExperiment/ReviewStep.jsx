@@ -388,7 +388,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
         </Box>
       ) : null}
       {isSurfaceShown("exp.new.runSettings") && table?.differ ? (
-        <AmberLine icon="mdi:swap-horizontal">
+        <AmberLine icon="solar:transfer-horizontal-linear">
           <span data-testid="runs-differ">{table.differ}</span>
           {table.limitsDiffer ? (
             <Button
@@ -421,7 +421,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
         </AmberLine>
       ))}
       {sideEffects.map((w) => (
-        <AmberLine key={w} icon="mdi:flash-alert-outline">
+        <AmberLine key={w} icon="solar:bolt-linear">
           {w}
         </AmberLine>
       ))}
@@ -817,7 +817,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
                 <Box sx={{ flex: 1 }} />
                 <Button
                   size="small"
-                  startIcon={<Iconify icon="mdi:plus" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
                   onClick={() => append({ key: "", value: "" })}
                   disabled={metadataLocked}
                 >
@@ -849,7 +849,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
                       disabled={metadataLocked}
                       onClick={() => remove(i)}
                     >
-                      <Iconify icon="mdi:close" width={16} />
+                      <Iconify icon="solar:close-linear" width={16} />
                     </IconButton>
                   </Box>
                 ))}

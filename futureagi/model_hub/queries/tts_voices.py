@@ -111,7 +111,7 @@ def create_custom_voice(
             validator(voice_id, api_key)
         except ValueError:
             raise ValidationError(f"{get_error_message('FAILED_TO_CREATE_TTS_VOICE')}")  # noqa: B904
-        except Exception:
+        except Exception:  # noqa: BLE001
             raise ValidationError(f"{get_error_message('FAILED_TO_CREATE_TTS_VOICE')}")  # noqa: B904
 
     return TTSVoice.objects.create(

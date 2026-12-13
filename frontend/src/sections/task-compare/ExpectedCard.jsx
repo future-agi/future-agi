@@ -46,7 +46,7 @@ export default function ExpectedCard({ row, noExample, phone = false }) {
             whiteSpace: "nowrap",
           }}
         >
-          <Iconify icon="mdi:target" width={14} />
+          <Iconify icon="solar:target-linear" width={14} />
           Expected
         </Box>
       }
@@ -116,7 +116,7 @@ export default function ExpectedCard({ row, noExample, phone = false }) {
                 size="small"
                 color="inherit"
                 onClick={() => setRaw((v) => !v)}
-                startIcon={<Iconify icon="mdi:code-json" width={14} />}
+                startIcon={<Iconify icon="solar:code-file-linear" width={14} />}
                 sx={{ typography: "s3", color: "text.secondary", minWidth: 0 }}
               >
                 {raw ? "Hide raw JSON" : "Raw JSON"}

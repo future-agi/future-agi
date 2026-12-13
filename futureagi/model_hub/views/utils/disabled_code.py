@@ -42,7 +42,7 @@ def custom_code_columns_enabled():
         from django.conf import settings
 
         value = getattr(settings, CUSTOM_CODE_COLUMNS_SWITCH, None)
-    except Exception:  # settings not configured (a script outside the app)
+    except Exception:  # settings not configured (a script outside the app)  # noqa: BLE001
         value = None
     if value is None:
         value = os.environ.get(CUSTOM_CODE_COLUMNS_SWITCH, "false")

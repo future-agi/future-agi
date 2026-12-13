@@ -237,7 +237,7 @@ const RailRow = memo(function RailRow({
               }
             >
               <Iconify
-                icon="mdi:check"
+                icon="solar:check-linear"
                 width={13}
                 sx={{ color: "success.main" }}
                 aria-label="Reviewed"
@@ -304,7 +304,7 @@ const RailRow = memo(function RailRow({
               spacing={0.25}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="mdi:comment-text-outline" width={12} />
+              <Iconify icon="solar:chat-round-line-linear" width={12} />
               <Typography
                 typography="s3"
                 sx={{ fontVariantNumeric: "tabular-nums" }}
@@ -419,7 +419,7 @@ function RailStrip({
           sx={{ mx: "auto", mt: 0.5, mb: 0.25, ...(dialogId && PHONE_TARGET) }}
         >
           <Iconify
-            icon={dialogId ? "solar:list-linear" : "mdi:chevron-double-right"}
+            icon={dialogId ? "solar:list-linear" : "solar:double-alt-arrow-right-linear"}
             width={18}
           />
         </IconButton>
@@ -679,7 +679,7 @@ export default function TaskRail({
             size="small"
             color="inherit"
             onClick={(e) => setAnchor(e.currentTarget)}
-            endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
             sx={{
               px: 0.75,
               minWidth: 0,
@@ -702,7 +702,7 @@ export default function TaskRail({
               onClick={openSearch}
               aria-label="Find a task"
             >
-              <Iconify icon="mdi:magnify" width={18} />
+              <Iconify icon="solar:magnifier-linear" width={18} />
             </IconButton>
           </KeyHintTooltip>
         ) : null}
@@ -718,7 +718,7 @@ export default function TaskRail({
               onClick={() => onCollapse(true)}
               aria-label="Hide the task list"
             >
-              <Iconify icon="mdi:chevron-double-left" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
             </IconButton>
           </CustomTooltip>
         ) : null}
@@ -837,7 +837,7 @@ export default function TaskRail({
           }}
         >
           <Iconify
-            icon={phone ? "solar:magnifer-linear" : "mdi:magnify"}
+            icon={phone ? "solar:magnifer-linear" : "solar:magnifier-linear"}
             width={15}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />

@@ -353,7 +353,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         // `#n`, or the experiment's name when the run list has no number.
         label: startFromLastLabel(latestExp),
         keywords: ["rerun", "duplicate", "again", "copy"],
-        icon: "mdi:content-duplicate",
+        icon: "solar:copy-linear",
         run: () => openNew({ prefill: { start_from: START_FROM_PRESET } }),
         when: () => canRun && !!latestExp,
       },
@@ -364,7 +364,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
             ? `Compare ${selected.length} selected runs`
             : "Compare selected",
         shortcut: "compareSelected",
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         run: compareSelected,
         when: () => selected.length > 0 && !selectionPlan().error,
       },
@@ -373,7 +373,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         label: cand ? `Pin ${cand.label} as baseline` : "Pin as baseline",
         keywords: ["baseline", "pin", "best"],
         shortcut: "makeBaseline",
-        icon: "mdi:pin-outline",
+        icon: "solar:pin-linear",
         run: () => cand && actions.pinBaseline(cand.run_id),
         when: () => canEdit && !!cand && cand.run_id !== view.pinnedRunId,
       },
@@ -384,7 +384,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
             ? `Side by side: ${cand.label} vs ${view.baselineRun.label}`
             : "Side by side",
         keywords: ["compare", "trace", "steps", "workspace"],
-        icon: "mdi:view-split-vertical",
+        icon: "solar:sidebar-minimalistic-linear",
         run: () =>
           navigate(
             taskCompareHref({
@@ -404,7 +404,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         label: filtersOpen ? "Hide filters" : "Filter runs",
         keywords: ["filter", "version", "status", "model"],
         shortcut: "filter",
-        icon: "mdi:filter-variant",
+        icon: "solar:tuning-2-linear",
         run: () => setFiltersOpen((o) => !o),
         when: () => showTools,
       },
@@ -412,7 +412,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         id: "leaderboard.evals",
         label: "Evals: pass rules and which evals new runs use",
         keywords: ["evals", "threshold", "pass"],
-        icon: "mdi:check-decagram-outline",
+        icon: "solar:verified-check-linear",
         run: () => setOpenRunEvaluation(true),
       },
     ],
@@ -550,7 +550,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
                         }}
                         sx={{ mr: -0.75 }}
                       >
-                        <Iconify icon="mdi:close" width={16} />
+                        <Iconify icon="solar:close-linear" width={16} />
                       </IconButton>
                     </CustomTooltip>
                   </InputAdornment>
@@ -580,7 +580,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
     >
       <TriggerButton
         label="Filter"
-        icon="mdi:filter-variant"
+        icon="solar:tuning-2-linear"
         active={filtersOpen || filterCount > 0}
         aria-expanded={filtersOpen}
         aria-label={filterCount ? `Filter, ${filterCount} on` : "Filter"}
@@ -624,7 +624,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         onDelete={() => view.setVersion("all")}
         deleteIcon={
           <Iconify
-            icon="mdi:close"
+            icon="solar:close-linear"
             width={14}
             aria-label={`Remove the ${versionLabel} filter`}
           />

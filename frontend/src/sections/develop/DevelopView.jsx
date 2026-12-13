@@ -720,7 +720,7 @@ const DevelopView = () => {
         label: "New dataset",
         keywords: ["create", "add"],
         shortcut: "newDataset",
-        icon: "mdi:plus",
+        icon: "solar:add-linear",
         run: () => openAdd(),
         when: () => canCreate,
       },
@@ -728,7 +728,7 @@ const DevelopView = () => {
         id: "datasets.upload",
         label: "Upload a file",
         keywords: ["csv", "json", "jsonl", "import"],
-        icon: "mdi:file-upload-outline",
+        icon: "solar:upload-minimalistic-linear",
         run: () => openAdd({ path: "uploadFile" }),
         when: () => canCreate,
       },
@@ -736,7 +736,7 @@ const DevelopView = () => {
         id: "datasets.fromTraces",
         label: "New dataset from production traces",
         keywords: ["observe", "sessions", "import"],
-        icon: "mdi:transit-connection-variant",
+        icon: "solar:routing-2-linear",
         run: () => openAdd({ path: "fromProduction" }),
         // L1: not offered on the real backend (imports are not traced).
         when: () => canCreate && caps.listFromTracesCommand,
@@ -854,7 +854,7 @@ const DevelopView = () => {
   const emptyNode = refused ? (
     <EmptyState
       compact
-      icon="mdi:filter-remove-outline"
+      icon="solar:filter-linear"
       title="This filter can't be answered"
       body={refused}
       actions={[
@@ -867,7 +867,7 @@ const DevelopView = () => {
   ) : starredOnly ? (
     <EmptyState
       compact
-      icon="mdi:star-outline"
+      icon="solar:star-linear"
       title="No starred datasets match"
       actions={[
         {
@@ -879,7 +879,7 @@ const DevelopView = () => {
   ) : filtered ? (
     <EmptyState
       compact
-      icon="mdi:filter-outline"
+      icon="solar:filter-linear"
       title="No datasets match these filters"
       actions={[
         {
@@ -891,7 +891,7 @@ const DevelopView = () => {
   ) : searching ? (
     <EmptyState
       compact
-      icon="mdi:magnify"
+      icon="solar:magnifier-linear"
       title={`No datasets match "${view.q}"`}
       body={
         caps.searchScope === "name"
@@ -907,7 +907,7 @@ const DevelopView = () => {
           ? [
               {
                 label: `Create dataset named "${view.q}"`,
-                icon: "mdi:plus",
+                icon: "solar:add-linear",
                 onClick: () =>
                   openAdd({
                     path: "manuallyCreateDataset",
@@ -928,7 +928,7 @@ const DevelopView = () => {
           ? [
               {
                 label: "New dataset",
-                icon: "mdi:plus",
+                icon: "solar:add-linear",
                 onClick: () => openAdd(),
               },
             ]
@@ -1027,7 +1027,7 @@ const DevelopView = () => {
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="eva:search-fill"
+                  icon="solar:magnifier-linear"
                   sx={{ color: "text.secondary" }}
                 />
               </InputAdornment>
@@ -1043,7 +1043,7 @@ const DevelopView = () => {
                       searchRef.current?.focus();
                     }}
                   >
-                    <Iconify icon="mingcute:close-line" width={16} />
+                    <Iconify icon="solar:close-linear" width={16} />
                   </IconButton>
                 ) : (
                   <KeyCap>/</KeyCap>
@@ -1070,7 +1070,7 @@ const DevelopView = () => {
               onClick={() => setView({ starred: !starredOnly, page: 0 })}
               startIcon={
                 <Iconify
-                  icon={starredOnly ? "mdi:star" : "mdi:star-outline"}
+                  icon={starredOnly ? "solar:star-bold" : "solar:star-linear"}
                   width={16}
                   sx={{ color: starredOnly ? "warning.main" : "inherit" }}
                 />
@@ -1148,7 +1148,7 @@ const DevelopView = () => {
             aria-haspopup="menu"
             aria-expanded={Boolean(moreAnchor)}
             onClick={(e) => setMoreAnchor(e.currentTarget)}
-            startIcon={<Iconify icon="mdi:dots-horizontal" width={16} />}
+            startIcon={<Iconify icon="solar:menu-dots-bold" width={16} />}
             sx={{ flexShrink: 0, color: "text.secondary" }}
           >
             More
@@ -1160,7 +1160,7 @@ const DevelopView = () => {
             variant="outlined"
             color="inherit"
             disabled={!canEdit}
-            startIcon={<Iconify icon="mdi:folder-plus-outline" width={16} />}
+            startIcon={<Iconify icon="solar:add-folder-linear" width={16} />}
             onClick={() => folderActions.open("create", "")}
             sx={{
               flexShrink: 0,

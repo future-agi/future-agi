@@ -61,7 +61,7 @@ const Note = ({ children, tone = "neutral" }) => (
     }}
   >
     <Iconify
-      icon={tone === "amber" ? "mdi:history" : "mdi:information-outline"}
+      icon={tone === "amber" ? "solar:history-linear" : "solar:info-circle-linear"}
       width={16}
       sx={{
         color: tone === "amber" ? "amber.700" : "text.secondary",
@@ -163,7 +163,7 @@ const SourceTrajectoryTab = ({ datasetId, row }) => {
               size="small"
               variant="outlined"
               disabled={gone || !traceId}
-              endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
               onClick={() => setFullOpen(true)}
               sx={{ typography: "s2", whiteSpace: "nowrap" }}
               data-testid="open-original"

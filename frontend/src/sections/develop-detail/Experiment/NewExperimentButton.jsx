@@ -224,7 +224,7 @@ const ArrowPart = ({
         onClick={(e) => onOpen(e.currentTarget)}
         sx={{ px: 0.5, minWidth: 0 }}
       >
-        <Iconify icon="mdi:chevron-down" width={18} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={18} />
       </Button>
     </Box>
   </CustomTooltip>
@@ -310,7 +310,7 @@ const NewExperimentButtonInner = ({
               sx={{ flexShrink: 0 }}
             >
               <Button
-                startIcon={<Iconify icon="mdi:plus" width={18} />}
+                startIcon={<Iconify icon="solar:add-linear" width={18} />}
                 disabled={off}
                 onClick={open}
                 // The toolbar's 32 px row height. R4: outlined, so the answer's

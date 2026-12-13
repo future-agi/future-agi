@@ -1,4 +1,4 @@
-"""Exercise real rerun parent code against an open-child Temporal model.
+"""Exercise real rerun parent code against an open-child Temporal model.  # noqa: FORMAT
 
 No worker, provider or database is used by these tests. Child execution and
 cell writes are modeled; this is not a server-history replay or an API test.
@@ -104,7 +104,10 @@ class _OpenChildModel:
         if id in self.open_ids:
             raise RuntimeError(f"Child workflow already running: {id}")
         assert task_queue == "retry-test"
-        assert run in (workflows.ProcessPromptV2Workflow.run, workflows.ProcessAgentWorkflow.run)
+        assert run in (
+            workflows.ProcessPromptV2Workflow.run,
+            workflows.ProcessAgentWorkflow.run,
+        )
         self.open_ids.add(id)
 
         async def process_selected_rows():
@@ -176,13 +179,17 @@ async def _overlap(monkeypatch, kind, second_config):
     assert [value.rerun_row_ids for _, value in model.attempts] == [["A"], ["B"]]
     assert all(value.failed_only for _, value in model.attempts)
     assert all(value.dataset_id == "snapshot-1" for _, value in model.attempts)
-    assert all(not getattr(value, "native_context", None) for _, value in model.attempts)
+    assert all(
+        not getattr(value, "native_context", None) for _, value in model.attempts
+    )
     return model
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["prompt", "agent"])
-async def test_overlapping_legacy_retries_process_each_selected_row_once(monkeypatch, kind):
+async def test_overlapping_legacy_retries_process_each_selected_row_once(
+    monkeypatch, kind
+):
     model = await _overlap(monkeypatch, kind, CONFIG_ID)
     assert [child_id for child_id, _ in model.attempts] == [
         f"{_old_child_id(kind)}-accepted-request-A",
@@ -196,8 +203,15 @@ async def test_different_variant_retries_remain_independent(monkeypatch, kind):
     await _overlap(monkeypatch, kind, OTHER_CONFIG_ID)
 
 
-async def _single(monkeypatch, kind, *, patched=True, parent_id="accepted-request-A",
-                  run_id="parent-run-1", native_runs=None):
+async def _single(
+    monkeypatch,
+    kind,
+    *,
+    patched=True,
+    parent_id="accepted-request-A",
+    run_id="parent-run-1",
+    native_runs=None,
+):
     model = _OpenChildModel(monkeypatch, patched=patched)
     before = deepcopy(model.cells)
     model.release.set()
@@ -227,7 +241,9 @@ async def test_unpatched_history_keeps_recorded_legacy_child_id(monkeypatch, kin
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["prompt", "agent"])
-async def test_legacy_child_identity_is_stable_for_parent_replay_and_retry(monkeypatch, kind):
+async def test_legacy_child_identity_is_stable_for_parent_replay_and_retry(
+    monkeypatch, kind
+):
     identities = []
     for run_id in ("first-run", "first-run", "retried-run"):
         model = await _single(monkeypatch, kind, run_id=run_id)
@@ -240,13 +256,20 @@ async def test_legacy_child_identity_is_stable_for_parent_replay_and_retry(monke
 @pytest.mark.parametrize("kind", ["prompt", "agent", "eval"])
 async def test_native_plan_identity_does_not_use_legacy_parent_patch(monkeypatch, kind):
     identities = []
-    for parent_id, plan_id in (("parent-A", "plan-1"), ("parent-B", "plan-1"),
-                               ("parent-C", "plan-2")):
+    for parent_id, plan_id in (
+        ("parent-A", "plan-1"),
+        ("parent-B", "plan-1"),
+        ("parent-C", "plan-2"),
+    ):
         context = {
             "config_id": CONFIG_ID,
             "plan_id": plan_id,
             "plan_hash": "immutable-plan-hash",
-            "execution_mode": {"prompt": "prompt", "agent": "graph", "eval": "eval_only"}[kind],
+            "execution_mode": {
+                "prompt": "prompt",
+                "agent": "graph",
+                "eval": "eval_only",
+            }[kind],
         }
         model = await _single(
             monkeypatch, kind, parent_id=parent_id, native_runs={CONFIG_ID: context}

@@ -75,14 +75,14 @@ export function MetadataRows({ rows, onChange, idPrefix }) {
             aria-label={`Remove ${r.key || `row ${i + 1}`}`}
             onClick={() => onChange(rows.filter((_, j) => j !== i))}
           >
-            <Iconify icon="mdi:close" width={16} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
       ))}
       <Box>
         <Button
           size="small"
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={() => onChange([...rows, blank()])}
         >
           Add

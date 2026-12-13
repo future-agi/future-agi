@@ -1,4 +1,4 @@
-import uuid
+import uuid  # noqa: I001
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -59,7 +59,6 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.span_notes import SpanNotes
-
 from tracer.utils.annotation_validation import validate_annotation_value
 
 logger = structlog.get_logger(__name__)

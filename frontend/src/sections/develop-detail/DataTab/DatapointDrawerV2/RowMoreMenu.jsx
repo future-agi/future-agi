@@ -69,7 +69,7 @@ const RowMoreMenu = ({ items, canEdit }) => {
     <>
       <PanelIconButton
         title="More actions"
-        icon="mdi:dots-horizontal"
+        icon="solar:menu-dots-bold"
         onClick={(e) => setAnchor(e.currentTarget)}
         active={Boolean(anchor)}
       />
@@ -85,14 +85,14 @@ const RowMoreMenu = ({ items, canEdit }) => {
           entry(
             "openTrace",
             "Open source trace",
-            "mdi:transit-connection-variant",
+            "solar:routing-2-linear",
           ),
           // integration (DM-07): an expired source opens its kept copy instead.
-          entry("openSaved", "Open saved copy", "mdi:history"),
+          entry("openSaved", "Open saved copy", "solar:history-linear"),
           entry(
             "addToQueue",
             "Add to annotation queue…",
-            "mdi:tray-arrow-down",
+            "solar:inbox-in-linear",
             {
               key: "addToQueue",
             },
@@ -100,22 +100,22 @@ const RowMoreMenu = ({ items, canEdit }) => {
           entry(
             "newExperiment",
             "New experiment on this row…",
-            "material-symbols:science-outline",
+            "solar:test-tube-linear",
             {
               write: true,
             },
           ),
-          entry("duplicate", "Duplicate row", "mdi:content-duplicate", {
+          entry("duplicate", "Duplicate row", "solar:copy-linear", {
             write: true,
           }),
-          entry("copyTo", "Copy to dataset…", "mdi:database-export-outline", {
+          entry("copyTo", "Copy to dataset…", "solar:database-linear", {
             write: true,
           }),
           // integration: the as-of menu's read items (only when given).
-          entry("copyJson", "Copy row as JSON", "mdi:content-copy"),
-          entry("download", "Download row (JSON)", "mdi:download-outline"),
+          entry("copyJson", "Copy row as JSON", "solar:copy-linear"),
+          entry("download", "Download row (JSON)", "solar:download-minimalistic-linear"),
           isSurfaceShown("dataset.versions") &&
-            entry("history", "Open version history", "mdi:history"),
+            entry("history", "Open version history", "solar:history-linear"),
           items.delete ? <Divider key="d" /> : null,
           entry("delete", "Delete row", "solar:trash-bin-trash-linear", {
             write: true,

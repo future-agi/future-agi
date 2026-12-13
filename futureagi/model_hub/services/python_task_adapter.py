@@ -214,7 +214,7 @@ def _evaluate_output(
                 _canonical(ref)
                 if result.status == "error":
                     span.set_status(Status(StatusCode.ERROR, result.explanation))
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 span.record_exception(error)
                 span.set_status(Status(StatusCode.ERROR, str(error)))
                 ref.pop("value", None)
@@ -289,7 +289,7 @@ def _execute(
             output = task(deepcopy(item.input), context)
             _canonical(output)
         except (
-            Exception
+            Exception  # noqa: BLE001
         ) as exc:  # Arbitrary callback errors are per-case task failures.
             span.record_exception(exc)
             span.set_status(Status(StatusCode.ERROR, str(exc)))

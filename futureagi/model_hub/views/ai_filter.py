@@ -2210,8 +2210,7 @@ class AIFilterView(PlatformFeatureLimited, APIView):
 
             # Route through the in-house LLM wrapper (Agentcc gateway with
             # litellm fallback).
-            from agentic_eval.core.llm.platform_model import PlatformFeature
-
+            from agentic_eval.core.llm.platform_model import PlatformFeature  # noqa: I001
             from model_hub.services.model_route import platform_llm
 
             llm = platform_llm(

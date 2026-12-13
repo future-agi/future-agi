@@ -116,7 +116,7 @@ def _seat_usage_step(usage_step, link, seat, index):
             **child_step,
             "evaluator": (*child_step["evaluator"], "jury", seat["id"], str(index)),
         }
-    except Exception:
+    except Exception:  # noqa: BLE001
         log_unreadable_step()
         return None
 

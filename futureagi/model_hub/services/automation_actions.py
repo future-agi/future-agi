@@ -235,7 +235,7 @@ def deliver(rule, payload, secret):
             # Never the URL or exception text: either may carry credentials.
             logger.warning("automation_webhook_refused", rule_id=str(rule.pk))
             return False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "automation_webhook_attempt_failed",
                 rule_id=str(rule.pk),
@@ -301,7 +301,7 @@ def _used_capacity(rule):
     """
     try:
         attempts = _recent_attempts(rule)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "automation_webhook_attempts_unavailable",
             rule_id=str(rule.pk),
@@ -473,7 +473,7 @@ def _run_action(rule, project, selected):
                 project_allows_io(project)
             )
             summaries = load_source_summaries(rule, project, selected, include_io)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "automation_webhook_prepare_failed",
                 rule_id=str(rule.pk),
@@ -488,7 +488,7 @@ def _run_action(rule, project, selected):
                 # Count the item before any POST, so a failing receiver still
                 # uses up the hourly cap.
                 _record_attempt(rule)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "automation_webhook_attempts_unavailable",
                     rule_id=str(rule.pk),
@@ -508,7 +508,7 @@ def _run_action(rule, project, selected):
     for trace_id in selected:
         try:
             add_trace_tags(project, trace_id, tags)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             failed += 1
             logger.warning(
                 "automation_add_tags_failed",

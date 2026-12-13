@@ -17,12 +17,12 @@ export const KIND_ICON = {
   customer: "mdi:account-voice",
   reply: "mdi:message-reply-text-outline",
   think: "mdi:brain",
-  tool: "mdi:wrench-outline",
+  tool: "solar:settings-minimalistic-linear",
   retrieval: "mdi:book-search-outline",
   file_edit: "mdi:file-edit-outline",
-  command: "mdi:console",
+  command: "solar:programming-linear",
   test: "mdi:test-tube",
-  subagent: "mdi:robot-outline",
+  subagent: "solar:cpu-bolt-linear",
   end: "mdi:flag-checkered",
 };
 export const KIND_WORD = {
@@ -150,13 +150,13 @@ ValueBlock.propTypes = {
 };
 
 const GLYPH = {
-  ok: { icon: "mdi:check", color: "success.main", label: "Went fine" },
+  ok: { icon: "solar:check-linear", color: "success.main", label: "Went fine" },
   warn: {
-    icon: "mdi:alert-outline",
+    icon: "solar:danger-triangle-linear",
     color: "warning.main",
     label: "Went badly",
   },
-  fail: { icon: "mdi:close", color: "error.main", label: "Failed" },
+  fail: { icon: "solar:close-linear", color: "error.main", label: "Failed" },
 };
 export const errTint = (th) =>
   th.palette.mode === "dark"
@@ -476,7 +476,7 @@ function ExactStep({
           <Button
             size="small"
             onClick={() => setPromptOpen(true)}
-            startIcon={<Iconify icon="mdi:text-box-outline" width={14} />}
+            startIcon={<Iconify icon="solar:document-text-linear" width={14} />}
             sx={{ typography: "s3", px: 0.5, mt: 0.25, minWidth: 0 }}
           >
             Prompt
@@ -600,7 +600,7 @@ export function OneStep({
               size="small"
               color="error"
               onClick={(e) => (e.stopPropagation(), onFixStep())}
-              startIcon={<Iconify icon="mdi:wrench-cog-outline" width={14} />}
+              startIcon={<Iconify icon="solar:settings-linear" width={14} />}
               sx={{ typography: "s3", ml: 1, px: 0.75, py: 0, minWidth: 0 }}
               data-testid="fix-this-step"
             >

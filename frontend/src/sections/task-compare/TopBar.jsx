@@ -97,7 +97,7 @@ export default function TopBar({
               ? "Blind review: off (show run names)"
               : "Blind review",
             keywords: ["blind", "hide names"],
-            icon: "mdi:eye-off-outline",
+            icon: "solar:eye-closed-linear",
             run: onBlind,
           },
         ]
@@ -109,7 +109,7 @@ export default function TopBar({
       ? {
           id: "lanes",
           label: "Edit lanes",
-          icon: "mdi:view-column-outline",
+          icon: "solar:slider-vertical-minimalistic-linear",
           priority: 1,
           keywords: ["lanes", "runs", "add run", "remove run"],
           run: openLanePicker,
@@ -119,7 +119,7 @@ export default function TopBar({
     {
       id: "copyLink",
       label: "Copy link",
-      icon: "mdi:link-variant",
+      icon: "solar:link-linear",
       priority: 2,
       variant: "icon",
       shortcut: "copyLink",
@@ -128,7 +128,7 @@ export default function TopBar({
     {
       id: "falcon",
       label: "Ask Falcon",
-      icon: "mdi:creation",
+      icon: "solar:stars-minimalistic-linear",
       priority: 1,
       variant: "outlined",
       shortcut: "askFalcon",
@@ -210,7 +210,7 @@ export default function TopBar({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
           sx={{
             flexShrink: 0,
             color: "text.secondary",
@@ -305,7 +305,7 @@ export default function TopBar({
             size="small"
             color="inherit"
             onClick={onOpenSource}
-            endIcon={<Iconify icon="mdi:open-in-new" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
             sx={{
               flexShrink: 0,
               typography: "s2",

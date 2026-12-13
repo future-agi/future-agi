@@ -446,7 +446,7 @@ const StartFromExperiment = ({ control, setValue, getValues }) => {
         variant="outlined"
         color="inherit"
         disabled={busy || !experiments.length}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         aria-label="Start from experiment"
         aria-haspopup="menu"

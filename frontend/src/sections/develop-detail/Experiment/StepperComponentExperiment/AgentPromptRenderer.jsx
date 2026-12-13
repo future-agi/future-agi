@@ -437,7 +437,7 @@ const AgentPromptRenderer = ({
               href={openHref}
               target="_blank"
               rel="noopener noreferrer"
-              endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
               sx={{ color: "status.info.fg", typography: "s2" }}
             >
               {isPrompt ? "Open in Prompts" : "Open in Agent Playground"}
@@ -561,7 +561,7 @@ const AgentPromptRenderer = ({
                   href={PLAYGROUND_AGENTS_PATH}
                   target="_blank"
                   rel="noopener noreferrer"
-                  endIcon={<Iconify icon="mdi:arrow-top-right" width={12} />}
+                  endIcon={<Iconify icon="solar:arrow-right-up-linear" width={12} />}
                   sx={{
                     typography: "s3",
                     px: 0.5,
@@ -595,7 +595,7 @@ const AgentPromptRenderer = ({
               color: "text.secondary",
             }}
           >
-            <Iconify icon="mdi:code-braces" width={14} />
+            <Iconify icon="solar:code-linear" width={14} />
             <Typography typography="s2" color="text.secondary">
               {(variables ?? []).join(", ")}
             </Typography>
@@ -627,7 +627,7 @@ const AgentPromptRenderer = ({
                 flexWrap: "wrap",
               }}
             >
-              <Iconify icon="mdi:code-braces" width={14} />
+              <Iconify icon="solar:code-linear" width={14} />
               <Typography typography="s2" color="text.secondary">
                 {agentVariables.names.join(", ")}
               </Typography>

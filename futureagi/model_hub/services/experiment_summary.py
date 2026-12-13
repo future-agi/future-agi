@@ -214,7 +214,7 @@ def _dispatch(result_id):
         )
     except WorkflowAlreadyStartedError:
         pass
-    except Exception:
+    except Exception:  # noqa: BLE001
         # The result is the durable outbox; replaying POST retries publication.
         result.error_code = "dispatch_failed"
         result.save(update_fields=["error_code"])
@@ -390,7 +390,7 @@ def process_summary_result(result_id):
             "run_unavailable",
         }
         error_code = str(exc) if str(exc) in known else "scope_changed"
-    except Exception:
+    except Exception:  # noqa: BLE001
         error_code = "evaluation_failed"
     if error_code:
         score, reason, metadata = None, "", {}

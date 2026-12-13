@@ -249,7 +249,7 @@ def _default_stored_evaluator(
     def _evaluate(*, item, identity, target_version, target_pin):
         try:
             return runner.evaluate(item)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             return {"status": "error", "value": None, "explanation": str(exc)}
 
     return _evaluate

@@ -1,11 +1,11 @@
-"""Shared create/edit webhook field validation."""
+"""Shared create/edit webhook field validation."""  # noqa: FORMAT
 
-import math
+import math  # noqa: I001
 
 from rest_framework import serializers
 
-from tfc.utils.api_serializers import StrictInputSerializer
 from model_hub._compat.ssrf_guard import SsrfBlocked
+from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.webhook_delivery import validate_webhook_url
 
 
@@ -52,9 +52,10 @@ class WebhookConditionSerializer(StrictInputSerializer):
     def to_internal_value(self, data):
         # The enclosing task may be PATCHed, but a supplied rule is a complete
         # replacement JSON object, not a partially updated nested resource.
-        if not isinstance(data, dict) or not {
-            "eval_config_id", "operator"
-        } <= data.keys():
+        if (
+            not isinstance(data, dict)
+            or not {"eval_config_id", "operator"} <= data.keys()
+        ):
             raise serializers.ValidationError(
                 "eval_config_id and operator are required."
             )
@@ -83,5 +84,7 @@ def validate_task_webhook(attrs, instance=None):
         for config in configs
     ):
         raise serializers.ValidationError(
-            {"webhook_condition": "Choose an evaluation configured on this task in its project."}
+            {
+                "webhook_condition": "Choose an evaluation configured on this task in its project."
+            }
         )

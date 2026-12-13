@@ -63,7 +63,7 @@ def is_late(attrs):
             return False
         value = bag.get(LATE_SPAN_KEY)
         return value is True or (type(value) is str and value == "true")
-    except Exception:
+    except Exception:  # noqa: BLE001
         # Attribute bags may be supplied by compatibility adapters/proxies.
         # Do not stringify/log them: they can contain sensitive payloads.
         return False

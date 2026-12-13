@@ -5,6 +5,7 @@ import requests
 import structlog
 from django.conf import settings
 
+from accounts.models import OrgApiKey  # noqa: F401
 from tfc.ee_loader import is_cloud_env
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.websocket_relay_auth import relay_headers
@@ -56,7 +57,7 @@ def call_websocket(organization_id, message, send_to_uuid=False, uuid=None):
         )
         response.raise_for_status()
         return response.json()
-    except Exception:
+    except Exception:  # noqa: BLE001
         # Request exceptions can embed URLs or payloads; never log envelopes.
         logger.warning(
             "websocket_delivery_failed", organization_id=str(organization_id)

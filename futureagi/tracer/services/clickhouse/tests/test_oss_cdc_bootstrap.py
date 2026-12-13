@@ -1,4 +1,4 @@
-"""Service-free core contracts. These doubles are not ClickHouse/PeerDB proof."""
+"""Service-free core contracts. These doubles are not ClickHouse/PeerDB proof."""  # noqa: FORMAT
 
 from __future__ import annotations
 
@@ -1570,7 +1570,9 @@ def test_existing_known_upgrade_allowance_does_not_change_view_inference_inputs(
         )
         for _, column in ADDS:
             assert column not in core._tokens(ddl)
-            assert re.search(rf"\b{re.escape(column)}\b", ddl) is None  # dictionary SELECTs are quoted tokens
+            assert (
+                re.search(rf"\b{re.escape(column)}\b", ddl) is None
+            )  # dictionary SELECTs are quoted tokens
 
 
 def test_existing_driver_result_header_retains_wrappers_without_manual_inference():
@@ -1720,9 +1722,12 @@ def source_client():
                 "pass_rate": "Nullable(Decimal(5,2))",
             }.get(
                 column,
-                {**AGENT_FIELDS, **CALL_EXECUTION_FIELDS, **EVAL_LOGGER_FIELDS, **DATASETS_V2_FIELDS}.get(
-                    (name, column), ("String",)
-                )[0],
+                {
+                    **AGENT_FIELDS,
+                    **CALL_EXECUTION_FIELDS,
+                    **EVAL_LOGGER_FIELDS,
+                    **DATASETS_V2_FIELDS,
+                }.get((name, column), ("String",))[0],
             )
             fields.append((column, data_type))
         profiles[name] = core.SourceTable(tuple(fields), ("id",))
@@ -1961,7 +1966,11 @@ def test_source_owned_existing_cdc001_record_is_preserved_not_required_or_replay
     assert set(client.versions) == set(MIGRATION_NAMES)
     assert ("RECORD", MIGRATION_NAMES[0]) not in client.writes
     assert not any(
-        event in {("ADD", "model_hub_score", "tracer_project_id"), ("ADD", "model_hub_score", "value_history")}
+        event
+        in {
+            ("ADD", "model_hub_score", "tracer_project_id"),
+            ("ADD", "model_hub_score", "value_history"),
+        }
         for event in client.writes
     )
 

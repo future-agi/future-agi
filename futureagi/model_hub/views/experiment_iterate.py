@@ -140,7 +140,7 @@ class IterateRunsView(APIView):
             admit_submission(str(experiment.pk), state["admission_id"])
         except ExecutionKeyConflict as error:
             return Response({"status": False, "detail": str(error)}, status=409)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return Response(
                 {
                     "status": False,

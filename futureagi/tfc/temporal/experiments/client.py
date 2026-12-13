@@ -424,7 +424,7 @@ def _rerun_workflow_ids_on_record(experiment_id: str) -> list[str] | None:
         if experiment is None:
             return []
         state = state_of(experiment)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     if state.get("state") != "accepted":
         return []
@@ -530,7 +530,7 @@ async def cancel_all_experiment_workflows_async(
             # Doesn't exist: nothing of it runs. Else it is not known stopped.
             if error.status != RPCStatusCode.NOT_FOUND:
                 result["reruns_confirmed"] = False
-        except Exception:
+        except Exception:  # noqa: BLE001
             result["reruns_confirmed"] = False
 
     return result

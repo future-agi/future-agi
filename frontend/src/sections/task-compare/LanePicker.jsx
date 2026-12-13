@@ -118,7 +118,7 @@ export default function LanePicker({
             if (phone) e.currentTarget.focus({ preventScroll: true });
             setAnchor(e.currentTarget);
           }}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{
             flexShrink: 0,
             color: "text.secondary",
@@ -388,8 +388,8 @@ export default function LanePicker({
                         <Iconify
                           icon={
                             open[r.run_id]
-                              ? "mdi:chevron-up"
-                              : "mdi:chevron-down"
+                              ? "solar:alt-arrow-up-linear"
+                              : "solar:alt-arrow-down-linear"
                           }
                           width={16}
                         />
@@ -463,7 +463,7 @@ export default function LanePicker({
                   />
                   {!phone ? (
                     <Iconify
-                      icon="mdi:access-point"
+                      icon="solar:signal-linear"
                       width={14}
                       sx={{ color: "text.secondary" }}
                     />
@@ -483,7 +483,7 @@ export default function LanePicker({
               size="small"
               sx={{ mt: phone ? 0 : 1, px: 0.5, ...target }}
               onClick={() => (setAnchor(null), onCards())}
-              startIcon={<Iconify icon="mdi:view-grid-outline" width={16} />}
+              startIcon={<Iconify icon="solar:widget-2-linear" width={16} />}
             >
               See all {runs.length} as cards
             </Button>

@@ -11,8 +11,7 @@ from django.db import migrations, models
 
 UPDATE_SAFETY = {
     "schema_version": 1,
-    "risk_classes": ["constraint", "data_migration",
-        "volatile_default"],
+    "risk_classes": ["constraint", "data_migration", "volatile_default"],
     "tables": [
         "postgres:model_hub_queueitem",
         "postgres:model_hub_row",
@@ -49,9 +48,7 @@ def _seed_custom_model_prices(apps, schema_editor):
             output_token_cost=model.output_token_cost,
             created_by_id=model.user_id,
         )
-        for model in CustomAIModel._base_manager.using(alias).iterator(
-            chunk_size=500
-        )
+        for model in CustomAIModel._base_manager.using(alias).iterator(chunk_size=500)
         if model.pk not in existing_ids
     ]
     if rows:

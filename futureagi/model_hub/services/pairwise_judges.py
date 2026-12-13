@@ -166,7 +166,7 @@ def enqueue_job(job_id):
 
     try:
         dispatch_pairwise_job.apply_async(args=(str(job_id),), queue="tasks_s")
-    except Exception:
+    except Exception:  # noqa: BLE001
         fail_queued(job_id)
 
 
@@ -190,7 +190,7 @@ def dispatch_job(job_id):
         ).values_list("pk", flat=True)
         for item_id in ids.iterator():
             evaluate_pairwise_item.apply_async(args=(str(item_id),), queue="tasks_s")
-    except Exception:
+    except Exception:  # noqa: BLE001
         fail_queued(job_id)
 
 
@@ -317,7 +317,7 @@ def execute_item(item_id):
             fields.update(status="completed", error="", winner=winner, reason=reason)
         except (TypeError, ValueError):
             fields["error"] = "invalid_judge_output"
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         # Provider errors may contain credentials or customer content.
         pass
     with transaction.atomic():

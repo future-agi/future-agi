@@ -1046,7 +1046,7 @@ def _run_added_experiment_evaluations(experiment, metric_ids):
             experiment_id=str(experiment.id),
             rerun_eval_template_ids=metric_ids,
         )
-    except Exception as wf_err:
+    except Exception as wf_err:  # noqa: BLE001
         structlog.get_logger(__name__).warning(
             "Failed to start eval workflow for eval group",
             experiment_id=str(experiment.id),

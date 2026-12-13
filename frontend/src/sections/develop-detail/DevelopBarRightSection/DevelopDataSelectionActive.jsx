@@ -661,11 +661,11 @@ const LatestSelectionBar = () => {
                     disabled={!canUpdate || resolving}
                     startIcon={
                       <Iconify
-                        icon="mdi:tag-multiple-outline"
+                        icon="solar:tag-linear"
                         sx={{ color: "text.secondary" }}
                       />
                     }
-                    endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+                    endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
                     onClick={(e) => {
                       const anchorEl = e.currentTarget;
                       setSplitMenu({ anchorEl, rows: null });
@@ -689,7 +689,7 @@ const LatestSelectionBar = () => {
                       disabled={overCap || resolving}
                       startIcon={
                         <Iconify
-                          icon="mdi:playlist-plus"
+                          icon="solar:list-arrow-down-minimalistic-linear"
                           sx={{ color: "text.secondary" }}
                         />
                       }
@@ -737,7 +737,7 @@ const LatestSelectionBar = () => {
                       size="small"
                       disabled={!canUpdate || resolving}
                       startIcon={
-                        <Iconify icon="mdi:creation-outline" width={16} />
+                        <Iconify icon="solar:stars-minimalistic-linear" width={16} />
                       }
                       onClick={() =>
                         withRows(
@@ -763,7 +763,7 @@ const LatestSelectionBar = () => {
                       size="small"
                       disabled={resolving}
                       startIcon={
-                        <Iconify icon="mdi:download-outline" width={16} />
+                        <Iconify icon="solar:download-minimalistic-linear" width={16} />
                       }
                       onClick={() =>
                         withIds(
@@ -784,8 +784,8 @@ const LatestSelectionBar = () => {
                       variant="text"
                       size="small"
                       disabled={!canUpdate || resolving}
-                      startIcon={<Iconify icon="mdi:list-status" width={16} />}
-                      endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+                      startIcon={<Iconify icon="solar:checklist-linear" width={16} />}
+                      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
                       onClick={(e) => setStatusAnchor(e.currentTarget)}
                       data-testid="selection-status"
                     >
@@ -804,7 +804,7 @@ const LatestSelectionBar = () => {
                       >
                         <ListItemIcon>
                           <Iconify
-                            icon="mdi:check-decagram-outline"
+                            icon="solar:verified-check-linear"
                             width={16}
                           />
                         </ListItemIcon>
@@ -818,7 +818,7 @@ const LatestSelectionBar = () => {
                       >
                         <ListItemIcon>
                           <Iconify
-                            icon="mdi:account-clock-outline"
+                            icon="solar:user-id-linear"
                             width={16}
                           />
                         </ListItemIcon>
@@ -833,7 +833,7 @@ const LatestSelectionBar = () => {
                         }}
                       >
                         <ListItemIcon>
-                          <Iconify icon="mdi:archive-outline" width={16} />
+                          <Iconify icon="solar:archive-linear" width={16} />
                         </ListItemIcon>
                         Archive…
                       </MenuItem>
@@ -846,7 +846,7 @@ const LatestSelectionBar = () => {
                         }}
                       >
                         <ListItemIcon>
-                          <Iconify icon="mdi:tag-multiple-outline" width={16} />
+                          <Iconify icon="solar:tag-linear" width={16} />
                         </ListItemIcon>
                         Tag…
                       </MenuItem>
@@ -858,7 +858,7 @@ const LatestSelectionBar = () => {
                       >
                         <ListItemIcon>
                           <Iconify
-                            icon="mdi:archive-arrow-up-outline"
+                            icon="solar:archive-up-minimlistic-linear"
                             width={16}
                           />
                         </ListItemIcon>
@@ -907,7 +907,7 @@ const LatestSelectionBar = () => {
                     <StyledButton
                       variant="text"
                       size="small"
-                      endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+                      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
                       onClick={(e) => setMoreAnchor(e.currentTarget)}
                     >
                       More
@@ -1156,7 +1156,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
           {
             id: "selection.restoreRows",
             label: "Restore selected rows…",
-            icon: "mdi:restore",
+            icon: "solar:restart-linear",
             run: openRestore,
           },
         ]
@@ -1177,7 +1177,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
           variant="text"
           size="small"
           disabled={busy || !exportRows.length}
-          startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+          startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
           onClick={() =>
             setExportFilter(
               datasetSelectionFilter(exportRows.map((r) => r.row_id)),
@@ -1192,7 +1192,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
         <StyledButton
           variant="text"
           size="small"
-          startIcon={<Iconify icon="mdi:restore" width={16} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={16} />}
           onClick={openRestore}
           data-testid="selection-restore-rows"
         >

@@ -44,7 +44,7 @@ const UploadResultsPopover = ({ run, anchorEl, onClose }) => {
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         {/* L5 G5: only the labelled Simulate the upload. */}

@@ -34,7 +34,7 @@ def default_workspace_id(organization_id):
             .values_list("id", flat=True)
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("feedback_default_workspace_unavailable")
         return None
     return str(workspace_id) if workspace_id else None

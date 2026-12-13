@@ -25,7 +25,7 @@ vi.mock("../Context/DevelopDetailContext", () => ({
 }));
 vi.mock("../states", () => ({
   useRunExperimentStoreShallow: (sel) => sel({}),
-  useDevelopFilterStore: (sel) => (typeof sel === "function" ? sel({}) : {}),
+  useDevelopFilterStore: Object.assign((sel) => (typeof sel === "function" ? sel({}) : {}), { getState: () => ({}) }),
   useDevelopSelectedRowsStoreShallow: (pick) =>
     pick({ ...selection, resetSelectedRows: vi.fn() }),
 }));

@@ -30,7 +30,8 @@ vi.mock("src/routes/hooks", () => ({
 vi.mock("src/routes/hooks/use-url-state", () => ({
   useUrlState: (_key, defaultValue) => [defaultValue, vi.fn()],
 }));
-vi.mock("src/api/develop/develop-detail", () => ({
+vi.mock("src/api/develop/develop-detail", async (importOriginal) => ({
+  ...(await importOriginal()),
   useDevelopDatasetList: () => ({ data: [] }),
 }));
 vi.mock("src/api/develop/dataset-compare", () => ({

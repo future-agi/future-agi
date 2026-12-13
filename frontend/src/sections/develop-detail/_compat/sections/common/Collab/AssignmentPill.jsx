@@ -1,3 +1,4 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -5,7 +6,6 @@ import {
   Button,
   ButtonBase,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -47,7 +47,7 @@ function DueDialog({ open, onClose, assignment, onSave }) {
   const [due, setDue] = useState(dateInputValue(assignment?.due_at));
   const picks = dueQuickPicks(Date.now());
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth="xs"
@@ -74,7 +74,7 @@ function DueDialog({ open, onClose, assignment, onSave }) {
                 label={p.label}
                 variant={due === dateInputValue(p.iso) ? "filled" : "outlined"}
                 onClick={() => setDue(dateInputValue(p.iso))}
-                sx={{ height: 22, typography: "s3" }}
+                size="small"
               />
             ))}
           </Stack>
@@ -92,7 +92,7 @@ function DueDialog({ open, onClose, assignment, onSave }) {
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -178,7 +178,7 @@ const AssignmentPill = ({ datasetId, assignment, meId, canEdit }) => {
           data-testid="assignment-pill"
           sx={{ ...PILL_SX, ...toneSx }}
         >
-          <Iconify icon="mdi:account-arrow-right-outline" width={14} />
+          <Iconify icon="solar:user-hand-up-linear" width={14} />
           <Box
             component="span"
             sx={{ overflow: "hidden", textOverflow: "ellipsis" }}
@@ -186,7 +186,7 @@ const AssignmentPill = ({ datasetId, assignment, meId, canEdit }) => {
             {pill.text}
           </Box>
           {menuItems.length > 0 && (
-            <Iconify icon="eva:chevron-down-fill" width={14} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
           )}
         </ButtonBase>
       </CustomTooltip>
@@ -197,7 +197,7 @@ const AssignmentPill = ({ datasetId, assignment, meId, canEdit }) => {
           onClick={markDone}
           disabled={patch.isPending}
           data-testid="assignment-mark-done"
-          sx={{ height: 22, typography: "s3", px: 1, minWidth: 0 }}
+          sx={{ px: 1, minWidth: 0 }}
         >
           Mark done
         </Button>

@@ -36,8 +36,8 @@ export default function OrganizeMenu({ onPick, canEdit, buttonSx, metadataCapabi
             size="small"
             color="inherit"
             disabled={!canEdit}
-            startIcon={<Iconify icon="mdi:folder-cog-outline" width={16} />}
-            endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+            startIcon={<Iconify icon="solar:folder-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
             onClick={(e) => setAnchor(e.currentTarget)}
             aria-haspopup="menu"
             aria-expanded={Boolean(anchor)}

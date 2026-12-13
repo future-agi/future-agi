@@ -55,7 +55,7 @@ export default function DatasetStarToggle({ dataset, size = 16 }) {
           data-starred={on ? "true" : "false"}
           sx={{ p: 0.25, color: on ? "warning.main" : "text.disabled" }}
         >
-          <Iconify icon={on ? "mdi:star" : "mdi:star-outline"} width={size} />
+          <Iconify icon={on ? "solar:star-bold" : "solar:star-linear"} width={size} />
         </IconButton>
       </span>
     </CustomTooltip>

@@ -45,7 +45,12 @@ def request_workspace(request=None):
 
 def request_workspace_filter(request=None, field_name="workspace"):
     """Keep central tenancy semantics behind the authenticated-empty guard."""
-    return explicit_workspace_filter(request_workspace(request), field_name)
+    from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
+
+    workspace = request_workspace(request)
+    if workspace is None and withholds_workspace_rows(request):
+        return no_workspace_q()
+    return explicit_workspace_filter(workspace, field_name)
 
 
 def eval_picker_workspace_filter(request=None, field_name="workspace"):
@@ -58,10 +63,14 @@ def eval_picker_workspace_filter(request=None, field_name="workspace"):
     nothing, and no workspace narrows nothing, as in
     :func:`request_workspace_filter`.
     """
+    from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
+
     if workspace_scope_is_empty():
         return empty_workspace_filter()
     workspace = request_workspace(request)
     if workspace is None:
+        if withholds_workspace_rows(request):
+            return no_workspace_q()
         return Q()
     return Q(**{field_name: workspace}) | Q(**{f"{field_name}__isnull": True})
 

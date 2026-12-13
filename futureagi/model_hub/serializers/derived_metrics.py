@@ -25,6 +25,9 @@ class DerivedMetricsQuerySerializer(StrictInputSerializer):
 
 
 class DerivedMetricSerializer(StrictInputSerializer):
+    class Meta:
+        ref_name = "ModelHubDerivedMetric"
+
     id = serializers.CharField(required=False, max_length=100)
     name = serializers.RegexField(
         r"^[a-z][a-z0-9_]{0,39}$",
@@ -60,6 +63,9 @@ class DerivedMetricValueSerializer(serializers.Serializer):
 
 
 class DerivedMetricResultSerializer(DerivedMetricSerializer):
+    class Meta:
+        ref_name = "ModelHubDerivedMetricResult"
+
     id = serializers.CharField()
     # Invalid draft expressions are echoed with errors.draft.
     formula = serializers.CharField(allow_blank=True)

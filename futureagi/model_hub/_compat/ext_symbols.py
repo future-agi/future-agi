@@ -1,4 +1,5 @@
-"""Compatibility fallbacks for symbols added in sibling parity PRs."""
+"""Compatibility fallbacks for symbols added in sibling parity PRs."""  # noqa: FORMAT
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -12,9 +13,11 @@ def workspace_read_only_when(predicate: Any):
 
         return _fn(predicate)
     except ImportError:
+
         def _decorator(view_fn: Any):
             view_fn._workspace_read_only_when = predicate
             return view_fn
+
         return _decorator
 
 
@@ -82,7 +85,9 @@ def choice_score_override(*args: Any, **kwargs: Any):
         return None
 
 
-def mark_pin_source(config: dict[str, Any], source: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+def mark_pin_source(
+    config: dict[str, Any], source: str, *args: Any, **kwargs: Any
+) -> dict[str, Any]:
     try:
         from evaluations.engine.instance import mark_pin_source as _fn
 
@@ -109,7 +114,7 @@ def pinned_run_choice(*args: Any, **kwargs: Any):
 
         return _fn(*args, **kwargs)
     except ImportError:
-        return None
+        return (None, None)
 
 
 def refuse_pinned_model_without_key(*args: Any, **kwargs: Any):
@@ -184,12 +189,16 @@ def workspace_scope_is_empty(*args: Any, **kwargs: Any) -> bool:
 
         req = getattr(_wc, "_workspace_scope_required", None)
         cur = getattr(_wc, "_current_workspace", None)
-        return bool(req is not None and req.get() and cur is not None and cur.get() is None)
+        return bool(  # noqa: I001
+            req is not None and req.get() and cur is not None and cur.get() is None
+        )
 
 
 def _cleanup_native_execution_sync(*args: Any, **kwargs: Any):
     try:
-        from tfc.temporal.experiments.activities import _cleanup_native_execution_sync as _fn
+        from tfc.temporal.experiments.activities import (
+            _cleanup_native_execution_sync as _fn,
+        )
 
         return _fn(*args, **kwargs)
     except ImportError:

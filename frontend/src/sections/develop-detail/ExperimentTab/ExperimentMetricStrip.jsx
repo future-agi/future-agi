@@ -205,7 +205,7 @@ const Card = ({ title, note, onClose, summary, children }) => (
           aria-label={`Hide ${title}`}
           sx={{ mr: -0.75 }}
         >
-          <Iconify icon="mdi:close" width={14} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </CustomTooltip>
     </Stack>

@@ -6,13 +6,13 @@ import CustomTooltip from "src/components/tooltip";
 import { pipTooltip, trialTone } from "./workspaceModel";
 
 const PIP = {
-  pass: { icon: "mdi:check", color: "success.main" },
-  fail: { icon: "mdi:close", color: "error.main" },
-  error: { icon: "mdi:exclamation", color: "error.main" },
-  infra: { icon: "mdi:minus", color: "text.disabled" },
-  carried: { icon: "mdi:arrow-right-thin", color: "text.secondary" },
-  production: { icon: "mdi:access-point", color: "text.secondary" },
-  none: { icon: "mdi:minus", color: "text.disabled" },
+  pass: { icon: "solar:check-linear", color: "success.main" },
+  fail: { icon: "solar:close-linear", color: "error.main" },
+  error: { icon: "solar:danger-circle-linear", color: "error.main" },
+  infra: { icon: "solar:minus-circle-linear", color: "text.disabled" },
+  carried: { icon: "solar:arrow-right-linear", color: "text.secondary" },
+  production: { icon: "solar:signal-linear", color: "text.secondary" },
+  none: { icon: "solar:minus-circle-linear", color: "text.disabled" },
 };
 
 /**

@@ -28,7 +28,7 @@ class Command(BaseCommand):
             raise CommandError(
                 "Dataset not found in the specified organization"
             ) from None
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             # Dispatch errors can contain signed URLs or other private values.
             raise CommandError(
                 f"Media dispatch retry did not complete ({type(error).__name__}); "

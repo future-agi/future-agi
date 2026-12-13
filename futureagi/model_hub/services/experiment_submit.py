@@ -1,4 +1,4 @@
-"""Commit experiment submission intent before admitting retryable execution."""
+"""Commit experiment submission intent before admitting retryable execution."""  # noqa: FORMAT
 
 import hashlib
 import json
@@ -2562,7 +2562,7 @@ def submit_transaction(method):
         except target_admission.AgentTargetNotQualified as error:
             # A policy refusal is a 403, never an unconfirmed admission.
             return target_admission.refusal_response(error)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             logger.warning(
                 "Experiment admission unconfirmed",
                 experiment_id=result.experiment_id,
@@ -2586,12 +2586,19 @@ def submit_transaction(method):
         admitted_id = (
             admitted.get("admission_id") if isinstance(admitted, dict) else None
         )
-        if admitted_workflow_id and isinstance(getattr(result.response, "data", None), dict):
+        if admitted_workflow_id and isinstance(
+            getattr(result.response, "data", None), dict
+        ):
             payload = result.response.data.get("result")
             if isinstance(payload, dict):
                 if "workflow_id" in payload:
                     payload["workflow_id"] = admitted_workflow_id
-                if "run_id" in payload and payload["run_id"] in (None, "", admitted_id, result.admission_id):
+                if "run_id" in payload and payload["run_id"] in (
+                    None,
+                    "",
+                    admitted_id,
+                    result.admission_id,
+                ):
                     payload["run_id"] = admitted_workflow_id
         return result.response
 

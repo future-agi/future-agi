@@ -858,7 +858,7 @@ function Workspace({ datasetId }) {
     {
       label: "Make baseline",
       keyCap: "B",
-      icon: "mdi:pin-outline",
+      icon: "solar:pin-linear",
       onClick: () => a.makeBaseline(i),
       disabled: i === 0 || lane.kind === "production" || d.blind,
       reason:
@@ -872,7 +872,7 @@ function Workspace({ datasetId }) {
     },
     {
       label: "Expand all steps in this lane",
-      icon: "mdi:unfold-more-horizontal",
+      icon: "solar:maximize-linear",
       onClick: () =>
         openIds(
           (built?.ids ?? []).filter(
@@ -884,14 +884,14 @@ function Workspace({ datasetId }) {
     },
     {
       label: "Open full trace ↗",
-      icon: "mdi:open-in-new",
+      icon: "solar:arrow-right-up-linear",
       onClick: () => openTrace(lane.id),
       disabled: !lane.trial?.trace_id,
       reason: "No trace for this trial",
     },
     {
       label: "Copy run id",
-      icon: "mdi:content-copy",
+      icon: "solar:copy-linear",
       onClick: async () =>
         notify(
           (await copyText(lane.id))
@@ -906,7 +906,7 @@ function Workspace({ datasetId }) {
     },
     {
       label: view.allTrials ? "Hide every trial" : "Show every trial",
-      icon: "mdi:chart-gantt",
+      icon: "solar:chart-2-linear",
       onClick: () => st.set({ allTrials: !view.allTrials }),
       disabled: (lane.trials?.length ?? 0) < 2,
       reason: "This run has one trial here",
@@ -917,7 +917,7 @@ function Workspace({ datasetId }) {
       ? [
           {
             label: "Test a fix",
-            icon: "mdi:wrench-cog-outline",
+            icon: "solar:settings-linear",
             onClick: () => testFix(lane),
             tooltip: `Iterate ${names.get(lane.id) ?? lane.label} on ${taskForDisplay?.label || "this task"}`,
           },
@@ -925,7 +925,7 @@ function Workspace({ datasetId }) {
       : []),
     {
       label: "Add output to dataset as expected…",
-      icon: "mdi:database-plus-outline",
+      icon: "solar:database-linear",
       onClick: () =>
         openAddData({
           source: {
@@ -948,7 +948,7 @@ function Workspace({ datasetId }) {
           { divider: true },
           {
             label: "Hide lane",
-            icon: "mdi:eye-off-outline",
+            icon: "solar:eye-closed-linear",
             danger: true,
             onClick: () => {
               const prev = p.runIds;
@@ -1165,7 +1165,7 @@ function Workspace({ datasetId }) {
   } else if (!legacyCompare && d.laneIds.length < 2) {
     body = (
       <EmptyState
-        icon="mdi:compare-horizontal"
+        icon="solar:transfer-horizontal-linear"
         title="Pick at least 2 runs to compare side by side."
         body="Side by side shows what each run did on the same task, step by step."
         actions={[
@@ -1245,7 +1245,7 @@ function Workspace({ datasetId }) {
           data-testid="tc-folded-mark"
           startIcon={
             <Iconify
-              icon={foldedMark.wrong ? "mdi:triangle" : "mdi:ray-vertex"}
+              icon={foldedMark.wrong ? "solar:play-bold" : "solar:routing-linear"}
               width={12}
             />
           }

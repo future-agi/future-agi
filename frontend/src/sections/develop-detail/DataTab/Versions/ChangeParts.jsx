@@ -74,7 +74,7 @@ export const ChangeItem = ({
           size="small"
           color="inherit"
           onClick={onRevert}
-          startIcon={<Iconify icon="mdi:undo-variant" width={16} />}
+          startIcon={<Iconify icon="solar:undo-left-linear" width={16} />}
           sx={{
             flexShrink: 0,
             color: "text.secondary",
@@ -219,7 +219,7 @@ export const MediaValue = ({ info, struck = false }) => (
         }}
       />
     ) : (
-      <Iconify icon="mdi:file-outline" width={20} sx={{ flexShrink: 0 }} />
+      <Iconify icon="solar:document-linear" width={20} sx={{ flexShrink: 0 }} />
     )}
     <Typography
       typography="s2"
@@ -322,7 +322,7 @@ export const CellValueChange = ({ before, after }) => {
       {!phone && (
         <Iconify
           data-testid="cell-arrow"
-          icon="mdi:arrow-right"
+          icon="solar:arrow-right-linear"
           width={16}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />

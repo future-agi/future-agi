@@ -675,7 +675,7 @@ def send_message_to_uuid(uuid, message, organization_id=None):
         # Create a fresh channel layer within this new loop context
         async def run_with_new_channel_layer():
             if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
+                logger.exception(f"Message is not a dictionary: {message}")  # noqa: G004
                 return
             channel_name = _uuid_group(uuid, organization_id)
             if channel_name is None:
@@ -687,7 +687,7 @@ def send_message_to_uuid(uuid, message, organization_id=None):
                 await channel_layer.group_send(channel_name, event)
             except Exception as e:
                 logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
+                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"  # noqa: G004
                 )
                 # raise e
 
@@ -786,7 +786,7 @@ def load_hf_dataset_with_retries(
             if needs_access_token(e, hf_token):
                 raise HubAccessTokenNeeded() from e
             logger.error(
-                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying"
+                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying"  # noqa: G004
             )
             time.sleep(2**attempt)
         except Exception as e:

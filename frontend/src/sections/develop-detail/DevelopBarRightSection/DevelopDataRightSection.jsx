@@ -159,7 +159,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     ...(isSurfaceShown("dataset.schema")
       ? [
           {
-            icon: "mdi:file-tree-outline",
+            icon: "solar:layers-minimalistic-linear",
             title: "Schema",
             action: () => setR2Drawer("schema"),
             readOnly: true,
@@ -295,14 +295,14 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         id: "grid.addRow",
         label: "Add row",
         keywords: ["new row", "blank row"],
-        icon: "mdi:plus",
+        icon: "solar:add-linear",
         run: () => addBlank(),
         when: () => !writeOff,
       },
       {
         id: "grid.importRows",
         label: "Import rows (file, traces, another dataset)",
-        icon: "mdi:database-import-outline",
+        icon: "solar:database-linear",
         run: () => setAddRowDrawerOpen(true),
         when: () => !writeOff,
       },
@@ -334,8 +334,8 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           disabled={writeOff}
           aria-haspopup="dialog"
           data-testid="add-rows-button"
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           onClick={() => {
             trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
             setAddRowDrawerOpen(true);
@@ -391,11 +391,11 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   );
 
   const ICONS = {
-    "Configure Synthetic Data": "mdi:creation-outline",
-    "Add Column": "mdi:table-column-plus-after",
-    Schema: "mdi:file-tree-outline",
-    "Run Prompt": "mdi:play-box-outline",
-    Evaluate: "mdi:check-decagram-outline",
+    "Configure Synthetic Data": "solar:stars-minimalistic-linear",
+    "Add Column": "solar:slider-vertical-minimalistic-linear-plus-after",
+    Schema: "solar:layers-minimalistic-linear",
+    "Run Prompt": "solar:play-circle-linear",
+    Evaluate: "solar:verified-check-linear",
   };
   const PRIORITY = {
     "Run Prompt": 2,
@@ -408,7 +408,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   const downloadAction = {
     id: "download",
     label: "Download…",
-    icon: "mdi:download-outline",
+    icon: "solar:download-minimalistic-linear",
     priority: 4,
     inMore: true,
     keywords: [
@@ -456,7 +456,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         b.title === "Configure Synthetic Data"
           ? "Configure synthetic data"
           : b.label,
-      icon: ICONS[b.title] ?? "mdi:dots-horizontal",
+      icon: ICONS[b.title] ?? "solar:menu-dots-bold",
       priority: PRIORITY[b.title] ?? 4,
       // IT-R4 G5 P6: only Run prompt stays inline; Evaluate and the rest
       // live in `More ▾` (and ⌘K) at every width.
@@ -475,7 +475,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           .map((button) => ({
             id: `guide-${button.title.toLowerCase().replace(/\s+/g, "-")}`,
             label: `${button.title} guide`,
-            icon: "mdi:book-open-outline",
+            icon: "solar:book-2-linear",
             priority: 5,
             inMore: true,
             keywords: ["help", "docs", button.hoverText],
@@ -500,7 +500,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           label: filterCount
             ? `Filter by column values · ${filterCount} active`
             : "Filter by column values",
-          icon: "mdi:filter-outline",
+          icon: "solar:filter-linear",
           disabled: filterDisabled,
           reason: filterDisabled && !isData ? "Add rows first" : undefined,
           run: () => {
@@ -552,7 +552,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
                     disabled={downloadAction.disabled}
                     onClick={downloadAction.run}
                     startIcon={
-                      <Iconify icon="mdi:download-outline" width={16} />
+                      <Iconify icon="solar:download-minimalistic-linear" width={16} />
                     }
                     data-testid="selection-download-all-rows"
                   >

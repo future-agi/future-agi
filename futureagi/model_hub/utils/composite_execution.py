@@ -206,7 +206,7 @@ def _child_usage_step(
         evaluator = usage_step.get("evaluator")
         parts = evaluator if isinstance(evaluator, tuple | list) else (evaluator,)
         return {**usage_step, "evaluator": (*parts, str(child_id))}
-    except Exception:
+    except Exception:  # noqa: BLE001
         log_unreadable_step()
         return None
 

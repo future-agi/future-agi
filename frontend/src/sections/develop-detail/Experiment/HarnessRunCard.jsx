@@ -238,7 +238,7 @@ const HarnessRunCard = ({
     <RunCardShell
       icon={
         <Iconify
-          icon="mdi:console"
+          icon="solar:programming-linear"
           width={16}
           sx={{ color: "text.secondary" }}
         />
@@ -351,7 +351,7 @@ const HarnessRunCard = ({
                 onClick={() => setShowTools((v) => !v)}
                 endIcon={
                   <Iconify
-                    icon={showTools ? "mdi:chevron-up" : "mdi:chevron-down"}
+                    icon={showTools ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
                     width={16}
                   />
                 }
@@ -514,7 +514,7 @@ const HarnessRunCard = ({
                   key={s}
                   size="small"
                   variant="outlined"
-                  icon={<Iconify icon="mdi:lock-outline" width={14} />}
+                  icon={<Iconify icon="solar:lock-linear" width={14} />}
                   label={`${s} ••••••`}
                   sx={{ fontFamily: MONO, typography: "s3" }}
                 />
@@ -546,7 +546,7 @@ const HarnessRunCard = ({
           <Box sx={{ flex: 1 }} />
           <Button
             size="small"
-            startIcon={<Iconify icon="mdi:plus" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
             onClick={addAnother}
             sx={{ typography: "s2" }}
           >

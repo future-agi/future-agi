@@ -99,7 +99,7 @@ def format_table_row(
                     metadata = value_infos.get("metadata", {})
                     response_time_ms = metadata.get("response_time", None)
                     token_count = metadata.get("usage", {}).get("total_tokens", None)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 response_time_ms = None
                 token_count = None
                 value_infos = cell.value_infos

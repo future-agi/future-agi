@@ -41,7 +41,7 @@ export function EstimateSummary({
         onClick={onToggle}
         endIcon={
           <Iconify
-            icon={open ? "mdi:chevron-down" : "mdi:chevron-up"}
+            icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-up-linear"}
             width={16}
           />
         }

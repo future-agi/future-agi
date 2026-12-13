@@ -508,7 +508,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
               size="small"
               variant="outlined"
               onClick={() => copyAndSay(plan.shell, plan.shellName)}
-              startIcon={<Iconify icon="mdi:content-copy" width={14} />}
+              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
               data-testid="copy-all-start"
               sx={{ typography: "s2", whiteSpace: "nowrap", flexShrink: 0 }}
             >

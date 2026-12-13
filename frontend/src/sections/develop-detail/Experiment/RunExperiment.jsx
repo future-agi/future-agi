@@ -1738,7 +1738,7 @@ const RunExperimentForm = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={16}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
@@ -1767,7 +1767,7 @@ const RunExperimentForm = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={16}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
@@ -1810,7 +1810,7 @@ const RunExperimentForm = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={16}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
@@ -1905,7 +1905,7 @@ const RunExperimentForm = ({
             }}
           >
             <Iconify
-              icon="mdi:alert-outline"
+              icon="solar:danger-triangle-linear"
               width={16}
               sx={{ color: "warning.main", flexShrink: 0 }}
             />
@@ -1956,7 +1956,7 @@ const RunExperimentForm = ({
             }}
           >
             <Iconify
-              icon="mdi:alert-outline"
+              icon="solar:danger-triangle-linear"
               width={16}
               sx={{ color: "warning.main", flexShrink: 0 }}
             />
@@ -1989,7 +1989,7 @@ const RunExperimentForm = ({
             }}
           >
             <Iconify
-              icon="mdi:alert-circle-outline"
+              icon="solar:danger-circle-linear"
               width={16}
               sx={{ color: "error.main", flexShrink: 0 }}
             />
@@ -2601,7 +2601,7 @@ const RunExperiment = ({
                     aria-label="Learn more about experiments (opens in a new tab)"
                   >
                     Learn more
-                    <Iconify icon="mdi:open-in-new" width={14} />
+                    <Iconify icon="solar:arrow-right-up-linear" width={14} />
                   </Link>
                   <IconButton
                     onClick={requestClose}

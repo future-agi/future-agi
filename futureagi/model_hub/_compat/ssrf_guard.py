@@ -1,4 +1,4 @@
-"""SSRF-safe URL fetch primitive.
+"""SSRF-safe URL fetch primitive.  # noqa: FORMAT
 
 The IP that gets validated is the exact IP that gets connected to (no
 DNS-rebinding TOCTOU gap), and every redirect hop is re-validated.
@@ -231,7 +231,7 @@ def is_valid_url(url_string: str) -> bool:
     """Cheap syntactic URL check (no network). Does not imply safety."""
     try:
         parsed = urlparse(url_string)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
     return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
@@ -725,7 +725,9 @@ def safe_fetch(
                     ):
                         sniffed = True
                         if not continue_after_sniff(
-                            response.status, response.headers, bytes(buffer[:sniff_limit])
+                            response.status,
+                            response.headers,
+                            bytes(buffer[:sniff_limit]),
                         ):
                             del buffer[sniff_limit:]
                             break
@@ -1078,9 +1080,9 @@ def _env_proxy_for(url: str) -> str | None:
     if not proxies:
         return None
     try:
-        if should_bypass_proxies(url, no_proxy=None):
+        if should_bypass_proxies(url, no_proxy=None):  # noqa: BLE001
             return None
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     proxy = select_proxy(url, proxies)
     if not proxy:

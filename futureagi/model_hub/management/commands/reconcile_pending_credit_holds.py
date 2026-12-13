@@ -56,7 +56,7 @@ class Command(BaseCommand):
                     now=now,
                 )
                 counts[outcome] += 1
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 failures += 1
                 # A failing reader is not evidence of no record. Leave open;
                 # log identifiers and exception type only, never exception text.

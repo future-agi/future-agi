@@ -252,7 +252,7 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
     >
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
-          icon="mdi:flask-outline"
+          icon="solar:test-tube-linear"
           width={20}
           sx={{ color: "text.secondary" }}
         />
@@ -461,7 +461,7 @@ const FilteredEmpty = ({ onClear, view }) => {
           harness nobody ran here says so and offers to add it. */}
       {miss ? (
         <G0EmptyState
-          icon="mdi:plus-circle-outline"
+          icon="solar:add-circle-linear"
           title={miss.text}
           body={
             miss.unavailableReason ??
@@ -485,7 +485,7 @@ const FilteredEmpty = ({ onClear, view }) => {
         />
       ) : (
         <G0EmptyState
-          icon="mdi:filter-off-outline"
+          icon="solar:filter-linear"
           title={
             view?.q
               ? `No runs match "${view.q}"`

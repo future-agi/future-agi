@@ -1235,14 +1235,17 @@ def _task_localizer_metadata(entry):
     if run is None or run[0] != str(entry.id):
         with writing_onto_entry(
             str(entry.id),
-            config_hash=entry.config_hash,
             output_metadata=entry.output_metadata,
         ):
             run = engine_entry_run()
+    run_entry_id = run[0] if run is not None else str(entry.id)
+    run_config_hash = (
+        run[1] if run is not None else str(getattr(entry, "config_hash", "") or "")
+    )
     event_id = str(
         uuid.uuid5(
             uuid.NAMESPACE_URL,
-            f"eval-task-localizer:{entry.eval_task_id}:{run[0]}:{run[1]}",
+            f"eval-task-localizer:{entry.eval_task_id}:{run_entry_id}:{run_config_hash}",
         )
     )
     return {
@@ -1695,7 +1698,6 @@ def _task_localizer_current_metadata(entry):
 
     with writing_onto_entry(
         str(entry.id),
-        config_hash=entry.config_hash,
         output_metadata=entry.output_metadata,
     ):
         return _task_localizer_metadata(entry)
@@ -1887,7 +1889,7 @@ def _task_localizer_event(task, localizer, amount):
         return None  # OSS has no billing event, but still keeps task USD.
     try:
         tokens = llm_usage_properties(getattr(localizer, "error_agent", None))
-    except Exception:
+    except Exception:  # noqa: BLE001
         tokens = {}  # Optional telemetry cannot invalidate the raw charge.
     event_id = _stored_usage_event_id(task)
     return UsageEvent(
@@ -2160,7 +2162,7 @@ def _task_localizer_run(task, cost_owner, api_call_log_row):
             "error_localizer_task_id": str(task.id),
         }
 
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return _task_localizer_failure(
             task, cost_owner, localizer, exc, api_call_log_row
         )
@@ -2180,7 +2182,7 @@ def _task_localizer_run(task, cost_owner, api_call_log_row):
 
     try:
         result = localizer.localize_errors()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return _task_localizer_failure(
             task, cost_owner, localizer, exc, api_call_log_row
         )

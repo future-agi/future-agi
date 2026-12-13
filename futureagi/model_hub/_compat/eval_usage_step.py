@@ -44,7 +44,7 @@ def step_event_id(step: UsageStep | None) -> str | None:
         return None
     try:
         return stable_evaluation_event_id(**step)
-    except Exception:
+    except Exception:  # noqa: BLE001
         log_unreadable_step()
         return None
 
@@ -66,7 +66,7 @@ def error_localizer_step(step: UsageStep | None, source: str) -> UsageStep | Non
         evaluator = step["evaluator"]
         parts = evaluator if isinstance(evaluator, tuple | list) else (evaluator,)
         return {**step, "evaluator": (*parts, "error_localizer", source)}
-    except Exception:
+    except Exception:  # noqa: BLE001
         log_unreadable_step()
         return None
 
@@ -90,6 +90,6 @@ def activity_workflow_run() -> str | None:
         if not activity.in_activity():
             return None
         return activity.info().workflow_run_id or None
-    except Exception:
+    except Exception:  # noqa: BLE001
         log_unreadable_step()
         return None

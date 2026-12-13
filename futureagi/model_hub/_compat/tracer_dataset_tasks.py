@@ -1,10 +1,10 @@
-"""
+"""# noqa: FORMAT
 Dataset Creation Tasks
 
 Tasks for creating datasets from observation spans.
 """
 
-import json
+import json  # noqa: I001
 import uuid
 from datetime import timedelta
 
@@ -13,8 +13,8 @@ from django.db import close_old_connections, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from tfc.temporal import temporal_activity
 from model_hub._compat.media_offload import resolve_media
+from tfc.temporal import temporal_activity
 from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
 logger = structlog.get_logger(__name__)
@@ -464,9 +464,11 @@ def _emit_dataset_storage_usage(
         if organization_id is None:
             from model_hub.models.develop_dataset import Dataset
 
-            organization_id = Dataset.objects.only("organization_id").get(
-                id=dataset_id
-            ).organization_id
+            organization_id = (
+                Dataset.objects.only("organization_id")
+                .get(id=dataset_id)
+                .organization_id
+            )
         emit(
             UsageEvent(
                 **({"event_id": event_id} if event_id else {}),
@@ -478,9 +480,9 @@ def _emit_dataset_storage_usage(
                     "source_id": str(dataset_id),
                     "rows_created": rows_created,
                 },
-            )
+            )  # noqa: BLE001
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("emit_dataset_storage_event_failed", dataset_id=str(dataset_id))
         return False
     return True
@@ -716,14 +718,14 @@ def write_spans_to_dataset(
                     )
 
         # Pre-fetch eval metrics (EvalLogger) if needed — single bulk query, no N+1
-        eval_metrics_cache = defaultdict(dict)
+        eval_metrics_cache = defaultdict(dict)  # noqa: I001
         if needs_eval_metrics and span_ids_by_project:
-            from tracer.models.observation_span import EvalLogger
             from model_hub._compat.eval_quality import (
                 is_not_assessed,
                 not_assessed_count,
                 not_assessed_marker,
             )
+            from tracer.models.observation_span import EvalLogger
 
             # An eval run from a config belongs to the config's project (its
             # trace may live only in ClickHouse); a row with no config, such as
@@ -924,9 +926,9 @@ def write_spans_to_dataset(
                     update_fields=["data_size", "rows_created", "cells_created"],
                 )
                 _schedule_import_chunk_publish(receipt)
-
+        # noqa: G004
         logger.info(
-            f"dataset_chunk_processed: chunk_size={len(span_ids)}, "
+            f"dataset_chunk_processed: chunk_size={len(span_ids)}, "  # noqa: G004
             f"rows_created={len(created_rows)}, cells_created={len(cells_to_create)}, "
             f"dataset_id={dataset_id}"
         )

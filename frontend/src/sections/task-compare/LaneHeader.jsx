@@ -53,12 +53,12 @@ const NARROW_ACTION = { minHeight: 44, minWidth: 44 };
 const COMPACT_ARROW = { p: 0, width: 18, height: 18, color: "text.secondary" };
 
 const VERDICT_ICON = {
-  pass: { icon: "mdi:check-circle", color: "success.main" },
-  fail: { icon: "mdi:close-circle", color: "error.main" },
-  flaky: { icon: "mdi:circle-half-full", color: "warning.main" },
-  error: { icon: "mdi:alert-circle", color: "error.main" },
-  score: { icon: "mdi:counter", color: "text.secondary" },
-  none: { icon: "mdi:minus-circle-outline", color: "text.secondary" },
+  pass: { icon: "solar:check-circle-bold", color: "success.main" },
+  fail: { icon: "solar:close-circle-bold", color: "error.main" },
+  flaky: { icon: "solar:pie-chart-2-linear", color: "warning.main" },
+  error: { icon: "solar:danger-circle-bold", color: "error.main" },
+  score: { icon: "solar:hashtag-linear", color: "text.secondary" },
+  none: { icon: "solar:minus-circle-linear", color: "text.secondary" },
 };
 
 /** `Passed 3/3` chip: icon + text (never colour alone). */
@@ -636,8 +636,8 @@ export default function LaneHeader({
                 ? "solar:alt-arrow-left-linear"
                 : "solar:alt-arrow-right-linear"
               : dir < 0
-                ? "mdi:chevron-left"
-                : "mdi:chevron-right"
+                ? "solar:alt-arrow-left-linear"
+                : "solar:alt-arrow-right-linear"
           }
           width={16}
         />
@@ -660,7 +660,7 @@ export default function LaneHeader({
         sx={{ flexShrink: 0, p: 0.25, ...(wrapHeader && NARROW_ACTION) }}
       >
         <Iconify
-          icon={wrapHeader ? "solar:menu-dots-bold" : "mdi:dots-horizontal"}
+          icon={wrapHeader ? "solar:menu-dots-bold" : "solar:menu-dots-bold"}
           width={18}
         />
       </IconButton>
@@ -769,7 +769,7 @@ export default function LaneHeader({
         {isBaseline && !lane.blindName && room < 380 ? (
           <CustomTooltip describeChild show size="small" title="Baseline">
             <Iconify
-              icon="mdi:pin-outline"
+              icon="solar:pin-linear"
               width={14}
               aria-label="Baseline"
               sx={{ color: "text.secondary", flexShrink: 0 }}
@@ -871,7 +871,7 @@ export default function LaneHeader({
               onClick={(e) => (e.stopPropagation(), onTestFix())}
               startIcon={
                 room >= 460 ? (
-                  <Iconify icon="mdi:wrench-cog-outline" width={14} />
+                  <Iconify icon="solar:settings-linear" width={14} />
                 ) : null
               }
               aria-label={`Test a fix for ${name}`}
@@ -886,7 +886,7 @@ export default function LaneHeader({
               {room >= 460 ? (
                 "Test a fix"
               ) : (
-                <Iconify icon="mdi:wrench-cog-outline" width={14} />
+                <Iconify icon="solar:settings-linear" width={14} />
               )}
             </Button>
           </CustomTooltip>

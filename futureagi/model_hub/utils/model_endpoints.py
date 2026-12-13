@@ -899,7 +899,7 @@ def _sdk_transport_classes():
     """Guarded transports whose refusals reach the OpenAI SDK as an
     ``OpenAIError``, which it re-raises without retrying (a refused endpoint
     stays refused), with the guard's exception as the cause."""
-    global _SDK_TRANSPORTS
+    global _SDK_TRANSPORTS  # noqa: PLW0603
     if _SDK_TRANSPORTS is None:
         import openai
 
@@ -1046,7 +1046,7 @@ def _litellm_provider(kwargs):
             custom_llm_provider=kwargs.get("custom_llm_provider"),
             api_base=kwargs.get("api_base"),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     return provider
 
@@ -1272,7 +1272,7 @@ def _hook_client_cache(cache_class):
 
 
 def _install_litellm_client_hooks():
-    global _HOOKS_INSTALLED
+    global _HOOKS_INSTALLED  # noqa: PLW0603
     if _HOOKS_INSTALLED:
         return
     with _HOOKS_LOCK:
@@ -1469,7 +1469,7 @@ class _EndpointStream:
                 return next(self._iterator)
             except StopIteration:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 error = endpoint_call_error(exc)
         raise error from None
 
@@ -1484,7 +1484,7 @@ class _EndpointStream:
                 return await self._async_iterator.__anext__()
             except StopAsyncIteration:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 error = endpoint_call_error(exc)
         raise error from None
 
@@ -1493,7 +1493,7 @@ def _call_tenant_endpoint(function, kwargs, policy):
     with tenant_endpoint_scope(policy):
         try:
             response = function(**kwargs)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             error = endpoint_call_error(exc)
         else:
             if kwargs.get("stream"):
@@ -1506,7 +1506,7 @@ async def _acall_tenant_endpoint(function, kwargs, policy):
     with tenant_endpoint_scope(policy):
         try:
             response = await function(**kwargs)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             error = endpoint_call_error(exc)
         else:
             if kwargs.get("stream"):

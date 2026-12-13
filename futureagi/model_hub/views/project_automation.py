@@ -117,6 +117,8 @@ class ProjectAutomationRuleViewSet(viewsets.ModelViewSet):
         return instance
 
     def get_serializer_context(self):
+        if getattr(self, "swagger_fake_view", False):
+            return super().get_serializer_context()
         return {**super().get_serializer_context(), "project": self.get_project()}
 
     def perform_create(self, serializer):

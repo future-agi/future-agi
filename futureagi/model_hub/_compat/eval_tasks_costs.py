@@ -5,12 +5,11 @@ ownership. Use its billable event identity here, but keep evaluator USD and
 incurred time locally so the next task gate sees the charge immediately.
 """
 
-import json
+import json  # noqa: I001
 from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from django.utils import timezone
-
 
 _LEDGER_NAMESPACE = uuid5(NAMESPACE_URL, "futureagi:eval-task-cost-ledger")
 
@@ -77,8 +76,8 @@ def billable_eval_cost(cost, evaluator=None):
         if not amount.is_finite() or amount < 0:
             return None
         return {"total_cost": amount}
-    except Exception:
-        # Config/pricing failures must not silently lower recorded spend.
+    except Exception:  # noqa: BLE001
+        # Config/pricing failures must not silently lower recorded spend.  # noqa: BLE001
         return None
 
 
@@ -136,8 +135,8 @@ def composite_evaluator_cost(evaluator, model):
             fallback = calculate_total_cost(model, tokens)
             if fallback.get("total_cost"):
                 return fallback
-        except Exception:
-            # Cost uncertainty is recorded as such; it cannot allow the gate.
+        except Exception:  # noqa: BLE001
+            # Cost uncertainty is recorded as such; it cannot allow the gate.  # noqa: BLE001
             return None
         # A zero fallback cannot turn an absent reported amount into a known
         # zero. Preserve an explicit zero, including empty token counters.

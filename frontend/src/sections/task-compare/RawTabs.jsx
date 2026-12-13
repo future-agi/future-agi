@@ -217,9 +217,9 @@ PromptsTab.propTypes = {
 
 const KIND_ICON = {
   customer: "mdi:account-voice",
-  assistant: "mdi:robot-outline",
-  tool: "mdi:wrench-outline",
-  command: "mdi:console",
+  assistant: "solar:cpu-bolt-linear",
+  tool: "solar:settings-minimalistic-linear",
+  command: "solar:programming-linear",
 };
 const show = (v) =>
   v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -246,7 +246,7 @@ function Transcript({ lines }) {
         }}
       >
         <Iconify
-          icon="mdi:magnify"
+          icon="solar:magnifier-linear"
           width={14}
           sx={{ color: "text.disabled" }}
         />
@@ -293,7 +293,7 @@ function Transcript({ lines }) {
               +{fmtMs(x.at_ms)}
             </Box>
             <Iconify
-              icon={KIND_ICON[x.kind] ?? "mdi:circle-small"}
+              icon={KIND_ICON[x.kind] ?? "solar:record-circle-linear"}
               width={13}
               sx={{
                 flexShrink: 0,
@@ -637,7 +637,7 @@ export function JsonTab({ lanes, onOpenTrace }) {
                 size="small"
                 disabled={!l.trial?.trace_id}
                 onClick={() => onOpenTrace(l.id)}
-                endIcon={<Iconify icon="mdi:open-in-new" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
               >
                 Open full trace
               </Button>

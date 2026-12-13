@@ -35,7 +35,7 @@ export const IMPORT_OPTIONS = Object.freeze([
     id: "fromProduction",
     title: "From production traces",
     subTitle: "Import selected Observe traces, spans or session traces as rows",
-    iconify: "mdi:transit-connection-variant",
+    iconify: "solar:routing-2-linear",
     docs: `${DOCS}/features/from-traces`,
   },
   {
@@ -55,7 +55,7 @@ export const IMPORT_OPTIONS = Object.freeze([
     id: "taskSuite",
     title: "Task suite",
     subTitle: "Agent tasks with a start state and end-state checks",
-    iconify: "mdi:clipboard-check-multiple-outline",
+    iconify: "solar:clipboard-check-linear",
     datasetOnly: true,
   },
   {
@@ -65,14 +65,14 @@ export const IMPORT_OPTIONS = Object.freeze([
     subTitle: isPrototypeMode()
       ? "A public dataset at a revision; benchmarks first"
       : "A public dataset from the Hugging Face Hub",
-    iconify: "mdi:emoticon-happy-outline",
+    iconify: "solar:smile-circle-linear",
   },
   // the interface contract-8a: describe the dataset and its columns; the generator writes it.
   {
     id: "createSyntheticData",
     title: "Generate synthetic rows",
     subTitle: "Describe the rows and their columns; a model writes them",
-    iconify: "mdi:creation-outline",
+    iconify: "solar:stars-minimalistic-linear",
     datasetOnly: true,
   },
 ]);
@@ -186,7 +186,7 @@ export const ADD_ROWS_OPTIONS = Object.freeze([
     id: "paste",
     title: "Paste",
     subTitle: "CSV, TSV or JSON lines from a spreadsheet or a log",
-    iconify: "mdi:content-paste",
+    iconify: "solar:clipboard-linear",
   },
   ROW_OPTION.addFromExistingDataset,
   {
@@ -202,7 +202,7 @@ export const ADD_ROWS_OPTIONS = Object.freeze([
     title: "Generate rows",
     subTitle:
       "A model drafts rows like yours; you review them before they're added",
-    iconify: "mdi:creation-outline",
+    iconify: "solar:stars-minimalistic-linear",
   },
   ROW_OPTION["empty-row"],
 ]);

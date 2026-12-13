@@ -9,7 +9,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -57,7 +56,7 @@ function PromptField({ p, value, onChange, disabled }) {
       >
         {`Edit prompt · ${n} ${n === 1 ? "line" : "lines"}`}
       </Button>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={() => setOpen(false)}
         maxWidth="sm"
@@ -91,7 +90,7 @@ function PromptField({ p, value, onChange, disabled }) {
             Save prompt
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }

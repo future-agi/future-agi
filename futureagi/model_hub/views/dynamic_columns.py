@@ -365,7 +365,7 @@ class AddVectorDBColumnView(APIView):
             # with that reason instead of a passing cell holding the text.
             raise
         except Exception as e:
-            logger.exception(f"Error in vector embedding database: {str(e)}")
+            logger.exception(f"Error in vector embedding database: {str(e)}")  # noqa: G004
             return str(e)
 
     def _query_pinecone(
@@ -1635,7 +1635,7 @@ class ExecutePythonCodeView(PlatformFeatureLimited, APIView):
             try:
                 if "new_column" in locals():
                     new_column.delete()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
             return self._gm.bad_request(SCOPE_DENIED)
         except Exception as e:
@@ -2064,7 +2064,7 @@ class GetOperationConfigView(APIView):
 
         except PermissionDenied:
             return self._gm.bad_request(SCOPE_DENIED)
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Neither exception text nor traceback locals may contain saved refs.
             logger.error("Error in getting operation configurations")
             return self._gm.internal_server_error_response(
@@ -3833,7 +3833,7 @@ def add_vector_db_column_async(
                         else:
                             total_processed += 1
                         logger.error(
-                            f"Created new cell for row {row.id} in column {new_column_id} during rerun"
+                            f"Created new cell for row {row.id} in column {new_column_id} during rerun"  # noqa: G004
                         )
 
                 except Exception as e:

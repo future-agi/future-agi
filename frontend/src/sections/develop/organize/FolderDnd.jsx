@@ -155,7 +155,7 @@ export function DatasetDragHandle({ row }) {
       {...attributes}
       {...listeners}
     >
-      <Iconify icon="mdi:drag-vertical" width={16} />
+      <Iconify icon="solar:hamburger-menu-linear" width={16} />
     </IconButton>
   );
 }

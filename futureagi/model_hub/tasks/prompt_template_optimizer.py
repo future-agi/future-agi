@@ -924,7 +924,7 @@ def _fail_run_without_retry(optimize_dataset, client, exc):
         refusal = {"message": exc.message, "type": exc.code}
     if refusal is None and sent > 0:
         logger.exception(
-            f"Prompt Template optimization {optimize_dataset.id} stopped after "
+            f"Prompt Template optimization {optimize_dataset.id} stopped after "  # noqa: G004
             f"{sent} model calls: {str(exc)}"
         )
         refusal = {
@@ -935,7 +935,7 @@ def _fail_run_without_retry(optimize_dataset, client, exc):
         if _is_transient(exc):
             return
         logger.exception(
-            f"Prompt Template optimization {optimize_dataset.id} could not "
+            f"Prompt Template optimization {optimize_dataset.id} could not "  # noqa: G004
             f"start: {str(exc)}"
         )
         refusal = {"message": COULD_NOT_START_MESSAGE, "type": "CouldNotStart"}
@@ -943,7 +943,7 @@ def _fail_run_without_retry(optimize_dataset, client, exc):
         optimize_dataset.mark_as_failed(refusal["message"])
     except Exception:
         logger.exception(
-            f"Prompt Template optimization {optimize_dataset.id} could not be "
+            f"Prompt Template optimization {optimize_dataset.id} could not be "  # noqa: G004
             "marked failed; it is not retried"
         )
     from temporalio import exceptions as temporal_exceptions
@@ -1028,7 +1028,7 @@ def _stop_a_retry_after_model_calls(optimize_dataset):
         return False
     status = optimize_dataset.status
     logger.warning(
-        f"Prompt Template optimization {optimize_dataset.id} was retried after "
+        f"Prompt Template optimization {optimize_dataset.id} was retried after "  # noqa: G004
         f"its model calls had started (status {status}); it is not run again"
     )
     if status == OptimizeDataset.StatusType.COMPLETED:

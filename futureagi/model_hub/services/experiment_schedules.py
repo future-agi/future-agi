@@ -197,7 +197,7 @@ def dispatch_due_schedules(*, now=None):
             run_id = start_scheduled_run(
                 experiment, version, slot_key(experiment.id, slot)
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             ExperimentSchedule.no_workspace_objects.filter(
                 pk=schedule_id, last_slot_at=slot
             ).update(last_slot_at=previous)
@@ -301,7 +301,7 @@ def check_finished_runs():
             continue
         try:
             counts = regression_counts(schedule.experiment, run.id)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             logger.warning(
                 "experiment_schedule_check_failed",
                 experiment_id=str(schedule.experiment_id),
@@ -327,14 +327,14 @@ def _deliver(schedule, payload):
     if schedule.notification_emails:
         try:
             send_alert_email(list(schedule.notification_emails), dict(payload))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             logger.error(
                 "experiment_alert_email_failed", error_type=type(error).__name__
             )
     if schedule.webhook_url:
         try:
             send_alert_webhook(schedule.webhook_url, dict(payload))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             logger.error(
                 "experiment_alert_webhook_failed", error_type=type(error).__name__
             )

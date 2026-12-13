@@ -1,4 +1,4 @@
-"""Inspect, encrypt, repair, or revert model-hub provider keys at rest."""
+"""Inspect, encrypt, repair, or revert model-hub provider keys at rest."""  # noqa: FORMAT
 
 import base64
 
@@ -15,11 +15,15 @@ KEY_TARGETS = (
 
 
 def _decode_legacy_base64(value):
-    if not isinstance(value, str) or not value or value.startswith(key_at_rest.ENCRYPTED_PREFIX):
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.startswith(key_at_rest.ENCRYPTED_PREFIX)
+    ):  # noqa: BLE001
         return None
     try:
         decoded = base64.b64decode(value.encode("utf-8"), validate=True).decode("utf-8")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     return decoded
 
@@ -235,7 +239,9 @@ class Command(BaseCommand):
                     if not leg:
                         continue
                     new_val = key_at_rest.encrypt_tree(val)
-                    model._base_manager.filter(pk=row.pk).update(**{field_name: new_val})
+                    model._base_manager.filter(pk=row.pk).update(
+                        **{field_name: new_val}
+                    )
                     encrypted += 1
             self.stdout.write(f"model_hub keys at rest: {encrypted} row(s) encrypted.")
             return
@@ -251,6 +257,10 @@ class Command(BaseCommand):
                     continue
                 new_val, changed = _to_legacy_value(val)
                 if changed:
-                    model._base_manager.filter(pk=row.pk).update(**{field_name: new_val})
+                    model._base_manager.filter(pk=row.pk).update(
+                        **{field_name: new_val}
+                    )
                     reverted += 1
-        self.stdout.write(f"model_hub keys at rest: {reverted} row(s) reverted to legacy.")
+        self.stdout.write(
+            f"model_hub keys at rest: {reverted} row(s) reverted to legacy."
+        )

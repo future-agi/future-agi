@@ -15,7 +15,7 @@ import { isPrototypeMode } from "src/utils/prototype";
 export const COLLAB_CATEGORY = Object.freeze({
   key: "collaboration",
   label: "Collaboration",
-  icon: "mdi:account-group-outline",
+  icon: "solar:users-group-rounded-linear",
 });
 
 export const COLLAB_FIELD = Object.freeze({

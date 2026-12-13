@@ -249,7 +249,7 @@ def _exchange(payload):
 def _worker():
     try:
         result = _exchange(jsonlib.load(sys.stdin))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         # Do not copy exception text: it can contain a URL, credentials or data.
         result = {
             "error": str(exc)

@@ -1,4 +1,4 @@
-# views.py
+# views.py  # noqa: FORMAT
 import hashlib
 import io
 import json
@@ -657,7 +657,7 @@ def _can_persist_experiment_comparison(request, experiment) -> bool:
 
             access = _dataset_sharing.access_view(request, dataset)
             return bool(access["me"]["perms"].get("edit"))
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Fail closed on ACL lookup errors for real dataset records.
             return False
     return True
@@ -4753,11 +4753,11 @@ class ExperimentsTableV2View(APIView):
                 .first()
             )
             if existing:
+
                 def _existing_response(prev_state=None):
-                    wf_id = (
-                        (prev_state or {}).get("workflow_id")
-                        or (prev_state or {}).get("admission_id")
-                    )
+                    wf_id = (prev_state or {}).get("workflow_id") or (
+                        prev_state or {}
+                    ).get("admission_id")
                     return self._gm.success_response(
                         {
                             "id": str(existing.id),
@@ -7270,7 +7270,7 @@ class ExperimentRerunV2View(APIView):
                 cancelled_ids.append(str(experiment.id))
             except target_admission.AgentTargetNotQualified as error:
                 return target_admission.refusal_response(error)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 unconfirmed = True
                 logger.warning(
                     "Rerun admission unconfirmed",
@@ -8439,7 +8439,7 @@ class ExperimentRerunCellsV2View(APIView):
             )
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             logger.warning(
                 "Subset admission unconfirmed",
                 experiment_id=str(experiment.id),

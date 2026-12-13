@@ -1629,7 +1629,7 @@ class AddRowsFromFile(CreateAPIView):
                                 _record_media_upload(uploaded, image_url, image_key)
                                 cell_value = image_url
                             except Exception as e:
-                                logger.error(f"Error uploading image: {str(e)}")
+                                logger.error(f"Error uploading image: {str(e)}")  # noqa: G004
                                 upload_errors[f"Row {row_number}, {column_name}"] = [
                                     _media_upload_failure_message("image", e)
                                 ]
@@ -1650,7 +1650,7 @@ class AddRowsFromFile(CreateAPIView):
                                 cell_value = audio_url
                             except Exception as e:
                                 logger.exception(
-                                    f"Error in uploading audio to s3: {str(e)}"
+                                    f"Error in uploading audio to s3: {str(e)}"  # noqa: G004
                                 )
                                 upload_errors[f"Row {row_number}, {column_name}"] = [
                                     _media_upload_failure_message("audio", e)
@@ -1679,7 +1679,7 @@ class AddRowsFromFile(CreateAPIView):
                                     }
                                 )
                             except Exception as e:
-                                logger.error(f"Error uploading document: {str(e)}")
+                                logger.error(f"Error uploading document: {str(e)}")  # noqa: G004
                                 upload_errors[f"Row {row_number}, {column_name}"] = [
                                     _media_upload_failure_message("document", e)
                                 ]
@@ -6714,7 +6714,7 @@ class AddDataRowsView(APIView):
                     )
                 except Exception as e:
                     logger.error(
-                        f"Error processing {column.data_type} for column {column.name}: {str(e)}"
+                        f"Error processing {column.data_type} for column {column.name}: {str(e)}"  # noqa: G004
                     )
                     raise _MediaUploadError(
                         _media_upload_failure_message("image", e)
@@ -6731,7 +6731,7 @@ class AddDataRowsView(APIView):
                     )
                 except Exception as e:
                     logger.error(
-                        f"Error processing {column.data_type} for column {column.name}: {str(e)}"
+                        f"Error processing {column.data_type} for column {column.name}: {str(e)}"  # noqa: G004
                     )
                     raise _MediaUploadError(
                         _media_upload_failure_message("audio", e)
@@ -14509,8 +14509,8 @@ def run_evaluation_task(evaluation_data):
                             # Can only remove the Jev label from what the
                             # column gives.
                             api_call_type = _without_unconfigured_jev_label(
-                                _get_api_call_type(column_model),  # noqa: F405
-                                column_model,  # noqa: F405
+                                api_call_type,
+                                charged_model,
                                 metric.template,
                                 metric.config,
                             )
@@ -14619,6 +14619,11 @@ def run_evaluation_task(evaluation_data):
                         futures[future] = (metric_id, list(row_ids), True)
                         continue
 
+                    stamped_version_number = (
+                        stamped_version.version_number
+                        if stamped_version is not None
+                        else None
+                    )
                     if stamped_version_number is not None:
                         runner_args["version_number"] = stamped_version_number
                     for row_id in row_ids:
@@ -15556,7 +15561,7 @@ class GetCompareDatasetRow(APIView):
                 str(row_id) not in (metadata.get("file_row_ids") or {})
             ):
                 logger.info(
-                    f"Comparison metadata still processing for compare_id: {compare_id} and row_id: {row_id}"
+                    f"Comparison metadata still processing for compare_id: {compare_id} and row_id: {row_id}"  # noqa: G004
                 )
                 return Response(
                     {
@@ -16605,9 +16610,12 @@ class CompareDatasetsView(APIView):
                     end_page - 1, int(metadata.get("total_pages", 0))
                 )
                 loop_start = time.time()
-                while metadata.get("status") != "completed" and metadata.get(
-                    "total_processed", 0
-                ) < min(end_page - 1, int(metadata.get("total_pages", 0))):
+                while metadata.get("status") not in (
+                    "completed",
+                    "failed",
+                ) and int(metadata.get("total_processed") or 0) < min(
+                    end_page - 1, int(metadata.get("total_pages") or 0)
+                ):
                     logger.info("waiting for files to be created")
                     metadata = self.read_metadata_safely(metadata_path)
                     if time.time() - loop_start > 300:

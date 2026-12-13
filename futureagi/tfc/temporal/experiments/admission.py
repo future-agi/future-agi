@@ -1,4 +1,4 @@
-"""Recover ambiguous experiment starts by durable submission identity."""
+"""Recover ambiguous experiment starts by durable submission identity."""  # noqa: FORMAT
 
 import asyncio
 
@@ -20,7 +20,9 @@ def _ensure_targets_admitted_sync(workflow_input, http_admission_id=None):
                 ensure_http_mutation_admitted,
             )
 
-            ensure_http_mutation_admitted(str(workflow_input.experiment_id), http_admission_id)
+            ensure_http_mutation_admitted(
+                str(workflow_input.experiment_id), http_admission_id
+            )
             return
         ensure_v2_run_admitted(
             str(workflow_input.experiment_id),
@@ -47,7 +49,9 @@ async def _ensure_targets_admitted(workflow_input, http_admission_id=None):
     )
 
 
-async def admit_v2_workflow(workflow_input, admission_id, task_queue, *, http_admission_id=None):
+async def admit_v2_workflow(
+    workflow_input, admission_id, task_queue, *, http_admission_id=None
+):
     from tfc.temporal.experiments.workflows import RunExperimentV2Workflow
 
     if http_admission_id is not None and http_admission_id != admission_id:

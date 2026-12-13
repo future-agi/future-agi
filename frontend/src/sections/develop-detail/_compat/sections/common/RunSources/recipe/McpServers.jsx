@@ -14,7 +14,6 @@ import {
   Checkbox,
   Chip,
   Collapse,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -85,7 +84,7 @@ function AddMcpDialog({ open, onClose, onAdd, taken }) {
   const names = tools ?? mcpTestTools(draft);
   const server = { ...draft, tools: names.length, tool_names: names };
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => {
         reset();
@@ -182,7 +181,7 @@ function AddMcpDialog({ open, onClose, onAdd, taken }) {
           Add server
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 AddMcpDialog.propTypes = {
@@ -223,7 +222,7 @@ export default function McpServers({ servers, onChange, readOnly }) {
                 <Chip
                   size="small"
                   variant="outlined"
-                  icon={<Iconify icon="mdi:tools" width={14} />}
+                  icon={<Iconify icon="solar:tuning-linear" width={14} />}
                   label={mcpLine(s)}
                   onDelete={
                     readOnly || s.from === "environment"
@@ -258,7 +257,7 @@ export default function McpServers({ servers, onChange, readOnly }) {
         {readOnly ? null : (
           <Button
             size="small"
-            startIcon={<Iconify icon="mdi:plus" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setOpen(true)}
             sx={{ typography: "s2", minWidth: 0, px: 0.75 }}
             data-testid="add-mcp"

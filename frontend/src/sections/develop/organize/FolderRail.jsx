@@ -129,7 +129,7 @@ export default function FolderRail({
       <RailRow
         label="All datasets"
         count={allCount}
-        icon="mdi:database-outline"
+        icon="solar:database-linear"
         selected={is("all")}
         onClick={() => onPick({ kind: "all" })}
         menuRoom={menuRoom}
@@ -138,7 +138,7 @@ export default function FolderRail({
         <RailRow
           label="Starred"
           count={starredCount}
-          icon="mdi:star-outline"
+          icon="solar:star-linear"
           selected={is("starred")}
           onClick={() => onPick({ kind: "starred" })}
           menuRoom={menuRoom}
@@ -150,7 +150,7 @@ export default function FolderRail({
             label={r.name}
             count={r.total}
             depth={r.depth - 1}
-            icon="mdi:folder-outline"
+            icon="solar:folder-linear"
             selected={is("folder", r.path)}
             onClick={() => onPick({ kind: "folder", path: r.path })}
             menuRoom={menuRoom}
@@ -173,7 +173,7 @@ export default function FolderRail({
                     color: "text.secondary",
                   }}
                 >
-                  <Iconify icon="mdi:dots-horizontal" width={16} />
+                  <Iconify icon="solar:menu-dots-bold" width={16} />
                 </IconButton>
               ) : null
             }
@@ -184,7 +184,7 @@ export default function FolderRail({
         <RailRow
           label="No folder"
           count={noFolderCount}
-          icon="mdi:folder-off-outline"
+          icon="solar:folder-error-linear"
           selected={is("none")}
           onClick={() => onPick({ kind: "none" })}
           menuRoom={menuRoom}

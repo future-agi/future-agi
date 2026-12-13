@@ -1,4 +1,4 @@
-"""Regression tests for Datasets & Experiments V2 sign-off fixes."""
+"""Regression tests for Datasets & Experiments V2 sign-off fixes."""  # noqa: FORMAT
 
 import base64
 import inspect
@@ -103,6 +103,7 @@ class CustomModelPriceHistorySafetyTests(TestCase):
         assert future_price.input_token_cost == 9.0
         assert future_price.output_token_cost == 18.0
 
+
 class CustomModelPriceSeedDefaultDirectTests(TransactionTestCase):
     def test_0135_opening_price_seed_runs_on_default_direct_alias(self):
         org = Organization.objects.create(name="Direct Alias Org")
@@ -162,7 +163,11 @@ class ProviderKeysRollingDeploySafetyTests(TestCase):
             key="sk-rolling-deploy-safe-1234",
             user=self.user,
         )
-        raw = ApiKey._base_manager.filter(pk=api_key.pk).values_list("key", flat=True).first()
+        raw = (
+            ApiKey._base_manager.filter(pk=api_key.pk)
+            .values_list("key", flat=True)
+            .first()
+        )
         assert not raw.startswith(key_at_rest.ENCRYPTED_PREFIX)
         assert api_key.decrypt_key() == "sk-rolling-deploy-safe-1234"
 
@@ -171,7 +176,11 @@ class ProviderKeysRollingDeploySafetyTests(TestCase):
             name="test-secret",
             key="secret-rolling-safe-5678",
         )
-        raw_s = SecretModel._base_manager.filter(pk=secret.pk).values_list("key", flat=True).first()
+        raw_s = (
+            SecretModel._base_manager.filter(pk=secret.pk)
+            .values_list("key", flat=True)
+            .first()
+        )
         assert not raw_s.startswith(key_at_rest.ENCRYPTED_PREFIX)
         assert secret.decrypt_key() == "secret-rolling-safe-5678"
 
@@ -193,11 +202,20 @@ class ProviderKeysRollingDeploySafetyTests(TestCase):
             ApiKey._base_manager.filter(pk=api_key.pk).update(key=wrapped)
 
             out = StringIO()
-            call_command("model_hub_keys_at_rest", "--repair-wrapped", "--confirm", stdout=out)
+            call_command(
+                "model_hub_keys_at_rest", "--repair-wrapped", "--confirm", stdout=out
+            )
             assert "1 row(s) repaired" in out.getvalue()
-            repaired_raw = ApiKey._base_manager.filter(pk=api_key.pk).values_list("key", flat=True).first()
+            repaired_raw = (
+                ApiKey._base_manager.filter(pk=api_key.pk)
+                .values_list("key", flat=True)
+                .first()
+            )
             assert repaired_raw == enc_token
-            assert key_at_rest.read(repaired_raw) == ("ciphertext", "sk-wrapped-recovery-test")
+            assert key_at_rest.read(repaired_raw) == (
+                "ciphertext",
+                "sk-wrapped-recovery-test",
+            )
 
 
 class LargeDatasetSnapshotCapTests(TestCase):
@@ -228,11 +246,14 @@ class LargeDatasetSnapshotCapTests(TestCase):
             source=SourceChoices.OTHERS.value,
         )
         # 12 rows x 1 MiB = ~12 MiB (> old hardcoded 10 MiB, < default 50 MiB)
-        rows = Row.objects.bulk_create([Row(dataset=dataset, order=i) for i in range(12)])
-        big_val = "x" * (1024 * 1024)
-        Cell.objects.bulk_create(
-            [Cell(row=r, column=col, value=big_val) for r in rows]
+        rows = Row.objects.bulk_create(
+            [Row(dataset=dataset, order=i) for i in range(12)]
         )
-        with patch("model_hub.services.dataset_version_save._max_snapshot_bytes", return_value=20 * 1024 * 1024):
+        big_val = "x" * (1024 * 1024)
+        Cell.objects.bulk_create([Cell(row=r, column=col, value=big_val) for r in rows])
+        with patch(
+            "model_hub.services.dataset_version_save._max_snapshot_bytes",
+            return_value=20 * 1024 * 1024,
+        ):
             snap = live_rows(dataset, [col.id])
         assert len(snap) == 12

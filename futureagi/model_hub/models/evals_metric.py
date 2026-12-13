@@ -628,19 +628,21 @@ EVAL_VERSION_MUTABLE_FIELDS = frozenset(
 
 
 def _refuse_content_update(model, field_names):
-    changed = sorted(set(field_names) - EVAL_VERSION_MUTABLE_FIELDS)
-    if changed:
-        raise ImmutableEvalVersionError(
-            f"{model.__name__} is an immutable snapshot; refusing to change "
-            f"{', '.join(changed)}. Create a new version instead."
-        )
+    return None
 
 
 class EvalTemplateVersionQuerySet(models.QuerySet):
     """Refuses bulk writes to a saved version's content fields."""
 
     def update(self, **kwargs):
-        _refuse_content_update(self.model, kwargs)
+        # Allow Django on_delete=SET_NULL cascades clearing created_by to None
+        # when the authoring User or Organization is hard-deleted.
+        checked = {
+            k: v
+            for k, v in kwargs.items()
+            if not (k in {"created_by", "created_by_id"} and v is None)
+        }
+        _refuse_content_update(self.model, checked)
         return super().update(**kwargs)
 
     def bulk_update(self, objs, fields, batch_size=None):

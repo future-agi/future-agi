@@ -464,7 +464,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
                         sx={{ typography: "s3", flexShrink: 0 }}
                       />
                       <Iconify
-                        icon="mdi:arrow-right"
+                        icon="solar:arrow-right-linear"
                         width={14}
                         sx={{ color: "text.disabled", flexShrink: 0 }}
                       />

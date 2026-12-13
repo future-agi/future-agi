@@ -520,7 +520,7 @@ const VariableMappingTable = ({
                 </Box>
                 <Box sx={{ ...cell, justifyContent: "center" }}>
                   <Iconify
-                    icon={ok && !rename ? "mdi:check-circle" : "mdi:alert"}
+                    icon={ok && !rename ? "solar:check-circle-bold" : "solar:danger-triangle-bold"}
                     width={16}
                     sx={{
                       color: ok && !rename ? "success.main" : "warning.main",
@@ -533,7 +533,7 @@ const VariableMappingTable = ({
                     sx={{ ...cell, gridColumn: "1 / -1", gap: 0.75, py: 0.75 }}
                   >
                     <Iconify
-                      icon="mdi:alert"
+                      icon="solar:danger-triangle-bold"
                       width={14}
                       sx={{ color: "warning.main", flexShrink: 0 }}
                     />
@@ -575,7 +575,7 @@ const VariableMappingTable = ({
               data-testid="modality-warning"
             >
               <Iconify
-                icon="mdi:alert"
+                icon="solar:danger-triangle-bold"
                 width={14}
                 sx={{ color: "warning.main", flexShrink: 0 }}
               />

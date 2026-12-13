@@ -1,4 +1,4 @@
-import json
+import json  # noqa: FORMAT
 import re
 import threading
 import unicodedata
@@ -194,10 +194,9 @@ try:
     from tfc.utils.tenant_scope import scope_to_caller
 except ImportError:
     from model_hub._compat.tenant_scope import scope_to_caller
-from tracer.models.observation_span import EvalLogger
+from tracer.models.observation_span import EvalLogger  # noqa: I001
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
-
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
@@ -5116,7 +5115,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             .select_related("queue", "assigned_to")
             .order_by("queue__name", "order")
         )
-
 
         # Helper to build labels list and existing scores for a queue
         def _build_queue_entry(

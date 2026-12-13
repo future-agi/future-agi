@@ -1,6 +1,6 @@
-"""Bounded source previews for Observe-to-dataset imports."""
+"""Bounded source previews for Observe-to-dataset imports."""  # noqa: FORMAT
 
-from collections import Counter
+from collections import Counter  # noqa: I001
 from datetime import UTC, timedelta
 
 from django.db.models import Q
@@ -12,6 +12,7 @@ from tracer.serializers.filters import BoundedFilterListField
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import _FINAL_SKIP_INDEX_SETTINGS
+
 try:
     from tracer.services.eval_quality import pg_scored_q
 except ImportError:
@@ -388,7 +389,8 @@ def validate_import_mapping(mapping, *, new_columns=True, session_fields=False):
     supported_fields = (
         {"turns", "session_id", "user_id", "metrics"}
         if session_fields
-        else set(_EXPORT_FIELD_COLUMNS) | {
+        else set(_EXPORT_FIELD_COLUMNS)
+        | {
             "child_spans",
             "eval_metrics",
             "annotation_metrics",

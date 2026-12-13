@@ -3291,7 +3291,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                         "code": PROVIDER_FAILED,
                         "message": PROVIDER_FAILED_MESSAGE,
                     }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             # Canonical errors are bounded and do not copy provider credentials or
             # request payloads. The existing classic cell keeps its error shape.
             # The row's words come from a code its exception's type chooses.

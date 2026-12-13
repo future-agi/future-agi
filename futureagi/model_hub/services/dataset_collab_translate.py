@@ -174,7 +174,7 @@ def translation_model(dataset):
 def model_for(dataset):
     try:
         return translation_model(dataset)
-    except Exception:
+    except Exception:  # noqa: BLE001
         raise TranslationError(
             "Translation model availability is unavailable.", 503
         ) from None
@@ -671,7 +671,7 @@ def translate(dataset, row, columns, data):
     if missing:
         try:
             output, amount = run_translation(dataset, model, missing, target)
-        except Exception:
+        except Exception:  # noqa: BLE001
             raise TranslationError(
                 "Translation failed. Please try again.", 502
             ) from None

@@ -1247,9 +1247,19 @@ class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
     result = serializers.ListField(child=serializers.JSONField())
 
 
+class QueueJsonResultSerializer(serializers.Serializer):
+    status = serializers.CharField(required=False, allow_blank=True)
+    count = serializers.IntegerField(required=False)
+    created = serializers.IntegerField(required=False)
+    updated = serializers.IntegerField(required=False)
+    items = serializers.ListField(child=serializers.DictField(), required=False)
+    pairs = serializers.ListField(child=serializers.DictField(), required=False)
+    results = serializers.ListField(child=serializers.DictField(), required=False)
+
+
 class QueueJsonResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
-    result = serializers.JSONField()
+    result = QueueJsonResultSerializer()
 
 
 class QueueAnalyticsThroughputDailySerializer(serializers.Serializer):

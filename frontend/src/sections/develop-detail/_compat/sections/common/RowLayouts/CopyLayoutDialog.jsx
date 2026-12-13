@@ -10,7 +10,6 @@ import {
   Alert,
   Autocomplete,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -84,7 +83,7 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
   };
   if (!view) return null;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -191,7 +190,7 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
           </Button>
         )}
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

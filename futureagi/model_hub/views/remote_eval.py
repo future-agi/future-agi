@@ -1,38 +1,40 @@
+from tfc.utils.api_contracts import validated_request
+
 """Remote eval authoring, one-row tests and background run scoring."""
 
-import copy
-import secrets
-from datetime import timedelta
-from urllib.parse import urlsplit
+import copy  # noqa: E402
+import secrets  # noqa: E402
+from datetime import timedelta  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
 
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
-from django.utils import timezone
-from rest_framework.exceptions import NotFound, ValidationError
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
+from django.core.exceptions import ValidationError as DjangoValidationError  # noqa: E402
+from django.db import transaction  # noqa: E402
+from django.utils import timezone  # noqa: E402
+from rest_framework.exceptions import NotFound, ValidationError  # noqa: E402
+from rest_framework.permissions import IsAuthenticated  # noqa: E402
+from rest_framework.response import Response  # noqa: E402
+from rest_framework.views import APIView  # noqa: E402
 
-from integrations.services.credentials import CredentialManager
-from model_hub.models.choices import OwnerChoices
-from model_hub.models.develop_dataset import Cell, Dataset, Row
-from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
-from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
-from model_hub.serializers.remote_eval import (
+from integrations.services.credentials import CredentialManager  # noqa: E402
+from model_hub.models.choices import OwnerChoices  # noqa: E402
+from model_hub.models.develop_dataset import Cell, Dataset, Row  # noqa: E402
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion  # noqa: E402
+from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob  # noqa: E402
+from model_hub.serializers.remote_eval import (  # noqa: E402
     RemoteSaveSerializer,
     RemoteScoreRunSerializer,
     RemoteTestSerializer,
 )
-from model_hub.services.remote_eval import (
+from model_hub.services.remote_eval import (  # noqa: E402
     call_scorer,
     mapped_inputs,
     prepare_definition,
     public_auth,
     validate_task_budget,
 )
-from model_hub.services.remote_eval_runs import options, scoped_runs, selected_run
-from model_hub.utils.eval_validators import validate_eval_name
-from model_hub.views.composite_jury import jury_scope
+from model_hub.services.remote_eval_runs import options, scoped_runs, selected_run  # noqa: E402
+from model_hub.utils.eval_validators import validate_eval_name  # noqa: E402
+from model_hub.views.composite_jury import jury_scope  # noqa: E402
 
 
 def validated(serializer_class, data):
@@ -136,6 +138,7 @@ def save_definition(template, remote, credentials, request):
 class RemoteCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @validated_request(RemoteSaveSerializer, strict_request_validation=False)
     def post(self, request):
         org, workspace = jury_scope(request)
         data = validated(RemoteSaveSerializer, request.data)
@@ -210,6 +213,7 @@ class RemoteDetailView(APIView):
                 )
         return Response({"result": result})
 
+    @validated_request(RemoteSaveSerializer, strict_request_validation=False)
     def patch(self, request, template_id):
         data = validated(RemoteSaveSerializer, request.data)
         with transaction.atomic():
@@ -245,6 +249,7 @@ class RemoteDetailView(APIView):
 class RemoteTestView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @validated_request(RemoteTestSerializer, strict_request_validation=False)
     def post(self, request):
         org, workspace = jury_scope(request)
         data = validated(RemoteTestSerializer, request.data)
@@ -298,6 +303,7 @@ class RemoteTestView(APIView):
 class RemoteScoreRunView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @validated_request(RemoteScoreRunSerializer, strict_request_validation=False)
     def post(self, request, template_id):
         from model_hub.tasks.remote_eval import score_remote_run
 
@@ -333,7 +339,7 @@ class RemoteScoreRunView(APIView):
             def enqueue():
                 try:
                     score_remote_run.delay(str(job.id))
-                except Exception:
+                except Exception:  # noqa: BLE001
                     RemoteEvalJob.objects.filter(id=job.id).update(
                         status="failed", error="Could not queue remote scoring."
                     )

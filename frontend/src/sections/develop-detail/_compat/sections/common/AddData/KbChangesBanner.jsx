@@ -138,7 +138,7 @@ export default function KbChangesBanner({ datasetId, canWrite = true }) {
           flexShrink: 0,
         }}
       >
-        <Iconify icon="mdi:book-alert-outline" width={16} />
+        <Iconify icon="solar:book-2-linear" width={16} />
         <Typography typography="s2" noWrap>
           {`Knowledge base has ${newPassages} ${newPassages === 1 ? "passage" : "passages"} this dataset doesn't cite yet`}
         </Typography>
@@ -174,7 +174,7 @@ export default function KbChangesBanner({ datasetId, canWrite = true }) {
         flexShrink: 0,
       }}
     >
-      <Iconify icon="mdi:book-alert-outline" width={16} />
+      <Iconify icon="solar:book-2-linear" width={16} />
       <Typography typography="s2" noWrap>
         {`${stale.map((s) => s.kb_name).join(", ")} changed · ${count} ${count === 1 ? "golden cites a changed passage" : "goldens cite changed passages"}`}
       </Typography>

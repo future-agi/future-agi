@@ -335,7 +335,7 @@ def _materialise_image_slot(claim, dataset, column, row_id, value):
     except ValueError as e:
         # A rejected input, put or publish is a visible cell error. A
         # rejected publish leaves its usage owed on the claim.
-        logger.exception(f"huggingface: Error uploading image: {str(e)}")
+        logger.exception(f"huggingface: Error uploading image: {str(e)}")  # noqa: G004
         write_cell("", CellStatus.ERROR.value, {"reason": str(e)})
         return
     write_cell(claim.image_url, CellStatus.PASS.value, {})

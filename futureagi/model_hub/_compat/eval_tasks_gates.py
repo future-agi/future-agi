@@ -1,6 +1,6 @@
 """Pre-evaluation task gates. Recorded cost, not projected provider charges."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from tracer.services.eval_quality import pg_scored_q
@@ -106,7 +106,7 @@ def upstream_gate(task, entry, *, attempt=1, wait_in_flight=False):
 
 
 def week_start(now):
-    now = now.astimezone(timezone.utc)
+    now = now.astimezone(UTC)  # noqa: UP017
     return now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
         days=now.weekday()
     )
@@ -134,10 +134,8 @@ def spend_gate(task, *, now=None, reader=None):
     limit = getattr(task, "weekly_spend_limit_usd", None)
     if limit is None:
         return None
-    total = (reader or recorded_spend)(
-        task.id, week_start(now or datetime.now(timezone.utc))
-    )
-    if total is None:
+    total = (reader or recorded_spend)(task.id, week_start(now or datetime.now(UTC)))
+    if total is None:  # noqa: UP017
         return "spend unknown"
     return SPEND_REASON if total >= Decimal(str(limit)) else None
 

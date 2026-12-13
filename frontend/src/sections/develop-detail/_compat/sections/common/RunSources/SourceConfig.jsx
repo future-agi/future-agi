@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -817,7 +816,7 @@ export default function SourceConfig({
                 setPendingSim(true);
                 if (standIn === "terminal") revealStep("run");
               }}
-              startIcon={<Iconify icon="mdi:play-outline" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={16} />}
               data-testid="footer-simulate"
               title={
                 standIn === "terminal"
@@ -854,7 +853,7 @@ export default function SourceConfig({
               data-testid="try-one-row"
               startIcon={
                 scriptTry ? (
-                  <Iconify icon="mdi:content-copy" width={14} />
+                  <Iconify icon="solar:copy-linear" width={14} />
                 ) : undefined
               }
               sx={{
@@ -1021,7 +1020,7 @@ export default function SourceConfig({
                 aria-label="Run it options"
                 onClick={(e) => setMenu(e.currentTarget)}
               >
-                <Iconify icon="mdi:dots-horizontal" width={18} />
+                <Iconify icon="solar:menu-dots-bold" width={18} />
               </IconButton>
               <Menu
                 open={Boolean(menu)}
@@ -1266,7 +1265,7 @@ export default function SourceConfig({
         {footerEl ? createPortal(footer, footerEl) : footer}
       </React.Fragment>
 
-      <Dialog
+      <ClosableDialog
         open={yaml}
         onClose={() => setYaml(false)}
         maxWidth="sm"
@@ -1310,7 +1309,7 @@ export default function SourceConfig({
             copyTooltip="Copy run config"
           />
         </DialogContent>
-      </Dialog>
+      </ClosableDialog>
     </Stack>
   );
 }

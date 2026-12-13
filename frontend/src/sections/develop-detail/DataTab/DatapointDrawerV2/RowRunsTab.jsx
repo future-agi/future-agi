@@ -78,7 +78,7 @@ const MenuSelect = ({ prefix, value, options, onChange }) => {
         size="small"
         color="inherit"
         onClick={(e) => setAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         sx={{ typography: "s2", color: "text.secondary", px: 1 }}
       >
         {prefix}:&nbsp;
@@ -580,7 +580,7 @@ const RowRunsTab = ({
                   }
                   onClick={() => openSideBySide(picks)}
                   startIcon={
-                    <Iconify icon="mdi:compare-horizontal" width={16} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
                   }
                   data-testid="row-runs-side-by-side"
                   sx={{ whiteSpace: "nowrap" }}

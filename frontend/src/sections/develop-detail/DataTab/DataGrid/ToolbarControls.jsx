@@ -117,7 +117,7 @@ export const FailedOnlyChip = ({
           >
             {on ? null : (
               <Iconify
-                icon="mdi:close-circle-outline"
+                icon="solar:close-circle-linear"
                 width={16}
                 sx={{ color: off ? "text.disabled" : "text.secondary" }}
               />
@@ -139,7 +139,7 @@ export const FailedOnlyChip = ({
             )}
             {on ? (
               <Iconify
-                icon="mdi:check"
+                icon="solar:check-linear"
                 width={14}
                 aria-hidden
                 sx={{ ml: -0.25 }}
@@ -164,7 +164,7 @@ export const FailedOnlyChip = ({
                 borderColor: border,
               }}
             >
-              <Iconify icon="mdi:chevron-down" width={16} />
+              <Iconify icon="solar:alt-arrow-down-linear" width={16} />
             </ButtonBase>
           </span>
         </CustomTooltip>
@@ -191,7 +191,7 @@ export const FailedOnlyChip = ({
           }}
         >
           <ListItemIcon sx={{ minWidth: 28 }}>
-            {on && !narrowed && <Iconify icon="mdi:check" width={16} />}
+            {on && !narrowed && <Iconify icon="solar:check-linear" width={16} />}
           </ListItemIcon>
           <ListItemText
             primary="Any eval"
