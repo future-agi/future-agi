@@ -66,7 +66,15 @@ def _account(organization, email, is_active=True, invited_by=None):
 
 def _invitee(organization, inviter):
     """An invited account still waiting on its first activation."""
-    return _account(organization, INVITEE, is_active=False, invited_by=inviter)
+    account = _account(organization, INVITEE, is_active=False, invited_by=inviter)
+    OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=INVITEE,
+        level=Level.MEMBER,
+        invited_by=inviter,
+        status=InviteStatus.PENDING,
+    )
+    return account
 
 
 def _events(logs, name):
@@ -376,13 +384,6 @@ class TestInviteMailFailureResponses:
 
     def test_user_resend_answers_with_fixed_text(self, auth_client, user, organization):
         invitee = _invitee(organization, user)
-        OrganizationInvite.objects.create(
-            organization=organization,
-            target_email=INVITEE,
-            level=Level.MEMBER,
-            invited_by=user,
-            status=InviteStatus.PENDING,
-        )
         sent: dict = {}
         with (
             patch(
