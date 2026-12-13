@@ -994,6 +994,58 @@ class RerunAndDriftTests(QuietTestCase):
             "the swap that stopped part way is undone", self.stderr.getvalue()
         )
 
+    def test_restore_legacy_resumes_after_crash_mid_undo_swap(self):
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        make_minio_tree(data)
+        (data / mo.META).mkdir()
+        make_copy(data, run="run-1")
+        state = mo.read_state(data)
+        state["phase"] = "swapping"
+        mo.write_state(data, state)
+        # Complete first two swap renames: objects -> legacy, objects-new -> objects.
+        mo.run_renames(data, mo.SWAP_STEPS[:2], state, "swap_steps")
+        # Simulate crash partway through undo_swap after undoing step 1 (objects -> objects-new)
+        # while objects -> legacy is still not undone yet.
+        os.rename(data / mo.OBJECTS, data / mo.NEW)
+        state["phase"] = "undoing-swap"
+        state["swap_steps"] = 1
+        mo.write_state(data, state)
+
+        with self.assertRaises(mo.Refusal) as refused:
+            mo.preflight(data, versitygw=self.versitygw)
+        self.assertIn("--restore-legacy", str(refused.exception))
+
+        mo.restore_legacy(data)
+
+        self.assertTrue((data / mo.OBJECTS / mo.MINIO_FORMAT).is_file())
+        self.assertTrue((data / mo.NEW / "futureagi/small.txt").is_file())
+        self.assertFalse(os.path.lexists(data / mo.LEGACY))
+        self.assertEqual(mo.read_state(data)["phase"], "stopped")
+        self.assertEqual(self.status(data), "copy")
+
+    def test_swap_resumes_after_crash_with_phase_done_before_done_file(self):
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        make_minio_tree(data)
+        (data / mo.META).mkdir()
+        make_copy(data, run="run-1")
+        state = mo.read_state(data)
+        state["phase"] = "swapping"
+        mo.write_state(data, state)
+        mo.run_renames(data, mo.SWAP_STEPS, state, "swap_steps")
+        # Simulate a legacy/interrupted state where phase="done" was persisted
+        # without the DONE marker file.
+        state["phase"] = "done"
+        mo.write_state(data, state)
+
+        self.assertEqual(self.status(data), "swap")
+        with self.assertRaises(mo.Refusal):
+            mo.remove_legacy(data)
+
+        mo.swap(data, run="run-2")
+
+        self.assertTrue((data / mo.WORKDIR / mo.DONE).is_file())
+        self.assertEqual(self.status(data), "done")
+
 
 class LockTests(QuietTestCase):
     def lock_path(self) -> Path:

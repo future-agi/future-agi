@@ -596,7 +596,7 @@ def preflight(data: Path, versitygw: str = VERSITYGW) -> dict[str, str]:
     # migration it undoes may still be there.
     state = read_state(data)
     phase = state.get("phase")
-    if phase == "restoring":
+    if phase in ("restoring", "undoing-swap"):
         raise Refusal(
             "putting the MinIO tree back did not finish: run"
             " migrate-object-store --restore-legacy again."
@@ -604,9 +604,10 @@ def preflight(data: Path, versitygw: str = VERSITYGW) -> dict[str, str]:
     if (data / WORKDIR / DONE).exists():
         return {"status": "done"}
     # Only a swap that renamed something already goes on from where it
-    # stopped. A copy that is complete but not swapped in is checked against
+    # stopped (including a prior crash after phase="done" before DONE was
+    # written). A copy that is complete but not swapped in is checked against
     # the old store again, and copied again where that changed, first.
-    if phase == "swapping" and swap_started(data, state):
+    if phase in ("swapping", "done") and swap_started(data, state):
         return {"status": "swap"}
     objects = data / OBJECTS
     if not (objects / MINIO_FORMAT).is_file():
@@ -729,7 +730,9 @@ def swap(data: Path, run: str = "") -> None:
         log("the migration is done already.")
         return
     state = read_state(data)
-    if state.get("phase") not in ("copied", "swapping"):
+    if state.get("phase") not in ("copied", "swapping") and not (
+        state.get("phase") == "done" and swap_started(data, state)
+    ):
         raise Refusal(
             f"there is no verified copy to swap in (phase {state.get('phase')!r});"
             " run the migration."
@@ -769,14 +772,14 @@ def swap(data: Path, run: str = "") -> None:
     state["phase"] = "swapping"
     write_state(data, state)
     run_renames(data, SWAP_STEPS, state, "swap_steps")
-    state["phase"] = "done"
-    write_state(data, state)
     done = {
         name: state[name]
         for name in ("buckets", "incomplete_uploads", "policies", "source", "target")
         if name in state
     }
     atomic_write(data / WORKDIR / DONE, json.dumps(done, indent=2, sort_keys=True))
+    state["phase"] = "done"
+    write_state(data, state)
     log(
         f"/data/{OBJECTS} holds the migrated objects. MinIO's tree is kept as"
         f" /data/{LEGACY} ({size_text(tree_bytes(data / LEGACY))})."
@@ -789,6 +792,8 @@ def undo_swap(data: Path, state: dict) -> None:
     A step the state file records is done; the step after it may be done too
     (the stop came before the state file had it), which its names tell."""
     done = int(state.get("swap_steps", 0))
+    state["phase"] = "undoing-swap"
+    write_state(data, state)
     for index in reversed(range(min(done + 1, len(SWAP_STEPS)))):
         source, target, _ = SWAP_STEPS[index]
         have_src = os.path.lexists(data / source)
@@ -796,6 +801,8 @@ def undo_swap(data: Path, state: dict) -> None:
         if have_dst and not have_src:
             os.rename(data / target, data / source)
             fsync_dir(data)
+            state["swap_steps"] = index
+            write_state(data, state)
         elif have_dst and have_src and index < done:
             raise MigrationError(
                 f"cannot rename /data/{target} back to /data/{source}: both"
@@ -818,7 +825,7 @@ def restore_legacy(data: Path) -> None:
     object uploaded since, is kept aside, never deleted. A swap that stopped
     part way is undone instead (undo_swap)."""
     state = read_state(data)
-    if (
+    if state.get("phase") == "undoing-swap" or (
         state.get("phase") == "swapping"
         and not (data / WORKDIR / DONE).exists()
         and swap_started(data, state)
@@ -865,7 +872,8 @@ def restore_legacy(data: Path) -> None:
 
 
 def remove_legacy(data: Path) -> None:
-    if read_state(data).get("phase") != "done" or not (data / WORKDIR / DONE).exists():
+    phase = read_state(data).get("phase")
+    if not (data / WORKDIR / DONE).exists() or phase in ("restoring", "undoing-swap"):
         raise Refusal(
             f"there is no finished migration (no /data/{WORKDIR}/{DONE}); nothing"
             " was removed."
