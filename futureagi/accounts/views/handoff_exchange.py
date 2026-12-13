@@ -5,8 +5,8 @@ Marketplace launch redirect to the app with
 ``#handoff=<code>&kind=<sso|saml|aws_marketplace>`` in the URL fragment
 (``login_handoff_redirect``), never with a token in the query. The app posts
 that code here; the tokens come back only in this response body, which is
-never cached and never sent as a referrer. Only the app's own origins (the set
-that may also mint socket tickets) may redeem, and every failure (spent,
+never cached and never sent as a referrer. Only the app's configured origins
+(APP_BASE_URL, FRONTEND_URL and their loopback twins) may redeem, and every failure (spent,
 expired, unknown or wrong-kind code, wrong or missing Origin, malformed body)
 is one categorical 400 that does not say which check failed.
 
@@ -113,17 +113,16 @@ def _app_origin():
     return f"{parts.scheme}://{parts.netloc}".lower()
 
 
-def _allowed_ws_origins(request):
-    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+def _configured_app_origins():
+    """The app's own origins, taken from settings alone.
 
-    The same set may redeem a sign-in handoff code. Always requires
-    ``APP_BASE_URL`` to be configured. Includes ``APP_BASE_URL``
-    and ``FRONTEND_URL`` (when set). On self-hosted loopback deployments
-    (``APP_BASE_URL`` on ``localhost`` or ``127.0.0.1``), also permits the
-    loopback twin (``localhost`` <-> ``127.0.0.1``), the documented self-hosted
-    proxy origin (port ``3080`` on loopback), and an explicit proxy
-    ``X-Forwarded-Host`` whose hostname is listed in ``ALLOWED_HOSTS``
-    (non-wildcard) or loopback. Arbitrary origins are never allowed.
+    Always requires ``APP_BASE_URL`` to be configured. Includes
+    ``APP_BASE_URL`` and ``FRONTEND_URL`` (when set). On self-hosted loopback
+    deployments (``APP_BASE_URL`` on ``localhost`` or ``127.0.0.1``), also
+    permits the loopback twin (``localhost`` <-> ``127.0.0.1``) and the
+    documented self-hosted proxy origin (port ``3080`` on loopback). Nothing
+    in the request adds to this set. A sign-in handoff code is redeemed only
+    from one of these origins.
     """
     app_origin = _app_origin()
     if app_origin is None:
@@ -136,14 +135,30 @@ def _allowed_ws_origins(request):
 
     app_parts = urlsplit(app_origin)
     app_host = (app_parts.hostname or "").lower()
-    is_loopback_app = app_host in _LOOPBACK_HOSTS
-    if is_loopback_app:
+    if app_host in _LOOPBACK_HOSTS:
         port_suffix = f":{app_parts.port}" if app_parts.port else ""
         for host in _LOOPBACK_HOSTS:
             allowed.add(f"{app_parts.scheme}://{host}{port_suffix}")
         for proxy_port in _SELF_HOSTED_PROXY_PORTS:
             for host in _LOOPBACK_HOSTS:
                 allowed.add(f"{app_parts.scheme}://{host}:{proxy_port}")
+    return allowed
+
+
+def _allowed_ws_origins(request):
+    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+
+    The configured app origins (``_configured_app_origins``), plus an explicit
+    proxy ``X-Forwarded-Host`` whose hostname is listed in ``ALLOWED_HOSTS``
+    (non-wildcard) or, on a loopback app, is loopback. Arbitrary origins are
+    never allowed.
+    """
+    allowed = _configured_app_origins()
+    if not allowed:
+        return allowed
+
+    app_host = (urlsplit(_app_origin()).hostname or "").lower()
+    is_loopback_app = app_host in _LOOPBACK_HOSTS
 
     raw_fwd_host = (
         (request.META.get("HTTP_X_FORWARDED_HOST") or "").split(",")[0].strip()
@@ -298,9 +313,9 @@ class HandoffRedeemView(APIView):
         ),
     )
     def post(self, request):
-        # The same origins that may mint socket tickets: APP_BASE_URL,
-        # FRONTEND_URL and, on loopback or behind a listed proxy, their twins.
-        allowed_origins = _allowed_ws_origins(request)
+        # Only the configured app origins: APP_BASE_URL, FRONTEND_URL and, on
+        # loopback, their twins. A forwarded host never widens this set.
+        allowed_origins = _configured_app_origins()
         raw_origin = request.headers.get("Origin")
         origin = _normalize_origin(raw_origin) if isinstance(raw_origin, str) else None
         if not allowed_origins or origin is None or origin not in allowed_origins:

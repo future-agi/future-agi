@@ -249,6 +249,28 @@ def test_loopback_twin_origin_redeems(handoff_env: Any) -> None:
     assert redeemed.status_code == 200
 
 
+def test_forwarded_host_does_not_add_a_redeem_origin(handoff_env: Any) -> None:
+    # A forwarded host listed in ALLOWED_HOSTS may mint socket tickets, but
+    # only the configured app origins redeem a sign-in code.
+    proxied = "proxy.handoff.test"
+    handoff_env.ALLOWED_HOSTS = [proxied]
+    code, name, binder = _issued(_redirect())
+    request = APIRequestFactory().post(
+        reverse("handoff-redeem"),
+        {"code": code, "kind": KIND_SSO},
+        format="json",
+        HTTP_ORIGIN=f"https://{proxied}",
+        HTTP_COOKIE=f"{name}={binder}",
+        HTTP_X_FORWARDED_HOST=proxied,
+        HTTP_X_FORWARDED_PROTO="https",
+    )
+    assert f"https://{proxied}" in views._allowed_ws_origins(request)
+
+    _assert_failed(views.HandoffRedeemView.as_view()(request))
+    # Refused on its Origin before the lookup, so the app can still redeem it.
+    assert _redeem(code, KIND_SSO, cookie=f"{name}={binder}").status_code == 200
+
+
 def test_expired_code_does_not_redeem(handoff_env: Any, monkeypatch: Any) -> None:
     code, name, binder = _issued(_redirect())
     later = time.time() + HANDOFF_CODE_TTL_SECONDS + 1
