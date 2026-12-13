@@ -1156,6 +1156,11 @@ def create_selected_harness_run(
                 "suite_version",
                 "assembled_bundle",
             ]
+        from simulate.services.harness_releases import world_cache_value
+
+        # The copied release samples keep their REAL marker through the save.
+        copied_outputs = child.stage_outputs
+        child.stage_outputs = world_cache_value(copied_outputs)
         child.save(
             update_fields=[
                 "payload",
@@ -1171,6 +1176,7 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        child.stage_outputs = copied_outputs
         if reproduce_import is not None:
             from simulate.models import EvidenceReproduceRun
 
@@ -2903,6 +2909,13 @@ def rerun_calls_in_run(
     # Paused platform telephony refuses the re-run before any call row is reset, with
     # `auto` resolved from the credential names as the launch resolves it.
     _refuse_if_saved_telephony_paused(saved_payload or {})
+    from simulate.services.harness_usage import refuse_call_run_over_usage
+
+    # Refused as the Run endpoint refuses, before any call row is reset.
+    run_job = HostedHarnessJob.no_workspace_objects.select_related("environment").get(
+        id=job_id
+    )
+    refuse_call_run_over_usage(run_job.environment or run_job)
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
     try:
@@ -3142,6 +3155,7 @@ def resume_run(
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
         is_cloud_billing_active,
+        refuse_call_run_over_usage,
         resolve_run_limit,
     )
     from simulate.services.harness_versioning.backfill import effective_runtime
@@ -3158,6 +3172,8 @@ def resume_run(
         )
 
     _refuse_if_saved_telephony_paused(initial_job.payload or {})
+    # A run stopped by the plan limit stays stopped until the plan allows calls again.
+    refuse_call_run_over_usage(initial_job.environment or initial_job)
     base_url = _require_public_base_url()
     try:
         workflow_running = hosted_harness_gateway_workflow_running(str(initial_job.id))
@@ -5060,9 +5076,17 @@ def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:
     return str(authored_contract_data(job).get("system_prompt_excerpt") or "").strip()
 
 
-def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None:
-    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent."""
-    for output in getattr(job, "stage_outputs", None) or []:
+def stage_output_data(
+    job: HostedHarnessJob, kind: str, outputs: list[Any] | None = None
+) -> dict[str, Any] | None:
+    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent.
+
+    ``outputs`` is a list the caller already holds; the job's own column is read
+    only when it is not given.
+    """
+    if outputs is None:
+        outputs = getattr(job, "stage_outputs", None)
+    for output in outputs or []:
         if not isinstance(output, dict) or output.get("kind") != kind:
             continue
         data = output.get("data")
@@ -5071,9 +5095,15 @@ def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None
     return None
 
 
-def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
-    """The authored contract body, or empty before the contract stage has landed."""
-    return stage_output_data(job, "contract") or {}
+def authored_contract_data(
+    job: HostedHarnessJob, outputs: list[Any] | None = None
+) -> dict[str, Any]:
+    """The authored contract body, or empty before the contract stage has landed.
+
+    ``outputs`` is a list of stage outputs the caller already holds, so a read
+    through a bounded preview does not load the job's full column.
+    """
+    return stage_output_data(job, "contract", outputs) or {}
 
 
 def _record_target_agent_facts(

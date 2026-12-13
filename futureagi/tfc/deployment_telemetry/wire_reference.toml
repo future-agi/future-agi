@@ -30,7 +30,7 @@ meaning = "The first of `FUTURE_AGI_VERSION`, `SERVICE_VERSION` and `GIT_SHA` th
 [[registration.field]]
 name = "deployment_type"
 example = "docker"
-meaning = "`FUTURE_AGI_DEPLOYMENT_TYPE` if set (`docker` in both compose files); otherwise `kubernetes`, `docker` or `bare_metal`, detected."
+meaning = "`FUTURE_AGI_DEPLOYMENT_TYPE` if set (`docker` in both compose files), except that `docker` or `kubernetes` is reported as `ci` while a CI variable such as `CI` is set; otherwise `ci` (a CI variable is set), `kubernetes`, `docker` or `bare_metal`, detected."
 
 [[registration.field]]
 name = "timestamp"

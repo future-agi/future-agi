@@ -433,11 +433,25 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
         conversation_id = content.get("conversation_id")
-        # Recovery can reconnect to a new landing while a client still names
-        # the old chat. Authorize that target before skills, files or URL work.
-        if conversation_id and not await self._owns_conversation(conversation_id):
-            await self._refuse_workspace_unavailable(content)
-            return
+        if conversation_id:
+            try:
+                uuid.UUID(str(conversation_id))
+            except (TypeError, ValueError):
+                await self.send_json(
+                    {
+                        "type": "error",
+                        "data": {
+                            "error": "Conversation not found",
+                            "conversation_id": conversation_id,
+                        },
+                    }
+                )
+                return
+            # Recovery can reconnect to a new landing while a client still names
+            # the old chat. Authorize that target before skills, files or URL work.
+            if not await self._owns_conversation(conversation_id):
+                await self._refuse_workspace_unavailable(content)
+                return
         message_content = content.get("message", "")
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
         raw_context = content.get("context", content.get("context_page", ""))
@@ -1042,11 +1056,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         try:
             # Build ToolContext
+            organization_wide = (
+                self.workspace is None and await self._has_global_workspace_access()
+            )
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
                 support_session=bool(getattr(self, "scope", {}).get("support_session")),
+                organization_wide=organization_wide,
             )
             cast(Any, tool_context).interactive_falcon_socket = True
 
@@ -1390,7 +1408,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
                 self._explicit_workspace_unavailable = False
                 return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
         from ee.falcon_ai._compat import resolve_user_workspace

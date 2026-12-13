@@ -8,11 +8,13 @@ fallback runner is the exception: it runs real (tiny) subprocesses."""
 from __future__ import annotations
 
 import configparser
+import contextlib
 import ctypes
 import importlib.util
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import time
@@ -1178,6 +1180,15 @@ def _alive(pid: int) -> bool:
 # down on a busy shared runner.
 KILLED_PROCESS_EXIT_SECONDS = 60
 
+# The run's child sleeps far longer than the wait above, so only a kill can
+# end it inside that wait; a child that exits on its own proves nothing.
+CHILD_SLEEP_SECONDS = 10 * KILLED_PROCESS_EXIT_SECONDS
+CHILD_SLEEP = f"time.sleep({CHILD_SLEEP_SECONDS})"
+SLEEPING_CHILD = (
+    "    child = subprocess.Popen("
+    f"[sys.executable, '-c', 'import time; {CHILD_SLEEP}'])\n"
+)
+
 
 def _wait_until_gone(pid: int) -> bool:
     """True once ``pid`` has exited (or is a zombie), polled for up to a minute."""
@@ -1187,6 +1198,33 @@ def _wait_until_gone(pid: int) -> bool:
             return False
         time.sleep(0.1)
     return True
+
+
+def _is_sleeping_child(pid: int) -> bool:
+    """Whether ``pid`` is still alive and still the run's sleeping child, not a
+    reused pid. Without /proc (macOS) a live pid is taken to be the child."""
+    if not _alive(pid):
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
+            return CHILD_SLEEP.encode() in cmdline.read()
+    except OSError:
+        return True
+
+
+@pytest.fixture()
+def child_pid_file(tmp_path):
+    """Where the run writes its child's pid. A child still alive when the test
+    ends, passed or failed, is killed, so no test leaves it running."""
+    pid_file = tmp_path / "child.pid"
+    yield pid_file
+    try:
+        pid = int(pid_file.read_text())
+    except (OSError, ValueError):
+        return
+    if _is_sleeping_child(pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
@@ -1212,14 +1250,14 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
 
 
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, child_pid_file
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
+    pid_file = child_pid_file
     code = (
         "import subprocess, sys, time\n"
         "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"{SLEEPING_CHILD}"
         f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
         "    time.sleep(60)\n"
     )
@@ -1232,14 +1270,14 @@ def test_fallback_timeout_kills_everything_the_run_started(
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, child_pid_file
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
+    pid_file = child_pid_file
     code = (
         "import subprocess, sys\n"
         "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"{SLEEPING_CHILD}"
         f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
         "    return True\n"
     )

@@ -502,20 +502,36 @@ test('managed mock background refuses a sandbox provider credential', () => {
     .toThrow('credential override');
   expect(() => validateMockEnvironment('worker', { ...backgroundEnvironment, E2B_API_KEY: 'e2e-mock' }, true))
     .toThrow('credential override');
+  expect(() => validateMockEnvironment('backend', { ...backgroundEnvironment, DAYTONA_API_KEY: 'e2e-mock' }, true))
+    .toThrow('credential override');
+  validateMockEnvironment('backend', {
+    ...backgroundEnvironment,
+    HOSTED_SANDBOX_PROVIDER: 'daytona',
+    DAYTONA_API_URL: 'http://mock-daytona:8080/api',
+    DAYTONA_API_KEY: 'e2e-mock',
+    ALK_DAYTONA_SNAPSHOT: 'e2e-mock',
+    AGENTCC_BASE_URL: 'http://agentcc-gateway:8080',
+    AGENTCC_HARNESS_API_KEY: E2E.gatewayInternalKey,
+  }, true);
 });
 
 // What Compose gives Standalone's `app`: docker-compose.yml's environment
-// interpolated from standalone-e2e.env alone (the overlay resets env_file).
+// interpolated from standalone-e2e.env plus bin/e2e's generated gateway
+// credentials (the overlay resets env_file).
 function composedStandaloneEnvironment(): Record<string, string> {
-  const vars = Object.fromEntries(readFileSync(new URL('../stack/standalone-e2e.env', import.meta.url), 'utf8')
-    .split('\n').filter(line => /^[A-Z_][A-Z0-9_]*=/.test(line))
-    .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  const vars: Record<string, string> = {
+    ...Object.fromEntries(readFileSync(new URL('../stack/standalone-e2e.env', import.meta.url), 'utf8')
+      .split('\n').filter(line => /^[A-Z_][A-Z0-9_]*=/.test(line))
+      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+    AGENTCC_INTERNAL_API_KEY: E2E.gatewayInternalKey,
+    AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
+  };
   const compose = parse(readFileSync(new URL('../../docker-compose.yml', import.meta.url), 'utf8'));
   const overlay = parse(readFileSync(new URL('../stack/docker-compose.standalone-e2e.yml', import.meta.url), 'utf8'));
   const environment = { ...compose.services.app.environment, ...overlay.services.app.environment };
   return Object.fromEntries(Object.entries(environment as Record<string, unknown>)
     .map(([key, value]) => [key, String(value ?? '').replace(/\$\{([A-Z0-9_]+)(?::?-([^}]*))?\}/g,
-      (_, name: string, fallback?: string) => vars[name] || fallback || '')]));
+      (_, name: string, fallback?: string) => (Object.hasOwn(vars, name) ? vars[name] : fallback) || '')]));
 }
 
 for (const evalBackground of [false, true]) {

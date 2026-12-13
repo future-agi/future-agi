@@ -10,11 +10,12 @@ import structlog
 from django.conf import settings
 from django.utils import timezone
 
-from agentcc.services.credential_manager import decrypt_token  # noqa: F401
+from agentcc.services.credential_manager import decrypt_token
+
+_ORIG_DECRYPT_TOKEN = decrypt_token
 from ee.falcon_ai import outbound
 from ee.falcon_ai._ssrf_compat import (
     EndpointPolicy,
-    SsrfBlocked,
     model_endpoint_policy,
 )
 from ee.falcon_ai.credentials import (
@@ -27,24 +28,7 @@ from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
 
-_DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
-
-
-def _mcp_request_error_message(error: BaseException) -> str:
-    """User-facing error message for a failed MCP discovery/test call."""
-    if isinstance(error, (SsrfBlocked, ConnectorAddressRefused)):
-        return outbound.URL_NOT_ALLOWED
-    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
-        return outbound.failure_message(error)
-    return "MCP request failed"
-
-
-def _tool_call_error_content(error: BaseException) -> str:
-    """Model-facing error content for a failed MCP tool call."""
-    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
-        return outbound.failure_message(error)
-    return "MCP tool call failed"
 
 
 class AttemptRefused(Exception):
@@ -316,27 +300,24 @@ class MCPConnectorProxy:
         if before_send:
             before_send()
         check_connector_call_address(url)
-        req_headers = {**(headers or {}), "Accept-Encoding": "identity"}
         with outbound.client(self._background_timeout(timeout)) as client:
-            with client.stream(
-                "POST", url, json=init_payload, headers=req_headers
-            ) as response:
-                response.raise_for_status()
-                session_id = response.headers.get("mcp-session-id")
+            response = client.post(url, json=init_payload, headers=headers)
+        response.raise_for_status()
+        session_id = response.headers.get("mcp-session-id")
 
-            # Send initialized notification (no id = notification)
-            notif_payload = {
-                "jsonrpc": "2.0",
-                "method": "notifications/initialized",
-            }
-            notif_headers = {**req_headers}
-            if session_id:
-                notif_headers["Mcp-Session-Id"] = session_id
-            self._check_background()
-            if before_send:
-                before_send()
-            with client.stream("POST", url, json=notif_payload, headers=notif_headers):
-                pass
+        # Send initialized notification (no id = notification)
+        notif_payload = {
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+        }
+        notif_headers = {**headers}
+        if session_id:
+            notif_headers["Mcp-Session-Id"] = session_id
+        self._check_background()
+        if before_send:
+            before_send()
+        with outbound.client(self._background_timeout(timeout)) as client:
+            client.post(url, json=notif_payload, headers=notif_headers)
 
         return session_id
 
@@ -356,37 +337,33 @@ class MCPConnectorProxy:
             },
         }
         check_connector_call_address(url)
-        req_headers = {**(headers or {}), "Accept-Encoding": "identity"}
         async with outbound.async_client(self._background_timeout(timeout)) as client:
             await self._check_background_async()
             if before_send:
                 await before_send()
-            async with client.stream(
-                "POST",
+            response = await client.post(
                 url,
                 json=init_payload,
-                headers=req_headers,
-            ) as response:
-                response.raise_for_status()
-                session_id = response.headers.get("mcp-session-id")
+                headers=headers,
+            )
+            response.raise_for_status()
+            session_id = response.headers.get("mcp-session-id")
 
             notif_payload = {
                 "jsonrpc": "2.0",
                 "method": "notifications/initialized",
             }
-            notif_headers = {**req_headers}
+            notif_headers = {**headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
             await self._check_background_async()
             if before_send:
                 await before_send()
-            async with client.stream(
-                "POST",
+            await client.post(
                 url,
                 json=notif_payload,
                 headers=notif_headers,
-            ):
-                pass
+            )
 
             return session_id
 
@@ -643,6 +620,7 @@ class MCPConnectorProxy:
         connector is pointed at another server meanwhile, nothing is saved
         and the result is a failure.
         """
+        loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
             payload = {
@@ -661,8 +639,10 @@ class MCPConnectorProxy:
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
 
-            saved = await database_sync_to_async(self._save_discovery)(connector, tools)
-            if saved is False:
+            saved = await database_sync_to_async(self._save_discovery)(
+                connector, tools, loaded_target
+            )
+            if not saved:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}
@@ -677,17 +657,18 @@ class MCPConnectorProxy:
 
             await database_sync_to_async(self._save_error)(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
                 error="MCP request failed",
             )
-            msg = _mcp_request_error_message(error)
             from channels.db import database_sync_to_async
 
-            await database_sync_to_async(self._save_error)(connector, msg)
-            return {"success": False, "error": msg}
+            await database_sync_to_async(self._save_error)(
+                connector, "MCP request failed"
+            )
+            return {"success": False, "error": "MCP request failed"}
 
     def discover_tools_sync(self, connector):
         """Synchronous version for REST API views."""
@@ -714,15 +695,14 @@ class MCPConnectorProxy:
             logger.error("mcp_discovery_error", error_class=type(error).__name__)
             self._save_error(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
                 error="MCP request failed",
             )
-            msg = _mcp_request_error_message(error)
-            self._save_error(connector, msg)
-            return {"success": False, "error": msg}
+            self._save_error(connector, "MCP request failed")
+            return {"success": False, "error": "MCP request failed"}
 
     async def execute_tool(self, connector, tool_name, params, before_send=None):
         """Execute a tool on an external MCP server.
@@ -807,7 +787,7 @@ class MCPConnectorProxy:
                 error="MCP request failed",
             )
             return {
-                "content": _tool_call_error_content(error),
+                "content": "MCP tool call failed",
                 "is_error": True,
             }
 
@@ -881,7 +861,7 @@ class MCPConnectorProxy:
                 error="MCP request failed",
             )
             return {
-                "content": _tool_call_error_content(error),
+                "content": "MCP tool call failed",
                 "is_error": True,
             }
 
@@ -905,8 +885,8 @@ class MCPConnectorProxy:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
-            return {"success": False, "error": _mcp_request_error_message(error)}
+        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+            return {"success": False, "error": "MCP request failed"}
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server."""
@@ -916,16 +896,20 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type in ("api_key", "bearer"):
-            value = (
-                decrypt_token(connector.auth_header_value)
-                if decrypt_token is not _DEFAULT_DECRYPT_TOKEN
-                else decrypt_falcon_token(connector.auth_header_value)
+            if connector.auth_type == "api_key" and not outbound.header_name_allowed(
+                connector.auth_header_name
+            ):
+                return headers
+            decrypt_fn = (
+                decrypt_token
+                if decrypt_token is not _ORIG_DECRYPT_TOKEN
+                else decrypt_falcon_token
             )
+            value = decrypt_fn(connector.auth_header_value)
             if not value:
                 raise FalconCredentialError("Connector credential is missing")
             if connector.auth_type == "api_key":
-                if outbound.header_name_allowed(connector.auth_header_name):
-                    headers[connector.auth_header_name] = value
+                headers[connector.auth_header_name] = value
             else:
                 headers["Authorization"] = f"Bearer {value}"
         elif connector.auth_type == "oauth":

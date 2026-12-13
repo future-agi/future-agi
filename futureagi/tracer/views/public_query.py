@@ -26,6 +26,15 @@ from functools import wraps
 from typing import Any, cast
 
 import structlog
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
 from accounts.authentication import APIKeyAuthentication
 from accounts.key_scopes import SCOPE_FULL, SCOPE_OBSERVE_READ, RequiresKeyScope
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
@@ -36,18 +45,9 @@ from accounts.omega_rate_window import (
     parse_rate,
     window_key,
 )
-from django.conf import settings
-from django.db import transaction
-from django.utils import timezone
-from rest_framework import status
-from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import BasePermission, IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
-
 from tracer.serializers.public_query import (
     MAX_TAG_TRACE_IDS,
     PublicCommentCreateRequestSerializer,

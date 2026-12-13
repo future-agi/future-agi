@@ -28,6 +28,7 @@ from agentcc.models import (
 )
 from agentcc.services import analytics as analytics_service
 from agentcc.services.config_push import _transform_budgets
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
@@ -1036,6 +1037,63 @@ class TestAgentccAPIKeyAPI:
         assert own.status_code == status.HTTP_201_CREATED, own.content
         mock_bridge.provision_key.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "method,suffix,bridge_call",
+        [
+            ("patch", "", "update_key"),
+            ("put", "", "update_key"),
+            ("post", "revoke/", "revoke_key"),
+            ("delete", "", "retire_key"),
+        ],
+    )
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_a_support_session_cannot_change_an_api_key(
+        self, mock_bridge, method, suffix, bridge_call, user, organization, workspace
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, password_sign_in
+
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id=f"gw-support-{method}",
+            key_prefix="pk-support",
+            name="kept-name",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_bridge.update_key.side_effect = lambda api_key, **kwargs: api_key
+        mock_bridge.revoke_key.side_effect = lambda api_key: (api_key, False)
+        url = f"/agentcc/api-keys/{key.id}/{suffix}"
+        body = {"name": "renamed"} if bridge_call == "update_key" else None
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        refused = getattr(support, method)(url, body, format="json")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+        mock_bridge.update_key.assert_not_called()
+        mock_bridge.revoke_key.assert_not_called()
+        mock_bridge.retire_key.assert_not_called()
+        key.refresh_from_db()
+        assert key.name == "kept-name"
+        assert key.deleted is False
+
+        own = getattr(password_sign_in(user, workspace), method)(
+            url, body, format="json"
+        )
+
+        assert own.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_204_NO_CONTENT,
+        ), own.content
+        getattr(mock_bridge, bridge_call).assert_called_once()
+
     def test_create_api_key_missing_gateway(self, auth_client):
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -1250,13 +1308,18 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_destroy_api_key_removes_row(self, auth_client, organization, workspace):
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_api_key_removes_row(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
         key = AgentccAPIKey.objects.create(
             gateway_key_id="gw-destroy",
             name="destroy-me",
             organization=organization,
             workspace=workspace,
         )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
@@ -1264,11 +1327,37 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_200_OK,
             status.HTTP_204_NO_CONTENT,
         )
-        # DELETE either soft-deletes (deleted=True) or hard-deletes; either way
-        # the key must not appear on a subsequent list call.
+        # The gateway revokes the key before the row is deleted.
+        mock_client.revoke_key.assert_called_once_with("gw-destroy")
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert stored.deleted is True
+        assert stored.status == AgentccAPIKey.REVOKED
         list_response = auth_client.get("/agentcc/api-keys/")
         ids = {item["id"] for item in list_response.json()["result"]}
         assert str(key.id) not in ids
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_keeps_the_key_when_the_gateway_cannot_revoke_it(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-down",
+            name="still-here",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "unreachable", status_code=503
+        )
+        mock_get_client.return_value = mock_client
+
+        response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        key.refresh_from_db()
+        assert key.deleted is False
+        assert key.status == AgentccAPIKey.ACTIVE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_sync_api_keys_calls_bridge_sync_keys(

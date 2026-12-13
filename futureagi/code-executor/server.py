@@ -78,6 +78,13 @@ MAX_OUTPUT_BYTES = 1 * MB
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
 # included), so it bounds what a run can fork rather than being per run.
 FALLBACK_MAX_PROCESSES = int(os.environ.get("CODE_EXECUTOR_MAX_PROCESSES", "64"))
+# Linux exempts real uid 0 from RLIMIT_NPROC, so nsjail runs must map to a
+# non-zero uid/gid (default 65534:65534) so the process cap is actually enforced.
+_raw_jail_uid = int(os.environ.get("CODE_EXECUTOR_JAIL_UID", "65534"))
+_raw_jail_gid = int(os.environ.get("CODE_EXECUTOR_JAIL_GID", "65534"))
+NSJAIL_RUN_UID = _raw_jail_uid if _raw_jail_uid > 0 else 65534
+NSJAIL_RUN_GID = _raw_jail_gid if _raw_jail_gid > 0 else 65534
+CGROUPV2_MOUNT = os.environ.get("CODE_EXECUTOR_CGROUPV2_MOUNT", "/sys/fs/cgroup")
 FALLBACK_MAX_FILE_BYTES = 1 * MB
 FALLBACK_MAX_OPEN_FILES = 64
 FALLBACK_PYTHON_AS_MB = 1024  # nltk/numpy/scipy reserve lots of VM
@@ -205,9 +212,36 @@ def _private_run_dir() -> Iterator[str]:
 
 def _write_script(run_dir: str, name: str, script: str) -> str:
     """Write the run's script into its directory; return its path in the jail."""
-    with open(os.path.join(run_dir, name), "w") as f:
+    path = os.path.join(run_dir, name)
+    with open(path, "w") as f:
         f.write(script)
+    if os.geteuid() == 0:
+        try:
+            os.chown(run_dir, NSJAIL_RUN_UID, NSJAIL_RUN_GID)
+            os.chown(path, NSJAIL_RUN_UID, NSJAIL_RUN_GID)
+        except OSError:
+            pass
     return f"{JAIL_SANDBOX_DIR}/{name}"
+
+
+def _cgroupv2_pids_flags() -> list[str]:
+    """Return per-jail cgroup v2 pids limit flags when cgroup v2 is writable."""
+    controllers = os.path.join(CGROUPV2_MOUNT, "cgroup.controllers")
+    if not (os.path.isfile(controllers) and os.access(CGROUPV2_MOUNT, os.W_OK)):
+        return []
+    try:
+        with open(controllers) as f:
+            if "pids" not in f.read().split():
+                return []
+    except OSError:
+        return []
+    return [
+        "--use_cgroupv2",
+        "--cgroupv2_mount",
+        CGROUPV2_MOUNT,
+        "--cgroup_pids_max",
+        str(FALLBACK_MAX_PROCESSES),
+    ]
 
 
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
@@ -217,6 +251,11 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
+        "-u",
+        str(NSJAIL_RUN_UID),
+        "-g",
+        str(NSJAIL_RUN_GID),
+        *_cgroupv2_pids_flags(),
         *limits,
         "-N",  # Allow network access — code can fetch URLs
         "-R",

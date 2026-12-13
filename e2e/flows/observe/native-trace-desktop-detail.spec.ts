@@ -49,11 +49,29 @@ test(
           if (isResponsiveProbe) await page.setViewportSize({ width: 390, height: 844 });
           await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
           const traceRow = page.locator(`.clean-data-table:visible .ag-row[row-id="${c.traceId}"]`);
+          // Below the sm breakpoint each row renders as one TracePhoneCard, not grid cells.
+          const card = traceRow.getByTestId('trace-card');
+          const nameCell = card.getByRole('button', { name: c.name, exact: true });
           if (isResponsiveProbe) {
-            const nameCell = traceRow.locator('[col-id="trace_name"]');
-            const statusCell = traceRow.locator('[col-id="status"]');
+            const statusCell = card.getByTestId('trace-card-status');
             await expect(nameCell).toBeVisible({ timeout: UI_READY });
             await expect(statusCell).toBeVisible({ timeout: UI_READY });
+            // Phone cards are taller than grid rows, so the seeded card can start below the fold;
+            // bring it into view vertically, then require it to fit the 390px width.
+            await card.scrollIntoViewIfNeeded();
+            // That scroll may move any scrollable ancestor in both axes. Require that neither the
+            // page nor any ancestor scrolled sideways, so the card fits 390px without horizontal scroll.
+            expect(
+              await card.evaluate((el) => {
+                let offset = window.scrollX;
+                for (let n = el.parentElement; n; n = n.parentElement) offset += n.scrollLeft;
+                return offset;
+              }),
+            ).toBe(0);
+            const box = await card.boundingBox();
+            expect(box).not.toBeNull();
+            expect(box!.x).toBeGreaterThanOrEqual(0);
+            expect(box!.x + box!.width).toBeLessThanOrEqual(390);
             // Intersection accounts for clipping by the grid as well as the page viewport.
             await expect(nameCell).toBeInViewport({ ratio: 1, timeout: UI_READY });
             await expect(statusCell).toBeInViewport({ ratio: 1, timeout: UI_READY });
@@ -65,7 +83,11 @@ test(
             { timeout: UI_READY },
           );
           // One trace opens from its Status cell, which must open the drawer like any other cell.
-          await traceRow.locator(`[col-id="${key === 'copilot-zero' ? 'status' : 'trace_name'}"]`).click();
+          // At 390px the trace opens from its phone card's name button.
+          const openCell = isResponsiveProbe
+            ? nameCell
+            : traceRow.locator(`[col-id="${key === 'copilot-zero' ? 'status' : 'trace_name'}"]`);
+          await openCell.click();
           const response = await pending;
           expect(response.status()).toBe(200);
           const body: TraceDetail = await response.json();
