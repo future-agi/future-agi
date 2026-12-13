@@ -114,15 +114,27 @@ describe("GuardrailCheckDialog action", () => {
   };
   const actionSelect = () => screen.getByRole("combobox", { name: "Action" });
 
-  it("offers Block, Warn and Log, not Mask, for a new rule", async () => {
+  it("offers Block, Redact, Warn and Log, not Mask, for a new rule", async () => {
     renderDialog(pii);
 
     expect(actionSelect()).toHaveTextContent("Block");
     await userEvent.click(actionSelect());
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Block", "Warn", "Log"]);
+    ).toEqual(["Block", "Redact", "Warn", "Log"]);
     expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+  });
+
+  it("does not offer Redact on a check that cannot redact", async () => {
+    renderDialog({
+      checkName: "prompt-injection",
+      providerMeta: { label: "Prompt Injection" },
+    });
+
+    await userEvent.click(actionSelect());
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Block", "Warn", "Log"]);
   });
 
   it("shows a saved Mask with the warning and keeps it on an unrelated save", async () => {
@@ -171,7 +183,9 @@ describe("GuardrailCheckDialog action", () => {
       selectedPolicyEditor: true,
     });
     expect(
-      screen.getByText(/Policies accept Block, Warn or Log; choose one to save/),
+      screen.getByText(
+        /Policies accept Block, Redact, Warn or Log; choose one to save/,
+      ),
     ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Save" }));

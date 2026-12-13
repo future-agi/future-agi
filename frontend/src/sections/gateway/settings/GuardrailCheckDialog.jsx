@@ -22,9 +22,10 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
 import {
-  CHECK_ACTIONS,
   MASK_ACTION_WARNING,
+  actionChoicesText,
   builtinConfigHelp,
+  checkActionsFor,
   hasBuiltinConfigEditor,
   keywordConfigErrors,
   keywordConfigNeedsJson,
@@ -211,7 +212,7 @@ const GuardrailCheckDialog = ({
   const handleSave = () => {
     // Policies accept only the actions the gateway runs. A saved Mask is not
     // replaced silently: the operator chooses its replacement.
-    if (policyEditor && !CHECK_ACTIONS.includes(form.action)) {
+    if (policyEditor && !checkActionsFor(checkName).includes(form.action)) {
       setActionRefused(true);
       return;
     }
@@ -515,15 +516,16 @@ const GuardrailCheckDialog = ({
 
   // A saved Mask stays visible so the rule reads as stored, but it is never
   // offered as a new choice.
+  const checkActions = checkActionsFor(checkName);
   const savedMask = form.action === "mask";
-  const actionOptions = savedMask ? [...CHECK_ACTIONS, "mask"] : CHECK_ACTIONS;
+  const actionOptions = savedMask ? [...checkActions, "mask"] : checkActions;
   let actionHelperText;
   if (savedMask) {
     actionHelperText = policyEditor
-      ? `${MASK_ACTION_WARNING} Policies accept Block, Warn or Log; choose one to save.`
+      ? `${MASK_ACTION_WARNING} Policies accept ${actionChoicesText(checkName)}; choose one to save.`
       : MASK_ACTION_WARNING;
   } else if (actionRefused) {
-    actionHelperText = "Choose Block, Warn or Log.";
+    actionHelperText = `Choose ${actionChoicesText(checkName)}.`;
   }
 
   return (
@@ -569,11 +571,7 @@ const GuardrailCheckDialog = ({
             helperText={actionHelperText}
           >
             {actionOptions.map((a) => (
-              <MenuItem
-                key={a}
-                value={a}
-                disabled={!CHECK_ACTIONS.includes(a)}
-              >
+              <MenuItem key={a} value={a} disabled={!checkActions.includes(a)}>
                 {a.charAt(0).toUpperCase() + a.slice(1)}
               </MenuItem>
             ))}
@@ -620,7 +618,7 @@ const GuardrailCheckDialog = ({
                   error={Object.keys(keywordErrors).length > 0}
                   helperText={
                     Object.values(keywordErrors).join(" ") ||
-                    'Original configuration is shown without changes. Use a words array, for example {"words":["restricted"]}.'
+                    'Original configuration is shown without changes. Use a words array, a patterns array of Go regular expressions, or both, for example {"words":["restricted"]}.'
                   }
                 />
               ) : (

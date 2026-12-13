@@ -373,7 +373,8 @@ def _refuse_colliding_checks(names, refuse):
             raise GuardrailCheckCollision(pairs)
 
 
-_ACTION_RANK = {"block": 2, "warn": 1, "log": 0}
+# Strongest first, as the gateway ranks outcomes: block > redact > warn > log.
+_ACTION_RANK = {"block": 3, "redact": 2, "warn": 1, "log": 0}
 
 
 def _collapse_colliding_checks(
@@ -397,7 +398,7 @@ def _collapse_colliding_checks(
             entries=len(entries),
         )
         merged[name] = _merge_colliding_entries(
-            entries, default_action, default_threshold
+            entries, default_action, default_threshold, name
         )
     return merged
 
@@ -413,18 +414,19 @@ def _effective_threshold(entry, default_threshold):
     return float(value)
 
 
-def _merge_colliding_entries(entries, default_action, default_threshold):
+def _merge_colliding_entries(entries, default_action, default_threshold, name=None):
     """The one entry that stands for several entries of the same check.
 
     The check is enabled when any entry is enabled. The entry it is copied
     from is chosen among the enabled entries, or among all of them when none
-    is enabled: strongest action first (block over warn over log), then the
+    is enabled: strongest action first (block over redact over warn over
+    log; a redact on a check that cannot redact counts as log), then the
     lowest effective confidence threshold (that cutoff fires on more content),
     then the last one stored. It keeps that entry's own config and threshold,
     so the check really runs; its enabled flag and action are then set to the
     merged values.
     """
-    views = [_collision_view(entry, default_action) for entry in entries]
+    views = [_collision_view(entry, default_action, name) for entry in entries]
     live = [i for i, view in enumerate(views) if view["enabled"]]
     pool = live or list(range(len(entries)))
     top = max(_ACTION_RANK[views[i]["action"]] for i in pool)
@@ -440,14 +442,14 @@ def _merge_colliding_entries(entries, default_action, default_threshold):
     return merged
 
 
-def _collision_view(entry, default_action):
+def _collision_view(entry, default_action, name=None):
     """The enabled/action an entry contributes when it is merged with others."""
     view = entry if isinstance(entry, dict) else {}
     enabled = view.get("enabled", True)
     action = view.get("action", default_action)
     return {
         "enabled": enabled if isinstance(enabled, bool) else True,
-        "action": gateway_check_action(action),
+        "action": gateway_check_action(action, name),
     }
 
 
@@ -462,9 +464,9 @@ def _transform_guardrails(
     alias, or the same name twice) it raises GuardrailCheckCollision if
     ``refuse_collisions`` is set (a save). Otherwise (stored data being pushed
     or served) the colliding entries become one entry copied from one of them:
-    enabled over disabled, then block over warn over log, then the lowest
-    confidence threshold, then the last stored. The rest of the config is
-    built as usual.
+    enabled over disabled, then block over redact over warn over log, then
+    the lowest confidence threshold, then the last stored. The rest of the
+    config is built as usual.
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}

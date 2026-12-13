@@ -21,6 +21,8 @@ from rest_framework.viewsets import ViewSet
 from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
+    redact_action_error,
+    redact_check_error,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
@@ -438,6 +440,8 @@ def _require_runnable_check(entry, path, name, lookups=None):
     """
     if not isinstance(entry, dict) or entry.get("enabled") is False:
         return
+    if reason := redact_check_error(name, entry, path):
+        raise SettingsRefused(reason)
     if reason := guardrail_settings_error(
         entry, path=path, check_name=name, lookups=lookups
     ):
@@ -922,6 +926,9 @@ class AgentccGatewayViewSet(ViewSet):
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
+                        if reason:
+                            raise SettingsRefused(reason)
+                        reason = redact_action_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1644,6 +1651,10 @@ class AgentccGatewayViewSet(ViewSet):
                         guardrail_name,
                         merged_lookups,
                     )
+                elif reason := redact_check_error(
+                    guardrail_name, updated, f"guardrails.{field}[{index}]"
+                ):
+                    raise SettingsRefused(reason)
                 if index < len(rules):
                     rules[index] = updated
                 else:

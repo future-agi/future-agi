@@ -579,6 +579,10 @@ def test_runtime_actions_follow_the_gateways_action_parsing():
             "e": {"action": "Block"},
             "f": {"action": ["block"]},
             "g": {},
+            "h": {"action": "Redact"},
+            # Redact runs only on a check that can rewrite the request.
+            "i": {"action": "redact"},
+            "secret-detection": {"action": "redact"},
         }
     }
     assert runtime_check_actions(guardrails) == {
@@ -589,6 +593,9 @@ def test_runtime_actions_follow_the_gateways_action_parsing():
         "e": "log",
         "f": "log",
         "g": "log",
+        "h": "log",
+        "i": "log",
+        "secret-detection": "redact",
     }
     assert gateway_check_action(None) == "log"
 
