@@ -398,6 +398,9 @@ class LiveWebRunMetricsSerializer(serializers.Serializer):
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
     live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
+    # Whether any call in the run recorded step-level visual trajectories, the
+    # data the RLDS and SFT exports read.
+    has_step_trajectories = serializers.BooleanField(required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -1473,6 +1476,12 @@ class RunCallsV3View(APIView):
                 ),
                 "live_web_metrics": live_web_run_metrics_from_rows(
                     calls_page["execution_rows"], only_if_present=True
+                ),
+                # Over the whole run, so the RLDS and SFT exports are offered
+                # only where some call recorded a step trajectory.
+                "has_step_trajectories": any(
+                    bool(row.get("result_has_step_trajectory"))
+                    for row in calls_page["execution_rows"]
                 ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
