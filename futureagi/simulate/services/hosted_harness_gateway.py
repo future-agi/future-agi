@@ -8941,8 +8941,11 @@ class HostedHarnessGateway:
         )
         # Validation writes the source-data invariant review and the certificate after
         # the bundle and the scenarios exist, so a snapshot frozen first lacks them and
-        # a later certify-only check refuses it. Freeze again once they change.
-        evidence = _late_evidence_digest(invariants, certified)
+        # a later certify-only check refuses it. Freeze again once they change. The build
+        # writes rl-serve.json (which scenarios a trainer's sandbox serves) last of all.
+        evidence = _late_evidence_digest(
+            invariants, certified, _json("/work/authoring/rl-serve.json")
+        )
         late_evidence = bool(
             frozen_key
             and job.environment_id is None
@@ -13772,13 +13775,16 @@ _FROZEN_EVIDENCE_KEY = "authoring_frozen_evidence"
 _AUTHORING_UNCERTIFIED_KEY = "authoring_uncertified"
 
 
-def _late_evidence_digest(invariants: Any, certification: Any) -> str:
+def _late_evidence_digest(
+    invariants: Any, certification: Any, rl_serve: Any = None
+) -> str:
     """Digest of the evidence validation writes after the scenarios, or ``""`` if none yet."""
     evidence = {
         name: value
         for name, value in (
             ("source-data-invariants.json", invariants),
             ("generic-harness/certification.json", certification),
+            ("rl-serve.json", rl_serve),
         )
         if isinstance(value, dict)
     }

@@ -377,13 +377,24 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 	return res.cr, ""
 }
 
-// runAsync runs rule's check in the background, on a copy of the messages
-// it reads (snapshot): the request does not wait for it, so nothing it reads
-// may change under it, and nothing it writes reaches the request or the
-// answer. A rule that rewrites what it reads only logs in async mode. It
-// shares what the request's checks read in its tool calls' arguments
-// (ctx's argumentsCache), and none of ctx's deadline or cancellation.
+// runAsync runs rule's check in the background, on its own snapshot of the
+// messages, metadata, and caller metadata keys it reads (asyncCheckInput and
+// snapshot): the request does not wait for it, so nothing it reads may change
+// under it, credentials stay out of its metadata copy, and nothing it writes
+// reaches the request or the answer. A rule that rewrites what it reads only
+// logs in async mode. It shares what the request's checks read in its tool
+// calls' arguments (ctx's argumentsCache), and none of ctx's deadline or
+// cancellation.
 func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckInput) {
+	// The check outlives the request, so it runs on its own snapshot.
+	if input != nil {
+		owned, err := asyncCheckInput(input)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		input = owned
+	}
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:

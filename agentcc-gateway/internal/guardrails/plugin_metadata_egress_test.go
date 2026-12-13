@@ -62,10 +62,11 @@ func egressRC(t *testing.T) *models.RequestContext {
 	} {
 		rc.Metadata[k] = v
 	}
+	rc.CustomMetadataKeys = append(rc.CustomMetadataKeys, "session_token", "team")
 	return rc
 }
 
-// assertNoCredential: what a check got (or sent) holds neither the caller's
+// assertNoCredential: what an in-process check got holds neither the caller's
 // gateway key nor the caller's credential-named dimension, and still holds
 // the key's identity and the request's other dimensions.
 func assertNoCredential(t *testing.T, where, got string) {
@@ -79,6 +80,27 @@ func assertNoCredential(t *testing.T, where, got string) {
 	for _, kept := range []string{"key_egress", "203.0.113.7", egressOrg, "research"} {
 		if !strings.Contains(got, kept) {
 			t.Errorf("%s lost %q, which is not a credential: %s", where, kept, got)
+		}
+	}
+}
+
+// assertWebhookNoCredential: a webhook receives only the caller's own
+// non-credential dimensions and the org/key IDs — never the caller's gateway
+// key, credential-named dimensions, or gateway-internal metadata (client_ip).
+func assertWebhookNoCredential(t *testing.T, where, got string) {
+	t.Helper()
+	if strings.Contains(got, egressKey) {
+		t.Errorf("%s holds the caller's gateway key: %s", where, got)
+	}
+	if strings.Contains(got, egressCallerTok) {
+		t.Errorf("%s holds the caller's session_token: %s", where, got)
+	}
+	if strings.Contains(got, "203.0.113.7") {
+		t.Errorf("%s holds gateway-internal client_ip: %s", where, got)
+	}
+	for _, kept := range []string{"key_egress", egressOrg, "research"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%s lost %q, which is allowed webhook metadata: %s", where, kept, got)
 		}
 	}
 }
@@ -158,7 +180,7 @@ func TestOrgWebhookCheck_SendsTheEndpointNoCredential(t *testing.T) {
 		t.Fatalf("the request was refused: %+v", res)
 	}
 
-	assertNoCredential(t, "the webhook's request", rec.only(t))
+	assertWebhookNoCredential(t, "the webhook's request", rec.only(t))
 	if rc.Metadata["authorization"] != "Bearer "+egressKey {
 		t.Error("the request's own metadata lost its authorization, which the handlers read")
 	}
@@ -178,7 +200,7 @@ func TestConfigFileWebhookRule_SendsTheEndpointNoCredential(t *testing.T) {
 		t.Fatalf("the request was refused: %+v", res)
 	}
 
-	assertNoCredential(t, "the webhook's request", rec.only(t))
+	assertWebhookNoCredential(t, "the webhook's request", rec.only(t))
 }
 
 // An expression check cannot read the key, so it cannot test it (an oracle
