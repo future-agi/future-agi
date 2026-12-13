@@ -108,6 +108,18 @@ function digest(value) {
  * The buckets one request draws on. Raw identifiers never become keys; the hash tag
  * (`{...}`) keeps every bucket of one request in one Redis Cluster slot.
  */
+/** Public descriptor for 429 responses naming the primary bucket limit of `rateClass`. */
+export function rateLimitDescriptor(rateClass, classes = RATE_CLASSES) {
+  const specs = classes[rateClass];
+  if (!Array.isArray(specs) || specs.length === 0) return null;
+  const primary = specs[0];
+  return {
+    scope: primary.scope,
+    perSecond: primary.perSecond,
+    burst: primary.capacity,
+  };
+}
+
 export function bucketsFor(rateClass, identity, classes = RATE_CLASSES) {
   const specs = classes[rateClass];
   if (!specs) throw new Error(`Unknown rate class ${rateClass}`);
