@@ -14,8 +14,9 @@ page is reported incomplete (``PropertyCatalogValuePage.complete``). One read
 verifies at most ``PROPERTY_CATALOG_URL_VALUES_PER_READ`` such values: a page
 holding more ends before the next one. A cursor resumes after the last value
 served; the values examined after it are examined again by the next read. Where
-a read serves nothing, its cursor resumes after the last value examined, so an
-empty page with ``has_more`` moves on, and no cursor marks a value left out.
+a read serves nothing, its cursor resumes after the last value examined, held by
+its fingerprint alone, so an empty page with ``has_more`` moves on, and no
+cursor marks a value left out or carries any of its text.
 """
 
 from __future__ import annotations
@@ -286,8 +287,9 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             values = values[:page_size]
             values, candidates, capped = _within_url_value_cap(values)
             has_more = has_more or capped
+            attribute_key = decoded["metric_name"]
             served, complete = self._served_values(
-                values, candidates, scope, source_kind, decoded["metric_name"]
+                values, candidates, scope, source_kind, attribute_key
             )
             # A value stored with skill file-read evidence (text under an
             # ordinary key that names the namespace, kept from before writers
@@ -295,7 +297,9 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             # show it. The catalog holds values exactly as stored, so a cleaned
             # copy would not select the rows it names; the value is left out.
             served = tuple(
-                value for value in served if not _holds_file_evidence(value.value)
+                value
+                for value in served
+                if not _holds_file_evidence(value.value, key=attribute_key)
             )
             next_cursor = None
             if has_more:
@@ -303,8 +307,14 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                 # examined but not served is examined again by the next read.
                 # Where this read served nothing, it resumes after the last
                 # value examined (never empty: the first value is always
-                # examined), so every read moves on.
-                last = served[-1] if served else values[-1]
+                # examined), so every read moves on. That value was left out,
+                # so it is held by its fingerprint alone, whatever left it out.
+                if served:
+                    last = served[-1]
+                    held = _cursor_value_json(last, key=attribute_key)
+                else:
+                    last = values[-1]
+                    held = _HELD_BY_FINGERPRINT
                 next_cursor = encode_property_catalog_value_cursor(
                     scope=scope,
                     query=query,
@@ -312,7 +322,7 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                     order=(
                         _ATTRIBUTE_TYPE_RANK[last.attribute_type],
                         last.value_fingerprint,
-                        _cursor_value_json(last),
+                        held,
                     ),
                 )
             return PropertyCatalogValuePage(
@@ -625,12 +635,13 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
     _validate_scope = staticmethod(validate_scope)
 
 
-def _holds_file_evidence(value: Any) -> bool:
-    """Whether reads serve *value* differently from how it is stored
-    (``stored_attribute_value``), because it holds skill file-read evidence."""
+def _holds_file_evidence(value: Any, *, key: str) -> bool:
+    """Whether reads serve *value*, stored under *key*, differently from how it
+    is stored (``stored_attribute_value``), because it holds skill file-read
+    evidence, on its own or once joined to *key*."""
     if isinstance(value, tuple):
         value = list(value)
-    return stored_attribute_value(value) is not value
+    return stored_attribute_value(value, key=key) is not value
 
 
 def _holds_a_url(value: Any) -> bool:
@@ -647,13 +658,22 @@ def _holds_a_url(value: Any) -> bool:
     return bool(strict_mode_value(value) != value)
 
 
-def _cursor_value_json(value: PropertyCatalogValue) -> str:
-    """The text of a value in the position a cursor holds for it. A value
-    holding a URL is held by its fingerprint alone, whether it was served or
-    not, so a cursor reads the same either way and never carries the text of a
-    value that may be withheld; every scalar's JSON sorts before "~", so the
-    cursor still moves past the value. Any other value is held by its JSON."""
-    return "~" if _holds_a_url(value.value) else value.value_json
+# What a cursor holds in place of a value's JSON where it holds the value by its
+# fingerprint alone: every scalar's JSON sorts before "~", so the cursor still
+# moves past the value.
+_HELD_BY_FINGERPRINT = "~"
+
+
+def _cursor_value_json(value: PropertyCatalogValue, *, key: str) -> str:
+    """The text of a value, stored under *key*, in the position a cursor holds
+    for it. A value holding a URL is held by its fingerprint alone, whether it
+    was served or not, so a cursor reads the same either way and never carries
+    the text of a value that may be withheld. A value holding skill file-read
+    evidence (``_holds_file_evidence``) is never served, and is held the same
+    way. Any other value is held by its JSON."""
+    if _holds_a_url(value.value) or _holds_file_evidence(value.value, key=key):
+        return _HELD_BY_FINGERPRINT
+    return value.value_json
 
 
 def _within_url_value_cap(values: _Values) -> tuple[_Values, _Values, bool]:
