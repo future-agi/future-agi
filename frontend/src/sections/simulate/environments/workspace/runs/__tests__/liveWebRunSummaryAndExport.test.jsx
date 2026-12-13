@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
+import { enqueueSnackbar } from "notistack";
 
 import { render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
@@ -18,6 +19,7 @@ vi.mock("notistack", async (orig) => ({
 const runDetailState = {
   identity: null,
   liveWebMetrics: null,
+  hasStepTrajectories: true,
 };
 
 vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
@@ -33,6 +35,7 @@ vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
       agentType: "text",
     },
     liveWebMetrics: runDetailState.liveWebMetrics,
+    hasStepTrajectories: runDetailState.hasStepTrajectories,
     isLoading: false,
   }),
   useOptimizationRuns: () => ({ runs: [], isLoading: false }),
@@ -188,6 +191,8 @@ describe("RunDetail live-web summary strip and export menu", () => {
   beforeEach(() => {
     runDetailState.identity = makeIdentity();
     runDetailState.liveWebMetrics = null;
+    runDetailState.hasStepTrajectories = true;
+    enqueueSnackbar.mockClear();
     postSpy = vi.spyOn(axios, "post").mockResolvedValue({
       data: new Blob(["{}\n"], { type: "application/x-ndjson" }),
       headers: {},
@@ -308,6 +313,97 @@ describe("RunDetail live-web summary strip and export menu", () => {
           include_unmeasured: false,
         }),
         { responseType: "blob" },
+      );
+    });
+  });
+
+  it.each([
+    ["has none", false],
+    ["has not said yet", null],
+  ])(
+    "offers only CSV when the run %s about step trajectories",
+    async (_label, hasStepTrajectories) => {
+      runDetailState.hasStepTrajectories = hasStepTrajectories;
+      const user = userEvent.setup();
+      renderRunDetail();
+
+      await user.click(screen.getByRole("button", { name: "Export" }));
+      expect(screen.getByText("Export CSV")).toBeInTheDocument();
+      expect(screen.queryByText("Export RLDS (JSONL)")).toBeNull();
+      expect(screen.queryByText("Export SFT (JSONL)")).toBeNull();
+
+      await user.click(screen.getByText("Export CSV"));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          endpoints.runResultsV3.export("exec-live-1"),
+          expect.objectContaining({ format: "csv" }),
+          { responseType: "blob" },
+        );
+      });
+    },
+  );
+
+  it("offers CSV, RLDS and SFT when the run has step trajectories", async () => {
+    runDetailState.hasStepTrajectories = true;
+    const user = userEvent.setup();
+    renderRunDetail();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent))
+      .toEqual([
+        expect.stringContaining("Export CSV"),
+        expect.stringContaining("Export RLDS (JSONL)"),
+        expect.stringContaining("Export SFT (JSONL)"),
+      ]);
+
+    await user.click(screen.getByText("Export CSV"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        endpoints.runResultsV3.export("exec-live-1"),
+        expect.objectContaining({ format: "csv" }),
+        { responseType: "blob" },
+      );
+    });
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Run export downloaded", {
+        variant: "success",
+      });
+    });
+  });
+
+  it("surfaces a readable Blob JSON error and falls back cleanly on export failure", async () => {
+    postSpy.mockRejectedValueOnce(
+      Object.assign(new Error("Request failed with status code 400"), {
+        response: {
+          status: 400,
+          data: new Blob(['{"detail":"No step trajectories in this run."}'], {
+            type: "application/json",
+          }),
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderRunDetail();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export RLDS (JSONL)"));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No step trajectories in this run.",
+        { variant: "error" },
+      );
+    });
+    expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+
+    postSpy.mockRejectedValueOnce(new Error("Network Error"));
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export CSV"));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Run export could not be generated",
+        { variant: "error" },
       );
     });
   });
