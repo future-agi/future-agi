@@ -838,6 +838,8 @@ func spanToRow(
 		"semconv_source":    semconv,
 		"_version":          versionNanos,
 		"is_deleted":        uint8(0),
+		"environment":       extractEnvironment(attrsStr, resourceAttrs),
+		"release":           extractRelease(attrsStr, resourceAttrs),
 	}
 	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
 	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
@@ -1691,4 +1693,46 @@ func detectForwardedSimulationHeader(
 		return false, "", ""
 	}
 	return false, "", "invalid_value"
+}
+
+func firstNonEmptyAttr(spanAttrs map[string]string, resAttrs map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(spanAttrs[k]); v != "" {
+			return v
+		}
+	}
+	for _, k := range keys {
+		if raw, ok := resAttrs[k]; ok && raw != nil {
+			if s, ok := raw.(string); ok {
+				if v := strings.TrimSpace(s); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func extractEnvironment(spanAttrs map[string]string, resAttrs map[string]any) string {
+	if v := firstNonEmptyAttr(
+		spanAttrs,
+		resAttrs,
+		"langfuse.environment",
+		"deployment.environment.name",
+		"deployment.environment",
+		"environment",
+	); v != "" {
+		return v
+	}
+	return "default"
+}
+
+func extractRelease(spanAttrs map[string]string, resAttrs map[string]any) string {
+	return firstNonEmptyAttr(
+		spanAttrs,
+		resAttrs,
+		"langfuse.release",
+		"release",
+		"service.version",
+	)
 }

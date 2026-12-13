@@ -159,8 +159,9 @@ When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uni
 #### Bootstrap a rollout operator without SQL or `manage.py shell`
 
 Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
-`manage.py shell` is refused by design. Use the audited management commands
-`create_user` and `omega_rollout` instead (no direct SQL needed):
+`manage.py shell` is refused by design. Use the management commands
+`create_user` (records an audit entry with the OS invoker for `--staff`/`--superuser` grants)
+and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
 
 ```bash
 # 1. Create an active superuser approver and a rollout operator account:
@@ -169,11 +170,11 @@ printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py cre
 printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
   --email operator@example.com --name "Operator" --staff
 
-# 2. Grant rollout-operator permission (dual-party audited; --by != --email):
+# 2. Grant rollout-operator permission (names an approving superuser via --by != --email; recorded as supplied, not independently verified):
 docker compose exec -T app python manage.py omega_rollout grant-operator \
   --email operator@example.com --by approver@example.com --reason "initial rollout operator"
 
-# 3. Inspect or change product rollout admission:
+# 3. Inspect rollout state (includes organization UUIDs, no SQL needed) or change admission:
 docker compose exec -T app python manage.py omega_rollout status
 docker compose exec -T app python manage.py omega_rollout allow all \
   --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
@@ -1169,6 +1170,8 @@ these lines in it:
 | Variable                           | Set it to                                                                                                                                                                                                                                    |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OMEGA_REMOTE_BASE_URL`            | Omega EE's loopback URL (default self-host port `http://127.0.0.1:8787`; note `4318` is Future AGI's trace collector, not Omega EE).                                                                                                         |
+| `OMEGA_EE_INTERNAL_URL`            | Omega EE base URL given to the Future AGI Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (falls back to `OMEGA_REMOTE_BASE_URL`).                                        |
+| `OMEGA_EE_INTERNAL_TOKEN`          | Shared internal service token configured on both Future AGI and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) and FA's EE ownership lookup authenticate cleanly.                        |
 | `OMEGA_SESSION_EXCHANGE_URL`       | `http://127.0.0.1:8000/accounts/omega/session-exchange/` as in the template, with your `BACKEND_PORT` if it is not 8000.                                                                                                                     |
 | `OMEGA_ASSERTION_JWKS_FILE`        | Uncomment it and give the absolute path of `~/omega-issuer.jwks.json`. Without it the gateway starts and its probes pass, but every signed-in Omega request is refused `503 verification_unavailable`.                                       |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE`  | `services/omega-gateway/config/selfhost-route-policy.json` (or your deployment-specific `omega-gateway-route-policy/v1` JSON file). Without it every Console route fails closed (`403 route_not_in_manifest`).                                |
@@ -1235,7 +1238,12 @@ of two layouts inside `OMEGA_CONSOLE_STATIC_DIR`:
 Set `OMEGA_CONSOLE_FRAME_ANCESTORS` to the Future AGI origin that embeds the
 iframe (for example `http://localhost:3080` in local proxy mode or
 `https://app.example.com` in production) so the Console listener emits the
-matching CSP `frame-ancestors` header.
+matching CSP `frame-ancestors` header. For non-loopback reverse-proxy origins,
+also set `APP_URL` (and `FRONTEND_URL` if different) to the browser-facing UI
+origin because realtime WebSocket ticket requests (`POST /accounts/handoff/ws-ticket/`)
+validate the browser `Origin` header against it (loopback `http://localhost:3000`,
+`http://127.0.0.1:3000`, and `http://localhost:3080` are allowed automatically on
+self-hosted installs).
 
 **Point the UI at it (Embedded Console + API + WebSockets).** The UI frames
 the embedded Console from `VITE_OMEGA_CONSOLE_URL` (default
@@ -1397,13 +1405,17 @@ Exact and semantic response caching is off by default on self-hosted installs
    `semantic:` tier for near-duplicate prompt hits.
 3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env` (and ensure
    the file is mode `0644` in Distributed).
-4. Restart the gateway container: `docker compose up -d` (or
-   `docker compose restart app` in Standalone; `docker compose restart agentcc-gateway`
+4. Recreate or restart the gateway container so the new `AGENTCC_CONFIG_PATH`
+   is loaded: `docker compose up -d` (preferred whenever `.env` changed; or
+   `docker compose restart app` in Standalone / `docker compose restart agentcc-gateway`
    in Distributed).
+5. Enable caching for your organization in **AI Gateway → Providers → Cache**
+   (or **AI Gateway → Settings → Cache**). Gateway caching is opt-in per
+   organization; until an organization enables its cache, requests report
+   `X-Agentcc-Cache: skip_org_disabled`.
 
-Once gateway caching is enabled, individual organizations can control their
-own cache settings in **AI Gateway → Providers → Cache**. Identical
-non-streaming requests then return `X-Agentcc-Cache: hit_exact` with zero
+Once both the gateway runtime cache and your organization's cache are enabled,
+identical non-streaming requests return `X-Agentcc-Cache: hit_exact` with zero
 upstream cost. See the [Response cache section](agentcc-gateway/README.md) in
 the gateway README for all backend, TTL, and semantic similarity options.
 

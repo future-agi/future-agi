@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -24,13 +25,23 @@ from typing import Any
 from urllib.parse import urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_GATEWAY_BUNDLE = (
-    REPO_ROOT / "agentcc-gateway" / "catalog" / "connectors" / "dist" / "catalog.json"
+def _resolve_default_bundle(plain: Path, gz: Path) -> Path:
+    if plain.is_file():
+        return plain
+    if gz.is_file():
+        return gz
+    return plain
+
+
+DEFAULT_GATEWAY_BUNDLE = _resolve_default_bundle(
+    REPO_ROOT / "agentcc-gateway" / "catalog" / "connectors" / "dist" / "catalog.json",
+    REPO_ROOT / "agentcc-gateway" / "catalog" / "connectors" / "dist" / "catalog.json.gz",
 )
-DEFAULT_DJANGO_BUNDLE = (
-    REPO_ROOT / "futureagi" / "agentcc" / "connector_catalog" / "catalog.json"
+DEFAULT_DJANGO_BUNDLE = _resolve_default_bundle(
+    REPO_ROOT / "futureagi" / "agentcc" / "connector_catalog" / "catalog.json",
+    REPO_ROOT / "futureagi" / "agentcc" / "connector_catalog" / "catalog.json.gz",
 )
-ALLOWED_DJANGO_DIR_ENTRIES = frozenset({"catalog.json", "README.md"})
+ALLOWED_DJANGO_DIR_ENTRIES = frozenset({"catalog.json", "catalog.json.gz", "README.md"})
 
 BUNDLE_SCHEMA = "connector-catalog-bundle/v1"
 BUNDLE_KEYS = frozenset(
@@ -148,14 +159,28 @@ def _check_rest_provider_origins(doc: dict[str, Any], label: str) -> list[str]:
                 )
                 continue
             labels = host.split(".")
-            bad_label = next(
-                (
-                    lbl
-                    for lbl in labels
-                    if lbl in NON_PRODUCTION_HOST_LABELS
-                    or lbl.startswith(NON_PRODUCTION_HOST_PREFIXES)
-                ),
-                None,
+            allowed_prod_dev_hosts = {
+                "dev.azure.com",
+                "dev.dixa.io",
+                "dev.slicktext.com",
+                "dev.to",
+                "dev.zuplo.com",
+            }
+            # Exclude the TLD (e.g. ICANN .dev TLD like api.e2b.dev) and known
+            # vendor production API hostnames whose canonical production host uses dev.*.
+            non_tld_labels = labels[:-1] if len(labels) > 1 else labels
+            bad_label = (
+                None
+                if host in allowed_prod_dev_hosts
+                else next(
+                    (
+                        lbl
+                        for lbl in non_tld_labels
+                        if lbl in NON_PRODUCTION_HOST_LABELS
+                        or lbl.startswith(NON_PRODUCTION_HOST_PREFIXES)
+                    ),
+                    None,
+                )
             )
             if bad_label:
                 errors.append(
@@ -230,6 +255,11 @@ def parse_and_validate_bundle(
 ) -> tuple[dict[str, Any], list[str]]:
     """Parse a connector-catalog-bundle/v1 JSON document and validate its envelope."""
     errors: list[str] = []
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = gzip.decompress(raw)
+        except OSError as exc:
+            return {}, [f"{label}: invalid gzip payload ({exc})"]
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

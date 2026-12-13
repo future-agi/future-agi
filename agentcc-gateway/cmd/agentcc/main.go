@@ -267,87 +267,17 @@ func main() {
 		slog.Info("quota enforcement enabled")
 	}
 
-	// Create guardrail plugin.
-	var grEngine *guardrails.Engine
-	var policyStore *policy.Store
-	var guardrailPlugin *guardrails.GuardrailPlugin
-	if cfg.Guardrails.Enabled {
-		guardrailRegistry := make(map[string]guardrails.Guardrail)
-
-		// Register built-in guardrails.
-		guardrailRegistry["pii-detection"] = pii.New(findRuleConfig(cfg.Guardrails.Rules, "pii-detection"))
-		guardrailRegistry["content-moderation"] = contentmod.New(findRuleConfig(cfg.Guardrails.Rules, "content-moderation"))
-		guardrailRegistry["keyword-blocklist"] = blocklist.New(findRuleConfig(cfg.Guardrails.Rules, "keyword-blocklist"))
-		guardrailRegistry["input-validation"] = validation.New(findRuleConfig(cfg.Guardrails.Rules, "input-validation"))
-		guardrailRegistry["prompt-injection"] = injection.New(findRuleConfig(cfg.Guardrails.Rules, "prompt-injection"))
-		guardrailRegistry["secret-detection"] = secrets.New(findRuleConfig(cfg.Guardrails.Rules, "secret-detection"))
-		guardrailRegistry["topic-restriction"] = topic.New(findRuleConfig(cfg.Guardrails.Rules, "topic-restriction"))
-		guardrailRegistry["language-detection"] = language.New(findRuleConfig(cfg.Guardrails.Rules, "language-detection"))
-		guardrailRegistry["system-prompt-protection"] = sysprompt.New(findRuleConfig(cfg.Guardrails.Rules, "system-prompt-protection"))
-		guardrailRegistry["hallucination-detection"] = hallucination.New(findRuleConfig(cfg.Guardrails.Rules, "hallucination-detection"))
-		guardrailRegistry["data-leakage-prevention"] = leakage.New(findRuleConfig(cfg.Guardrails.Rules, "data-leakage-prevention"))
-
-		// Register dynamic guardrails: webhooks and expressions.
-		for _, rule := range cfg.Guardrails.Rules {
-			if _, exists := guardrailRegistry[rule.Name]; exists {
-				continue
-			}
-			if webhook.IsWebhookConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = webhook.NewConfigFileRule(rule.Name, rule.Config)
-				slog.Info("registered webhook guardrail", "name", rule.Name)
-			} else if expression.IsExpressionConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = expression.New(rule.Name, rule.Config)
-				slog.Info("registered expression guardrail", "name", rule.Name)
-			} else if futureagi.IsFutureAGIConfig(rule.Config) {
-				// A config-file rule is operator-trusted: the one place a
-				// guardrail expands ${VAR} from the environment.
-				guardrailRegistry[rule.Name] = futureagi.NewConfigFileRule(rule.Name, rule.Config)
-				slog.Info("registered futureagi guardrail", "name", rule.Name)
-			} else if toolperm.IsToolPermConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = toolperm.New(rule.Name, rule.Config)
-				slog.Info("registered tool permission guardrail", "name", rule.Name)
-			} else if mcpsec.IsMCPSecConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = mcpsec.New(rule.Name, rule.Config)
-				slog.Info("registered MCP security guardrail", "name", rule.Name)
-			} else if external.IsExternalProviderConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = external.NewConfigFileRule(rule.Name, rule.Config)
-				slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
-			}
-		}
-
-		grEngine = guardrails.NewEngine(cfg.Guardrails, guardrailRegistry)
-
-		// Build per-key guardrail policy store.
-		policyStore = policy.NewStore()
-		if keyStore != nil {
-			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
-		}
-
-		// The guarded egress dialer for the callbacks an org config names (a
-		// webhook or external guardrail endpoint, a FutureAGI eval base_url):
-		// built from the operator list mcp.egress.private_allow, so a
-		// self-hosted LAN service is reached only when the operator listed it,
-		// and a loopback, private or cloud-metadata URL is refused. The config.yaml rules above are
-		// operator-trusted and keep a plain client, as does a FutureAGI eval
-		// call to the operator's own FI_BASE_URL.
-		grEgress, err := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow})
-		if err != nil {
-			slog.Error("guardrail egress dialer", "error", err)
-			os.Exit(1)
-		}
-
-		// Dynamic factory creates guardrails from org config for managed mode.
-		// orgfactory.New(grEgress) is the one org-config construction path: it
-		// treats an org config as caller-controlled, reads no gateway
-		// environment variable (unlike the config.yaml registry loop above),
-		// and dials every callback an org config names through grEgress.
-		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, orgfactory.New(grEgress), policyStore, tenantStore)
+	// Create guardrail plugin. Wire org/tenant guardrail hooks whenever
+	// guardrails.enabled is true OR a tenant store / org config sync is active,
+	// so org-configured guardrails always run even if the node config omits
+	// guardrails.enabled.
+	grEngine, policyStore, guardrailPlugin, err := buildGuardrailPlugin(cfg, keyStore, tenantStore)
+	if err != nil {
+		slog.Error("guardrail egress dialer", "error", err)
+		os.Exit(1)
+	}
+	if guardrailPlugin != nil {
 		plugins = append(plugins, guardrailPlugin)
-		slog.Info("guardrails enabled",
-			"pre_guardrails", grEngine.PreCount(),
-			"post_guardrails", grEngine.PostCount(),
-			"registry_size", len(guardrailRegistry),
-		)
 	}
 
 	// Create tool policy plugin (priority 60: after guardrails, before
@@ -567,8 +497,11 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
-			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+		if spoolingFlusher != nil {
+			metricsRegistry.SetCollector("logflusher", spoolingFlusher.FlusherMetrics)
+			if spoolingFlusher.Spool() != nil {
+				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+			}
 		}
 		slog.Info("prometheus metrics enabled")
 	}
@@ -1599,6 +1532,106 @@ func waitForOrgConfigs(tenantStore *tenant.Store, max time.Duration) {
 func orgBudgetsEnabled(tenantStore *tenant.Store, orgID string) bool {
 	orgCfg := tenantStore.Get(orgID)
 	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
+}
+
+// buildGuardrailPlugin builds the guardrail pipeline plugin: with the node's
+// rules when guardrails.enabled is true, and with org-only guardrail hooks
+// (zero node-level rules) whenever tenantStore is non-nil or org configs can
+// arrive. Returns nil when neither applies.
+func buildGuardrailPlugin(cfg *config.Config, keyStore *auth.KeyStore, tenantStore *tenant.Store) (*guardrails.Engine, *policy.Store, *guardrails.GuardrailPlugin, error) {
+	if !cfg.Guardrails.Enabled && tenantStore == nil && !orgConfigsArrive(cfg) {
+		return nil, nil, nil, nil
+	}
+
+	var nodeRules []config.GuardrailRuleConfig
+	if cfg.Guardrails.Enabled {
+		nodeRules = cfg.Guardrails.Rules
+	}
+
+	guardrailRegistry := make(map[string]guardrails.Guardrail)
+	// Register built-in guardrails.
+	guardrailRegistry["pii-detection"] = pii.New(findRuleConfig(nodeRules, "pii-detection"))
+	guardrailRegistry["content-moderation"] = contentmod.New(findRuleConfig(nodeRules, "content-moderation"))
+	guardrailRegistry["keyword-blocklist"] = blocklist.New(findRuleConfig(nodeRules, "keyword-blocklist"))
+	guardrailRegistry["input-validation"] = validation.New(findRuleConfig(nodeRules, "input-validation"))
+	guardrailRegistry["prompt-injection"] = injection.New(findRuleConfig(nodeRules, "prompt-injection"))
+	guardrailRegistry["secret-detection"] = secrets.New(findRuleConfig(nodeRules, "secret-detection"))
+	guardrailRegistry["topic-restriction"] = topic.New(findRuleConfig(nodeRules, "topic-restriction"))
+	guardrailRegistry["language-detection"] = language.New(findRuleConfig(nodeRules, "language-detection"))
+	guardrailRegistry["system-prompt-protection"] = sysprompt.New(findRuleConfig(nodeRules, "system-prompt-protection"))
+	guardrailRegistry["hallucination-detection"] = hallucination.New(findRuleConfig(nodeRules, "hallucination-detection"))
+	guardrailRegistry["data-leakage-prevention"] = leakage.New(findRuleConfig(nodeRules, "data-leakage-prevention"))
+
+	var engineCfg config.GuardrailsConfig
+	if cfg.Guardrails.Enabled {
+		engineCfg = cfg.Guardrails
+		// Register dynamic guardrails: webhooks and expressions.
+		for _, rule := range cfg.Guardrails.Rules {
+			if _, exists := guardrailRegistry[rule.Name]; exists {
+				continue
+			}
+			if webhook.IsWebhookConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = webhook.NewConfigFileRule(rule.Name, rule.Config)
+				slog.Info("registered webhook guardrail", "name", rule.Name)
+			} else if expression.IsExpressionConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = expression.New(rule.Name, rule.Config)
+				slog.Info("registered expression guardrail", "name", rule.Name)
+			} else if futureagi.IsFutureAGIConfig(rule.Config) {
+				// A config-file rule is operator-trusted: the one place a
+				// guardrail expands ${VAR} from the environment.
+				guardrailRegistry[rule.Name] = futureagi.NewConfigFileRule(rule.Name, rule.Config)
+				slog.Info("registered futureagi guardrail", "name", rule.Name)
+			} else if toolperm.IsToolPermConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = toolperm.New(rule.Name, rule.Config)
+				slog.Info("registered tool permission guardrail", "name", rule.Name)
+			} else if mcpsec.IsMCPSecConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = mcpsec.New(rule.Name, rule.Config)
+				slog.Info("registered MCP security guardrail", "name", rule.Name)
+			} else if external.IsExternalProviderConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = external.NewConfigFileRule(rule.Name, rule.Config)
+				slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
+			}
+		}
+	}
+
+	grEngine := guardrails.NewEngine(engineCfg, guardrailRegistry)
+
+	// Build per-key guardrail policy store.
+	policyStore := policy.NewStore()
+	if cfg.Guardrails.Enabled && keyStore != nil {
+		registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
+	}
+
+	// The guarded egress dialer for the callbacks an org config names (a
+	// webhook or external guardrail endpoint, a FutureAGI eval base_url):
+	// built from the operator list mcp.egress.private_allow, so a
+	// self-hosted LAN service is reached only when the operator listed it,
+	// and a loopback, private or cloud-metadata URL is refused. The config.yaml rules above are
+	// operator-trusted and keep a plain client, as does a FutureAGI eval
+	// call to the operator's own FI_BASE_URL.
+	grEgress, err := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	// Dynamic factory creates guardrails from org config for managed mode.
+	// orgfactory.New(grEgress) is the one org-config construction path: it
+	// treats an org config as caller-controlled, reads no gateway
+	// environment variable (unlike the config.yaml registry loop above),
+	// and dials every callback an org config names through grEgress.
+	guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, orgfactory.New(grEgress), policyStore, tenantStore)
+
+	scope := "org"
+	if cfg.Guardrails.Enabled {
+		scope = "node+org"
+	}
+	slog.Info("guardrails enabled",
+		"scope", scope,
+		"pre_guardrails", grEngine.PreCount(),
+		"post_guardrails", grEngine.PostCount(),
+		"registry_size", len(guardrailRegistry),
+	)
+	return grEngine, policyStore, guardrailPlugin, nil
 }
 
 // buildToolPolicyPlugin builds the tool policy plugin: with the node's policy

@@ -106,9 +106,9 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	}
 	// The provider's text reaches the caller here, in the message, the type,
 	// the code and the metadata, so it loses every value registered with
-	// models.AddConfigSecrets as well as its URL credentials: the metadata is
-	// written with its URL credentials removed only, and a dialect's writer
-	// may not be the only one to redact the rest.
+	// models.AddConfigSecrets as well as its URL credentials here, where it is
+	// first copied, rather than only in the writer that sends it: a dialect's
+	// writer may not be the only one to redact it.
 	providerMessage := models.RedactForCaller(e.Message)
 	// UpstreamStatus can be the gateway's synthetic 502 (for example an
 	// empty stream). Only ProviderStatus proves an HTTP error from upstream.
@@ -137,6 +137,7 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		Code:          models.RedactForCaller(e.Code),
 		Param:         e.Param,
 		Metadata:      meta,
+		RetryAfter:    e.RetryAfter,
 		RetryAfterSec: e.RetryAfterSec,
 	}
 	// A provider's answer never reaches the client with one of the gateway's

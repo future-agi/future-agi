@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -29,6 +29,7 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
+    ParseError,
     PermissionDenied,
 )
 from rest_framework.response import Response
@@ -1908,6 +1909,13 @@ def custom_exception_handler(exc, context):
             **_cache_unavailable_metadata(exc),
         )
         exc = CacheUnavailable()
+    if isinstance(exc, Http404):
+        msg = str(exc)
+        if re.fullmatch(r"No [A-Za-z0-9_]+ matches the given query\.", msg):
+            exc = Http404("Not found.")
+    elif isinstance(exc, ParseError):
+        exc = ParseError("Malformed JSON request body.")
+
     response = exception_handler(exc, context)
 
     if isinstance(exc, FeatureUnavailable):
