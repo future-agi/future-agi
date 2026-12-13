@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -94,6 +95,7 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		Code      json.RawMessage `json:"code"`
 		Reason    json.RawMessage `json:"reason"`
 		Action    json.RawMessage `json:"action"`
+		Operation json.RawMessage `json:"operation"`
 		Tools     json.RawMessage `json:"tools"`
 	}
 	appendText := func(role, name, text string) {
@@ -122,6 +124,8 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 			appendText("assistant", "", toolOutputText(item.Input))
 		case "local_shell_call", "shell_call":
 			appendText("assistant", "", shellActionText(item.Action))
+		case "apply_patch_call":
+			appendText("assistant", "", applyPatchOperationText(item.Operation))
 		case "mcp_call":
 			appendText("assistant", "", rawArgumentText(item.Arguments))
 			appendText("tool", rawString(item.Name), joinNonEmpty(toolOutputText(item.Output), toolOutputText(item.Error)))
@@ -200,14 +204,30 @@ func structuredToolText(raw json.RawMessage, outputParts bool) string {
 }
 
 // Keep captions, descriptions and arbitrary structured data. Only remove
-// binary strings and the fixed wire labels of recognized output parts.
+// verified binary media blobs and the fixed wire labels of recognized output parts.
 func stripToolPartMetadata(obj map[string]any) {
 	kind, _ := obj["type"].(string)
 	switch kind {
 	case "image", "input_image", "audio", "input_audio":
-		if obj["data"] != nil || obj["image_url"] != nil || obj["audio_base64"] != nil || obj["image_base64"] != nil {
-			for _, key := range []string{"type", "data", "mimeType", "mime_type"} {
-				if _, ok := obj[key].(string); ok {
+		strippedMedia := false
+		if s, ok := obj["data"].(string); ok && isBinaryMediaPayload(s) {
+			delete(obj, "data")
+			strippedMedia = true
+		}
+		if s, ok := obj["image_url"].(string); ok && isBinaryMediaDataURL(s) {
+			delete(obj, "image_url")
+			strippedMedia = true
+		}
+		for _, key := range []string{"audio_base64", "image_base64"} {
+			if s, ok := obj[key].(string); ok && isBinaryMediaPayload(s) {
+				delete(obj, key)
+				strippedMedia = true
+			}
+		}
+		if strippedMedia {
+			delete(obj, "type")
+			for _, key := range []string{"mimeType", "mime_type"} {
+				if m, ok := obj[key].(string); ok && isBinaryMediaMIME(m) {
 					delete(obj, key)
 				}
 			}
@@ -221,10 +241,157 @@ func stripToolPartMetadata(obj map[string]any) {
 			delete(obj, "type")
 		}
 	}
-	for _, key := range []string{"image_url", "file_data", "b64_json", "image_base64", "audio_base64"} {
-		if _, ok := obj[key].(string); ok {
+	if s, ok := obj["image_url"].(string); ok && isBinaryMediaDataURL(s) {
+		delete(obj, "image_url")
+	}
+	for _, key := range []string{"file_data", "b64_json", "image_base64", "audio_base64"} {
+		if s, ok := obj[key].(string); ok && isBinaryMediaPayload(s) {
 			delete(obj, key)
 		}
+	}
+}
+
+func isBinaryMediaMIME(mime string) bool {
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(mime)), ";")
+	base = strings.TrimSpace(base)
+	if base == "" || base == "image/svg+xml" {
+		return false
+	}
+	return strings.HasPrefix(base, "image/") ||
+		strings.HasPrefix(base, "audio/") ||
+		strings.HasPrefix(base, "video/") ||
+		base == "application/pdf" ||
+		base == "application/octet-stream" ||
+		base == "application/zip" ||
+		base == "application/gzip"
+}
+
+func isBinaryMediaDataURL(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "data:") {
+		return false
+	}
+	meta, payload, ok := strings.Cut(trimmed[5:], ",")
+	if !ok {
+		return false
+	}
+	lowerMeta := strings.ToLower(strings.TrimSpace(meta))
+	if !strings.HasSuffix(lowerMeta, ";base64") {
+		return false
+	}
+	mime := strings.TrimSuffix(lowerMeta, ";base64")
+	if !isBinaryMediaMIME(mime) {
+		return false
+	}
+	return isBinaryMediaBase64(payload)
+}
+
+func isBinaryMediaPayload(s string) bool {
+	return isBinaryMediaDataURL(s) || isBinaryMediaBase64(s)
+}
+
+func isBinaryMediaBase64(s string) bool {
+	var prefix [64]byte
+	prefixLen := 0
+	total := 0
+	padCount := 0
+	isURL := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			continue
+		}
+		if c == '=' {
+			padCount++
+			if padCount > 2 {
+				return false
+			}
+			total++
+			if prefixLen < len(prefix) {
+				prefix[prefixLen] = c
+				prefixLen++
+			}
+			continue
+		}
+		if padCount > 0 {
+			return false
+		}
+		switch {
+		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/':
+		case c == '-' || c == '_':
+			isURL = true
+		default:
+			return false
+		}
+		total++
+		if prefixLen < len(prefix) {
+			prefix[prefixLen] = c
+			prefixLen++
+		}
+	}
+	if total < 4 || total%4 == 1 {
+		return false
+	}
+	if padCount > 0 && total%4 != 0 {
+		return false
+	}
+	sample := string(prefix[:prefixLen])
+	if total > len(prefix) {
+		sample = string(prefix[:prefixLen-(prefixLen%4)])
+	}
+	enc := base64.StdEncoding
+	if isURL {
+		enc = base64.URLEncoding
+	}
+	if padCount == 0 && len(sample)%4 != 0 {
+		if isURL {
+			enc = base64.RawURLEncoding
+		} else {
+			enc = base64.RawStdEncoding
+		}
+	}
+	decoded, err := enc.DecodeString(sample)
+	if err != nil {
+		return false
+	}
+	return hasBinaryMediaMagic(decoded)
+}
+
+func hasBinaryMediaMagic(b []byte) bool {
+	switch {
+	case len(b) >= 8 && bytes.Equal(b[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
+		return true
+	case len(b) >= 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff:
+		return true
+	case len(b) >= 6 && (bytes.Equal(b[:6], []byte("GIF87a")) || bytes.Equal(b[:6], []byte("GIF89a"))):
+		return true
+	case len(b) >= 12 && bytes.Equal(b[:4], []byte("RIFF")) &&
+		(bytes.Equal(b[8:12], []byte("WEBP")) || bytes.Equal(b[8:12], []byte("WAVE")) || bytes.Equal(b[8:12], []byte("AVI "))):
+		return true
+	case len(b) >= 14 && b[0] == 'B' && b[1] == 'M' && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0:
+		return true
+	case len(b) >= 4 && (bytes.Equal(b[:4], []byte{'I', 'I', '*', 0x00}) || bytes.Equal(b[:4], []byte{'M', 'M', 0x00, '*'})):
+		return true
+	case len(b) >= 4 && bytes.Equal(b[:4], []byte{0x00, 0x00, 0x01, 0x00}):
+		return true
+	case len(b) >= 5 && bytes.Equal(b[:5], []byte("%PDF-")):
+		return true
+	case len(b) >= 5 && bytes.Equal(b[:3], []byte("ID3")) && b[3] < 0x10 && b[4] < 0x10:
+		return true
+	case len(b) >= 2 && b[0] == 0xff && (b[1] == 0xfb || b[1] == 0xf3 || b[1] == 0xf2):
+		return true
+	case len(b) >= 4 && (bytes.Equal(b[:4], []byte("OggS")) || bytes.Equal(b[:4], []byte("fLaC"))):
+		return true
+	case len(b) >= 8 && bytes.Equal(b[4:8], []byte("ftyp")):
+		return true
+	case len(b) >= 4 && bytes.Equal(b[:4], []byte{'P', 'K', 0x03, 0x04}):
+		return true
+	case len(b) >= 3 && b[0] == 0x1f && b[1] == 0x8b && b[2] == 0x08:
+		return true
+	case len(b) >= 4 && bytes.Equal(b[:4], []byte{0x1a, 0x45, 0xdf, 0xa3}):
+		return true
+	default:
+		return false
 	}
 }
 
@@ -259,8 +426,11 @@ func shellActionText(raw json.RawMessage) string {
 		return ""
 	}
 	var action struct {
-		Command  json.RawMessage `json:"command"`
-		Commands json.RawMessage `json:"commands"`
+		Command          json.RawMessage            `json:"command"`
+		Commands         json.RawMessage            `json:"commands"`
+		WorkingDirectory json.RawMessage            `json:"working_directory"`
+		User             json.RawMessage            `json:"user"`
+		Env              map[string]json.RawMessage `json:"env"`
 	}
 	if json.Unmarshal(raw, &action) != nil {
 		return ""
@@ -268,9 +438,42 @@ func shellActionText(raw json.RawMessage) string {
 	var parts []string
 	if cmd := rawStringSlice(action.Command); len(cmd) > 0 {
 		parts = append(parts, strings.Join(cmd, " "))
+	} else if cmdStr := rawString(action.Command); cmdStr != "" {
+		parts = append(parts, cmdStr)
 	}
 	parts = append(parts, rawStringSlice(action.Commands)...)
+	if wd := rawString(action.WorkingDirectory); wd != "" {
+		parts = append(parts, wd)
+	}
+	if user := rawString(action.User); user != "" {
+		parts = append(parts, user)
+	}
+	if len(action.Env) > 0 {
+		for _, key := range slices.Sorted(maps.Keys(action.Env)) {
+			if val := rawString(action.Env[key]); val != "" {
+				parts = append(parts, key+"="+val)
+			} else if key != "" {
+				parts = append(parts, key)
+			}
+		}
+	}
 	return strings.Join(parts, "\n")
+}
+
+func applyPatchOperationText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var op struct {
+		Path json.RawMessage `json:"path"`
+		Diff json.RawMessage `json:"diff"`
+	}
+	if json.Unmarshal(raw, &op) == nil {
+		if text := joinNonEmpty(rawString(op.Path), rawString(op.Diff)); text != "" {
+			return text
+		}
+	}
+	return structuredToolText(raw, false)
 }
 
 func rawStringSlice(raw json.RawMessage) []string {

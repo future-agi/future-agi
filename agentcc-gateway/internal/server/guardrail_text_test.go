@@ -96,8 +96,8 @@ func TestResponsesStructuredToolOutputStringLeaves(t *testing.T) {
 		{"type":"custom_tool_call_output","output":{
 			"rows":[{"caption":"Lake","data":{"label":"North"}},{"caption":"Forest"}],
 			"details":{"type":"itinerary","duration":2,"available":true},
-			"media":{"type":"image","data":"AAAA","mimeType":"image/png","caption":"Map"},
-			"attachments":[{"file_data":"AAAA","title":"Guide"}]
+			"media":{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png","caption":"Map"},
+			"attachments":[{"file_data":"iVBORw0KGgo=","title":"Guide"}]
 		}},
 		{"type":"mcp_call_output","output":[[[[[[[["deep note"]]]]]]]]}
 	]`, []extractedMessage{
@@ -135,7 +135,7 @@ func TestResponsesGuardrailRequestExtractsCustomToolOutputs(t *testing.T) {
 		assertExtractedMessages(t, `[
 			{"type":"custom_tool_call_output","call_id":"call_2","role":"system","output":[
 				{"type":"input_text","text":"first part"},
-				{"type":"input_image","image_url":"data:image/png;base64,AAAA"},
+				{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="},
 				{"type":"input_text","text":"second part"}
 			]}
 		]`, []extractedMessage{
@@ -328,5 +328,112 @@ func TestResponsesPreStageGuardrailBlocksToolMCPAndShellOutputs(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestResponsesStructuredToolOutputPreservesTextInMediaNamedFields(t *testing.T) {
+	assertExtractedMessages(t, `[
+		{"type":"custom_tool_call_output","output":{
+			"image_url":"https://example.com/resource?token=note-1",
+			"file_data":"plain file text",
+			"b64_json":"plain json text",
+			"image_base64":"plain image text",
+			"audio_base64":"plain audio text",
+			"media":{"type":"image","data":"non-binary data text","mimeType":"image/png"},
+			"real_media":{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png","caption":"keep-caption"}
+		}}
+	]`, []extractedMessage{
+		{
+			role: "tool",
+			text: strings.Join([]string{
+				"plain audio text",
+				"plain json text",
+				"plain file text",
+				"plain image text",
+				"https://example.com/resource?token=note-1",
+				"non-binary data text",
+				"image/png",
+				"image",
+				"keep-caption",
+			}, "\n"),
+		},
+	})
+}
+
+func TestResponsesGuardrailRequestExtractsShellEnvAndApplyPatchCall(t *testing.T) {
+	assertExtractedMessages(t, `[
+		{"type":"local_shell_call","call_id":"sh_env","action":{
+			"type":"exec",
+			"command":["env"],
+			"working_directory":"/srv/app",
+			"user":"runner",
+			"env":{"APP_TOKEN":"sample-token","REGION":"us-east"}
+		}},
+		{"type":"apply_patch_call","call_id":"ap_call","operation":{
+			"type":"update_file",
+			"path":"config.yaml",
+			"diff":"+api_key: sample-value"
+		}}
+	]`, []extractedMessage{
+		{role: "assistant", text: "env\n/srv/app\nrunner\nAPP_TOKEN=sample-token\nREGION=us-east"},
+		{role: "assistant", text: "config.yaml\n+api_key: sample-value"},
+	})
+}
+
+func TestResponsesPreStageGuardrailBlocksTextInMediaNamedFields(t *testing.T) {
+	cases := []struct {
+		name      string
+		inputTmpl string
+	}{
+		{
+			name:      "file_data plain token",
+			inputTmpl: `[{"type":"custom_tool_call_output","call_id":"m1","output":{"file_data":%q}}]`,
+		},
+		{
+			name:      "image_url plain token",
+			inputTmpl: `[{"type":"custom_tool_call_output","call_id":"m2","output":{"image_url":%q}}]`,
+		},
+		{
+			name:      "b64_json plain token",
+			inputTmpl: `[{"type":"custom_tool_call_output","call_id":"m3","output":{"b64_json":%q}}]`,
+		},
+		{
+			name:      "image_base64 plain token",
+			inputTmpl: `[{"type":"custom_tool_call_output","call_id":"m4","output":{"image_base64":%q}}]`,
+		},
+		{
+			name:      "audio_base64 plain token",
+			inputTmpl: `[{"type":"custom_tool_call_output","call_id":"m5","output":{"audio_base64":%q}}]`,
+		},
+		{
+			name:      "typed image data plain token",
+			inputTmpl: `[{"type":"custom_tool_call_output","call_id":"m6","output":{"type":"image","mimeType":"image/png","data":%q}}]`,
+		},
+		{
+			name:      "local_shell_call env token",
+			inputTmpl: `[{"type":"local_shell_call","call_id":"m7","action":{"command":["echo","ok"],"env":{"AWS_KEY":%q}}}]`,
+		},
+		{
+			name:      "apply_patch_call diff token",
+			inputTmpl: `[{"type":"apply_patch_call","call_id":"m8","operation":{"type":"update_file","path":"a.txt","diff":%q}}]`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &dialectUpstream{reply: "ok"}
+			upSrv := httptest.NewServer(up)
+			defer upSrv.Close()
+			srv := guardrailServer(t, upSrv, "pre")
+
+			body := fmt.Sprintf(`{"model":"gpt-5.5","input":%s}`, fmt.Sprintf(tc.inputTmpl, awsKey))
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden || up.served() != 0 {
+				t.Fatalf("blocked request: status %d, upstream calls %d; want 403 and 0: %s", w.Code, up.served(), w.Body.String())
+			}
+		})
 	}
 }
