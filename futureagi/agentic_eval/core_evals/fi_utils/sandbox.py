@@ -159,6 +159,516 @@ def _build_safe_os_module():
 
 _SAFE_OS = _build_safe_os_module()
 
+# Explicit allowlists for read-only numpy/pandas module proxies inside the
+# local RestrictedPython sandbox. Only pure in-memory numerical and tabular
+# operations are exposed; submodules that re-export os/subprocess/ctypes
+# (e.g. numpy.f2py, numpy.ctypeslib, pandas.compat) and file/network/eval
+# helpers are omitted.
+_NUMPY_LINALG_ALLOWED_ATTRS = (
+    "LinAlgError",
+    "cholesky",
+    "cond",
+    "cross",
+    "det",
+    "diagonal",
+    "eig",
+    "eigh",
+    "eigvals",
+    "eigvalsh",
+    "inv",
+    "lstsq",
+    "matmul",
+    "matrix_norm",
+    "matrix_power",
+    "matrix_rank",
+    "matrix_transpose",
+    "multi_dot",
+    "norm",
+    "outer",
+    "pinv",
+    "qr",
+    "slogdet",
+    "solve",
+    "svd",
+    "svdvals",
+    "tensordot",
+    "tensorinv",
+    "tensorsolve",
+    "trace",
+    "vecdot",
+    "vector_norm",
+)
+
+_NUMPY_FFT_ALLOWED_ATTRS = (
+    "fft",
+    "fft2",
+    "fftfreq",
+    "fftn",
+    "fftshift",
+    "hfft",
+    "ifft",
+    "ifft2",
+    "ifftn",
+    "ifftshift",
+    "ihfft",
+    "irfft",
+    "irfft2",
+    "irfftn",
+    "rfft",
+    "rfft2",
+    "rfftfreq",
+    "rfftn",
+)
+
+_NUMPY_RANDOM_ALLOWED_ATTRS = (
+    "beta",
+    "binomial",
+    "choice",
+    "default_rng",
+    "exponential",
+    "gamma",
+    "normal",
+    "permutation",
+    "poisson",
+    "rand",
+    "randint",
+    "randn",
+    "random",
+    "seed",
+    "shuffle",
+    "uniform",
+)
+
+_NUMPY_ALLOWED_ATTRS = (
+    "False_",
+    "NAN",
+    "NINF",
+    "PINF",
+    "True_",
+    "abs",
+    "absolute",
+    "add",
+    "all",
+    "allclose",
+    "amax",
+    "amin",
+    "angle",
+    "any",
+    "append",
+    "arange",
+    "arccos",
+    "arccosh",
+    "arcsin",
+    "arcsinh",
+    "arctan",
+    "arctan2",
+    "arctanh",
+    "argmax",
+    "argmin",
+    "argpartition",
+    "argsort",
+    "argwhere",
+    "around",
+    "array",
+    "array_equal",
+    "array_equiv",
+    "array_split",
+    "asanyarray",
+    "asarray",
+    "ascontiguousarray",
+    "atleast_1d",
+    "atleast_2d",
+    "atleast_3d",
+    "average",
+    "bincount",
+    "bitwise_and",
+    "bitwise_not",
+    "bitwise_or",
+    "bitwise_xor",
+    "block",
+    "bool_",
+    "broadcast_arrays",
+    "broadcast_to",
+    "bytes_",
+    "can_cast",
+    "cbrt",
+    "ceil",
+    "choose",
+    "clip",
+    "column_stack",
+    "complex128",
+    "complex64",
+    "complexfloating",
+    "compress",
+    "concatenate",
+    "conj",
+    "conjugate",
+    "convolve",
+    "copysign",
+    "copy",
+    "corrcoef",
+    "correlate",
+    "cos",
+    "cosh",
+    "cov",
+    "cross",
+    "cumprod",
+    "cumsum",
+    "datetime64",
+    "deg2rad",
+    "degrees",
+    "delete",
+    "diag",
+    "diag_indices",
+    "diagflat",
+    "diagonal",
+    "diff",
+    "digitize",
+    "divide",
+    "divmod",
+    "dot",
+    "dsplit",
+    "dstack",
+    "dtype",
+    "e",
+    "ediff1d",
+    "einsum",
+    "empty",
+    "empty_like",
+    "equal",
+    "euler_gamma",
+    "exp",
+    "exp2",
+    "expand_dims",
+    "expm1",
+    "extract",
+    "eye",
+    "fabs",
+    "finfo",
+    "fix",
+    "flatnonzero",
+    "flip",
+    "fliplr",
+    "flipud",
+    "float16",
+    "float32",
+    "float64",
+    "float_power",
+    "floating",
+    "floor",
+    "floor_divide",
+    "fmax",
+    "fmin",
+    "fmod",
+    "frombuffer",
+    "fromiter",
+    "fromstring",
+    "full",
+    "full_like",
+    "gcd",
+    "generic",
+    "geomspace",
+    "gradient",
+    "greater",
+    "greater_equal",
+    "heaviside",
+    "histogram",
+    "histogram2d",
+    "histogramdd",
+    "hsplit",
+    "hstack",
+    "hypot",
+    "i0",
+    "identity",
+    "iinfo",
+    "imag",
+    "in1d",
+    "indices",
+    "inexact",
+    "inf",
+    "inner",
+    "insert",
+    "int16",
+    "int32",
+    "int64",
+    "int8",
+    "intc",
+    "integer",
+    "interp",
+    "intersect1d",
+    "intp",
+    "invert",
+    "isclose",
+    "iscomplex",
+    "iscomplexobj",
+    "isfinite",
+    "isin",
+    "isinf",
+    "isnan",
+    "isneginf",
+    "isposinf",
+    "isreal",
+    "isrealobj",
+    "isscalar",
+    "kron",
+    "lcm",
+    "left_shift",
+    "less",
+    "less_equal",
+    "lexsort",
+    "linspace",
+    "log",
+    "log10",
+    "log1p",
+    "log2",
+    "logaddexp",
+    "logaddexp2",
+    "logical_and",
+    "logical_not",
+    "logical_or",
+    "logical_xor",
+    "logspace",
+    "matmul",
+    "max",
+    "maximum",
+    "mean",
+    "median",
+    "meshgrid",
+    "min",
+    "minimum",
+    "mod",
+    "moveaxis",
+    "multiply",
+    "nan",
+    "nan_to_num",
+    "nanargmax",
+    "nanargmin",
+    "nancumprod",
+    "nancumsum",
+    "nanmax",
+    "nanmean",
+    "nanmedian",
+    "nanmin",
+    "nanpercentile",
+    "nanprod",
+    "nanquantile",
+    "nanstd",
+    "nansum",
+    "nanvar",
+    "ndarray",
+    "ndim",
+    "negative",
+    "newaxis",
+    "nonzero",
+    "not_equal",
+    "number",
+    "ones",
+    "ones_like",
+    "outer",
+    "pad",
+    "partition",
+    "percentile",
+    "pi",
+    "polyfit",
+    "polyval",
+    "positive",
+    "power",
+    "prod",
+    "ptp",
+    "put",
+    "put_along_axis",
+    "quantile",
+    "rad2deg",
+    "radians",
+    "ravel",
+    "ravel_multi_index",
+    "real",
+    "reciprocal",
+    "remainder",
+    "repeat",
+    "reshape",
+    "resize",
+    "result_type",
+    "right_shift",
+    "rint",
+    "roll",
+    "rollaxis",
+    "roots",
+    "rot90",
+    "round",
+    "row_stack",
+    "searchsorted",
+    "select",
+    "setdiff1d",
+    "setxor1d",
+    "shape",
+    "sign",
+    "signbit",
+    "signedinteger",
+    "sin",
+    "sinc",
+    "sinh",
+    "size",
+    "sort",
+    "split",
+    "sqrt",
+    "square",
+    "squeeze",
+    "stack",
+    "std",
+    "str_",
+    "subtract",
+    "sum",
+    "swapaxes",
+    "take",
+    "take_along_axis",
+    "tan",
+    "tanh",
+    "tensordot",
+    "tile",
+    "timedelta64",
+    "trace",
+    "transpose",
+    "trapezoid",
+    "trapz",
+    "tri",
+    "tril",
+    "tril_indices",
+    "trim_zeros",
+    "triu",
+    "triu_indices",
+    "true_divide",
+    "trunc",
+    "uint16",
+    "uint32",
+    "uint64",
+    "uint8",
+    "uintc",
+    "uintp",
+    "union1d",
+    "unique",
+    "unravel_index",
+    "unsignedinteger",
+    "unwrap",
+    "vander",
+    "var",
+    "vdot",
+    "vsplit",
+    "vstack",
+    "where",
+    "zeros",
+    "zeros_like",
+)
+
+_PANDAS_ALLOWED_ATTRS = (
+    "BooleanDtype",
+    "Categorical",
+    "CategoricalDtype",
+    "CategoricalIndex",
+    "DataFrame",
+    "DateOffset",
+    "DatetimeIndex",
+    "Float64Dtype",
+    "Grouper",
+    "Index",
+    "Int64Dtype",
+    "Interval",
+    "IntervalIndex",
+    "MultiIndex",
+    "NA",
+    "NaT",
+    "NamedAgg",
+    "Period",
+    "PeriodIndex",
+    "RangeIndex",
+    "Series",
+    "StringDtype",
+    "Timedelta",
+    "TimedeltaIndex",
+    "Timestamp",
+    "array",
+    "bdate_range",
+    "concat",
+    "crosstab",
+    "cut",
+    "date_range",
+    "factorize",
+    "from_dummies",
+    "get_dummies",
+    "infer_freq",
+    "interval_range",
+    "isna",
+    "isnull",
+    "json_normalize",
+    "melt",
+    "merge",
+    "merge_asof",
+    "merge_ordered",
+    "notna",
+    "notnull",
+    "period_range",
+    "pivot",
+    "pivot_table",
+    "qcut",
+    "timedelta_range",
+    "to_datetime",
+    "to_numeric",
+    "to_timedelta",
+    "unique",
+    "value_counts",
+    "wide_to_long",
+)
+
+_BLOCKED_NUMPY_OBJECT_ATTRS = (
+    "bit_generator",
+    "cffi",
+    "ctypes",
+    "dump",
+    "dumps",
+    "tofile",
+)
+
+_BLOCKED_PANDAS_OBJECT_ATTRS = (
+    "boxplot",
+    "eval",
+    "hist",
+    "plot",
+    "query",
+    "style",
+    "to_clipboard",
+    "to_csv",
+    "to_excel",
+    "to_feather",
+    "to_gbq",
+    "to_hdf",
+    "to_html",
+    "to_json",
+    "to_latex",
+    "to_markdown",
+    "to_orc",
+    "to_parquet",
+    "to_pickle",
+    "to_sql",
+    "to_stata",
+    "to_string",
+    "to_xml",
+)
+
+_BLOCKED_FRAME_ATTRS = (
+    "ag_code",
+    "ag_frame",
+    "cr_code",
+    "cr_frame",
+    "f_back",
+    "f_builtins",
+    "f_code",
+    "f_globals",
+    "f_locals",
+    "gi_code",
+    "gi_frame",
+    "tb_frame",
+)
+
 # JS modules blocked (everything dangerous)
 JS_BLOCKED_MODULES = [
     "fs",
@@ -209,6 +719,18 @@ def _build_python_sandbox_script(user_code: str, input_data: dict) -> str:
     """Build a self-contained Python script that runs user code in RestrictedPython."""
     safe_modules_json = json.dumps(SAFE_MODULES)
     input_json = json.dumps(input_data, default=str)
+    proxy_config_json = json.dumps(
+        {
+            "numpy": list(_NUMPY_ALLOWED_ATTRS),
+            "numpy_linalg": list(_NUMPY_LINALG_ALLOWED_ATTRS),
+            "numpy_fft": list(_NUMPY_FFT_ALLOWED_ATTRS),
+            "numpy_random": list(_NUMPY_RANDOM_ALLOWED_ATTRS),
+            "pandas": list(_PANDAS_ALLOWED_ATTRS),
+            "blocked_numpy_obj": list(_BLOCKED_NUMPY_OBJECT_ATTRS),
+            "blocked_pandas_obj": list(_BLOCKED_PANDAS_OBJECT_ATTRS),
+            "blocked_frame": list(_BLOCKED_FRAME_ATTRS),
+        }
+    )
 
     return textwrap.dedent(f"""\
 import json
@@ -258,21 +780,195 @@ def main():
         return
 
     SAFE_MODULES = {safe_modules_json}
+    _PROXY_CFG = json.loads({repr(proxy_config_json)})
+    _PROXIED_ROOTS = frozenset({{"numpy", "pandas"}})
+    _BLOCKED_NUMPY_OBJ = frozenset(_PROXY_CFG["blocked_numpy_obj"])
+    _BLOCKED_PANDAS_OBJ = frozenset(_PROXY_CFG["blocked_pandas_obj"])
+    _BLOCKED_FRAME = frozenset(_PROXY_CFG["blocked_frame"])
+    _PANDAS_DISPATCH = frozenset({{
+        "agg", "aggregate", "apply", "applymap", "transform",
+    }})
+
+    class _SafeModuleProxy:
+        __slots__ = ("_name", "_attrs")
+
+        def __init__(self, mod_name, attrs):
+            object.__setattr__(self, "_name", mod_name)
+            object.__setattr__(self, "_attrs", types.MappingProxyType(dict(attrs)))
+
+        def __getattr__(self, attr):
+            attrs = object.__getattribute__(self, "_attrs")
+            if attr in attrs:
+                return attrs[attr]
+            mod_name = object.__getattribute__(self, "_name")
+            raise AttributeError(
+                f"Attribute '{{attr}}' is not allowed on sandboxed module '{{mod_name}}'"
+            )
+
+        def __setattr__(self, attr, value):
+            raise AttributeError("Sandboxed module proxies are read-only")
+
+        def __delattr__(self, attr):
+            raise AttributeError("Sandboxed module proxies are read-only")
+
+        def __dir__(self):
+            return sorted(object.__getattribute__(self, "_attrs"))
+
+        def __repr__(self):
+            mod_name = object.__getattribute__(self, "_name")
+            return f"<sandboxed module '{{mod_name}}'>"
+
+    def _build_proxy(mod_name, real_mod, allowed_attrs, extra=None):
+        attrs = {{}}
+        for attr in allowed_attrs:
+            if hasattr(real_mod, attr):
+                val = getattr(real_mod, attr)
+                if not isinstance(val, types.ModuleType):
+                    attrs[attr] = val
+        if extra:
+            attrs.update(extra)
+        return _SafeModuleProxy(mod_name, attrs)
+
     SAFE_MODULE_MAP = {{}}
+    _PROXIED_MODULES = {{}}
+    _ALLOWED_RETURNED_MODULES = {{_safe_os, os.path}}
     for name in SAFE_MODULES:
+        top = name.split(".")[0]
+        if top in _PROXIED_ROOTS or top == "os":
+            continue
         try:
-            SAFE_MODULE_MAP[name] = __import__(name)
+            top_mod = __import__(name)
+            SAFE_MODULE_MAP[name] = top_mod
+            _ALLOWED_RETURNED_MODULES.add(top_mod)
+            parts = name.split(".")
+            for idx in range(1, len(parts) + 1):
+                sub = sys.modules.get(".".join(parts[:idx]))
+                if isinstance(sub, types.ModuleType):
+                    _ALLOWED_RETURNED_MODULES.add(sub)
+        except ImportError:
+            pass
+
+    if "numpy" in SAFE_MODULES:
+        try:
+            import numpy as _real_numpy
+
+            _np_extra = {{}}
+            for _sub_name, _cfg_key in (
+                ("linalg", "numpy_linalg"),
+                ("fft", "numpy_fft"),
+                ("random", "numpy_random"),
+            ):
+                _real_sub = getattr(_real_numpy, _sub_name, None)
+                if _real_sub is not None:
+                    _sub_proxy = _build_proxy(
+                        f"numpy.{{_sub_name}}", _real_sub, _PROXY_CFG[_cfg_key]
+                    )
+                    _np_extra[_sub_name] = _sub_proxy
+                    _PROXIED_MODULES[f"numpy.{{_sub_name}}"] = _sub_proxy
+            _safe_numpy = _build_proxy(
+                "numpy", _real_numpy, _PROXY_CFG["numpy"], extra=_np_extra
+            )
+            SAFE_MODULE_MAP["numpy"] = _safe_numpy
+            _PROXIED_MODULES["numpy"] = _safe_numpy
+        except ImportError:
+            pass
+
+    if "pandas" in SAFE_MODULES:
+        try:
+            import pandas as _real_pandas
+
+            _safe_pandas = _build_proxy(
+                "pandas", _real_pandas, _PROXY_CFG["pandas"]
+            )
+            SAFE_MODULE_MAP["pandas"] = _safe_pandas
+            _PROXIED_MODULES["pandas"] = _safe_pandas
         except ImportError:
             pass
 
     # Replace os with safe version (no system/exec/fork/environ)
     SAFE_MODULE_MAP["os"] = _safe_os
     SAFE_MODULE_MAP["os.path"] = os.path
+    _ALLOWED_RETURNED_MODULES.discard(os)
+    _ALLOWED_RETURNED_MODULES.discard(sys)
+
+    def _check_pandas_func_arg(arg, depth=0):
+        if depth > 4:
+            return
+        if isinstance(arg, str):
+            if arg.startswith("_") or arg in _BLOCKED_PANDAS_OBJ:
+                raise AttributeError(
+                    f"Access to '{{arg}}' is not allowed on pandas objects"
+                )
+        elif isinstance(arg, (list, tuple, set)):
+            for item in arg:
+                _check_pandas_func_arg(item, depth + 1)
+        elif isinstance(arg, dict):
+            for item in arg.values():
+                _check_pandas_func_arg(item, depth + 1)
+        else:
+            aggfunc = getattr(arg, "aggfunc", None)
+            if aggfunc is not None:
+                _check_pandas_func_arg(aggfunc, depth + 1)
+
+    def _wrap_pandas_dispatch(fn, is_unbound=False):
+        def _guarded(*args, **kwargs):
+            func_idx = 1 if is_unbound else 0
+            if len(args) > func_idx:
+                _check_pandas_func_arg(args[func_idx])
+            if "func" in kwargs:
+                _check_pandas_func_arg(kwargs["func"])
+            for key, value in kwargs.items():
+                if key == "func":
+                    continue
+                if isinstance(value, tuple) and len(value) == 2:
+                    _check_pandas_func_arg(value[1])
+                else:
+                    aggfunc = getattr(value, "aggfunc", None)
+                    if aggfunc is not None:
+                        _check_pandas_func_arg(aggfunc)
+            return fn(*args, **kwargs)
+        return _guarded
+
+    def safe_getattr(obj, name):
+        if name in _BLOCKED_FRAME:
+            raise AttributeError(f"Access to '{{name}}' is not allowed")
+        if isinstance(obj, _SafeModuleProxy):
+            if name.startswith("_"):
+                raise AttributeError(f"Access to '{{name}}' is not allowed")
+            return getattr(obj, name)
+        owner_mod = (
+            obj.__module__
+            if isinstance(obj, type)
+            else getattr(type(obj), "__module__", "")
+        )
+        root = owner_mod.split(".")[0] if isinstance(owner_mod, str) else ""
+        if root == "numpy" and name in _BLOCKED_NUMPY_OBJ:
+            raise AttributeError(
+                f"Access to '{{name}}' is not allowed on numpy objects"
+            )
+        if root == "pandas" and name in _BLOCKED_PANDAS_OBJ:
+            raise AttributeError(
+                f"Access to '{{name}}' is not allowed on pandas objects"
+            )
+        val = default_guarded_getattr(obj, name)
+        if isinstance(val, types.ModuleType) and val not in _ALLOWED_RETURNED_MODULES:
+            raise AttributeError(f"Access to module '{{name}}' is not allowed")
+        if root == "pandas" and name in _PANDAS_DISPATCH and callable(val):
+            return _wrap_pandas_dispatch(val, isinstance(obj, type))
+        return val
 
     def safe_import(name, globals_=None, locals_=None, fromlist=(), level=0):
+        if level != 0:
+            raise ImportError("Relative imports are not allowed")
         # Handle dotted imports: "os.path" → return safe os (which has .path)
         # "urllib.parse" → return urllib module
         top = name.split(".")[0]
+        if top in _PROXIED_ROOTS:
+            if name not in _PROXIED_MODULES:
+                raise ImportError(
+                    f"Import of '{{name}}' is not allowed. Allowed: {{', '.join(sorted(SAFE_MODULE_MAP.keys()))}}"
+                )
+            return _PROXIED_MODULES[name] if fromlist else _PROXIED_MODULES[top]
         if top in SAFE_MODULE_MAP:
             mod = SAFE_MODULE_MAP[top]
             # For "from X import Y" (fromlist), return the top module
@@ -345,12 +1041,13 @@ def main():
         "__builtins__": safe_builtins,
         "__name__": "__restricted__",
         "__metaclass__": type,
-        "_getattr_": default_guarded_getattr,
+        "_getattr_": safe_getattr,
         "_getitem_": default_guarded_getitem,
         "_getiter_": default_guarded_getiter,
         "_write_": write_guard,
         "_print_": print_factory,
         "_inplacevar_": safe_inplace,
+        "_unpack_sequence_": guarded_unpack_sequence,
         "_iter_unpack_sequence_": guarded_unpack_sequence,
     }}
 
