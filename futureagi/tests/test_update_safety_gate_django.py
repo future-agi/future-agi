@@ -8,13 +8,12 @@ the production registry case requires the complete locked backend environment.
 
 import copy
 import importlib.util
-import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from django.db import migrations, models
 from django.db.migrations.loader import MigrationLoader
@@ -494,8 +493,9 @@ class Migration(migrations.Migration):
         )
 
     def test_foreign_key_target_storage_type_change_requires_declaration(self):
-        from django.db import connection
         from unittest.mock import patch
+
+        from django.db import connection
 
         state = self.foreign_key_state()
         operation = migrations.AlterField(
@@ -529,8 +529,9 @@ class Migration(migrations.Migration):
             gate.validate_declaration(None, risks, REGISTRY, "0003_fk_type.py")
 
     def test_loader_requires_review_when_existing_foreign_key_becomes_nullable(self):
-        from django.db.backends.postgresql.base import DatabaseWrapper
         from unittest.mock import patch
+
+        from django.db.backends.postgresql.base import DatabaseWrapper
 
         historical = """from django.db import migrations, models
 class Migration(migrations.Migration):
@@ -589,8 +590,9 @@ class Migration(migrations.Migration):
             )
 
     def test_postgresql_nullable_fk_alter_recreates_validating_constraint(self):
-        from django.db.backends.postgresql.base import DatabaseWrapper
         from unittest.mock import patch
+
+        from django.db.backends.postgresql.base import DatabaseWrapper
 
         backend = DatabaseWrapper(
             {"ENGINE": "django.db.backends.postgresql", "NAME": "fixture"}
@@ -666,8 +668,9 @@ class Migration(migrations.Migration):
     def test_existing_constrained_fk_schema_changes_require_review_but_metadata_does_not(
         self,
     ):
-        from django.db import connection
         from unittest.mock import patch
+
+        from django.db import connection
 
         state = self.state.clone()
         original = {"null": False, "db_index": False, "on_delete": models.CASCADE}
@@ -846,8 +849,9 @@ class Migration(migrations.Migration):
                 )
 
     def test_positive_integer_addfield_requires_backend_check_constraint_review(self):
-        from django.db import connection
         from unittest.mock import patch
+
+        from django.db import connection
 
         for field_type in (
             models.PositiveSmallIntegerField,
@@ -886,8 +890,9 @@ class Migration(migrations.Migration):
     def test_postgresql_backend_emits_the_nullable_positive_field_check_without_database_io(
         self,
     ):
-        from django.db.backends.postgresql.base import DatabaseWrapper
         from unittest.mock import patch
+
+        from django.db.backends.postgresql.base import DatabaseWrapper
 
         backend = DatabaseWrapper(
             {"ENGINE": "django.db.backends.postgresql", "NAME": "fixture"}
@@ -1095,7 +1100,7 @@ class Migration(migrations.Migration):
         ]
         for index, (imports, call, bridge) in enumerate(variants):
             with self.subTest(imports=imports, call=call):
-                source = """from django.db import migrations
+                source = f"""from django.db import migrations
 {imports}
 {bridge}
 def forward(apps, schema_editor):
@@ -1105,7 +1110,7 @@ def forward(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("fixed_label", "0002_backfill")]
     operations = [migrations.RunPython(forward, migrations.RunPython.noop)]
-""".format(imports=imports, bridge=bridge, call=call)
+"""
                 loader, relative = self.load_candidate(
                     "0003_hidden_" + str(index), source
                 )
@@ -1153,7 +1158,7 @@ class Migration(migrations.Migration):
         ]
         for index, (global_alias, call) in enumerate(variants):
             with self.subTest(call=call, global_alias=global_alias):
-                source = """from django.db import migrations
+                source = f"""from django.db import migrations
 from update_gate_fixture import backfill
 {global_alias}
 def forward(apps, schema_editor):
@@ -1163,7 +1168,7 @@ def forward(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("fixed_label", "0002_backfill")]
     operations = [migrations.RunPython(forward, migrations.RunPython.noop)]
-""".format(global_alias=global_alias, call=call)
+"""
                 loader, relative = self.load_candidate(
                     "0003_callable_alias_" + str(index), source
                 )
@@ -1217,7 +1222,7 @@ class Migration(migrations.Migration):
         ]
         for index, (globals_source, body) in enumerate(variants):
             with self.subTest(body=body, globals_source=globals_source):
-                source = """from django.db import migrations
+                source = f"""from django.db import migrations
 {globals_source}
 def forward(apps, schema_editor):
     Cold = apps.get_model("fixed_label", "ColdEvent")
@@ -1226,7 +1231,7 @@ def forward(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [("fixed_label", "0002_backfill")]
     operations = [migrations.RunPython(forward, migrations.RunPython.noop)]
-""".format(globals_source=globals_source, body=body)
+"""
                 loader, relative = self.load_candidate(
                     "0003_global_sql_" + str(index), source
                 )
@@ -1419,11 +1424,11 @@ class Migration(migrations.Migration):
                 fresh,
             ),
             [
-                dict(
-                    table="postgres:hot_events",
-                    risk_class="index",
-                    operation="AddIndex",
-                )
+                {
+                    "table": "postgres:hot_events",
+                    "risk_class": "index",
+                    "operation": "AddIndex",
+                }
             ],
         )
 
@@ -2069,6 +2074,47 @@ print("no egress")
         )
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         self.assertIn("no egress", process.stdout)
+
+    def test_no_placeholder_update_safety_attestations_in_migrations(self):
+        placeholders = (
+            "<actual-github-login>",
+            "<actual-PR-review-discussion-permalink>",
+        )
+        offending = []
+        for path in sorted((ROOT / "futureagi").rglob("migrations/*.py")):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for token in placeholders:
+                if token in text:
+                    offending.append(f"{path.relative_to(ROOT)}: {token}")
+            if "UPDATE_SAFETY" in text and '"reviewer": ""' in text:
+                offending.append(f"{path.relative_to(ROOT)}: empty reviewer")
+        self.assertEqual(
+            offending,
+            [],
+            f"Placeholder or empty UPDATE_SAFETY tokens found: {offending}",
+        )
+
+        # Verify the gate itself refuses placeholder and empty reviewer declarations.
+        for bad_reviewer, bad_review in (
+            ("<actual-github-login>", "<actual-PR-review-discussion-permalink>"),
+            ("", ""),
+        ):
+            bad_decl = {
+                "schema_version": 1,
+                "risk_classes": ["data_migration"],
+                "tables": ["postgres:hot_events"],
+                "mitigation": "Batched cursor backfill with bounded lock timeout.",
+                "review": bad_review,
+                "reviewer": bad_reviewer,
+                "large_volume_rehearsal": True,
+            }
+            with self.assertRaises(gate.GateError):
+                gate.validate_declaration(
+                    bad_decl,
+                    [{"table": "postgres:hot_events", "risk_class": "data_migration"}],
+                    REGISTRY,
+                    "0003_placeholder.py",
+                )
 
 
 if __name__ == "__main__":

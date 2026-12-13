@@ -316,19 +316,51 @@ _hub_load_lock = threading.Lock()
 
 def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
     hub_offline = constants.HF_HUB_OFFLINE
-    transformers_offline = transformers_hub._is_offline_mode
-    backend = _http._GLOBAL_BACKEND_FACTORY
+    has_legacy_tf_flag = hasattr(transformers_hub, "_is_offline_mode")
+    transformers_offline = (
+        transformers_hub._is_offline_mode if has_legacy_tf_flag else None
+    )
+    has_legacy_backend = hasattr(_http, "configure_http_backend") and hasattr(
+        _http, "_GLOBAL_BACKEND_FACTORY"
+    )
+    backend = (
+        getattr(_http, "_GLOBAL_BACKEND_FACTORY", None) if has_legacy_backend else None
+    )
+    set_client_factory = getattr(_http, "set_client_factory", None)
+    has_client_factory = callable(set_client_factory) and hasattr(
+        _http, "_GLOBAL_CLIENT_FACTORY"
+    )
+    client_factory = (
+        getattr(_http, "_GLOBAL_CLIENT_FACTORY", None) if has_client_factory else None
+    )
     try:
         constants.HF_HUB_OFFLINE = True
-        transformers_hub._is_offline_mode = True
-        # Hub 0.24.6 chooses its offline adapter at session creation. Drop
-        # sessions cached during fetch and use the flag-aware default factory.
-        _http.configure_http_backend()
+        if has_legacy_tf_flag:
+            transformers_hub._is_offline_mode = True
+        if has_legacy_backend:
+            _http.configure_http_backend()
+        elif has_client_factory:
+            # Drop any cached live client and refuse Hub session creation while offline.
+            def _offline_client_factory():
+                raise _http.OfflineModeIsEnabled(
+                    "Cannot create HTTP session while loading staged model offline."
+                )
+
+            assert callable(set_client_factory)
+            set_client_factory(_offline_client_factory)
         return _BuiltInModulesOnly(path, trust_remote_code=False, **kwargs)
     finally:
         constants.HF_HUB_OFFLINE = hub_offline
-        transformers_hub._is_offline_mode = transformers_offline
-        _http.configure_http_backend(backend)  # Also drops cached offline sessions.
+        if has_legacy_tf_flag:
+            transformers_hub._is_offline_mode = transformers_offline
+        if has_legacy_backend:
+            if backend is not None:
+                _http.configure_http_backend(backend)
+            else:
+                _http.configure_http_backend()
+        elif has_client_factory:
+            assert callable(set_client_factory)
+            set_client_factory(client_factory)
 
 
 def _load_checked(model: str) -> SentenceTransformer:

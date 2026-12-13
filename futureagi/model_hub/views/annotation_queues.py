@@ -89,6 +89,7 @@ from model_hub.serializers.annotation_queues import (
     QueueBulkReviewItemsResponseSerializer,
     QueueDefaultRequestSerializer,
     QueueDefaultResponseSerializer,
+    QueueDeleteResponseSerializer,
     QueueDiscussionResponseSerializer,
     QueueExportAnnotationsResponseSerializer,
     QueueExportFieldsResponseSerializer,
@@ -3424,6 +3425,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 auto_assign_items(instance, unassigned)
                 QueueItem.objects.bulk_update(unassigned, ["assigned_to"])
 
+    @swagger_auto_schema(
+        responses={200: QueueDeleteResponseSerializer, **ERROR_RESPONSES}
+    )
     def destroy(self, request, *args, **kwargs):
         """Archive a queue (soft delete).
 

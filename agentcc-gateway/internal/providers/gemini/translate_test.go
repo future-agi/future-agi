@@ -2,6 +2,8 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -343,6 +345,7 @@ func TestTranslateRequest_ToolStrictMode(t *testing.T) {
 		wantMode    string // "" when no toolConfig is sent
 		wantAllowed []string
 		wantDecls   int
+		wantRefused bool
 	}{
 		{
 			name:      "strict without tool_choice",
@@ -398,28 +401,27 @@ func TestTranslateRequest_ToolStrictMode(t *testing.T) {
 			wantMode:   "AUTO",
 			wantDecls:  1,
 		},
-		// A mixed set is forwarded as before: no error, no enforcement.
+		// A mixed set under AUTO/unset is refused 400 rather than silently dropping strictness.
 		{
-			name:      "mixed true and false",
-			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
-			wantDecls: 2,
+			name:        "mixed true and false",
+			tools:       []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
+			wantRefused: true,
 		},
 		{
-			name:      "mixed true and unset",
-			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", nil)},
-			wantDecls: 2,
+			name:        "mixed true and unset",
+			tools:       []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", nil)},
+			wantRefused: true,
 		},
 		{
-			name:      "mixed true and untyped unset",
-			tools:     []models.Tool{fn("a", "function", &strictTrue), fn("b", "", nil)},
-			wantDecls: 2,
+			name:        "mixed true and untyped unset",
+			tools:       []models.Tool{fn("a", "function", &strictTrue), fn("b", "", nil)},
+			wantRefused: true,
 		},
 		{
-			name:       "mixed with auto",
-			tools:      []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
-			toolChoice: `"auto"`,
-			wantMode:   "AUTO",
-			wantDecls:  2,
+			name:        "mixed with auto",
+			tools:       []models.Tool{fn("a", "function", &strictTrue), fn("b", "function", &strictFalse)},
+			toolChoice:  `"auto"`,
+			wantRefused: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -432,6 +434,13 @@ func TestTranslateRequest_ToolStrictMode(t *testing.T) {
 				req.ToolChoice = json.RawMessage(tc.toolChoice)
 			}
 			prepared, err := prepareToolRequest(req)
+			if tc.wantRefused {
+				var apiErr *models.APIError
+				if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Code != "unsupported_tool_policy" {
+					t.Fatalf("got %v, want 400 unsupported_tool_policy", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -7,7 +7,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main, develop, dev]
+    branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
       - "frontend/src/api/contracts/**"
@@ -679,6 +679,7 @@ jobs:
           ee/usage/tests/test_events_schema.py
           ee/cloud/tests/test_billing_api.py
           tfc/tests/test_api_contracts.py
+          tfc/tests/test_openapi_spec_completeness.py
           tfc/tests/test_accounts_api_contract_debt.py
           tfc/tests/test_core_api_contract_debt.py
           tfc/tests/test_model_hub_api_contract_debt.py

@@ -1,0 +1,64 @@
+name: Dependency Vulnerability Audit
+
+on:
+  pull_request:
+    branches: [dev, main, "release/*"]
+    paths:
+      - "futureagi/model_serving/pyproject.toml"
+      - "futureagi/model_serving/requirements*.txt"
+      - "agentcc-gateway/go.mod"
+      - "agentcc-gateway/go.sum"
+      - "fi-collector/go.mod"
+      - "fi-collector/go.sum"
+      - ".github/workflows/dependency-audit.yml"
+  push:
+    branches: [dev, main, "release/*"]
+    paths:
+      - "futureagi/model_serving/pyproject.toml"
+      - "futureagi/model_serving/requirements*.txt"
+      - "agentcc-gateway/go.mod"
+      - "agentcc-gateway/go.sum"
+      - "fi-collector/go.mod"
+      - "fi-collector/go.sum"
+      - ".github/workflows/dependency-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pip-audit
+        run: python -m pip install --quiet pip-audit==2.10.1
+      - name: Audit model-serving pinned requirements
+        run: pip-audit -r futureagi/model_serving/requirements.txt --no-deps --disable-pip --strict
+
+  go-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - name: Audit agentcc-gateway Go dependencies
+        working-directory: agentcc-gateway
+        continue-on-error: true
+        run: govulncheck ./...
+      - name: Audit fi-collector Go dependencies
+        working-directory: fi-collector
+        continue-on-error: true
+        run: govulncheck ./...

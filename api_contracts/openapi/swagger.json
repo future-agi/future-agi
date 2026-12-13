@@ -19176,8 +19176,41 @@
                 "description": "``BaseModel.delete()`` flips ``deleted=True`` instead of removing\nthe row. Attached automation rules go dormant (the scheduler\nfilters ``queue__deleted=False``), items stay invisible but\nrecoverable, label bindings preserved.\n\nFor truly destructive removal, use the ``hard-delete`` action\nbelow.",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueDeleteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -30193,8 +30226,23 @@
                 "description": "",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "status",
+                                "result"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "status": {
+                                    "type": "boolean"
+                                },
+                                "result": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -30292,8 +30340,23 @@
                 "description": "",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "status",
+                                "result"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "status": {
+                                    "type": "boolean"
+                                },
+                                "result": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -93555,15 +93618,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/CustomEvalConfig"
+                            "$ref": "#/definitions/CustomEvalConfigCheckExistsRequest"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/CustomEvalConfig"
+                            "$ref": "#/definitions/CustomEvalConfigCheckExistsResponse"
                         }
                     },
                     "default": {
@@ -93575,7 +93638,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -93619,50 +93684,32 @@
                 "description": "List CustomEvalConfigs filtered by canonical query parameters.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "project_id",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
-                        "name": "limit",
+                        "name": "task_id",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "fresh",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/CustomEvalConfig"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/CustomEvalConfigListResponse"
                         }
                     },
                     "default": {
@@ -93674,7 +93721,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -121287,6 +121336,11 @@
                     "title": "Access",
                     "type": "string",
                     "minLength": 1
+                },
+                "refresh": {
+                    "title": "Refresh",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -143195,6 +143249,45 @@
                 },
                 "result": {
                     "$ref": "#/definitions/QueueDefaultResult"
+                }
+            }
+        },
+        "QueueDeleteResult": {
+            "required": [
+                "deleted",
+                "archived",
+                "queue_id"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "boolean"
+                },
+                "archived": {
+                    "title": "Archived",
+                    "type": "boolean"
+                },
+                "queue_id": {
+                    "title": "Queue id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "QueueDeleteResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueDeleteResult"
                 }
             }
         },
@@ -248550,6 +248643,113 @@
                     "title": "Eval group",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsTag": {
+            "required": [
+                "custom_eval_name",
+                "eval_name"
+            ],
+            "type": "object",
+            "properties": {
+                "custom_eval_name": {
+                    "title": "Custom eval name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_name": {
+                    "title": "Eval name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsRequest": {
+            "required": [
+                "project_name",
+                "eval_tags"
+            ],
+            "type": "object",
+            "properties": {
+                "project_name": {
+                    "title": "Project name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_type": {
+                    "title": "Project type",
+                    "type": "string",
+                    "default": "experiment",
+                    "minLength": 1
+                },
+                "eval_tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CustomEvalConfigCheckExistsTag"
+                    }
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsResult": {
+            "required": [
+                "exists",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "exists": {
+                    "title": "Exists",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/CustomEvalConfigCheckExistsResult"
+                }
+            }
+        },
+        "CustomEvalConfigListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CustomEvalConfig"
+                    }
                 }
             }
         },

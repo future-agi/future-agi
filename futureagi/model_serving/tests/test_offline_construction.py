@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-import requests
 from huggingface_hub import constants
 from huggingface_hub.utils import _http
 from transformers.utils import hub
@@ -20,7 +19,8 @@ def wrapper(monkeypatch):
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
-    monkeypatch.setattr(hub, "_is_offline_mode", False)
+    if hasattr(hub, "_is_offline_mode"):
+        monkeypatch.setattr(hub, "_is_offline_mode", False)
     # The Hub and Transformers implementations are real; no model is needed
     # to observe the state at the boundary of its constructor.
     with patch.dict(
@@ -45,44 +45,40 @@ def stage(monkeypatch, wrapper, tmp_path, check, load):
     monkeypatch.setitem(namespace, "_BuiltInModulesOnly", load)
 
 
-@pytest.mark.parametrize(
-    "prior_hub,prior_transformers", [(False, False), (False, True)]
-)
-def test_failed_construction_restores_offline_state(
-    wrapper, monkeypatch, tmp_path, prior_hub, prior_transformers
-):
-    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", prior_hub)
-    monkeypatch.setattr(hub, "_is_offline_mode", prior_transformers)
-    previous_factory = _http._GLOBAL_BACKEND_FACTORY
-    _http.configure_http_backend(requests.Session)
+def test_failed_construction_restores_offline_state(wrapper, monkeypatch, tmp_path):
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    if hasattr(hub, "_is_offline_mode"):
+        monkeypatch.setattr(hub, "_is_offline_mode", False)
+
+    previous_factory = _http._GLOBAL_CLIENT_FACTORY
+    sentinel_client = SimpleNamespace(close=lambda: None)
+
+    def custom_factory():
+        return sentinel_client
+
+    _http.set_client_factory(custom_factory)
     try:
 
         def checked(name):
-            # Prime the same thread's cache during the counted phase.
-            assert not isinstance(
-                _http.get_session().get_adapter("https://"), _http.OfflineAdapter
-            )
+            assert _http.get_session() is sentinel_client
             return name, "abc", [], frozenset()
 
         def fail(*args, **kwargs):
             assert constants.HF_HUB_OFFLINE and hub.is_offline_mode()
-            assert isinstance(
-                _http.get_session().get_adapter("https://"), _http.OfflineAdapter
-            )
+            with pytest.raises(_http.OfflineModeIsEnabled):
+                _http.get_session()
             raise RuntimeError("constructor failed")
 
         stage(monkeypatch, wrapper, tmp_path, checked, fail)
         with pytest.raises(RuntimeError, match="constructor failed"):
             wrapper("org/first")
-        assert constants.HF_HUB_OFFLINE is prior_hub
-        assert hub.is_offline_mode() is prior_transformers
-        assert _http._GLOBAL_BACKEND_FACTORY is requests.Session
-        assert not isinstance(
-            _http.get_session().get_adapter("https://"), _http.OfflineAdapter
-        )
+        assert constants.HF_HUB_OFFLINE is False
+        assert hub.is_offline_mode() is False
+        assert _http._GLOBAL_CLIENT_FACTORY is custom_factory
+        assert _http.get_session() is sentinel_client
         assert not list(tmp_path.iterdir())
     finally:
-        _http.configure_http_backend(previous_factory)
+        _http.set_client_factory(previous_factory)
 
 
 @pytest.mark.parametrize("hold_phase", ["fetch", "load"])

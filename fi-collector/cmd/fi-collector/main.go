@@ -24,6 +24,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -682,7 +683,28 @@ type usageReporter interface {
 // (buffered rows), which a benchmark samples over time. It also serves
 // /metrics, the span writer's dead-letter loss counters and the usage event
 // counters in Prometheus text format (metrics.go).
+func requireAdminBearerToken(token string, next http.Handler) http.Handler {
+	trimmed := strings.TrimSpace(token)
+	if trimmed == "" {
+		return next
+	}
+	expected := []byte("Bearer " + trimmed)
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		got := []byte(r.Header.Get("Authorization"))
+		if len(got) != len(expected) || subtle.ConstantTimeCompare(got, expected) != 1 {
+			rw.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(rw, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(rw, r)
+	})
+}
+
 func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+	return adminHandlerWithToken(w, router, admission, usage, os.Getenv("FI_COLLECTOR_ADMIN_TOKEN"))
+}
+
+func adminHandlerWithToken(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, adminToken string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
@@ -702,7 +724,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		_ = json.NewEncoder(rw).Encode(body)
 	})
 	mux.HandleFunc("/metrics", metricsHandler(w, usage, admission))
-	return mux
+	return requireAdminBearerToken(adminToken, mux)
 }
 
 // runAdmin serves /healthz for container health checks and /metrics for

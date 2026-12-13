@@ -83,7 +83,9 @@ def _check_conflict(scope, config):
             },
         ],
     }
-    response = CustomEvalConfigView().check_exists(_request(scope, data=data))
+    response = CustomEvalConfigView().check_exists(
+        _request(scope, method="POST", data=data)
+    )
     assert response.status_code == 200, response.data
     return response.data["result"]
 

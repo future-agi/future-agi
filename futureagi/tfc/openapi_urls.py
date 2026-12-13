@@ -1,3 +1,4 @@
+from django.apps import apps
 from django.urls import include, path
 
 from tfc.ee_gating import is_oss
@@ -6,7 +7,7 @@ from tfc.urls import urlpatterns as runtime_urlpatterns
 
 urlpatterns = list(runtime_urlpatterns)
 
-if has_ee("ee.cloud.control_plane"):
+if has_ee("ee.cloud.control_plane") and apps.is_installed("ee.cloud.control_plane"):
     urlpatterns.append(path("", include("ee.cloud.control_plane.urls")))
 
 if has_ee("ee.cloud"):

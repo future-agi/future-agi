@@ -5112,6 +5112,18 @@ class DeleteColumnView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
+    @swagger_auto_schema(
+        responses={
+            200: openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                properties={
+                    "status": openapi.Schema(type=openapi.TYPE_BOOLEAN),
+                    "result": openapi.Schema(type=openapi.TYPE_STRING),
+                },
+                required=["status", "result"],
+            )
+        }
+    )
     def delete(self, request, dataset_id, column_id, *args, **kwargs):
         try:
             now = timezone.now()
@@ -8651,6 +8663,18 @@ class DeleteEvalsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @swagger_auto_schema(
+        responses={
+            200: openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                properties={
+                    "status": openapi.Schema(type=openapi.TYPE_BOOLEAN),
+                    "result": openapi.Schema(type=openapi.TYPE_STRING),
+                },
+                required=["status", "result"],
+            )
+        }
+    )
     def delete(self, request, dataset_id, eval_id, *args, **kwargs):
         try:
             delete_column = request.data.get("delete_column", False)

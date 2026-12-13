@@ -619,20 +619,22 @@ def user_logout(request):
         auth_token_obj.save()
         cache.delete(f"access_token_{token_id}")
 
-        # The session's refresh credential, when the client sends it, ends with
-        # it. Only a refresh row of this same account is retired, so other
-        # sessions keep working; anything unreadable is ignored.
+        # Retire the session's refresh token (bound inside the access token's
+        # encrypted payload and/or provided explicitly in the request body),
+        # following any rotation successor chain. Only refresh rows of this
+        # same account are retired, so other accounts and separate SOS sessions
+        # remain unaffected.
+        seed_refresh_ids: list[str] = []
+        bound_refresh_id = decrypted_token_obj.get("refresh_id")
+        if bound_refresh_id:
+            seed_refresh_ids.append(str(bound_refresh_id))
+
         encrypted_refresh = request.validated_data.get("refresh")
         if encrypted_refresh:
             try:
                 refresh_id = decrypt_message(encrypted_refresh).get("id")
-                if refresh_id and AuthToken.objects.filter(
-                    id=refresh_id,
-                    auth_type=AuthTokenType.REFRESH.value,
-                    user_id=auth_token_obj.user_id,
-                    is_active=True,
-                ).update(is_active=False):
-                    cache.delete(f"refresh_token_{refresh_id}")
+                if refresh_id:
+                    seed_refresh_ids.append(str(refresh_id))
             except (
                 AuthenticationFailed,
                 AttributeError,
@@ -641,7 +643,33 @@ def user_logout(request):
                 ValidationError,
             ) as e:
                 # Not a refresh token of ours (undecryptable, or an id that is
-                # not a UUID): nothing to retire.
+                # not a UUID): nothing to retire from the body.
+                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+
+        refresh_ids_to_retire: list[str] = []
+        seen_refresh_ids: set[str] = set()
+        for seed in seed_refresh_ids:
+            current = seed
+            for _ in range(64):
+                if not current or current in seen_refresh_ids:
+                    break
+                seen_refresh_ids.add(current)
+                refresh_ids_to_retire.append(current)
+                nxt = cache.get(f"refresh_successor_{current}")
+                current = str(nxt) if nxt else ""
+
+        if refresh_ids_to_retire:
+            try:
+                AuthToken.objects.filter(
+                    id__in=refresh_ids_to_retire,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    user_id=auth_token_obj.user_id,
+                    is_active=True,
+                ).update(is_active=False)
+                for rid in refresh_ids_to_retire:
+                    cache.delete(f"refresh_token_{rid}")
+                    cache.delete(f"refresh_successor_{rid}")
+            except (TypeError, ValueError, ValidationError) as e:
                 logger.warning("logout_refresh_not_retired", error=type(e).__name__)
 
         return _gm.success_response({"message": "User logged out successfully."})

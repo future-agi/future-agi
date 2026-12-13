@@ -28,6 +28,7 @@ from accounts.authentication import (
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
     AuthToken,
     AuthTokenType,
 )
@@ -463,11 +464,56 @@ class CustomTokenRefreshView(APIView):
                         id=token_id,
                         user=user,
                         auth_type=AuthTokenType.REFRESH.value,
-                        is_active=True,
                     )
                     .first()
                 )
                 if refresh_token_obj is None:
+                    return self._gm.bad_request("Invalid token.")
+
+                if not refresh_token_obj.is_active:
+                    # Reuse of a previously rotated refresh token revokes the
+                    # entire rotated chain and active tokens of the same origin.
+                    successor = cache.get(f"refresh_successor_{token_id}")
+                    if successor:
+                        chain_ids: list[str] = []
+                        seen: set[str] = set()
+                        cur = str(successor)
+                        for _ in range(64):
+                            if not cur or cur in seen:
+                                break
+                            seen.add(cur)
+                            chain_ids.append(cur)
+                            nxt = cache.get(f"refresh_successor_{cur}")
+                            cur = str(nxt) if nxt else ""
+                        if chain_ids:
+                            AuthToken.objects.filter(
+                                id__in=chain_ids,
+                                user=user,
+                                auth_type=AuthTokenType.REFRESH.value,
+                                is_active=True,
+                            ).update(is_active=False)
+                        active_same_origin = list(
+                            AuthToken.objects.filter(
+                                user=user,
+                                auth_origin=refresh_token_obj.auth_origin,
+                                is_active=True,
+                            ).values_list("id", "auth_type")
+                        )
+                        AuthToken.objects.filter(
+                            user=user,
+                            auth_origin=refresh_token_obj.auth_origin,
+                            is_active=True,
+                        ).update(is_active=False)
+                        for active_id, active_type in active_same_origin:
+                            cache.delete(f"{active_type}_token_{active_id}")
+                        for cid in [str(token_id), *chain_ids]:
+                            cache.delete(f"refresh_token_{cid}")
+                            cache.delete(f"refresh_successor_{cid}")
+                        logger.warning(
+                            "refresh_token_reuse_detected",
+                            user_id=str(user.id),
+                            token_id=str(token_id),
+                        )
                     return self._gm.bad_request("Invalid token.")
 
                 # Check if refresh token is older than 30 days
@@ -479,7 +525,7 @@ class CustomTokenRefreshView(APIView):
                 if not token_time:
                     return self._gm.bad_request("Invalid token.")
                 if timezone.now() - token_time > timedelta(days=30):
-                    # Deactivate the used refresh token (rotation)
+                    # Deactivate the expired refresh token
                     AuthToken.objects.filter(
                         id=token_id, auth_type=AuthTokenType.REFRESH.value
                     ).update(is_active=False)
@@ -488,17 +534,45 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                # Create new access token. It keeps the refresh token's
-                # origin, so a support session stays one after a refresh.
+                # Rotate refresh token on use (single-use refresh tokens) and
+                # preserve auth_origin so a support session stays one.
+                refresh_token_obj.is_active = False
+                refresh_token_obj.save(update_fields=["is_active", "updated_at"])
+                now = timezone.now()
+                new_refresh_token = AuthToken.objects.create(
+                    user=user,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    auth_origin=refresh_token_obj.auth_origin,
+                    last_used_at=now,
+                    is_active=True,
+                )
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
                     auth_origin=refresh_token_obj.auth_origin,
-                    last_used_at=timezone.now(),
+                    last_used_at=now,
                     is_active=True,
                 )
+            cache.delete(token_cache_key)
+            cache.set(
+                f"refresh_successor_{token_id}",
+                str(new_refresh_token.id),
+                timeout=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+            )
+            new_refresh_token_encrypted = generate_encrypted_message(
+                {"user_id": str(user.id), "id": str(new_refresh_token.id)}
+            )
             new_access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(new_access_token.id)}
+                {
+                    "user_id": str(user.id),
+                    "id": str(new_access_token.id),
+                    "refresh_id": str(new_refresh_token.id),
+                }
+            )
+            cache.set(
+                f"refresh_token_{str(new_refresh_token.id)}",
+                {"token": new_refresh_token_encrypted, "user": user},
+                timeout=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",
@@ -509,6 +583,7 @@ class CustomTokenRefreshView(APIView):
             return Response(
                 {
                     "access": new_access_token_encrypted,
+                    "refresh": new_refresh_token_encrypted,
                 },
                 status=status.HTTP_200_OK,
             )

@@ -1661,6 +1661,7 @@ export const AccountsTokenRefreshCreateBody = zod.object({
 
 export const AccountsTokenRefreshCreateResponse = zod.object({
   access: zod.string().min(1),
+  refresh: zod.string().min(1).optional(),
 });
 
 export const AccountsUpdateUserFullNameCreateBody = zod.object({
@@ -15131,6 +15132,19 @@ export const ModelHubAnnotationQueuesDeleteParams = zod.object({
     .describe("A UUID string identifying this annotation queue."),
 });
 
+export const modelHubAnnotationQueuesDeleteResponseStatusDefault = true;
+
+export const ModelHubAnnotationQueuesDeleteResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesDeleteResponseStatusDefault),
+  result: zod.object({
+    deleted: zod.boolean(),
+    archived: zod.boolean(),
+    queue_id: zod.string().min(1),
+  }),
+});
+
 /**
  * Add a label to an annotation queue.
 Labels apply to all sources in the queue's project (for default queues).
@@ -23007,6 +23021,11 @@ export const ModelHubDevelopsDeleteColumnDeleteParams = zod.object({
   column_id: zod.string(),
 });
 
+export const ModelHubDevelopsDeleteColumnDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.string(),
+});
+
 export const ModelHubDevelopsDeleteRowDeleteParams = zod.object({
   dataset_id: zod.string(),
 });
@@ -23019,6 +23038,11 @@ export const ModelHubDevelopsDeleteTemplateEvalDeleteParams = zod.object({
 export const ModelHubDevelopsDeleteUserEvalDeleteParams = zod.object({
   dataset_id: zod.string(),
   eval_id: zod.string(),
+});
+
+export const ModelHubDevelopsDeleteUserEvalDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.string(),
 });
 
 export const ModelHubDevelopsDownloadDatasetListParams = zod.object({
@@ -118689,26 +118713,40 @@ export const TracerCustomEvalConfigCreateBody = zod.object({
   model: zod.string().max(tracerCustomEvalConfigCreateBodyModelMax).optional(),
 });
 
-export const tracerCustomEvalConfigCheckExistsBodyNameMax = 255;
+export const tracerCustomEvalConfigCheckExistsBodyProjectTypeDefault = `experiment`;
 
-export const tracerCustomEvalConfigCheckExistsBodyModelMax = 255;
+export const tracerCustomEvalConfigCheckExistsBodyEvalTagsItemMappingDefault =
+  {};
 
 export const TracerCustomEvalConfigCheckExistsBody = zod.object({
-  eval_template: zod.string().uuid(),
-  name: zod
+  project_name: zod.string().min(1),
+  project_type: zod
     .string()
-    .max(tracerCustomEvalConfigCheckExistsBodyNameMax)
-    .optional(),
-  config: zod.object({}).passthrough().optional(),
-  mapping: zod.object({}).passthrough().optional(),
-  project: zod.string().uuid(),
-  filters: zod.object({}).passthrough().optional(),
-  error_localizer: zod.boolean().optional(),
-  kb_id: zod.string().uuid().optional(),
-  model: zod
-    .string()
-    .max(tracerCustomEvalConfigCheckExistsBodyModelMax)
-    .optional(),
+    .min(1)
+    .default(tracerCustomEvalConfigCheckExistsBodyProjectTypeDefault),
+  eval_tags: zod.array(
+    zod.object({
+      custom_eval_name: zod.string().min(1),
+      eval_name: zod.string().min(1),
+      mapping: zod
+        .record(zod.string(), zod.string())
+        .default(
+          tracerCustomEvalConfigCheckExistsBodyEvalTagsItemMappingDefault,
+        ),
+    }),
+  ),
+});
+
+export const tracerCustomEvalConfigCheckExistsResponseStatusDefault = true;
+
+export const TracerCustomEvalConfigCheckExistsResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerCustomEvalConfigCheckExistsResponseStatusDefault),
+  result: zod.object({
+    exists: zod.boolean(),
+    message: zod.string().min(1),
+  }),
 });
 
 export const tracerCustomEvalConfigGetCustomEvalByNameBodyNameMax = 255;
@@ -118736,34 +118774,36 @@ export const TracerCustomEvalConfigGetCustomEvalByNameBody = zod.object({
 /**
  * List CustomEvalConfigs filtered by canonical query parameters.
  */
+export const tracerCustomEvalConfigListCustomEvalConfigsQueryFreshDefault =
+  false;
+
 export const TracerCustomEvalConfigListCustomEvalConfigsQueryParams =
   zod.object({
-    page: zod
-      .number()
-      .optional()
-      .describe("A page number within the paginated result set."),
-    limit: zod
-      .number()
-      .optional()
-      .describe("Number of results to return per page."),
+    project_id: zod.string().uuid().optional(),
+    task_id: zod.string().uuid().optional(),
+    fresh: zod
+      .boolean()
+      .default(tracerCustomEvalConfigListCustomEvalConfigsQueryFreshDefault),
   });
 
-export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemNameMax = 255;
+export const tracerCustomEvalConfigListCustomEvalConfigsResponseStatusDefault =
+  true;
+export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemNameMax = 255;
 
-export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemModelMax = 255;
+export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemModelMax = 255;
 
 export const TracerCustomEvalConfigListCustomEvalConfigsResponse = zod.object({
-  count: zod.number(),
-  next: zod.string().url().optional(),
-  previous: zod.string().url().optional(),
-  results: zod.array(
+  status: zod
+    .boolean()
+    .default(tracerCustomEvalConfigListCustomEvalConfigsResponseStatusDefault),
+  result: zod.array(
     zod.object({
       id: zod.string().uuid().optional(),
       eval_template: zod.string().uuid(),
       name: zod
         .string()
         .max(
-          tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemNameMax,
+          tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemNameMax,
         )
         .optional(),
       config: zod.object({}).passthrough().optional(),
@@ -118775,7 +118815,7 @@ export const TracerCustomEvalConfigListCustomEvalConfigsResponse = zod.object({
       model: zod
         .string()
         .max(
-          tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemModelMax,
+          tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemModelMax,
         )
         .optional(),
       eval_group: zod.string().optional(),

@@ -55,7 +55,7 @@ def accept_pending_invites(user):
             )
 
 
-def _mint(user, token_type, timeout, auth_origin=None):
+def _mint_with_row(user, token_type, timeout, auth_origin=None, extra_payload=None):
     row = AuthToken.objects.create(
         user=user,
         auth_type=token_type.value,
@@ -63,14 +63,30 @@ def _mint(user, token_type, timeout, auth_origin=None):
         last_used_at=timezone.now(),
         is_active=True,
     )
-    token = generate_encrypted_message({"user_id": str(user.pk), "id": str(row.pk)})
-    transaction.on_commit(
-        lambda: cache.set(
-            f"{token_type.value}_token_{row.pk}",
+    payload = {"user_id": str(user.pk), "id": str(row.pk)}
+    if extra_payload:
+        payload.update(extra_payload)
+    token = generate_encrypted_message(payload)
+    cache_key = f"{token_type.value}_token_{row.pk}"
+
+    def _cache_token() -> None:
+        cache.set(
+            cache_key,
             {"token": token, "user": user},
             timeout=timeout,
-        ),
-        robust=True,
+        )
+
+    transaction.on_commit(_cache_token, robust=True)
+    return token, row
+
+
+def _mint(user, token_type, timeout, auth_origin=None, extra_payload=None):
+    token, _row = _mint_with_row(
+        user,
+        token_type,
+        timeout,
+        auth_origin=auth_origin,
+        extra_payload=extra_payload,
     )
     return token
 
@@ -90,9 +106,18 @@ def issue_tokens(
     AuthToken.objects.filter(
         user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
     ).update(is_active=False)
+    refresh_token, refresh_row = _mint_with_row(
+        user, AuthTokenType.REFRESH, refresh_cache_seconds
+    )
+    access_token = _mint(
+        user,
+        AuthTokenType.ACCESS,
+        access_cache_seconds,
+        extra_payload={"refresh_id": str(refresh_row.pk)},
+    )
     return {
-        "refresh": _mint(user, AuthTokenType.REFRESH, refresh_cache_seconds),
-        "access": _mint(user, AuthTokenType.ACCESS, access_cache_seconds),
+        "refresh": refresh_token,
+        "access": access_token,
     }
 
 
@@ -104,17 +129,20 @@ def issue_sos_tokens(user):
     user's own sign-in.
     """
     user = lock_current_user(user)
+    refresh_token, refresh_row = _mint_with_row(
+        user,
+        AuthTokenType.REFRESH,
+        REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+        auth_origin=SOS_ORIGIN,
+    )
+    access_token = _mint(
+        user,
+        AuthTokenType.ACCESS,
+        AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+        auth_origin=SOS_ORIGIN,
+        extra_payload={"refresh_id": str(refresh_row.pk)},
+    )
     return {
-        "refresh": _mint(
-            user,
-            AuthTokenType.REFRESH,
-            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
-            auth_origin=SOS_ORIGIN,
-        ),
-        "access": _mint(
-            user,
-            AuthTokenType.ACCESS,
-            AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-            auth_origin=SOS_ORIGIN,
-        ),
+        "refresh": refresh_token,
+        "access": access_token,
     }

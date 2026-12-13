@@ -1120,6 +1120,17 @@ class QueueStatusResponseSerializer(serializers.Serializer):
     result = AnnotationQueueSerializer()
 
 
+class QueueDeleteResultSerializer(serializers.Serializer):
+    deleted = serializers.BooleanField()
+    archived = serializers.BooleanField()
+    queue_id = serializers.CharField()
+
+
+class QueueDeleteResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueDeleteResultSerializer()
+
+
 class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = serializers.ListField(child=serializers.JSONField())

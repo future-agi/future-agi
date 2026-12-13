@@ -166,9 +166,8 @@ class TestLogoutInvalidatesTokens:
         assert refresh_row.is_active is False
         assert cache.get(f"refresh_token_{refresh_row.id}") is None
 
-    def test_logout_without_refresh_keeps_legacy_behaviour(self, api_client, user):
-        """A client that sends no refresh token gets the old logout: only the
-        access token ends, and the refresh token still issues access."""
+    def test_logout_without_refresh_retires_session_refresh(self, api_client, user):
+        """A logout that omits refresh still retires the session's bound refresh token."""
         tokens = _login(api_client, user.email).json()
 
         logout_resp = api_client.post(
@@ -177,8 +176,37 @@ class TestLogoutInvalidatesTokens:
         assert logout_resp.status_code == status.HTTP_200_OK
 
         refresh_resp = _refresh(api_client, tokens["refresh"])
-        assert refresh_resp.status_code == status.HTTP_200_OK
-        assert "access" in refresh_resp.json()
+        assert refresh_resp.status_code == status.HTTP_400_BAD_REQUEST
+        refresh_row = AuthToken.objects.get(id=_token_id(tokens["refresh"]))
+        assert refresh_row.is_active is False
+        assert cache.get(f"refresh_token_{refresh_row.id}") is None
+
+    def test_refresh_rotates_token_and_revokes_on_reuse(self, api_client, user):
+        """Refreshing rotates the refresh token; replaying a spent token revokes the session."""
+        tokens = _login(api_client, user.email).json()
+        first_refresh = tokens["refresh"]
+
+        rotated_resp = _refresh(api_client, first_refresh)
+        assert rotated_resp.status_code == status.HTTP_200_OK
+        rotated_body = rotated_resp.json()
+        assert "access" in rotated_body
+        second_refresh = rotated_body["refresh"]
+        assert second_refresh != first_refresh
+
+        # Replaying the spent first refresh token fails and revokes the rotated session.
+        replay_resp = _refresh(api_client, first_refresh)
+        assert replay_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        # The rotated refresh token and issued access token are now revoked too.
+        after_reuse = _refresh(api_client, second_refresh)
+        assert after_reuse.status_code == status.HTTP_400_BAD_REQUEST
+        access_after_reuse = api_client.get(
+            "/accounts/user-info/", **_auth_header(rotated_body["access"])
+        )
+        assert access_after_reuse.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
 
     def test_logout_ignores_refresh_of_another_user(self, api_client, user):
         """A refresh token of another account in the body is left alone."""
