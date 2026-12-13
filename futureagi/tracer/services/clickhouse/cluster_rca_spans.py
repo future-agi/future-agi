@@ -113,11 +113,13 @@ _READ_TIMEOUT_MS = 10000
 _SEARCH_COUNT_EXECUTION_CAP_MS = 10000
 
 # Shared case-insensitive substring predicate for search(spans/traces/sessions).
+# Order cheap non-Nullable columns before larger input/output payloads so
+# ClickHouse short-circuits before decompressing input/output where possible.
 _SPAN_TEXT_MATCH_PRED = (
-    "(positionCaseInsensitive(input, %(q)s) > 0 "
-    "OR positionCaseInsensitive(output, %(q)s) > 0 "
-    "OR positionCaseInsensitive(name, %(q)s) > 0 "
-    "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
+    "(positionCaseInsensitive(name, %(q)s) > 0 "
+    "OR positionCaseInsensitive(status_message, %(q)s) > 0 "
+    "OR positionCaseInsensitive(input, %(q)s) > 0 "
+    "OR positionCaseInsensitive(output, %(q)s) > 0)"
 )
 
 
@@ -304,9 +306,9 @@ def search_spans_in_traces(
     cols = ", ".join(query_cols)
     base = (
         "FROM spans "
-        "WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(tids)s "
-        f"AND {_SPAN_TEXT_MATCH_PRED}"
+        "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND trace_id IN %(tids)s "
+        f"WHERE {_SPAN_TEXT_MATCH_PRED}"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
@@ -321,6 +323,8 @@ def search_spans_in_traces(
     )
     if raw_rows is None:
         return None, None
+    if not raw_rows:
+        return [], (0, 0)
     rows = _rows_to_dicts(raw_rows, query_cols)
     if include_traj:
         _hydrate_rca_rows(project_id, rows)
@@ -571,9 +575,9 @@ def search_trace_ids(
         return [], 0
     base = (
         "FROM spans "
-        "WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(tids)s "
-        f"AND {_SPAN_TEXT_MATCH_PRED}"
+        "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND trace_id IN %(tids)s "
+        f"WHERE {_SPAN_TEXT_MATCH_PRED}"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
@@ -587,6 +591,8 @@ def search_trace_ids(
     )
     if raw_rows is None:
         return None, None
+    if not raw_rows:
+        return [], 0
     matched = [str(r[0]) for r in raw_rows]
     count_rows = _execute_read(
         f"SELECT uniqExact(trace_id) {base}",
@@ -616,11 +622,10 @@ def search_sessions_in_traces(
         return [], (0, 0)
     base = (
         "FROM spans "
-        "WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(tids)s "
+        "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND trace_id IN %(tids)s "
         "AND trace_session_id IS NOT NULL "
-        "AND toString(trace_session_id) != '' "
-        f"AND {_SPAN_TEXT_MATCH_PRED}"
+        f"WHERE {_SPAN_TEXT_MATCH_PRED}"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
@@ -634,10 +639,10 @@ def search_sessions_in_traces(
     )
     if raw_rows is None:
         return None, None
+    if not raw_rows:
+        return [], (0, 0)
     sessions = [str(r[0]) for r in raw_rows if r[0]]
-    count_sql = (
-        f"SELECT uniqExact(toString(trace_session_id)), uniqExact(trace_id) {base}"
-    )
+    count_sql = f"SELECT uniqExact(trace_session_id), uniqExact(trace_id) {base}"
     count_rows = _execute_read(
         count_sql,
         count_params,

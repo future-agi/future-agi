@@ -218,9 +218,8 @@ def test_search_spans_preserves_legitimate_zero_match_row():
             "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
             side_effect=[
                 _query_result(list(_AGENT_SPAN_KEYS), []),
-                _query_result(["s", "t"], [{"s": 0, "t": 0}]),
             ],
-        ),
+        ) as mock_exec,
         patch(
             "tracer.services.clickhouse.v2.trajectory_hydration."
             "is_trajectory_store_read_enabled",
@@ -231,6 +230,7 @@ def test_search_spans_preserves_legitimate_zero_match_row():
 
     assert rows == []
     assert counts == (0, 0)
+    assert mock_exec.call_count == 1
 
 
 def test_search_spans_short_circuits_empty_input():
@@ -276,10 +276,10 @@ def test_search_trace_ids_returns_uniq_exact_total_and_maps_failure_to_none():
         "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
         side_effect=[
             _query_result(["trace_id"], []),
-            _query_result(["t"], [{"t": 0}]),
         ],
-    ):
+    ) as mock_exec:
         assert search_trace_ids("proj-1", ["tr-1"], "absent") == ([], 0)
+    assert mock_exec.call_count == 1
 
     assert search_trace_ids("proj-1", [], "429") == ([], 0)
 
@@ -303,7 +303,7 @@ def test_search_sessions_in_traces_counts_and_maps_failure_to_none():
     assert sessions == ["sess-1", "sess-2"]
     assert counts == (12, 45)
     assert seen[0][2].get("none_on_error") is True
-    assert "uniqExact(toString(trace_session_id))" in seen[1][0]
+    assert "uniqExact(trace_session_id)" in seen[1][0]
     assert "uniqExact(trace_id)" in seen[1][0]
     assert _predicate_after_from(seen[0][0]) == _predicate_after_from(seen[1][0])
     cap = seen[1][2].get("server_execution_cap_ms")
@@ -323,10 +323,10 @@ def test_search_sessions_in_traces_counts_and_maps_failure_to_none():
         "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
         side_effect=[
             _query_result(["sid"], []),
-            _query_result(["s", "t"], [{"s": 0, "t": 0}]),
         ],
-    ):
+    ) as mock_exec:
         assert search_sessions_in_traces("proj-1", ["tr-1"], "absent") == ([], (0, 0))
+    assert mock_exec.call_count == 1
 
     assert search_sessions_in_traces("proj-1", [], "429") == ([], (0, 0))
 
@@ -377,7 +377,11 @@ def test_search_count_queries_pin_project_id_scope():
             if "uniqExact(id)" in sql or "trace_session_id" in sql:
                 return [(1, 1)]
             return [(1,)]
-        return []
+        if "SELECT DISTINCT toString(trace_session_id)" in sql:
+            return [("sess-1",)]
+        if "SELECT DISTINCT toString(trace_id)" in sql:
+            return [("tr-1",)]
+        return [_raw_span_row("sp-1", "tr-1")]
 
     with (
         patch(
@@ -396,9 +400,9 @@ def test_search_count_queries_pin_project_id_scope():
 
     assert len(count_calls) == 3
     for sql, params in count_calls:
-        assert "project_id = %(pid)s" in sql
-        assert "is_deleted = 0" in sql
-        assert "toString(trace_id) IN %(tids)s" in sql
+        assert "PREWHERE project_id = %(pid)s AND is_deleted = 0" in sql
+        assert "trace_id IN %(tids)s" in sql
+        assert "toString(trace_id)" not in sql
         assert params["pid"] == "proj-1"
 
 
@@ -425,7 +429,7 @@ def test_search_spans_traces_and_sessions_share_status_message_predicate():
         )
         if "uniqExact(id), uniqExact(trace_id)" in sql:
             return [(1, 1)] if matched else [(0, 0)]
-        if "uniqExact(toString(trace_session_id)), uniqExact(trace_id)" in sql:
+        if "uniqExact(trace_session_id), uniqExact(trace_id)" in sql:
             return [(1, 1)] if matched else [(0, 0)]
         if "uniqExact(trace_id)" in sql:
             return [(1,)] if matched else [(0,)]
