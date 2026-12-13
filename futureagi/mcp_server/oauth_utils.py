@@ -88,7 +88,18 @@ def generate_authorization_code() -> str:
 
 
 def generate_oauth_token(
-    user_id, org_id, workspace_id, client_id, scope, expires_in=3600
+    user_id,
+    org_id,
+    workspace_id,
+    client_id,
+    scope,
+    expires_in=3600,
+    *,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    cache_backed=False,
+    db_backed=False,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
@@ -101,6 +112,16 @@ def generate_oauth_token(
         "scope": scope,
         "expires_at": expires_at.isoformat(),
     }
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
+    if cache_backed:
+        payload["cache_backed"] = True
+    if db_backed:
+        payload["db_backed"] = True
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
@@ -111,7 +132,16 @@ def generate_oauth_token(
 SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
 
 
-def generate_refresh_token(user_id, org_id, client_id, scope):
+def generate_refresh_token(
+    user_id,
+    org_id,
+    client_id,
+    scope,
+    *,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+):
     """Generate an encrypted refresh token bound to the original grant."""
     payload = {
         "type": SCOPED_REFRESH_TOKEN_TYPE,
@@ -121,6 +151,12 @@ def generate_refresh_token(user_id, org_id, client_id, scope):
         "scope": scope,
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()
