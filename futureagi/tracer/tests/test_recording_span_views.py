@@ -993,8 +993,20 @@ def test_postgres_span_list_fails_closed_503_when_pg_sibling_row_cap_exceeded(
         start_time=now - timedelta(seconds=5),
         **_span_payload_fields(),
     )
-    monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 1)
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        _evidence_execute({str(trace.id): [({"note": "unmarked"}, {})]}),
+    )
 
+    monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 2)
+    ok_resp = auth_client.get(
+        "/tracer/observation-span/",
+        {"project_id": str(project.id), "page_number": 0, "page_size": 1},
+    )
+    assert ok_resp.status_code == status.HTTP_200_OK, ok_resp.data
+
+    monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 1)
     resp = auth_client.get(
         "/tracer/observation-span/",
         {"project_id": str(project.id), "page_number": 0, "page_size": 1},

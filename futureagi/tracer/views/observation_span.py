@@ -1065,7 +1065,7 @@ _PG_TRACE_SPAN_MARKS_ROW_CAP = 5000
 def _batch_pg_trace_span_marks(
     trace_keys: list[tuple[str, str]],
     *,
-    row_cap: int = _PG_TRACE_SPAN_MARKS_ROW_CAP,
+    row_cap: int | None = None,
 ) -> dict[tuple[str, str], list[dict[str, Any]]]:
     """Read Postgres span attributes, metadata, and resource marks for the
     distinct (project_id, trace_id) keys in one bounded narrow-projection
@@ -1087,6 +1087,7 @@ def _batch_pg_trace_span_marks(
         return {}
     project_ids = {pair[0] for pair in uuid_pairs}
     trace_ids = {pair[1] for pair in uuid_pairs}
+    effective_cap = _PG_TRACE_SPAN_MARKS_ROW_CAP if row_cap is None else row_cap
     qs = ObservationSpan.no_workspace_objects.filter(
         project_id__in=project_ids,
         trace_id__in=trace_ids,
@@ -1096,13 +1097,13 @@ def _batch_pg_trace_span_marks(
         "span_attributes",
         "metadata",
         "resource_attributes",
-    )[: row_cap + 1]
+    )[: effective_cap + 1]
     with recording_lookups():
         try:
             fetched = list(qs)
         except ProgrammingError:
             return {}
-    if len(fetched) > row_cap:
+    if len(fetched) > effective_cap:
         raise _SpanRecordingsUnavailable("pg_trace_span_marks_cap_exceeded")
     result: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for project_uuid, trace_uuid, span_attrs, meta, res_attrs in fetched:
