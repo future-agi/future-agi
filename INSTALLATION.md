@@ -1537,10 +1537,13 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. An install that follows `:latest` (empty version keys) gets the new
-release this way; one whose version keys are set, by you or by `./bin/update`,
-keeps running those versions until you change the keys (or use
-`./bin/update`, below).
+start. On a Distributed install, empty version keys follow `:latest` and pick up the
+new release this way. On a Standalone install, empty version keys use the
+checkout's pinned release tag (or build locally when run with `--from-source`).
+In either topology, once version keys are set (by you or by `./bin/update`),
+the stack keeps running those pinned versions until you change the keys or run
+`./bin/update`. Verify the running image tags or digests afterwards with
+`docker compose images`.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1568,7 +1571,7 @@ git fetch --tags && git checkout vX.Y.Z   # the release's compose files
 ./bin/update apply
 ```
 
-The first update pins the version keys of an install that followed `:latest`;
+The first update pins the version keys of a Distributed install that followed `:latest` (or a Standalone install using its checkout's pinned release tag);
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
