@@ -303,14 +303,16 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     }
 
     // Distributed `backend` or Standalone `app`, resolved from the stack E2E_PG_URL points at. The operator
-    // command asks Temporal to start the registered schedule now; the worker runs the real activity.
+    // command asks Temporal to start the registered schedule now; the worker runs the real activity. Like
+    // `./bin/dev manage`, the exec sets NO_STARTUP_DB_MUTATIONS=false for this one local command only: the
+    // container's own processes keep startup mutation-free, and Django refuses the command without it.
     const container = resolveBackendContainer();
     let triggers = 0;
     let state = enrolled;
     await test.step('Run the registered consequence schedule until the move settles', async () => {
       for (let attempt = 0; attempt < TRIGGER_ATTEMPTS && phase(state) === 'due'; attempt++) {
         try {
-          execFileSync('docker', ['exec', container, 'sh', '-c',
+          execFileSync('docker', ['exec', '-e', 'NO_STARTUP_DB_MUTATIONS=false', container, 'sh', '-c',
             `cd /app/backend && python manage.py register_temporal_schedules --trigger ${SCHEDULE}`],
           { encoding: 'utf8', timeout: TRIGGER_EXEC_MS });
         } catch (error) {

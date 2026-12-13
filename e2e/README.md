@@ -582,7 +582,9 @@ A move settles early only as `regressed`, which needs at least 30 traces from on
 side. `SKILLS-E2E-154` sends that evidence as OTLP `skill.load` spans and then starts the
 registered schedule with the operator command
 (`python manage.py register_temporal_schedules --trigger record-skill-label-consequences`) in the
-backend container, and the worker runs the real activity. The flow triggers once per attempt, at
+backend container, and the worker runs the real activity. Like `./bin/dev manage`, that one `docker
+exec` sets `NO_STARTUP_DB_MUTATIONS=false`, which local stacks need for an explicit management
+command; the container's own processes keep it `true`. The flow triggers once per attempt, at
 most twice, and between triggers only reads the move's consequence row. A run that reads the move
 before its after-move traces are readable parks it for an hour. To avoid that, the flow moves the
 label and sends those traces inside one gap between scheduled runs: at least 120 s after a slot,
