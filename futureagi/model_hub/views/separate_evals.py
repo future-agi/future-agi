@@ -7891,9 +7891,11 @@ class EvalPlayGroundAPIView(APIView):
                         # trace is decided by every physical row of it, with
                         # the evidence read, where the span names a call or
                         # a simulation mark, or the organization has any
-                        # simulation call; a trace the read serves in strict
-                        # mode hands the span over with no URL at all, and a
-                        # read that fails hands no span context over.
+                        # simulation call, or else a row of the trace has a
+                        # resource mark path (one bounded probe); a trace
+                        # the read serves in strict mode hands the span over
+                        # with no URL at all, and a probe or read that fails
+                        # hands no span context over.
                         _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
                         )
