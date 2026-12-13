@@ -15,7 +15,7 @@ import (
 
 // KeyRevocationPublisher can broadcast key revocations to other replicas.
 type KeyRevocationPublisher interface {
-	Publish(ctx context.Context, keyID string)
+	Publish(ctx context.Context, keyID string) error
 }
 
 // KeyHandlers provides admin CRUD for API keys.
@@ -204,14 +204,20 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.keyStore.Revoke(keyID) {
+	revokedLocally := h.keyStore.Revoke(keyID)
+	if !revokedLocally && h.revocationPublisher == nil {
 		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
 		return
 	}
 
-	// Broadcast revocation to all other replicas via Redis pub/sub.
+	// Broadcast revocation to all other replicas via Redis pub/sub. When a
+	// broadcaster is configured, broadcast even if this replica does not hold
+	// the key locally so any replica that holds it revokes it promptly.
 	if h.revocationPublisher != nil {
-		h.revocationPublisher.Publish(r.Context(), keyID)
+		if err := h.revocationPublisher.Publish(r.Context(), keyID); err != nil && !revokedLocally {
+			models.WriteError(w, models.ErrServiceUnavailable("failed to broadcast key revocation"))
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

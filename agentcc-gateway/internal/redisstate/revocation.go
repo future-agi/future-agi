@@ -23,9 +23,10 @@ func NewKeyRevocationBroadcaster(client *Client) *KeyRevocationBroadcaster {
 	return &KeyRevocationBroadcaster{client: client}
 }
 
-// Publish broadcasts a key revocation to all replicas.
-// Non-blocking: logs and returns on failure (the periodic sync is the fallback).
-func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) {
+// Publish broadcasts a key revocation to all replicas and returns any
+// delivery error so callers can distinguish a delivered broadcast from a
+// failed one when the receiving replica did not hold the key locally.
+func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) error {
 	err := b.client.Do(func(rdb redis.UniversalClient) error {
 		return rdb.Publish(ctx, keyRevocationChannel, keyID).Err()
 	})
@@ -35,6 +36,7 @@ func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) {
 			"error", err,
 		)
 	}
+	return err
 }
 
 // Subscribe starts a blocking loop that listens for key revocation messages
