@@ -1470,14 +1470,10 @@ class RunCallsV3View(APIView):
                 ),
                 # Over the whole run, so the RLDS and SFT exports are offered
                 # only where some call recorded a step trajectory.
-                "has_step_trajectories": base_queryset()
-                .filter(
-                    call_metadata__alk_visual_artifacts__has_any_keys=(
-                        "rlds_trajectory",
-                        "timeline",
-                    )
-                )
-                .exists(),
+                "has_step_trajectories": any(
+                    bool(row.get("result_has_step_trajectory"))
+                    for row in calls_page["execution_rows"]
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
