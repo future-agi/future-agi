@@ -412,6 +412,7 @@ class TestStopCheckpointOrderAndStage:
         gateway._provider_error = None
         gateway.client = SimpleNamespace(name="e2b", get=lambda _ref: sandbox)
         gateway._await_guest_seal = lambda _a, **_kw: order.append("seal")
+        gateway._await_guest_exit = lambda _a, _s, _d: order.append("await_exit")
         gateway._delete_and_record = lambda _a, **_kw: order.append("delete") or job
 
         attempt_mgr = MagicMock()
@@ -455,6 +456,7 @@ class TestStopCheckpointOrderAndStage:
             "upload_cancel",
             "signal_guest",
             "seal",
+            "await_exit",
             "pack_tar",
             "download_tar",
             "save_checkpoint",
