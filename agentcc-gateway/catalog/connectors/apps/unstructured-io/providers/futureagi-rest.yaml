@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "unstructured-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/unstructured-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "unstructured-api-key"
+      secret: true
+      label: "Unstructured API key"
+      help: "API credential from your Unstructured developer settings."
+      helpUrl: "https://docs.unstructured.io"
+  verify:
+    tool: "list_unstructured_workflows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.unstructured.io"
+    format: "openapi-3"
+    sha256: "d67cbc779c049e5dfab540015864865e5031d2ac63e461b33218fe4f9cc13acc"
+    licence: "Vendor API specification at unstructured.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.unstructured.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

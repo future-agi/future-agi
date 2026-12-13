@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "funnel-io"
+version: "1.0.0"
+name: "Funnel"
+description: "Marketing intelligence hub harmonizing ad spend, conversions, and custom metrics."
+vendor:
+  name: "Funnel.io"
+  domains:
+    - "funnel.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "marketing-analytics"
+  - "attribution"
+  - "reporting"
+tags:
+  - "funnel"
+  - "marketing-data"
+  - "dimensions"
+  - "roas"
+docsUrl: "https://help.funnel.io"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.funnel.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

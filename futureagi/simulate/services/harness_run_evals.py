@@ -251,6 +251,16 @@ def _clear_queued_stamps(
     previous = previous or {}
     try:
         with transaction.atomic():
+            run_id = reopened_run_id or test_execution_id
+            if run_id is not None:
+                # The run row before its calls, as on the batch and rerun
+                # paths. It may be gone, so no `get`.
+                (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=run_id)
+                    .values_list("id", flat=True)
+                    .first()
+                )
             # No `of=` needed: CallExecution has no workspace or organization
             # FK, so the manager adds no join to lock.
             calls = list(
@@ -467,6 +477,7 @@ def queue_evals_for_finished_calls(
     *,
     keep_replaced: bool,
     replaced_by=None,
+    bill_to=None,
 ) -> dict[str, dict[str, int]]:
     """Queue the eligible finished calls of this run for each of ``eval_configs``
     in one pass, one grading job per call carrying every config queued for it,
@@ -497,6 +508,10 @@ def queue_evals_for_finished_calls(
     replaced (``replaced_by`` names the user, when there is one). Every
     caller states the choice; if this function ever replaces an answer, the
     callers that pass ``False`` must be looked at again.
+
+    ``bill_to`` is the fix that pays for the evals this pass queues when it is
+    not the run's own (a later winner's top-up). Each pending row it writes
+    names that fix, and the eval task bills it from there (``top_up_payer``).
 
     Backstops for any other caller: each ``eval_config`` must be this run's own
     and have something to grade (``regrade_mapping``), and the run must not be
@@ -564,6 +579,13 @@ def queue_evals_for_finished_calls(
     configs_by_key = {str(eval_config.id): eval_config for eval_config in eval_configs}
     replaced_rows = []
     with transaction.atomic():
+        # The run row first, then its calls: the batch and rerun paths lock
+        # execution -> call, so taking them the other way round can deadlock.
+        locked_exec = (
+            TestExecution.objects.select_for_update()
+            .only("id", "execution_metadata")
+            .get(id=test_execution.id)
+        )
         finished_calls = list(
             CallExecution.objects.select_for_update(of=("self",))
             .filter(
@@ -676,7 +698,9 @@ def queue_evals_for_finished_calls(
                 # lands, the way the native rerun views mark theirs.
                 metadata["eval_started"] = True
                 metadata[EVAL_COMPLETED_KEY] = False
-                outputs[config_id] = pending_placeholder(outputs.get(config_id))
+                outputs[config_id] = pending_placeholder(
+                    outputs.get(config_id), bill_to=str(bill_to) if bill_to else None
+                )
                 stamped[config_id].append(str(call_execution.id))
                 per_call.setdefault(str(call_execution.id), []).append(config_id)
                 queued_here = True
@@ -715,11 +739,6 @@ def queue_evals_for_finished_calls(
         # queued configs' hashes so later edits to them surface as drift.
         previous_grading_snapshot: Any = _ABSENT
         if to_stamp:
-            locked_exec = (
-                TestExecution.objects.select_for_update()
-                .only("id", "execution_metadata")
-                .get(id=test_execution.id)
-            )
             exec_meta = (
                 dict(locked_exec.execution_metadata)
                 if isinstance(locked_exec.execution_metadata, dict)

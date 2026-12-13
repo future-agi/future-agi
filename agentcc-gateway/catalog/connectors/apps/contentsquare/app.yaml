@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "contentsquare"
+version: "1.0.0"
+name: "Contentsquare"
+description: "Enterprise digital experience analytics for page zones, journeys, and frustration."
+vendor:
+  name: "Contentsquare"
+  domains:
+    - "contentsquare.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "digital-experience"
+  - "ux-analytics"
+  - "conversion"
+tags:
+  - "contentsquare"
+  - "zoning"
+  - "journeys"
+  - "ux"
+docsUrl: "https://docs.contentsquare.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.contentsquare.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

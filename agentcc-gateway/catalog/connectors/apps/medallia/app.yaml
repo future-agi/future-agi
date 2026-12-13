@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "medallia"
+version: "1.0.0"
+name: "Medallia"
+description: "Enterprise customer experience and Voice of Customer platform for feedback signals and alerts."
+vendor:
+  name: "Medallia"
+  domains:
+    - "medallia.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "voice-of-customer"
+  - "enterprise-cx"
+  - "feedback"
+tags:
+  - "voc"
+  - "nps"
+  - "alerts"
+  - "experience"
+docsUrl: "https://developer.medallia.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.medallia.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

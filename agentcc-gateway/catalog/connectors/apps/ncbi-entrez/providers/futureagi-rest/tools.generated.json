@@ -1,0 +1,562 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.ncbi.nlm.nih.gov/books/NBK25501/",
+    "sha256": "adcacfc5a46506e207d7dde919b1a66efb35980683543dc0f59131e10f309c48"
+  },
+  "tools": [
+    {
+      "name": "list_pubmed_articles",
+      "title": "List NCBI Entrez pubmed articles",
+      "description": "Retrieve a paginated list of pubmed articles from NCBI Entrez.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/pubmed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pubmed articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pubmed_article",
+      "title": "Get NCBI Entrez pubmed article",
+      "description": "Fetch full details for one NCBI Entrez pubmed article by pmid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/pubmed/{pmid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pmid": {
+            "type": "string",
+            "description": "NCBI Entrez pubmed article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "pmid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pubmed_articles",
+      "title": "Search NCBI Entrez pubmed articles",
+      "description": "Search and filter NCBI Entrez pubmed articles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/pubmed/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for pubmed articles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gene_records",
+      "title": "List NCBI Entrez gene records",
+      "description": "Retrieve a paginated list of gene records from NCBI Entrez.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/gene"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gene records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gene_record",
+      "title": "Get NCBI Entrez gene record",
+      "description": "Fetch full details for one NCBI Entrez gene record by gene_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/gene/{gene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gene_id": {
+            "type": "string",
+            "description": "NCBI Entrez gene record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "gene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gene_records",
+      "title": "Search NCBI Entrez gene records",
+      "description": "Search and filter NCBI Entrez gene records by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/gene/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gene records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clinvar_variants",
+      "title": "List NCBI Entrez clinvar variants",
+      "description": "Retrieve a paginated list of clinvar variants from NCBI Entrez.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/clinvar"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clinvar variants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clinvar_variant",
+      "title": "Get NCBI Entrez clinvar variant",
+      "description": "Fetch full details for one NCBI Entrez clinvar variant by variation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/clinvar/{variation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variation_id": {
+            "type": "string",
+            "description": "NCBI Entrez clinvar variant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "variation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clinvar_variants",
+      "title": "Search NCBI Entrez clinvar variants",
+      "description": "Search and filter NCBI Entrez clinvar variants by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/clinvar/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for clinvar variants"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_protein_entries",
+      "title": "List NCBI Entrez protein entries",
+      "description": "Retrieve a paginated list of protein entries from NCBI Entrez.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/protein"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum protein entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_protein_entry",
+      "title": "Get NCBI Entrez protein entry",
+      "description": "Fetch full details for one NCBI Entrez protein entry by protein_acc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/protein/{protein_acc}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protein_acc": {
+            "type": "string",
+            "description": "NCBI Entrez protein entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "protein_acc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_protein_entries",
+      "title": "Search NCBI Entrez protein entries",
+      "description": "Search and filter NCBI Entrez protein entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esearch.fcgi/protein/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for protein entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pubmed_abstract",
+      "title": "Fetch PubMed article abstract",
+      "description": "Retrieve full structured abstract, authors, DOI, and MeSH terms by PMID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/efetch.fcgi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db": {
+            "type": "string",
+            "description": "Target Entrez DB such as pubmed"
+          },
+          "id": {
+            "type": "string",
+            "description": "Comma-separated PMIDs"
+          },
+          "retmode": {
+            "type": "string",
+            "description": "xml or json output format"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "db",
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "link_gene_to_pubmed",
+      "title": "Cross-link NCBI Entrez records",
+      "description": "Find PubMed citations or ClinVar records linked to an NCBI Gene ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/elink.fcgi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dbfrom": {
+            "type": "string",
+            "description": "Source DB such as gene"
+          },
+          "db": {
+            "type": "string",
+            "description": "Destination DB such as pubmed"
+          },
+          "id": {
+            "type": "string",
+            "description": "Source record ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "dbfrom",
+          "db",
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "spellcheck_mesh_term",
+      "title": "Spell-check biomedical query",
+      "description": "Suggest standardized biomedical terminology corrections via NCBI ESpell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/espell.fcgi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db": {
+            "type": "string",
+            "description": "Entrez database name"
+          },
+          "term": {
+            "type": "string",
+            "description": "Biomedical search phrase"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "db",
+          "term"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "summarize_entrez_ids",
+      "title": "Fetch Entrez document summaries",
+      "description": "Retrieve compact JSON DocSum cards for up to 200 NCBI record IDs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entrez/eutils/esummary.fcgi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db": {
+            "type": "string",
+            "description": "Entrez database"
+          },
+          "id": {
+            "type": "string",
+            "description": "Comma-separated record IDs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eutils.ncbi.nlm.nih.gov",
+        "required": [
+          "db",
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

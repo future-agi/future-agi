@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "justcall"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/justcall/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "JustCall API key"
+      help: "API credential from your JustCall developer settings."
+      helpUrl: "https://developer.justcall.io/"
+  verify:
+    tool: "list_jc_calls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.justcall.io/"
+    format: "openapi-3"
+    sha256: "7a32daac7d7ed804936d3e0d790116c5b12bc33338db985607674216d8c443ee"
+    licence: "Vendor API specification at justcall.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.justcall.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

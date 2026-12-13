@@ -36,7 +36,7 @@ const ENTERPRISE = 'Enterprise';
 const UPGRADE_CTA = 'Upgrade to EE license key';
 const CONTACT_URL = 'https://futureagi.com/talk-to-human';
 const INSTANT_EVAL_TITLE = 'Upgrade to use Instant eval';
-const INSTANT_EVAL_FOOTNOTE = 'Jev evaluators come with every edition, open source included: add one from Evals with your own TypeSafe key.';
+const INSTANT_EVAL_FOOTNOTE = 'AI evaluators come with every edition, open source included: add one from Evals with your own TypeSafe key.';
 const INSIGHTS_TITLE = 'Upgrade to use Insights';
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;

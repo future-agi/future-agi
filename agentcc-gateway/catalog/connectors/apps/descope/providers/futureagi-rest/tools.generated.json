@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.descope.com/api/",
+    "sha256": "628fa4fc9e4365caefc0a03c87b43866d8757187ddb54f2f5e233698683b10bf"
+  },
+  "tools": [
+    {
+      "name": "list_descope_tenants",
+      "title": "List Descope descope tenants",
+      "description": "Retrieve a paginated list of descope tenants from Descope.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/tenant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Filter by email domain"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum descope tenants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_descope_tenant",
+      "title": "Get Descope descope tenant",
+      "description": "Fetch full details for one Descope descope tenant by descope_tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/tenant/{descope_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Filter by email domain"
+          },
+          "descope_tenant_id": {
+            "type": "string",
+            "description": "Descope descope tenant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_descope_tenants",
+      "title": "Search Descope descope tenants",
+      "description": "Search and filter Descope descope tenants by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/tenant/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Filter by email domain"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for descope tenants"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_descope_tenant",
+      "title": "Create Descope descope tenant",
+      "description": "Create a new descope tenant record in Descope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mgmt/tenant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Filter by email domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant display name"
+          },
+          "self_provisioning_domains": {
+            "type": "array",
+            "description": "Allowed email domains",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_descope_tenant",
+      "title": "Update Descope descope tenant",
+      "description": "Update fields on an existing Descope descope tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/mgmt/tenant/{descope_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Filter by email domain"
+          },
+          "descope_tenant_id": {
+            "type": "string",
+            "description": "Descope descope tenant identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant display name"
+          },
+          "self_provisioning_domains": {
+            "type": "array",
+            "description": "Allowed email domains",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_descope_users",
+      "title": "List Descope descope users",
+      "description": "Retrieve a paginated list of descope users from Descope.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum descope users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_descope_user",
+      "title": "Get Descope descope user",
+      "description": "Fetch full details for one Descope descope user by descope_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/user/{descope_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "descope_user_id": {
+            "type": "string",
+            "description": "Descope descope user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_descope_user",
+      "title": "Create Descope descope user",
+      "description": "Create a new descope user record in Descope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mgmt/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "login_id": {
+            "type": "string",
+            "description": "Primary login identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "login_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_descope_user",
+      "title": "Delete Descope descope user",
+      "description": "Permanently delete a descope user from Descope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/mgmt/user/{descope_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "descope_user_id": {
+            "type": "string",
+            "description": "Descope descope user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_descope_access_keys",
+      "title": "List Descope descope access keys",
+      "description": "Retrieve a paginated list of descope access keys from Descope.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/accesskey"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum descope access keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_descope_access_key",
+      "title": "Get Descope descope access key",
+      "description": "Fetch full details for one Descope descope access key by descope_access_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/accesskey/{descope_access_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "descope_access_key_id": {
+            "type": "string",
+            "description": "Descope descope access key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_access_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_descope_access_key",
+      "title": "Create Descope descope access key",
+      "description": "Create a new descope access key record in Descope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mgmt/accesskey"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "name": {
+            "type": "string",
+            "description": "Machine access key name"
+          },
+          "expire_time": {
+            "type": "integer",
+            "description": "Unix expiration timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_descope_access_key",
+      "title": "Delete Descope descope access key",
+      "description": "Permanently delete a descope access key from Descope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/mgmt/accesskey/{descope_access_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Filter by tenant"
+          },
+          "descope_access_key_id": {
+            "type": "string",
+            "description": "Descope descope access key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_access_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_descope_flows",
+      "title": "List Descope descope flows",
+      "description": "Retrieve a paginated list of descope flows from Descope.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/flow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Filter by flow version"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum descope flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_descope_flow",
+      "title": "Get Descope descope flow",
+      "description": "Fetch full details for one Descope descope flow by descope_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/flow/{descope_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Filter by flow version"
+          },
+          "descope_flow_id": {
+            "type": "string",
+            "description": "Descope descope flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "descope_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_descope_flows",
+      "title": "Search Descope descope flows",
+      "description": "Search and filter Descope descope flows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mgmt/flow/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Filter by flow version"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for descope flows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "expire_descope_password",
+      "title": "Expire Descope Password",
+      "description": "Force immediate password expiration for a Descope user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mgmt/user/password/expire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "login_id": {
+            "type": "string",
+            "description": "User login identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com",
+        "required": [
+          "login_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "audit_descope_events",
+      "title": "Search Descope Audit Trail",
+      "description": "Query Descope authentication and management audit events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mgmt/audit/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_ids": {
+            "type": "array",
+            "description": "Target user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_ts": {
+            "type": "integer",
+            "description": "Start timestamp ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

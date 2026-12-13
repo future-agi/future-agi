@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "backblaze-b2"
+version: "1.0.0"
+name: "Backblaze B2"
+description: "Manage Backblaze B2 Cloud Storage buckets, application keys, file versions, and Object Lock rules."
+vendor:
+  name: "Backblaze"
+  domains:
+    - "backblaze.com"
+    - "backblazeb2.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "object-storage"
+  - "backup"
+  - "storage"
+tags:
+  - "backblaze"
+  - "b2"
+  - "buckets"
+  - "object-lock"
+docsUrl: "https://www.backblaze.com/apidocs/introduction-to-the-b2-native-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.backblaze.com/apidocs/introduction-to-the-b2-native-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

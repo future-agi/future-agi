@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "plytix"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/plytix/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Plytix PIM API key"
+      help: "API credential from your Plytix PIM developer settings."
+      helpUrl: "https://apidocs.plytix.com/"
+  verify:
+    tool: "list_ply_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.plytix.com/"
+    format: "openapi-3"
+    sha256: "77cdd650cbd7242d9b483275763d1bfa985b9cb7792a47e8a0ec9f288a1e2b74"
+    licence: "Vendor API specification at plytix.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.plytix.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

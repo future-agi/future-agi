@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "insightly"
+version: "1.0.0"
+name: "Insightly"
+description: "Unified CRM and project delivery platform with custom pipelines and pricebooks."
+vendor:
+  name: "Insightly"
+  domains:
+    - "insightly.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "project-crm"
+  - "sales"
+tags:
+  - "crm"
+  - "pipelines"
+  - "projects"
+  - "pricebooks"
+docsUrl: "https://api.na1.insightly.com/v3.1/Help"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.na1.insightly.com/v3.1/Help"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

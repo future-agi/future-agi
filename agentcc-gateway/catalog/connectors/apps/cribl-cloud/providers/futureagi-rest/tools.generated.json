@@ -1,0 +1,798 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cribl.io/stream/api-tutorials/",
+    "sha256": "206a10dcac68d289cfec98ed2e64abb8ea6f8a76158041197d0051e24c9761f2"
+  },
+  "tools": [
+    {
+      "name": "list_cribl_worker_groups",
+      "title": "List Cribl Stream cribl worker groups",
+      "description": "Retrieve a paginated list of cribl worker groups from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/master/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cribl worker groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cribl_worker_group",
+      "title": "Get Cribl Stream cribl worker group",
+      "description": "Fetch full details for one Cribl Stream cribl worker group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/master/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl worker group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cribl_worker_group",
+      "title": "Create Cribl Stream cribl worker group",
+      "description": "Create a new cribl worker group record in Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/master/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group purpose"
+          },
+          "isFleet": {
+            "type": "boolean",
+            "description": "Edge fleet flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cribl_worker_group",
+      "title": "Update Cribl Stream cribl worker group",
+      "description": "Update fields on an existing Cribl Stream cribl worker group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/master/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl worker group identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group purpose"
+          },
+          "isFleet": {
+            "type": "boolean",
+            "description": "Edge fleet flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cribl_worker_group",
+      "title": "Delete Cribl Stream cribl worker group",
+      "description": "Permanently delete a cribl worker group from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/master/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl worker group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cribl_pipelines",
+      "title": "List Cribl Stream cribl pipelines",
+      "description": "Retrieve a paginated list of cribl pipelines from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/m/{group_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cribl pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cribl_pipeline",
+      "title": "Get Cribl Stream cribl pipeline",
+      "description": "Fetch full details for one Cribl Stream cribl pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/m/{group_id}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cribl_pipeline",
+      "title": "Create Cribl Stream cribl pipeline",
+      "description": "Create a new cribl pipeline record in Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/m/{group_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "conf": {
+            "type": "object",
+            "description": "Pipeline function chain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "id",
+          "conf"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cribl_pipeline",
+      "title": "Update Cribl Stream cribl pipeline",
+      "description": "Update fields on an existing Cribl Stream cribl pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/m/{group_id}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl pipeline identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "conf": {
+            "type": "object",
+            "description": "Pipeline function chain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cribl_pipeline",
+      "title": "Delete Cribl Stream cribl pipeline",
+      "description": "Permanently delete a cribl pipeline from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/m/{group_id}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cribl_inputs",
+      "title": "List Cribl Stream cribl inputs",
+      "description": "Retrieve a paginated list of cribl inputs from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/m/{group_id}/system/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cribl inputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cribl_input",
+      "title": "Get Cribl Stream cribl input",
+      "description": "Fetch full details for one Cribl Stream cribl input by input_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/m/{group_id}/system/inputs/{input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "input_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl input identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cribl_input",
+      "title": "Create Cribl Stream cribl input",
+      "description": "Create a new cribl input record in Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/m/{group_id}/system/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Source input ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "syslog, otel, or splunk_hec"
+          },
+          "port": {
+            "type": "integer",
+            "description": "Listen port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cribl_input",
+      "title": "Delete Cribl Stream cribl input",
+      "description": "Permanently delete a cribl input from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/m/{group_id}/system/inputs/{input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "input_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl input identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cribl_outputs",
+      "title": "List Cribl Stream cribl outputs",
+      "description": "Retrieve a paginated list of cribl outputs from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/m/{group_id}/system/outputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cribl outputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cribl_output",
+      "title": "Get Cribl Stream cribl output",
+      "description": "Fetch full details for one Cribl Stream cribl output by output_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/m/{group_id}/system/outputs/{output_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "output_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl output identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "output_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cribl_output",
+      "title": "Create Cribl Stream cribl output",
+      "description": "Create a new cribl output record in Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/m/{group_id}/system/outputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Destination output ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "s3, datadog, or elastic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cribl_output",
+      "title": "Delete Cribl Stream cribl output",
+      "description": "Permanently delete a cribl output from Cribl Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/m/{group_id}/system/outputs/{output_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "output_id": {
+            "type": "string",
+            "description": "Cribl Stream cribl output identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "output_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_cribl_group",
+      "title": "Deploy Cribl worker group config",
+      "description": "Commit and distribute pending Cribl Stream configs to worker nodes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/master/groups/{group_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "version": {
+            "type": "string",
+            "description": "Git commit hash to deploy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_cribl_sample",
+      "title": "Capture Cribl live telemetry sample",
+      "description": "Sample live passing events from a Cribl worker group for rule testing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/m/{group_id}/system/capture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Worker group ID"
+          },
+          "filter": {
+            "type": "string",
+            "description": "JS filter expression"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Capture seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cribl.cloud",
+        "required": [
+          "group_id",
+          "filter",
+          "duration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

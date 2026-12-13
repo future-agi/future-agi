@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "axiom-mcp"
+version: "1.0.0"
+name: "Axiom Telemetry MCP"
+description: "Official Axiom remote MCP server for executing APL queries across high-volume event datasets."
+vendor:
+  name: "Axiom"
+  domains:
+    - "axiom.co"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "observability"
+  - "mcp"
+tags:
+  - "axiom"
+  - "apl"
+  - "datasets"
+  - "mcp"
+docsUrl: "https://axiom.co/docs/apps/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://axiom.co/docs/apps/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

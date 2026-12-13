@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "conductorone"
+version: "1.0.0"
+name: "ConductorOne"
+description: "Automated identity security and access governance platform for cloud, SaaS, and custom apps."
+vendor:
+  name: "ConductorOne"
+  domains:
+    - "conductorone.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "iga"
+  - "iam"
+  - "governance"
+tags:
+  - "conductorone"
+  - "access-reviews"
+  - "jit"
+  - "permissions"
+docsUrl: "https://docs.conductorone.com/reference"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.conductorone.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: printify
+version: 1.0.0
+name: Printify
+description: "Browse the print-on-demand catalog and read shops, products, orders and uploads."
+vendor:
+  name: Printify
+  domains: [printify.com]
+eeCategory: productivity
+group: other
+categories: [productivity, ecommerce]
+tags: [print-on-demand, ecommerce, fulfillment]
+docsUrl: https://developers.printify.com/
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.printify.com/
+    fetchedAt: 2026-11-19

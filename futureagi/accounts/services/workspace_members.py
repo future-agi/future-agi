@@ -91,7 +91,10 @@ def list_workspace_members(
 
 
 def _explicit_members(workspace, organization):
-    ws_memberships = WorkspaceMembership.objects.filter(
+    # The workspace is already authorized by the caller; the ambient request
+    # workspace must not narrow it further. This manager also leaves out
+    # soft-deleted rows.
+    ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
         workspace=workspace,
         is_active=True,
         deleted=False,
@@ -221,7 +224,7 @@ def _pending_invites(organization, workspace, viewer_org_level=0):
         organization=organization, status=InviteStatus.PENDING
     )
     invites = list(qs)
-    invite_links = build_invite_links([inv.target_email for inv in invites])
+    invite_links = build_invite_links(invites)
     results = []
     for inv in invites:
         ws_match = None
@@ -246,7 +249,7 @@ def _pending_invites(organization, workspace, viewer_org_level=0):
         # Owner invite.
         invite_link = None
         if viewer_org_level >= inv.level:
-            invite_link = invite_links.get(inv.target_email.lower())
+            invite_link = invite_links.get(inv.pk)
 
         results.append(
             _member_row(

@@ -11,6 +11,12 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { handleError } from "src/utils/queryErrorHandler";
 import {
+  createGuardKey,
+  getUncertainCreate,
+  noteReadSucceeded,
+  resetCreateGuard,
+} from "src/components/share-dialog/createGuard";
+import {
   useAddSharedLinkAccess,
   useCreateSharedLink,
   useGetSharedLinks,
@@ -56,6 +62,7 @@ const serverError = { statusCode: 500, result: "Internal error" };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetCreateGuard();
 });
 
 describe("shared-links error reporting", () => {
@@ -107,6 +114,61 @@ describe("shared-links error reporting", () => {
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
+  it("rereads the resource's links after a create settles, even on error", async () => {
+    // A lost POST response may still have committed a link.
+    axios.post.mockRejectedValueOnce(serverError);
+    const { queryClient, Wrapper } = makeWrapper();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useCreateSharedLink(), {
+      wrapper: Wrapper,
+    });
+
+    await expect(
+      result.current.mutateAsync({
+        resource_type: "trace",
+        resource_id: "trace-1",
+        access_type: "restricted",
+      }),
+    ).rejects.toBe(serverError);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["shared-links", "trace", "trace-1"],
+    });
+  });
+
+  it("keeps a create sent by an unmounted dialog guarded until a later read", async () => {
+    // An automatic create in a drawer's ShareDialog: the drawer closes and
+    // unmounts the dialog with the POST in flight.
+    let commit;
+    axios.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          commit = resolve;
+        }),
+    );
+    const { Wrapper } = makeWrapper();
+    const view = renderHook(() => useCreateSharedLink(), { wrapper: Wrapper });
+    const key = createGuardKey("trace", "trace-unmounted");
+    view.result.current.mutate({
+      resource_type: "trace",
+      resource_id: "trace-unmounted",
+      access_type: "restricted",
+    });
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(getUncertainCreate(key)).toEqual({ settledSeq: null });
+    view.unmount();
+
+    commit({ data: { result: { id: "lost", token: "synthetic-lost" } } });
+    await waitFor(() =>
+      expect(getUncertainCreate(key)?.settledSeq).toEqual(expect.any(Number)),
+    );
+    const { settledSeq } = getUncertainCreate(key);
+    // Only a read that started after the write settled clears it.
+    noteReadSucceeded(key, settledSeq);
+    expect(getUncertainCreate(key)).not.toBeNull();
+    noteReadSucceeded(key, settledSeq + 1);
+    expect(getUncertainCreate(key)).toBeNull();
+  });
+
   it("leaves a failed access update to the share dialog", async () => {
     axios.patch.mockRejectedValueOnce(serverError);
     const { queryClient, Wrapper } = makeWrapper();
@@ -155,6 +217,23 @@ describe("useSharedIssueTrace", () => {
       "/tracer/shared/tok/traces/trace-1/",
     );
     expect(result.current.data).toEqual({ trace: { id: "trace-1" } });
+  });
+
+  it("passes cluster_id when provided", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: { status: true, result: { trace: { id: "trace-1" } } },
+    });
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () => useSharedIssueTrace("tok", "trace-1", { clusterId: "E-2" }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/tracer/shared/tok/traces/trace-1/",
+      { params: { cluster_id: "E-2" } },
+    );
   });
 
   it("stays idle until a trace is picked", () => {

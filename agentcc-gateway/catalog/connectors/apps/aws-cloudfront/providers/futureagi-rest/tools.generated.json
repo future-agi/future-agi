@@ -1,0 +1,720 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/cloudfront/latest/APIReference/",
+    "sha256": "5a22450fb3a054b8961c1227aa6e4b10f721df486c3a72e54e62869c83de3f79"
+  },
+  "tools": [
+    {
+      "name": "list_cf_distributions",
+      "title": "List Amazon CloudFront cf distributions",
+      "description": "Retrieve a paginated list of cf distributions from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf distributions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_distribution",
+      "title": "Get Amazon CloudFront cf distribution",
+      "description": "Fetch full details for one Amazon CloudFront cf distribution by distribution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution/{distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "Amazon CloudFront cf distribution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_distribution",
+      "title": "Create Amazon CloudFront cf distribution",
+      "description": "Create a new cf distribution record in Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2020-05-31/distribution"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Comment": {
+            "type": "string",
+            "description": "Distribution description"
+          },
+          "Origins": {
+            "type": "object",
+            "description": "Origin server definitions"
+          },
+          "Enabled": {
+            "type": "boolean",
+            "description": "Serve traffic flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "Comment",
+          "Origins",
+          "Enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_distribution",
+      "title": "Update Amazon CloudFront cf distribution",
+      "description": "Update fields on an existing Amazon CloudFront cf distribution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2020-05-31/distribution/{distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "Amazon CloudFront cf distribution identifier"
+          },
+          "Comment": {
+            "type": "string",
+            "description": "Distribution description"
+          },
+          "Origins": {
+            "type": "object",
+            "description": "Origin server definitions"
+          },
+          "Enabled": {
+            "type": "boolean",
+            "description": "Serve traffic flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_distribution",
+      "title": "Delete Amazon CloudFront cf distribution",
+      "description": "Permanently delete a cf distribution from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2020-05-31/distribution/{distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "Amazon CloudFront cf distribution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_invalidations",
+      "title": "List Amazon CloudFront cf invalidations",
+      "description": "Retrieve a paginated list of cf invalidations from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution/{distribution_id}/invalidation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "CloudFront distribution ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf invalidations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_invalidation",
+      "title": "Get Amazon CloudFront cf invalidation",
+      "description": "Fetch full details for one Amazon CloudFront cf invalidation by invalidation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution/{distribution_id}/invalidation/{invalidation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "CloudFront distribution ID"
+          },
+          "invalidation_id": {
+            "type": "string",
+            "description": "Amazon CloudFront cf invalidation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "distribution_id",
+          "invalidation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_invalidation",
+      "title": "Create Amazon CloudFront cf invalidation",
+      "description": "Create a new cf invalidation record in Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2020-05-31/distribution/{distribution_id}/invalidation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "CloudFront distribution ID"
+          },
+          "Paths": {
+            "type": "array",
+            "description": "URI paths to purge",
+            "items": {
+              "type": "string"
+            }
+          },
+          "CallerReference": {
+            "type": "string",
+            "description": "Unique request reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "distribution_id",
+          "Paths",
+          "CallerReference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_cache_policies",
+      "title": "List Amazon CloudFront cf cache policies",
+      "description": "Retrieve a paginated list of cf cache policies from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/cache-policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf cache policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_cache_policy",
+      "title": "Get Amazon CloudFront cf cache policy",
+      "description": "Fetch full details for one Amazon CloudFront cf cache policy by cache_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/cache-policy/{cache_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cache_policy_id": {
+            "type": "string",
+            "description": "Amazon CloudFront cf cache policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "cache_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_cache_policy",
+      "title": "Create Amazon CloudFront cf cache policy",
+      "description": "Create a new cf cache policy record in Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2020-05-31/cache-policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Cache policy name"
+          },
+          "MinTTL": {
+            "type": "integer",
+            "description": "Minimum TTL seconds"
+          },
+          "DefaultTTL": {
+            "type": "integer",
+            "description": "Default TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "Name",
+          "MinTTL"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_cache_policy",
+      "title": "Delete Amazon CloudFront cf cache policy",
+      "description": "Permanently delete a cf cache policy from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2020-05-31/cache-policy/{cache_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cache_policy_id": {
+            "type": "string",
+            "description": "Amazon CloudFront cf cache policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "cache_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_functions",
+      "title": "List Amazon CloudFront cf functions",
+      "description": "Retrieve a paginated list of cf functions from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/function"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf functions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_function",
+      "title": "Get Amazon CloudFront cf function",
+      "description": "Fetch full details for one Amazon CloudFront cf function by function_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2020-05-31/function/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Amazon CloudFront cf function identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_function",
+      "title": "Create Amazon CloudFront cf function",
+      "description": "Create a new cf function record in Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2020-05-31/function"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "CloudFront Function name"
+          },
+          "FunctionCode": {
+            "type": "string",
+            "description": "JavaScript edge code"
+          },
+          "Runtime": {
+            "type": "string",
+            "description": "cloudfront-js-2.0"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "Name",
+          "FunctionCode",
+          "Runtime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_function",
+      "title": "Update Amazon CloudFront cf function",
+      "description": "Update fields on an existing Amazon CloudFront cf function.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2020-05-31/function/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Amazon CloudFront cf function identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "CloudFront Function name"
+          },
+          "FunctionCode": {
+            "type": "string",
+            "description": "JavaScript edge code"
+          },
+          "Runtime": {
+            "type": "string",
+            "description": "cloudfront-js-2.0"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_function",
+      "title": "Delete Amazon CloudFront cf function",
+      "description": "Permanently delete a cf function from Amazon CloudFront.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2020-05-31/function/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Amazon CloudFront cf function identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_cf_function",
+      "title": "Publish CloudFront Function",
+      "description": "Promote a CloudFront Function from DEVELOPMENT to LIVE stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2020-05-31/function/{function_name}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Function name"
+          },
+          "IfMatch": {
+            "type": "string",
+            "description": "Current ETag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "function_name",
+          "IfMatch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_cf_function",
+      "title": "Test CloudFront Function",
+      "description": "Dry-run a CloudFront Function against a synthetic viewer event.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/2020-05-31/function/{function_name}/test"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Function name"
+          },
+          "EventObject": {
+            "type": "string",
+            "description": "Base64 viewer event JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudfront.amazonaws.com",
+        "required": [
+          "function_name",
+          "EventObject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

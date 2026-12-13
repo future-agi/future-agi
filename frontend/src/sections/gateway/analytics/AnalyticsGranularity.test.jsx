@@ -5,6 +5,7 @@ import { render } from "src/utils/test-utils";
 import UsageCharts from "./UsageCharts";
 import ErrorAnalytics from "./ErrorAnalytics";
 import LatencyAnalytics from "./LatencyAnalytics";
+import { rangeWindow } from "./analyticsRange";
 
 const { usageHook, errorsHook, latencyHook } = vi.hoisted(() => ({
   usageHook: vi.fn(),
@@ -67,8 +68,9 @@ describe("Gateway analytics chart granularity", () => {
   describe.each(CHARTS)("%s chart", (_name, Component, hook) => {
     it.each(RANGES)(
       "asks the API for a bucket size it accepts over %s",
-      (_preset, hours, expected) => {
-        render(<Component {...rangeOf(hours)} gatewayId="gw_123" />);
+      (preset, _hours, expected) => {
+        const range = rangeWindow(preset, new Date(END));
+        render(<Component {...range} gatewayId="gw_123" />);
 
         const { granularity } = hook.mock.calls.at(-1)[0];
         expect(API_GRANULARITIES).toContain(granularity);

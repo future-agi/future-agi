@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rev-ai"
+version: "1.0.0"
+name: "Rev AI"
+description: "High-accuracy speech-to-text, topic extraction, and sentiment analysis API."
+vendor:
+  name: "Rev"
+  domains:
+    - "rev.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "speech-to-text"
+  - "audio-ai"
+  - "nlp"
+tags:
+  - "rev-ai"
+  - "transcription"
+  - "captions"
+  - "sentiment"
+docsUrl: "https://docs.rev.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rev.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "expensify"
+version: "1.0.0"
+name: "Expensify"
+description: "Expense automation with SmartScan receipt OCR, corporate card recon, and ACH payback."
+vendor:
+  name: "Expensify"
+  domains:
+    - "expensify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "expense-mgmt"
+  - "accounting"
+  - "corporate-cards"
+tags:
+  - "expensify"
+  - "smartscan"
+  - "reimbursements"
+docsUrl: "https://integrations.expensify.com/Integration-Server/doc/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://integrations.expensify.com/Integration-Server/doc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

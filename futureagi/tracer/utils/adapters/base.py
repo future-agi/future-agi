@@ -13,9 +13,11 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import normalize_span
+from tracer.utils.skill_attributes import NATIVE_AVAILABILITY, drop_skill_read_markers
 
 logger = structlog.get_logger(__name__)
 
@@ -57,6 +59,10 @@ class BaseTraceAdapter(ABC):
         """Remap foreign attribute keys to fi.* convention. Returns modified dict."""
         ...
 
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """Normalize one parsed span; override when its name or status matters."""
+        return self.normalize(span_data["attributes"])
+
 
 # ---------------------------------------------------------------------------
 # Shared utilities — used by multiple adapters
@@ -86,7 +92,7 @@ def parse_json_attr(value: Any) -> Any:
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return value
     return value
 
@@ -306,10 +312,24 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
         if not span_data.get("attributes"):
             continue
         attributes = normalize_span(span_data)
+        drop_skill_read_markers(attributes)
+
+        # Availability can decorate an OTel execution without making it a
+        # Langfuse observation. Keep the metadata but dispatch on the execution.
+        if (
+            NATIVE_AVAILABILITY in attributes
+            and "gen_ai.tool.name" in attributes
+            and not any(
+                k.startswith("langfuse.") and k != NATIVE_AVAILABILITY
+                for k in attributes
+            )
+        ):
+            native = attributes.pop(NATIVE_AVAILABILITY)
+            attributes.update(normalize_langfuse_skills({NATIVE_AVAILABILITY: native}))
 
         adapter = _detect_adapter(attributes)
         if adapter is not None:
-            span_data["attributes"] = adapter.normalize(attributes)
+            span_data["attributes"] = adapter.normalize_span_data(span_data)
 
         normalize_span(span_data)  # legacy adapters must not restore summary aliases
 

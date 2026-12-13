@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qgis-mcp"
+version: "1.0.0"
+name: "QGIS Desktop Local MCP"
+description: "Automate local QGIS vector layers, spatial buffers, and cartographic exports via stdio MCP."
+vendor:
+  name: "QGIS.org"
+  domains:
+    - "qgis.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "geospatial"
+  - "gis"
+  - "mcp-local"
+tags:
+  - "qgis"
+  - "pyqgis"
+  - "spatial-join"
+  - "stdio"
+docsUrl: "https://docs.qgis.org/latest/en/docs/pyqgis_developer_cookbook/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.qgis.org/latest/en/docs/pyqgis_developer_cookbook/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "medplum"
+version: "1.0.0"
+name: "Medplum"
+description: "Build custom headless EHRs, FHIR workflows, intake questionnaires, and clinical bots on Medplum."
+vendor:
+  name: "Medplum"
+  domains:
+    - "medplum.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "healthcare"
+  - "fhir"
+  - "headless-ehr"
+tags:
+  - "medplum"
+  - "bots"
+  - "questionnaires"
+  - "open-source"
+docsUrl: "https://www.medplum.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.medplum.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -411,7 +411,8 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save(update_fields=["status", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(update_fields=["status", "credentials", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
@@ -420,7 +421,10 @@ def run_external_eval_config(config_id):
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
         config.error_message = jev_error_message(e) or str(e)
-        config.save(update_fields=["status", "error_message", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(
+            update_fields=["status", "error_message", "credentials", "updated_at"]
+        )
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
@@ -435,15 +439,16 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
+    creds = config.get_decrypted_credentials()
     langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
+        secret_key=creds.get("langfuse_secret_key"),
+        public_key=creds.get("langfuse_public_key"),
+        host=creds.get("langfuse_host"),
     )
 
     langfuse.create_score(
-        trace_id=str(config.credentials.get("trace_id")),
-        observation_id=str(config.credentials.get("span_id")),
+        trace_id=str(creds.get("trace_id")),
+        observation_id=str(creds.get("span_id")),
         name=config.name,
         value=_process_results_langfuse(value),
         comment=reason,

@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://paystack.com/docs/api/",
+    "sha256": "97a9e1b069802a167f9cc61c2a000af75a728a011a728aaeebefaee99c3dc118"
+  },
+  "tools": [
+    {
+      "name": "list_paystack_txns",
+      "title": "List Paystack paystack txns",
+      "description": "Retrieve a paginated list of paystack txns from Paystack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transaction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success/failed/abandoned"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paystack txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paystack_txn",
+      "title": "Get Paystack paystack txn",
+      "description": "Fetch full details for one Paystack paystack txn by paystack_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transaction/{paystack_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success/failed/abandoned"
+          },
+          "paystack_txn_id": {
+            "type": "string",
+            "description": "Paystack paystack txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_paystack_txns",
+      "title": "Search Paystack paystack txns",
+      "description": "Search and filter Paystack paystack txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transaction/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success/failed/abandoned"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for paystack txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paystack_txn",
+      "title": "Create Paystack paystack txn",
+      "description": "Create a new paystack txn record in Paystack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transaction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success/failed/abandoned"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email address"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in kobo/subunits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "email",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paystack_txn",
+      "title": "Update Paystack paystack txn",
+      "description": "Update fields on an existing Paystack paystack txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transaction/{paystack_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success/failed/abandoned"
+          },
+          "paystack_txn_id": {
+            "type": "string",
+            "description": "Paystack paystack txn identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email address"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in kobo/subunits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paystack_transfers",
+      "title": "List Paystack paystack transfers",
+      "description": "Retrieve a paginated list of paystack transfers from Paystack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/success/reversed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paystack transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paystack_transfer",
+      "title": "Get Paystack paystack transfer",
+      "description": "Fetch full details for one Paystack paystack transfer by paystack_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfer/{paystack_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/success/reversed"
+          },
+          "paystack_transfer_id": {
+            "type": "string",
+            "description": "Paystack paystack transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paystack_transfer",
+      "title": "Create Paystack paystack transfer",
+      "description": "Create a new paystack transfer record in Paystack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/success/reversed"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Transfer amount in subunits"
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Transfer recipient code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "amount",
+          "recipient"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paystack_transfer",
+      "title": "Update Paystack paystack transfer",
+      "description": "Update fields on an existing Paystack paystack transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfer/{paystack_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/success/reversed"
+          },
+          "paystack_transfer_id": {
+            "type": "string",
+            "description": "Paystack paystack transfer identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Transfer amount in subunits"
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Transfer recipient code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paystack_splits",
+      "title": "List Paystack paystack splits",
+      "description": "Retrieve a paginated list of paystack splits from Paystack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/split"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active splits"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paystack splits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paystack_split",
+      "title": "Get Paystack paystack split",
+      "description": "Fetch full details for one Paystack paystack split by paystack_split_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/split/{paystack_split_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active splits"
+          },
+          "paystack_split_id": {
+            "type": "string",
+            "description": "Paystack paystack split identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_split_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paystack_split",
+      "title": "Create Paystack paystack split",
+      "description": "Create a new paystack split record in Paystack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/split"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active splits"
+          },
+          "name": {
+            "type": "string",
+            "description": "Transaction split group name"
+          },
+          "split_type": {
+            "type": "string",
+            "description": "percentage or flat"
+          },
+          "subaccounts": {
+            "type": "array",
+            "description": "Subaccount shares",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "name",
+          "split_type",
+          "subaccounts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paystack_split",
+      "title": "Delete Paystack paystack split",
+      "description": "Permanently delete a paystack split from Paystack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/split/{paystack_split_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active splits"
+          },
+          "paystack_split_id": {
+            "type": "string",
+            "description": "Paystack paystack split identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_split_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paystack_dvas",
+      "title": "List Paystack paystack dvas",
+      "description": "Retrieve a paginated list of paystack dvas from Paystack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated_account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "NGN/GHS/ZAR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paystack dvas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paystack_dva",
+      "title": "Get Paystack paystack dva",
+      "description": "Fetch full details for one Paystack paystack dva by paystack_dva_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated_account/{paystack_dva_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "NGN/GHS/ZAR"
+          },
+          "paystack_dva_id": {
+            "type": "string",
+            "description": "Paystack paystack dva identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_dva_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paystack_dva",
+      "title": "Create Paystack paystack dva",
+      "description": "Create a new paystack dva record in Paystack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dedicated_account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "NGN/GHS/ZAR"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Paystack customer code"
+          },
+          "preferred_bank": {
+            "type": "string",
+            "description": "Partner bank slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "customer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paystack_dva",
+      "title": "Delete Paystack paystack dva",
+      "description": "Permanently delete a paystack dva from Paystack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dedicated_account/{paystack_dva_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "NGN/GHS/ZAR"
+          },
+          "paystack_dva_id": {
+            "type": "string",
+            "description": "Paystack paystack dva identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "paystack_dva_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_paystack_txn",
+      "title": "Verify Paystack Transaction",
+      "description": "Confirm final settlement status of a Paystack transaction reference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transaction/verify/{reference}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Unique transaction reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_paystack_bank",
+      "title": "Resolve Nigerian Bank Account",
+      "description": "Verify account holder name for a bank code and account number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bank/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_number": {
+            "type": "string",
+            "description": "10-digit NUBAN account"
+          },
+          "bank_code": {
+            "type": "string",
+            "description": "CBN bank code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paystack.co",
+        "required": [
+          "account_number",
+          "bank_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "paycor"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/paycor/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Ocp-Apim-Subscription-Key"
+      secret: true
+      label: "Paycor API key"
+      help: "API credential from your Paycor developer settings."
+      helpUrl: "https://developers.paycor.com"
+  verify:
+    tool: "list_paycor_employees"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.paycor.com"
+    format: "openapi-3"
+    sha256: "54a596d920fe27d4daa1efd53d2a1db0a8b2e5c060637609d280fde3432e8bf7"
+    licence: "Vendor API specification at paycor.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.paycor.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

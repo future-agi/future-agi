@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.contentsquare.com",
+    "sha256": "583a5e77787017fcfdbbe26ce021e5992cc0281acf273add0f2a816fbd642796"
+  },
+  "tools": [
+    {
+      "name": "list_cs_projects",
+      "title": "List Contentsquare cs projects",
+      "description": "Retrieve a paginated list of cs projects from Contentsquare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_project",
+      "title": "Get Contentsquare cs project",
+      "description": "Fetch full details for one Contentsquare cs project by cs_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{cs_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_project_id": {
+            "type": "string",
+            "description": "Contentsquare cs project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "cs_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_project",
+      "title": "Create Contentsquare cs project",
+      "description": "Create a new cs project record in Contentsquare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Tracked web domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_project",
+      "title": "Update Contentsquare cs project",
+      "description": "Update fields on an existing Contentsquare cs project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{cs_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_project_id": {
+            "type": "string",
+            "description": "Contentsquare cs project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Tracked web domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "cs_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_page_mappings",
+      "title": "List Contentsquare page mappings",
+      "description": "Retrieve a paginated list of page mappings from Contentsquare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/mappings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum page mappings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_page_mapping",
+      "title": "Get Contentsquare page mapping",
+      "description": "Fetch full details for one Contentsquare page mapping by page_mapping_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/mappings/{page_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "page_mapping_id": {
+            "type": "string",
+            "description": "Contentsquare page mapping identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "page_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_page_mapping",
+      "title": "Create Contentsquare page mapping",
+      "description": "Create a new page mapping record in Contentsquare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/mappings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mapping name"
+          },
+          "page_groups": {
+            "type": "array",
+            "description": "URL pattern rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "name",
+          "page_groups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_page_mapping",
+      "title": "Update Contentsquare page mapping",
+      "description": "Update fields on an existing Contentsquare page mapping.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/mappings/{page_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "page_mapping_id": {
+            "type": "string",
+            "description": "Contentsquare page mapping identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mapping name"
+          },
+          "page_groups": {
+            "type": "array",
+            "description": "URL pattern rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "page_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_page_mapping",
+      "title": "Delete Contentsquare page mapping",
+      "description": "Permanently delete a page mapping from Contentsquare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/mappings/{page_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "page_mapping_id": {
+            "type": "string",
+            "description": "Contentsquare page mapping identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "page_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_goals",
+      "title": "List Contentsquare cs goals",
+      "description": "Retrieve a paginated list of cs goals from Contentsquare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_goal",
+      "title": "Get Contentsquare cs goal",
+      "description": "Fetch full details for one Contentsquare cs goal by cs_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/goals/{cs_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cs_goal_id": {
+            "type": "string",
+            "description": "Contentsquare cs goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "cs_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_goal",
+      "title": "Create Contentsquare cs goal",
+      "description": "Create a new cs goal record in Contentsquare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conversion goal name"
+          },
+          "goal_type": {
+            "type": "string",
+            "description": "pageview, click, or transaction"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "name",
+          "goal_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_goal",
+      "title": "Update Contentsquare cs goal",
+      "description": "Update fields on an existing Contentsquare cs goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/goals/{cs_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cs_goal_id": {
+            "type": "string",
+            "description": "Contentsquare cs goal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conversion goal name"
+          },
+          "goal_type": {
+            "type": "string",
+            "description": "pageview, click, or transaction"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "cs_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_segments",
+      "title": "List Contentsquare cs segments",
+      "description": "Retrieve a paginated list of cs segments from Contentsquare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_segment",
+      "title": "Get Contentsquare cs segment",
+      "description": "Fetch full details for one Contentsquare cs segment by cs_segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/segments/{cs_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cs_segment_id": {
+            "type": "string",
+            "description": "Contentsquare cs segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "cs_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_segment",
+      "title": "Create Contentsquare cs segment",
+      "description": "Create a new cs segment record in Contentsquare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Session segment name"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Segment filter conditions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "name",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_page_metrics",
+      "title": "Query Contentsquare page metrics",
+      "description": "Retrieve engagement, scroll depth, and revenue per page group.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/metrics/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_frustration_scores",
+      "title": "Fetch Contentsquare frustration",
+      "description": "Retrieve rage-click and slow-load frustration scores by URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/frustration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contentsquare.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

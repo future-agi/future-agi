@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.db import models, transaction
+from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
@@ -57,10 +58,9 @@ class OrganizationInvite(BaseModel):
 
     message = models.TextField(blank=True, default="")
 
-    # The account that accepted this invite. Set by every path that marks an
-    # invite accepted; null for an invite accepted before this field existed,
-    # and once that account is deleted. ``target_email`` names only an address,
-    # which a later account may reuse.
+    # The named recipient on a bound offer; on an Accepted row, the account
+    # that accepted. Address-only offers have no binding until acceptance.
+    # Deleting the recipient cancels bound pending offers before SET_NULL.
     accepted_by = models.ForeignKey(
         "accounts.User",
         on_delete=models.SET_NULL,
@@ -104,6 +104,36 @@ class OrganizationInvite(BaseModel):
     # Accept flow
     # ------------------------------------------------------------------
 
+    @classmethod
+    def pending_for(cls, user):
+        """An exact offer, or a sole ASCII spelling for a sole account in that org."""
+        from accounts.models.user import User
+
+        pending = cls.objects.using("default").filter(status=InviteStatus.PENDING)
+        recipient = models.Q(accepted_by_id=user.pk) | models.Q(accepted_by=None)
+        if not user.email.isascii():
+            return pending.filter(recipient, target_email=user.email)
+        mailbox = user.email.lower()
+        siblings = (
+            User.objects.alias(mailbox=Lower(Collate("email", "C")))
+            .filter(mailbox=mailbox)
+            .exclude(pk=user.pk)
+        )
+        candidates = pending.alias(mailbox=Lower(Collate("target_email", "C"))).filter(
+            mailbox=mailbox
+        )
+        other_offers = candidates.filter(
+            organization_id=models.OuterRef("organization_id")
+        )
+        return candidates.filter(
+            recipient,
+            models.Q(target_email=user.email)
+            | (
+                ~models.Exists(siblings)
+                & ~models.Exists(other_offers.exclude(pk=models.OuterRef("pk")))
+            ),
+        )
+
     def accept(self, user):
         """
         Atomically:
@@ -117,6 +147,7 @@ class OrganizationInvite(BaseModel):
             raise ValueError("This invite is no longer pending.")
 
         from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
@@ -126,7 +157,7 @@ class OrganizationInvite(BaseModel):
             # wait on each other instead of deadlocking. Re-read the invite
             # under its lock so a level, access or status changed since it was
             # loaded is the one applied.
-            user.lock_row()
+            user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
             type(self).objects.select_for_update().filter(pk=self.pk).first()
             self.refresh_from_db(
                 fields=[
@@ -139,6 +170,11 @@ class OrganizationInvite(BaseModel):
             )
             if self.status != InviteStatus.PENDING:
                 raise ValueError("This invite is no longer pending.")
+            if (
+                user.is_deactivated
+                or not self.pending_for(user).filter(pk=self.pk).exists()
+            ):
+                raise ValueError("This invite is not available to this account.")
             if self.is_expired:
                 raise ValueError("This invite has expired.")
 
@@ -205,6 +241,24 @@ class OrganizationInvite(BaseModel):
             self.status = InviteStatus.ACCEPTED
             self.accepted_by = user
             self.save(update_fields=["status", "accepted_by"])
+
+            # 5. Record audit entry for invite acceptance with the accepting user as actor
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=self.organization,
+                action=AuditAction.INVITE_ACCEPTED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=user.id,
+                changes={
+                    "invite_id": str(self.id),
+                    "email": user.email,
+                    "level": self.level,
+                    "workspace_access": self.workspace_access,
+                },
+                actor=user,
+            )
 
     # ------------------------------------------------------------------
     # Helpers

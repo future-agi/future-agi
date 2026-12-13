@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lattice"
+version: "1.0.0"
+name: "Lattice"
+description: "People success platform for performance review cycles, OKR goals, and feedback."
+vendor:
+  name: "Lattice"
+  domains:
+    - "lattice.com"
+    - "latticehq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "performance-management"
+  - "okrs"
+  - "people-analytics"
+tags:
+  - "lattice"
+  - "reviews"
+  - "goals"
+  - "feedback"
+docsUrl: "https://developers.lattice.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.lattice.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

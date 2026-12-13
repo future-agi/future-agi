@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "experian-credit"
+version: "1.0.0"
+name: "Experian Business Credit"
+description: "Commercial credit bureau API returning Intelliscore Plus scores, tradelines, liens, and UCC filings."
+vendor:
+  name: "Experian"
+  domains:
+    - "experian.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "credit-bureau"
+  - "underwriting"
+  - "risk"
+tags:
+  - "experian"
+  - "intelliscore"
+  - "business-credit"
+  - "ucc"
+docsUrl: "https://developer.experian.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.experian.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import React, { useState } from "react";
 import UploadFileModal from "./UploadFileModal";
@@ -11,7 +11,7 @@ import { useParams } from "react-router";
 import ExistingDatasetModal from "./ExistingDatasetModal";
 import SyntheticDataDrawer from "./CreateSyntheticData";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const options = [
   {
@@ -73,7 +73,6 @@ const AddRowDrawer = ({ open, onClose }) => {
     setExistingDataset(false);
   };
 
-  const covered = useDrawerCovered(open);
   return (
     <>
       <UploadFileModal
@@ -107,19 +106,15 @@ const AddRowDrawer = ({ open, onClose }) => {
         datasetId={dataset}
         refreshGrid={refreshGrid}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
-        sx={coveredDrawerSx(covered)}
         onClose={handleClose}
+        size="sm"
         PaperProps={{
           sx: {
             height: "100vh",
-            // width: "480px",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -204,7 +199,7 @@ const AddRowDrawer = ({ open, onClose }) => {
             />
           </Box>
         </Box>
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

@@ -1,0 +1,632 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://bpdocs.blueprism.com",
+    "sha256": "5ca88f4bce401bf751a2dba70f37b64e937b3db03a04a1fa63d3457716663032"
+  },
+  "tools": [
+    {
+      "name": "list_bp_queues",
+      "title": "List SS&C Blue Prism bp queues",
+      "description": "Retrieve a paginated list of bp queues from SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/workqueues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bp queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bp_queue",
+      "title": "Get SS&C Blue Prism bp queue",
+      "description": "Fetch full details for one SS&C Blue Prism bp queue by bp_queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/workqueues/{bp_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_queue_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism bp queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "bp_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bp_queue",
+      "title": "Create SS&C Blue Prism bp queue",
+      "description": "Create a new bp queue record in SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v7/workqueues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Work queue name"
+          },
+          "key_field": {
+            "type": "string",
+            "description": "Item key column"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "description": "Max retry attempts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "name",
+          "key_field"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bp_queue",
+      "title": "Update SS&C Blue Prism bp queue",
+      "description": "Update fields on an existing SS&C Blue Prism bp queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v7/workqueues/{bp_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_queue_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism bp queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Work queue name"
+          },
+          "key_field": {
+            "type": "string",
+            "description": "Item key column"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "description": "Max retry attempts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "bp_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bp_queue",
+      "title": "Delete SS&C Blue Prism bp queue",
+      "description": "Permanently delete a bp queue from SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v7/workqueues/{bp_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_queue_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism bp queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "bp_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bp_sessions",
+      "title": "List SS&C Blue Prism bp sessions",
+      "description": "Retrieve a paginated list of bp sessions from SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bp sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bp_session",
+      "title": "Get SS&C Blue Prism bp session",
+      "description": "Fetch full details for one SS&C Blue Prism bp session by bp_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/sessions/{bp_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_session_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism bp session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "bp_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bp_session",
+      "title": "Create SS&C Blue Prism bp session",
+      "description": "Create a new bp session record in SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v7/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "process_id": {
+            "type": "string",
+            "description": "Process GUID"
+          },
+          "resource_id": {
+            "type": "string",
+            "description": "Digital worker resource GUID"
+          },
+          "startup_params": {
+            "type": "object",
+            "description": "Process inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "process_id",
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bp_schedules",
+      "title": "List SS&C Blue Prism bp schedules",
+      "description": "Retrieve a paginated list of bp schedules from SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bp schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bp_schedule",
+      "title": "Get SS&C Blue Prism bp schedule",
+      "description": "Fetch full details for one SS&C Blue Prism bp schedule by bp_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/schedules/{bp_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_schedule_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism bp schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "bp_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bp_schedule",
+      "title": "Create SS&C Blue Prism bp schedule",
+      "description": "Create a new bp schedule record in SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v7/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Schedule summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bp_schedule",
+      "title": "Update SS&C Blue Prism bp schedule",
+      "description": "Update fields on an existing SS&C Blue Prism bp schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v7/schedules/{bp_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_schedule_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism bp schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Schedule summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "bp_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_digital_workers",
+      "title": "List SS&C Blue Prism digital workers",
+      "description": "Retrieve a paginated list of digital workers from SS&C Blue Prism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/resources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Idle or Working"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum digital workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_digital_worker",
+      "title": "Get SS&C Blue Prism digital worker",
+      "description": "Fetch full details for one SS&C Blue Prism digital worker by digital_worker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/resources/{digital_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Idle or Working"
+          },
+          "digital_worker_id": {
+            "type": "string",
+            "description": "SS&C Blue Prism digital worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "digital_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_digital_workers",
+      "title": "Search SS&C Blue Prism digital workers",
+      "description": "Search and filter SS&C Blue Prism digital workers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v7/resources/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Idle or Working"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for digital workers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_bp_queue_items",
+      "title": "Add Blue Prism queue items",
+      "description": "Submit structured work items into a Blue Prism RPA work queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v7/workqueues/{queue_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Work queue GUID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Queue item payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "queue_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_bp_session",
+      "title": "Stop Blue Prism worker session",
+      "description": "Request graceful or immediate termination of a running RPA session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v7/sessions/{session_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session GUID"
+          },
+          "immediate": {
+            "type": "boolean",
+            "description": "Force immediate stop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blueprismcloud.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

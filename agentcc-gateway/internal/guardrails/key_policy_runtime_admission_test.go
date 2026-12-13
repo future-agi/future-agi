@@ -29,7 +29,7 @@ func TestKeyPolicyRuntimeResolvesOnceForAdmission(t *testing.T) {
 		t.Run(resolution, func(t *testing.T) {
 			policy := keyTestPolicy("one", "enforce", "block", false)
 			policy.Checks["secret"].Config = map[string]interface{}{"credential": "synthetic-private-config"}
-			cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
+			cfg := &tenant.GuardrailConfig{FailOpen: kpBoolPtr(true), KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
 			g := &runtimeAdmissionCheck{name: "secret", stage: StagePost}
 			var registry map[string]Guardrail
 			if resolution == "static" {
@@ -84,7 +84,7 @@ func TestKeyPolicyRuntimeUnavailableModesAndInvalidStage(t *testing.T) {
 						if badStage {
 							registry = map[string]Guardrail{"secret": &runtimeAdmissionCheck{name: "secret", stage: Stage(55)}}
 						}
-						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, registry)
+						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: kpBoolPtr(failOpen), PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, registry)
 						rc := keyTestContext("key-a")
 						defer rc.Release()
 						rc.IsStream = true

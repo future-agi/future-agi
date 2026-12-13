@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sendcloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sendcloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Sendcloud API key"
+      help: "API credential from your Sendcloud developer settings."
+      helpUrl: "https://api.sendcloud.dev/docs/sendcloud-public-api/"
+  verify:
+    tool: "list_sc_parcels"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.sendcloud.dev/docs/sendcloud-public-api/"
+    format: "openapi-3"
+    sha256: "016952e2c31b2767a082721baa0e050031cfb729ffb0dfc022248530c01baea7"
+    licence: "Vendor API specification at sendcloud.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.sendcloud.dev/docs/sendcloud-public-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

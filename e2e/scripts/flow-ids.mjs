@@ -8,14 +8,19 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const FLOW_ID = /['"]([A-Z]+-E2E-\d{3})['"]/g;
+// Flow ids follow `<AREA>-E2E-<nnn>` (with an optional lowercase subcase suffix
+// like `AUTH-E2E-022b` or dotted journey leg suffixes like `JRN-E2E-000.L11`,
+// `JRN-E2E-003.L1-legacy`, `JRN-E2E-004.L1.baseline`) or `DSX-WALK-<GROUP>-<nn>`.
+export const FLOW_ID_PATTERN =
+  /(?:[A-Z]+-E2E-\d{3}[a-z]?(?:\.[A-Za-z0-9-]+)*|DSX-WALK-[A-Z]+-\d{2})/;
+export const FLOW_ID = new RegExp(`['"](${FLOW_ID_PATTERN.source})['"]`, "g");
 const FLOW_AREA = /\barea:\s*['"]([^'"\n]+)['"]/g;
 // The id a flow claims is the top-level `id:` literal of the object passed to
 // its flowAnnotation({...}) call, the annotation the catalog check reads back
 // from Playwright. An `id:` in a table row, a nested or any other object, a
 // string or a comment claims nothing here, and neither does a call that is
 // commented out; flows built from a table are left to the catalog check.
-const CLAIMED_ID = /^['"]([A-Z]+-E2E-\d{3})['"]/;
+const CLAIMED_ID = new RegExp(`^['"](${FLOW_ID_PATTERN.source})['"]`);
 
 // The source with comments and the contents of strings and regex literals
 // blanked to spaces (delimiters and line breaks kept), so offsets still match

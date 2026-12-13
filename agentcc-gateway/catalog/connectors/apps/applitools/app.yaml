@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "applitools"
+version: "1.0.0"
+name: "Applitools Eyes"
+description: "Manage Applitools Eyes Visual AI test batches, visual baselines, branches, and diff approvals."
+vendor:
+  name: "Applitools"
+  domains:
+    - "applitools.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "visual-testing"
+  - "qa-testing"
+  - "ui-testing"
+tags:
+  - "applitools"
+  - "visual-ai"
+  - "baselines"
+  - "batches"
+docsUrl: "https://applitools.com/docs/api-ref/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://applitools.com/docs/api-ref/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

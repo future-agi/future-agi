@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zuora"
+version: "1.0.0"
+name: "Zuora"
+description: "Enterprise subscription management and monetization suite for complex B2B pricing and billing."
+vendor:
+  name: "Zuora"
+  domains:
+    - "zuora.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "billing"
+  - "subscriptions"
+  - "enterprise"
+tags:
+  - "zuora"
+  - "quote-to-cash"
+  - "revrec"
+  - "usage"
+docsUrl: "https://developer.zuora.com/v1-api-reference/introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.zuora.com/v1-api-reference/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

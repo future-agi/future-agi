@@ -1,0 +1,739 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.particle.io/reference/cloud-apis/api/",
+    "sha256": "f17d70d871f7753a1cf477464ec25fba92c350010dc68fe41ef84be08690fa56"
+  },
+  "tools": [
+    {
+      "name": "list_particle_devices",
+      "title": "List Particle IoT particle devices",
+      "description": "Retrieve a paginated list of particle devices from Particle IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum particle devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_particle_device",
+      "title": "Get Particle IoT particle device",
+      "description": "Fetch full details for one Particle IoT particle device by node_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/devices/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Particle IoT particle device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_particle_device",
+      "title": "Create Particle IoT particle device",
+      "description": "Create a new particle device record in Particle IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_slug}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "24-hex Particle device ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Field node label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_particle_device",
+      "title": "Update Particle IoT particle device",
+      "description": "Update fields on an existing Particle IoT particle device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/products/{product_slug}/devices/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Particle IoT particle device identifier"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "24-hex Particle device ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Field node label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_particle_device",
+      "title": "Delete Particle IoT particle device",
+      "description": "Permanently delete a particle device from Particle IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/products/{product_slug}/devices/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Particle IoT particle device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_firmware_binaries",
+      "title": "List Particle IoT firmware binaries",
+      "description": "Retrieve a paginated list of firmware binaries from Particle IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/firmware"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum firmware binaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_firmware_binary",
+      "title": "Get Particle IoT firmware binary",
+      "description": "Fetch full details for one Particle IoT firmware binary by release_ver.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/firmware/{release_ver}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "release_ver": {
+            "type": "string",
+            "description": "Particle IoT firmware binary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "release_ver"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_firmware_binary",
+      "title": "Create Particle IoT firmware binary",
+      "description": "Create a new firmware binary record in Particle IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_slug}/firmware"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Semantic integer firmware release"
+          },
+          "title": {
+            "type": "string",
+            "description": "Release title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "version",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_firmware_binary",
+      "title": "Update Particle IoT firmware binary",
+      "description": "Update fields on an existing Particle IoT firmware binary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/products/{product_slug}/firmware/{release_ver}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "release_ver": {
+            "type": "string",
+            "description": "Particle IoT firmware binary identifier"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Semantic integer firmware release"
+          },
+          "title": {
+            "type": "string",
+            "description": "Release title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "release_ver"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_groups",
+      "title": "List Particle IoT device groups",
+      "description": "Retrieve a paginated list of device groups from Particle IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_group",
+      "title": "Get Particle IoT device group",
+      "description": "Fetch full details for one Particle IoT device group by group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/groups/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Particle IoT device group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_device_group",
+      "title": "Create Particle IoT device group",
+      "description": "Create a new device group record in Particle IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_slug}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rollout ring group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Canary or production group description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_device_group",
+      "title": "Delete Particle IoT device group",
+      "description": "Permanently delete a device group from Particle IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/products/{product_slug}/groups/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Particle IoT device group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sim_cards_ptcl",
+      "title": "List Particle IoT sim cards ptcl",
+      "description": "Retrieve a paginated list of sim cards ptcl from Particle IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/sims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sim cards ptcl per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sim_card_ptcl",
+      "title": "Get Particle IoT sim card ptcl",
+      "description": "Fetch full details for one Particle IoT sim card ptcl by iccid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/sims/{iccid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "iccid": {
+            "type": "string",
+            "description": "Particle IoT sim card ptcl identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "iccid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sim_card_ptcl",
+      "title": "Update Particle IoT sim card ptcl",
+      "description": "Update fields on an existing Particle IoT sim card ptcl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/products/{product_slug}/sims/{iccid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Particle product slug"
+          },
+          "iccid": {
+            "type": "string",
+            "description": "Particle IoT sim card ptcl identifier"
+          },
+          "mb_limit": {
+            "type": "integer",
+            "description": "Monthly cellular data cap MB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "iccid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "call_device_function",
+      "title": "Invoke Particle device RPC",
+      "description": "Execute a registered C++ cloud function on an online Particle MCU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_slug}/devices/{device_id}/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Product slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Device ID"
+          },
+          "function_name": {
+            "type": "string",
+            "description": "Firmware function name"
+          },
+          "arg": {
+            "type": "string",
+            "description": "String argument payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "device_id",
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_device_vitals",
+      "title": "Fetch Particle signal diagnostics",
+      "description": "Retrieve cellular RSSI, battery SoC, and heap memory vitals for a device.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_slug}/devices/{device_id}/diagnostics/last"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_slug": {
+            "type": "string",
+            "description": "Product slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particle.io",
+        "required": [
+          "product_slug",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

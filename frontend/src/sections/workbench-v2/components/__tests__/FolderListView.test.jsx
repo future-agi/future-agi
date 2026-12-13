@@ -59,7 +59,7 @@ vi.mock("../../../workbench/SelectedPromptTemplateDrawer", () => ({
   SelectedPromptTemplateDrawer: () => null,
 }));
 
-vi.mock("src/components/EmptyLayout/EmptyLayout", () => ({
+vi.mock("src/components/empty-state", () => ({
   default: () => <div data-testid="empty-layout" />,
 }));
 

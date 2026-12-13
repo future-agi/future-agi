@@ -1,0 +1,171 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/linkedin/",
+    "sha256": "d4c9756c24980b100f0ac38d616858e624e266271cf8a6e361861ef40d086cd7"
+  },
+  "tools": [
+    {
+      "name": "get_userinfo",
+      "title": "Get LinkedIn profile",
+      "description": "Retrieve OIDC profile name, email, and subject URN of the authenticated LinkedIn user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "openid",
+        "profile",
+        "w_member_social"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v2/userinfo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_post",
+      "title": "Publish LinkedIn post",
+      "description": "Create a new member or organization post via LinkedIn /rest/posts API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "openid",
+        "profile",
+        "w_member_social"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/rest/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Member or organization URN (urn:li:person:...)"
+          },
+          "commentary": {
+            "type": "string",
+            "description": "Post body text"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "Visibility",
+            "enum": [
+              "PUBLIC",
+              "CONNECTIONS"
+            ]
+          },
+          "lifecycleState": {
+            "type": "string",
+            "description": "PUBLISHED"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "author",
+          "commentary",
+          "visibility"
+        ],
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_post",
+      "title": "Get LinkedIn post",
+      "description": "Retrieve content and lifecycle metadata of a LinkedIn post URN.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "openid",
+        "profile",
+        "w_member_social"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/rest/posts/{urn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urn": {
+            "type": "string",
+            "description": "URL-encoded post URN"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "urn"
+        ],
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_organization",
+      "title": "Get LinkedIn company page",
+      "description": "Retrieve details for a LinkedIn organization page by ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "openid",
+        "profile",
+        "w_member_social"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Organization numeric ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://api.linkedin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

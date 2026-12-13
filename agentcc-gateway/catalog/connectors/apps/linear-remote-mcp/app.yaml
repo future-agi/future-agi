@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "linear-remote-mcp"
+version: "1.0.0"
+name: "Linear Remote MCP"
+description: "Official Linear hosted MCP server for engineering issues, sprint cycles, roadmaps, and teams."
+vendor:
+  name: "Linear"
+  domains:
+    - "linear.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "issue-tracking"
+  - "engineering"
+  - "mcp"
+tags:
+  - "linear"
+  - "cycles"
+  - "issues"
+  - "mcp"
+docsUrl: "https://linear.app/docs/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://linear.app/docs/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "philips-hue"
+version: "1.0.0"
+name: "Philips Hue"
+description: "Control Philips Hue smart lighting fixtures, rooms, dynamic scenes, and motion sensors via CLIP v2."
+vendor:
+  name: "Signify"
+  domains:
+    - "meethue.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "smart-home"
+  - "lighting"
+  - "iot"
+tags:
+  - "hue"
+  - "signify"
+  - "scenes"
+  - "zigbee"
+docsUrl: "https://developers.meethue.com/develop/hue-api-v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.meethue.com/develop/hue-api-v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

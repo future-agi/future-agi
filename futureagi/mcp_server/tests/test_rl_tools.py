@@ -70,6 +70,9 @@ def test_rl_run_tool_schemas(registry):
         "policy",
         "lock_id",
         "release_digest",
+        "training_run",
+        "round",
+        "checkpoint",
     } == set(create.request["parameters"]["body"])
     trials_schema = create.input_schema["properties"]["trials"]
     assert trials_schema["minimum"] == 1

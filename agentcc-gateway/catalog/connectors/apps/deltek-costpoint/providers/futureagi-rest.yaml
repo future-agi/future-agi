@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "deltek-costpoint"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/deltek-costpoint/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Deltek Costpoint API key"
+      help: "API credential from your Deltek Costpoint developer settings."
+      helpUrl: "https://developer.deltek.com/"
+  verify:
+    tool: "list_cp_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.deltek.com/"
+    format: "openapi-3"
+    sha256: "53c2a6bf5648f0dd87739e8d602ab7d358f5df7db293fa8283a5080f458f479a"
+    licence: "Vendor API specification at deltek.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.deltek.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

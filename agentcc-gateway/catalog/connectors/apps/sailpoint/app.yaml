@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sailpoint"
+version: "1.0.0"
+name: "SailPoint IdentityNow"
+description: "Enterprise identity governance and administration for access certifications and provisioning."
+vendor:
+  name: "SailPoint"
+  domains:
+    - "sailpoint.com"
+    - "identitynow.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "iga"
+  - "iam"
+  - "governance"
+tags:
+  - "sailpoint"
+  - "access-reviews"
+  - "entitlements"
+docsUrl: "https://developer.sailpoint.com/docs/api/v3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sailpoint.com/docs/api/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

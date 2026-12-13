@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "five9"
+version: "1.0.0"
+name: "Five9"
+description: "Intelligent cloud contact center for inbound/outbound voice campaigns, skills, and WFO."
+vendor:
+  name: "Five9"
+  domains:
+    - "five9.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "contact-center"
+  - "ccaas"
+  - "voice"
+tags:
+  - "ccaas"
+  - "inbound"
+  - "dispositions"
+  - "campaigns"
+docsUrl: "https://webapps.five9.com/assets/files/for_customers/documentation/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://webapps.five9.com/assets/files/for_customers/documentation/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

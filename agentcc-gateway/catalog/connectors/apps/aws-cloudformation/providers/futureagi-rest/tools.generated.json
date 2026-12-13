@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/",
+    "sha256": "3da4301716fd1e9c04f88a760c1d19f31802ab2b6c19f468b32ffad913410255"
+  },
+  "tools": [
+    {
+      "name": "list_cfn_stacks",
+      "title": "List AWS CloudFormation cfn stacks",
+      "description": "Retrieve a paginated list of cfn stacks from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfn stacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfn_stack",
+      "title": "Get AWS CloudFormation cfn stack",
+      "description": "Fetch full details for one AWS CloudFormation cfn stack by stack_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stacks/{stack_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cfn_stack",
+      "title": "Create AWS CloudFormation cfn stack",
+      "description": "Create a new cfn stack record in AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "StackName": {
+            "type": "string",
+            "description": "Stack name"
+          },
+          "TemplateURL": {
+            "type": "string",
+            "description": "S3 template URL"
+          },
+          "Parameters": {
+            "type": "array",
+            "description": "Input stack parameters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "StackName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cfn_stack",
+      "title": "Update AWS CloudFormation cfn stack",
+      "description": "Update fields on an existing AWS CloudFormation cfn stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stacks/{stack_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack identifier"
+          },
+          "StackName": {
+            "type": "string",
+            "description": "Stack name"
+          },
+          "TemplateURL": {
+            "type": "string",
+            "description": "S3 template URL"
+          },
+          "Parameters": {
+            "type": "array",
+            "description": "Input stack parameters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfn_stack",
+      "title": "Delete AWS CloudFormation cfn stack",
+      "description": "Permanently delete a cfn stack from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stacks/{stack_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cfn_change_sets",
+      "title": "List AWS CloudFormation cfn change sets",
+      "description": "Retrieve a paginated list of cfn change sets from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stacks/{stack_name}/change-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Parent stack name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfn change sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfn_change_set",
+      "title": "Get AWS CloudFormation cfn change set",
+      "description": "Fetch full details for one AWS CloudFormation cfn change set by change_set_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stacks/{stack_name}/change-sets/{change_set_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Parent stack name"
+          },
+          "change_set_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn change set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name",
+          "change_set_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cfn_change_set",
+      "title": "Create AWS CloudFormation cfn change set",
+      "description": "Create a new cfn change set record in AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stacks/{stack_name}/change-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Parent stack name"
+          },
+          "ChangeSetName": {
+            "type": "string",
+            "description": "Change set name"
+          },
+          "TemplateBody": {
+            "type": "string",
+            "description": "YAML/JSON template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name",
+          "ChangeSetName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfn_change_set",
+      "title": "Delete AWS CloudFormation cfn change set",
+      "description": "Permanently delete a cfn change set from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stacks/{stack_name}/change-sets/{change_set_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Parent stack name"
+          },
+          "change_set_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn change set identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name",
+          "change_set_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cfn_stack_sets",
+      "title": "List AWS CloudFormation cfn stack sets",
+      "description": "Retrieve a paginated list of cfn stack sets from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stack-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfn stack sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfn_stack_set",
+      "title": "Get AWS CloudFormation cfn stack set",
+      "description": "Fetch full details for one AWS CloudFormation cfn stack set by stack_set_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stack-sets/{stack_set_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_set_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_set_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cfn_stack_set",
+      "title": "Create AWS CloudFormation cfn stack set",
+      "description": "Create a new cfn stack set record in AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stack-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "StackSetName": {
+            "type": "string",
+            "description": "StackSet name"
+          },
+          "TemplateURL": {
+            "type": "string",
+            "description": "Template URL"
+          },
+          "PermissionModel": {
+            "type": "string",
+            "description": "SERVICE_MANAGED or SELF_MANAGED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "StackSetName",
+          "TemplateURL"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cfn_stack_set",
+      "title": "Update AWS CloudFormation cfn stack set",
+      "description": "Update fields on an existing AWS CloudFormation cfn stack set.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stack-sets/{stack_set_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_set_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack set identifier"
+          },
+          "StackSetName": {
+            "type": "string",
+            "description": "StackSet name"
+          },
+          "TemplateURL": {
+            "type": "string",
+            "description": "Template URL"
+          },
+          "PermissionModel": {
+            "type": "string",
+            "description": "SERVICE_MANAGED or SELF_MANAGED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_set_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfn_stack_set",
+      "title": "Delete AWS CloudFormation cfn stack set",
+      "description": "Permanently delete a cfn stack set from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stack-sets/{stack_set_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_set_name": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack set identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_set_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cfn_stack_events",
+      "title": "List AWS CloudFormation cfn stack events",
+      "description": "Retrieve a paginated list of cfn stack events from AWS CloudFormation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stacks/{stack_name}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Stack name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfn stack events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfn_stack_event",
+      "title": "Get AWS CloudFormation cfn stack event",
+      "description": "Fetch full details for one AWS CloudFormation cfn stack event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stacks/{stack_name}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Stack name"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "AWS CloudFormation cfn stack event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_cfn_change_set",
+      "title": "Execute CloudFormation change set",
+      "description": "Apply a reviewed CloudFormation change set to update stack resources.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stacks/{stack_name}/change-sets/{change_set_name}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Stack name"
+          },
+          "change_set_name": {
+            "type": "string",
+            "description": "Change set name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name",
+          "change_set_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "detect_cfn_stack_drift",
+      "title": "Detect CloudFormation drift",
+      "description": "Initiate drift detection across all resources in a CloudFormation stack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stacks/{stack_name}/detect-drift"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_name": {
+            "type": "string",
+            "description": "Stack name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudformation.us-east-1.amazonaws.com",
+        "required": [
+          "stack_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

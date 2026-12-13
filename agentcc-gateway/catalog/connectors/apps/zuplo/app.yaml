@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zuplo"
+version: "1.0.0"
+name: "Zuplo"
+description: "Automate Zuplo edge API gateways, API key buckets, consumers, and environment deployments."
+vendor:
+  name: "Zuplo"
+  domains:
+    - "zuplo.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-gateway"
+  - "edge-compute"
+  - "devops"
+tags:
+  - "zuplo"
+  - "api-keys"
+  - "rate-limiting"
+  - "edge"
+docsUrl: "https://zuplo.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://zuplo.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

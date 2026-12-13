@@ -369,6 +369,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 12px;
   line-height: 18px;
   font-weight: 500;
@@ -642,6 +644,7 @@
 
 /* ---------- checkbox, options ---------- */
 .sg-check {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;

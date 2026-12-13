@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 import structlog
@@ -26,10 +27,11 @@ from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
+    HASHED_RESOURCE_TYPES,
     AccessType,
     ResourceType,
     SharedLink,
@@ -47,6 +49,7 @@ from tracer.serializers.feed import (
 )
 from tracer.serializers.shared_link import (
     AddAccessSerializer,
+    SharedIssueTraceQuerySerializer,
     SharedLinkAccessSerializer,
     SharedLinkCreateSerializer,
     SharedLinkDetailSerializer,
@@ -293,6 +296,7 @@ def resolve_shared_link(request, token):
 
 @swagger_auto_schema(
     method="get",
+    query_serializer=SharedIssueTraceQuerySerializer,
     responses={
         200: TraceDetailResponseSerializer,
         401: SharedLinkResolveErrorSerializer,
@@ -300,10 +304,23 @@ def resolve_shared_link(request, token):
         404: SharedLinkResolveErrorSerializer,
         410: SharedLinkResolveErrorSerializer,
     },
+    runtime_request_validation=True,
+    runtime_response_validation=True,
 )
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([TraceDetailJSONRenderer])
+@validated_api_request(
+    query_serializer=SharedIssueTraceQuerySerializer,
+    responses={
+        200: TraceDetailResponseSerializer,
+        401: SharedLinkResolveErrorSerializer,
+        403: SharedLinkResolveErrorSerializer,
+        404: SharedLinkResolveErrorSerializer,
+        410: SharedLinkResolveErrorSerializer,
+    },
+    document=False,
+)
 def resolve_shared_issue_trace(request, token, trace_id):
     """One trace of a shared Error Feed issue, under the issue link's rules.
 
@@ -446,7 +463,7 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    _, project_ids, group = scope
+    shared_cluster_id, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
     # issue's project, never the viewer's own scope. The projects searched
@@ -466,8 +483,22 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         trace_id,
         V2AnalyticsQueryService(),
         project_id=str(group.project_id),
+        cluster_id=shared_cluster_id,
+        restrict_to_cluster=True,
         scope_project_ids=project_ids,
     )
+    if isinstance(detail, dict) and "issues" in detail:
+        filtered_issues = [
+            item
+            for item in (detail.get("issues") or [])
+            if isinstance(item, dict) and item.get("cluster_id") == shared_cluster_id
+        ]
+        if filtered_issues:
+            detail["issues"] = filtered_issues
+            detail["active_cluster_id"] = shared_cluster_id
+        else:
+            detail.pop("issues", None)
+            detail.pop("active_cluster_id", None)
     if link.organization is None and isinstance(detail, dict):
         from typing import cast
 
@@ -669,8 +700,18 @@ def _grant_access(link, email, granted_by):
 
 def _get_shared_link_by_token(token):
     # The token alone identifies the link; the viewer's own workspace must not
-    # hide it (access is checked after lookup).
-    return SharedLink.no_workspace_objects.get(token=token, deleted=False)
+    # hide it (access is checked after lookup). Trace and session links keep
+    # only the token's SHA-256 digest, computed as SharedLink.save() and the
+    # 0155 migration compute it; every other kind keeps the token itself.
+    if not token:
+        raise SharedLink.DoesNotExist
+    hashed_kind = models.Q(resource_type__in=HASHED_RESOURCE_TYPES)
+    token_hash = hashlib.sha256(str(token).encode()).hexdigest()
+    return SharedLink.no_workspace_objects.get(
+        (hashed_kind & models.Q(token_hash=token_hash))
+        | (~hashed_kind & models.Q(token=token)),
+        deleted=False,
+    )
 
 
 def _shared_feed_project_ids(organization, workspace):
@@ -701,7 +742,14 @@ def _resolve_shared_error_issue(link):
         return None
     cluster_id, project_ids, _ = scope
 
-    detail = feed_service.get_feed_detail(cluster_id, project_ids)
+    # The issue's traces are served under their recording gate in the link's
+    # organization, whoever opens the link, and with no URL at all where it
+    # is unknown; its RCA is always served with no URL at all. Where the gate
+    # reaches no verdict, nothing it gates is served: the link answers as for
+    # any read it cannot complete, and a tab is left empty.
+    detail = feed_service.get_feed_detail(
+        cluster_id, project_ids, organization=link.organization
+    )
     if detail is None:
         return None
 
@@ -724,6 +772,7 @@ def _resolve_shared_error_issue(link):
             OverviewResponseSerializer,
             feed_service.get_overview_tab,
             rep_limit=20,
+            organization=link.organization,
         ),
         "traces": _tab(
             "traces",
@@ -732,6 +781,7 @@ def _resolve_shared_error_issue(link):
             # Same page size the issue page's Traces tab asks for.
             limit=200,
             offset=0,
+            organization=link.organization,
         ),
         "trends": _tab(
             "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14

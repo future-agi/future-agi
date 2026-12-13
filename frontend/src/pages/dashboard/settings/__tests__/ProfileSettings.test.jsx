@@ -24,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     },
     auth: {
       passwordResetInitiate: "/accounts/password-reset-initiate/",
+      changePassword: "/accounts/change-password/",
     },
   },
 }));
@@ -62,9 +63,13 @@ vi.mock("src/utils/Mixpanel", () => ({
   PropertyName: { formFields: "formFields" },
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn() },
@@ -101,7 +106,7 @@ describe("ProfileSettings", () => {
         return Promise.resolve({
           data: {
             name: "Kartik",
-            email: "kartik.nvj@futureagi.com",
+            email: "alex.tester@example.com",
             org_name: "Future AGI",
           },
         });

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "plangrid-build"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/plangrid-build/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Fieldwire API key"
+      help: "API credential from your Fieldwire developer settings."
+      helpUrl: "https://developers.fieldwire.com/"
+  verify:
+    tool: "list_fw_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.fieldwire.com/"
+    format: "openapi-3"
+    sha256: "dca4e9caef7859a76249fc1859ad4b93a4ef08ac0e94daea0a9c0e858a646d3d"
+    licence: "Vendor API specification at fieldwire.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.fieldwire.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

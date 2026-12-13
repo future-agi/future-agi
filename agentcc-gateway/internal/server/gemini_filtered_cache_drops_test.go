@@ -28,8 +28,7 @@ func TestGeminiFilteredDropNotesSurviveCacheHit(t *testing.T) {
 	// Keep one real warning: parity alone would pass if both paths warned
 	// about the excluded function, or if the cached entry lost its route.
 	const body = `{"model":"gemini-cache-test","messages":[{"role":"user","content":"hello"}],
-		"parallel_tool_calls":false,
-		"tools":[{"type":"function","function":{"name":"selected"}},
+		"tools":[{"type":"function","function":{"name":"selected"},"allowed_callers":["code_execution_20250825"]},
 			{"type":"function","function":{"name":"excluded"},"allowed_callers":["synthetic"]}],
 		"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"selected"}]}}}`
 	for _, status := range []string{"miss", "hit_exact"} {
@@ -37,8 +36,8 @@ func TestGeminiFilteredDropNotesSurviveCacheHit(t *testing.T) {
 		if got := w.Header().Get("x-agentcc-cache"); got != status {
 			t.Fatalf("cache status = %q, want %q", got, status)
 		}
-		if got := w.Header().Get("x-agentcc-translation-drops"); got != "parallel_tool_calls_unsupported" {
-			t.Errorf("%s: translation drops = %q, want only parallel_tool_calls_unsupported", status, got)
+		if got := w.Header().Get("x-agentcc-translation-drops"); got != "allowed_callers_unsupported" {
+			t.Errorf("%s: translation drops = %q, want only allowed_callers_unsupported", status, got)
 		}
 	}
 	if got := calls.Load(); got != 1 {

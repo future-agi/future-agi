@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "luzmo"
+version: "1.0.0"
+name: "Luzmo"
+description: "Embedded SaaS analytics platform with multi-tenant dashboards and AI charts."
+vendor:
+  name: "Luzmo"
+  domains:
+    - "luzmo.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "embedded-bi"
+  - "dashboards"
+  - "analytics"
+tags:
+  - "luzmo"
+  - "cumulio"
+  - "embedded"
+  - "dashboards"
+docsUrl: "https://developer.luzmo.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.luzmo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

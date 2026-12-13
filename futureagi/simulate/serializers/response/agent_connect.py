@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from simulate.serializers.agent_reading import ENTRY_OPTION_REASONS
+
 
 class AgentScanStartedResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
@@ -17,16 +19,32 @@ class FoundAgentEstimatesSerializer(serializers.Serializer):
     prompt_files = serializers.IntegerField(read_only=True)
 
 
+class FoundAgentEntryOptionSerializer(serializers.Serializer):
+    path = serializers.CharField(read_only=True)
+    reason = serializers.ChoiceField(choices=ENTRY_OPTION_REASONS, read_only=True)
+
+
 class FoundAgentSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     subfolder = serializers.CharField(read_only=True, allow_blank=True)
     entry = serializers.CharField(read_only=True)
+    entry_options = FoundAgentEntryOptionSerializer(
+        many=True, read_only=True, default=list
+    )
     framework = FoundAgentFrameworkSerializer(read_only=True)
     confidence = serializers.ChoiceField(
         choices=("high", "medium", "low"), read_only=True
     )
     evidence = serializers.ListField(child=serializers.CharField(), read_only=True)
     env_names = serializers.ListField(child=serializers.CharField(), read_only=True)
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(), read_only=True, default=list
+    )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        read_only=True,
+        default=list,
+    )
     estimates = FoundAgentEstimatesSerializer(read_only=True)
     connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 
@@ -78,8 +96,18 @@ class ConnectedAgentResponseSerializer(serializers.Serializer):
     )
 
 
+class HostedRunnerBlockerSerializer(serializers.Serializer):
+    code = serializers.CharField(read_only=True)
+    message = serializers.CharField(read_only=True)
+    docs_path = serializers.CharField(read_only=True, required=False, allow_blank=True)
+
+
 class AgentConnectAvailabilityResponseSerializer(serializers.Serializer):
     reading_enabled = serializers.BooleanField(read_only=True)
+    hosted_runner_ready = serializers.BooleanField(read_only=True, required=False)
+    hosted_runner_blockers = HostedRunnerBlockerSerializer(
+        many=True, read_only=True, required=False
+    )
 
 
 class AgentFoundCheckResponseSerializer(serializers.Serializer):

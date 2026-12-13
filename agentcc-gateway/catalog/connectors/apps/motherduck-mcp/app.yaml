@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "motherduck-mcp"
+version: "1.0.0"
+name: "MotherDuck DuckDB MCP"
+description: "Remote MCP server for querying MotherDuck serverless DuckDB shares, schemas, and Parquet lakes."
+vendor:
+  name: "MotherDuck"
+  domains:
+    - "motherduck.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "olap"
+  - "duckdb"
+  - "mcp"
+tags:
+  - "motherduck"
+  - "duckdb"
+  - "parquet"
+  - "mcp"
+docsUrl: "https://motherduck.com/docs/sql-reference/mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://motherduck.com/docs/sql-reference/mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

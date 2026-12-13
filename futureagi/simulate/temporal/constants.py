@@ -34,6 +34,17 @@ QUEUE_XL = "tasks_xl"
 # - Polled by the dedicated simulation-runner worker, which spawns the
 #   released Agent Learning Kit as a child process (plan §9.1)
 QUEUE_RUNNER = "simulation_runner"
+QUEUE_RUNNER_LAUNCH = "simulation_runner_launch"
+QUEUE_RUNNER_POLL = "simulation_runner_poll"
+
+HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS = 45 * 60
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS = 120
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR = 4
+
+HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS = 15
+HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS = 60
+HOSTED_HARNESS_POLL_QUIET_THRESHOLD = 1
+HOSTED_HARNESS_POLL_DEADLINE_ACTIVE_WINDOW_SECONDS = 120
 
 # How long one agent reading or scan activity may run: sandbox, upload, the
 # reading itself and clean-up.
@@ -88,9 +99,11 @@ HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS = 65 * 60
 HOSTED_RUNNER_CHAT_MODE = "chat"
 
 
-# "Fix my agent": the wait between looks at the engine. A look costs about 8 history events and
-# 3 sandbox API calls, and a fix can run for a day, so a shorter wait would near Temporal's limits.
-AGENT_FIX_WATCH_TICK_SECONDS = 120
+# "Fix my agent": the fallback wait between looks at the engine. Terminal transitions wake the
+# workflow immediately via the ``ended`` signal; this timer is the liveness safety net for
+# silent engine deaths, budget exhaustion, deadlines, and sandbox lease renewal
+# (LEASE_SECONDS = 1200s). Worst-case budget/deadline detection moves from 120s to 240s.
+AGENT_FIX_WATCH_TICK_SECONDS = 240
 # A fix's first step on a run with too few failing cases: the builder writes the variations
 # within the first cap, then the base version's run on them ends within that run's own time
 # limit and the grace, for the run to start and report. The step's time is its own, not
@@ -129,6 +142,12 @@ MAX_CALL_DURATION_SECONDS = 30 * 60
 # call_duration (30 min) + overhead = ~35 min.
 # Using 40 minutes to match the phone number dispatcher.
 STALE_SLOT_THRESHOLD_SECONDS = 40 * 60  # 40 minutes
+
+# Threshold once calls may run to their configured max (up to 180 min), used
+# for both dispatch slots and phone numbers. The call workflow stops waiting at
+# 4 h at most, so a live call never outlasts that; the extra 15 min covers time
+# spent before the call starts.
+LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS = 4 * 60 * 60 + 15 * 60
 
 # How often the dispatcher runs the stale slot reaper (every N main loop iterations).
 # At 0.5s per iteration, 120 iterations ≈ every 60 seconds.
@@ -189,7 +208,8 @@ PHONE_NUMBER_DISPATCHER_CONTINUE_AS_NEW_THRESHOLD = 2000
 DEFAULT_PHONE_ORG_LIMIT = int(os.getenv("DEFAULT_PHONE_ORG_LIMIT", "25"))
 
 # Stale phone number threshold: phone held longer than this is auto-released.
-# Max call duration is 30 minutes, plus 10 minute buffer = 40 minutes.
+# Max call duration is 30 minutes, plus 10 minute buffer = 40 minutes. Kept for
+# replaying older histories; newer ones use LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS.
 STALE_PHONE_NUMBER_THRESHOLD_SECONDS = 40 * 60  # 40 minutes
 
 # How often the phone dispatcher runs the stale reaper (in seconds).

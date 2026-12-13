@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mirror-xyz"
+version: "1.0.0"
+name: "Mirror.xyz"
+description: "Decentralized creator publishing platform for long-form essays, newsletters, and collectibles."
+vendor:
+  name: "Mirror"
+  domains:
+    - "mirror.xyz"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "web3-publishing"
+  - "blogging"
+  - "creator-publishing"
+tags:
+  - "publishing"
+  - "articles"
+  - "collectibles"
+  - "newsletters"
+docsUrl: "https://dev.mirror.xyz/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.mirror.xyz/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

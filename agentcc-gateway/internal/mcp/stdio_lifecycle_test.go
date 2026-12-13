@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,8 +26,12 @@ func TestClientClosesStdioAfterDiscoveryDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || c.Healthy() {
 		t.Fatalf("expired tool discovery: Connect returned %v, healthy=%v", err, c.Healthy())
 	}
-	if c.transport.(*StdioTransport).cmd.ProcessState == nil {
-		t.Fatal("Connect returned before the child was reaped")
+	if tr, ok := c.transport.(*StdioTransport); ok && tr != nil && tr.proc != nil {
+		select {
+		case <-tr.proc.Exited():
+		default:
+			t.Fatal("Connect returned before the child was reaped")
+		}
 	}
 }
 
@@ -51,6 +57,11 @@ func TestSlowDiscoveryFixture(t *testing.T) {
 			}
 			_, _ = io.Copy(io.Discard, os.Stdin)
 			os.Exit(0)
+		default:
+			if !m.IsNotification() {
+				resp := &Message{JSONRPC: "2.0", ID: m.ID, Error: &RPCError{Code: ErrCodeMethodNotFound, Message: "method not found"}}
+				_ = json.NewEncoder(os.Stdout).Encode(resp)
+			}
 		}
 	}
 }
@@ -63,7 +74,11 @@ func TestStdioWriteCanBeInterrupted(t *testing.T) {
 			defer r.Close()
 			transport := NewStdioTransport("", nil)
 			started := make(chan struct{})
-			transport.stdin = &observedWrite{w, started}
+			proc := &observedStdinProcess{stdin: &observedWrite{w, started}, exited: make(chan struct{})}
+			close(proc.exited)
+			transport.proc = proc
+			close(transport.readDone)
+			close(transport.stderrDone)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			result := make(chan error, 1)
@@ -102,3 +117,16 @@ func (w *observedWrite) Write(data []byte) (int, error) {
 	close(w.started)
 	return w.WriteCloser.Write(data)
 }
+
+type observedStdinProcess struct {
+	stdin  io.WriteCloser
+	exited chan struct{}
+}
+
+func (p *observedStdinProcess) Pid() int                    { return 0 }
+func (p *observedStdinProcess) Stdin() io.WriteCloser       { return p.stdin }
+func (p *observedStdinProcess) Stdout() io.Reader           { return strings.NewReader("") }
+func (p *observedStdinProcess) Stderr() io.Reader           { return strings.NewReader("") }
+func (p *observedStdinProcess) Exited() <-chan struct{}     { return p.exited }
+func (p *observedStdinProcess) Signal(syscall.Signal) error { return nil }
+func (p *observedStdinProcess) Release()                    {}

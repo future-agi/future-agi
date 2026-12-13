@@ -33,6 +33,47 @@ const nudgeLine = (payload = {}) => {
     : `Updating the environment for agent ${label}…`;
 };
 
+const ALLOWED_BUILD_QUESTION_TYPES = new Set([
+  "supply_missing_env_var",
+  "choose_entrypoint",
+  "choose_build_override",
+]);
+const BUILD_QUESTION_ID_RE = /^q_[0-9a-f]{16}$/;
+// Mirrors PLAT-3 SECRET_NAME pattern so secret-named env vars always route via SecretField / secret endpoint.
+export const SECRET_VAR_NAME_RE =
+  /(KEY|TOKEN|SECRET|PASSWORD|PRIVATE|CREDENTIAL)/i;
+
+export function isTrustedBuildQuestionPayload(candidate) {
+  return (
+    candidate?.source === "build" &&
+    candidate?.kind === "build_question" &&
+    candidate?.schema_version === 2 &&
+    ALLOWED_BUILD_QUESTION_TYPES.has(candidate?.type) &&
+    BUILD_QUESTION_ID_RE.test(String(candidate?.question_id || ""))
+  );
+}
+
+function isTrustedBuildQuestion(message, blocking) {
+  if (message?.kind !== "question" && message?.kind !== "build_question") {
+    return false;
+  }
+  const p = message?.payload || {};
+  const isOpen = Boolean(
+    blocking && blocking.message_id === message.message_id,
+  );
+  // On PLAT-3, HostedHarnessConversationMessage.kind is the DB enum "question",
+  // while blocking_input and payload carry kind="build_question", source="build",
+  // schema_version=2. For chat questions, _project_question forces source="chat"
+  // and kind="question_requested" on blocking_input AFTER spreading guest payload,
+  // so requiring an open matching blocking_input for kind="question" prevents any
+  // guest payload from posing as a build question.
+  if (message.kind === "question" && !isOpen) {
+    return false;
+  }
+  const effective = isOpen ? { ...p, ...blocking } : p;
+  return isTrustedBuildQuestionPayload(effective);
+}
+
 function normalizeQuestion(message, blocking) {
   const p = message.payload || {};
   // The open question also carries prompt/options on blocking_input; prefer the
@@ -47,14 +88,44 @@ function normalizeQuestion(message, blocking) {
       ? { label: opt }
       : { label: opt?.label ?? String(opt), description: opt?.description },
   );
-  return {
-    prompt: source.prompt || message.content || "",
+  const trustedBuild = isTrustedBuildQuestion(message, blocking);
+  const base = {
+    prompt: source.prompt || source.title || message.content || "",
     options,
-    multiSelect: Boolean(source.multiSelect ?? source.multi_select),
+    multiSelect: Boolean(
+      source.multiSelect ?? source.multi_select ?? source.multi,
+    ),
     // Answered only with one of its options, as the server serves the question: no free-text answer.
     optionsOnly: Boolean(source.options_only),
     step: source.step || 1,
     total: source.total || 1,
+  };
+  if (!trustedBuild) return base;
+  return {
+    ...base,
+    schema_version: 2,
+    source: "build",
+    message_id: message.message_id,
+    kind: "build_question",
+    question_id: source.question_id,
+    type: source.type,
+    subject: source.subject,
+    secret: Boolean(source.secret),
+    multi: Boolean(source.multi),
+    options: rawOptions,
+    options_only: Boolean(source.options_only),
+    evidence: Array.isArray(source.evidence) ? source.evidence : [],
+    warm_until: source.warm_until ?? null,
+    parked: Boolean(source.parked),
+    expires_at: source.expires_at ?? null,
+    title: typeof source.title === "string" ? source.title : undefined,
+    body: typeof source.body === "string" ? source.body : undefined,
+    helper_text:
+      typeof source.helper_text === "string" ? source.helper_text : undefined,
+    primary_label:
+      typeof source.primary_label === "string"
+        ? source.primary_label
+        : undefined,
   };
 }
 
@@ -282,7 +353,11 @@ export function projectConversation(conversation) {
         });
         continue;
       }
-      if (m.kind === "question" || m.kind === "confirmation") {
+      if (
+        m.kind === "question" ||
+        m.kind === "confirmation" ||
+        m.kind === "build_question"
+      ) {
         const b = startBuilder();
         const answered = Object.prototype.hasOwnProperty.call(
           answerFor,
@@ -302,10 +377,18 @@ export function projectConversation(conversation) {
           });
           continue;
         }
+        const normalized = normalizeQuestion(m, blocking);
+        const trustedBlocking =
+          blocking &&
+          blocking.message_id === m.message_id &&
+          isTrustedBuildQuestion(m, blocking)
+            ? blocking
+            : undefined;
         b.steps.push({
           id: m.message_id,
           kind: "ask",
-          question: normalizeQuestion(m, blocking),
+          question: normalized,
+          blockingInput: trustedBlocking,
           replyTo: m.message_id,
           confirmation: m.kind === "confirmation",
           resolved: answered,
@@ -398,7 +481,7 @@ export function projectConversation(conversation) {
       }
       case "stage_changed": {
         pushActivity(
-          `ALK moved to ${readable(e.payload?.to || "")}`.trim(),
+          `Moved to ${readable(e.payload?.to || "")}`.trim(),
           e.event_id,
         );
         break;

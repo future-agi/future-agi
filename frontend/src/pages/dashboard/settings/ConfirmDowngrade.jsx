@@ -1,30 +1,50 @@
 import { LoadingButton } from "@mui/lab";
 import {
+  Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
+  DialogContent,
   DialogTitle,
-  IconButton,
+  Skeleton,
+  Stack,
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useEffect } from "react";
-import Iconify from "src/components/iconify";
+import React from "react";
+import { ClosableDialog } from "src/components/custom-dialog";
+import { fCurrency } from "src/utils/format-number";
 
-const ConfirmDowngrade = ({ open, onClose, onConfirm, isLoading }) => {
-  useEffect(() => {
-    // console.log("open : ", open)
-  }, [open]);
+const ConfirmDowngrade = ({
+  open,
+  onClose,
+  onConfirm,
+  isLoading,
+  preview = null,
+  previewLoading = false,
+  previewError = null,
+}) => {
+  const targetLabel = preview?.target_plan_display_name || "Developer (Free)";
+  const removedAddons = Array.isArray(preview?.removed_addons)
+    ? preview.removed_addons
+    : [];
+  const lostFeatures = Array.isArray(preview?.lost_features)
+    ? preview.lost_features
+    : [];
+  const effectiveDate =
+    preview?.effective_date || preview?.next_renewal_date || null;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
+      fullWidth
+      maxWidth="sm"
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-description"
     >
       <DialogTitle
+        id="confirm-dialog-title"
         sx={{
           gap: "10px",
           display: "flex",
@@ -32,21 +52,99 @@ const ConfirmDowngrade = ({ open, onClose, onConfirm, isLoading }) => {
           padding: 2,
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <Typography variant="h6">
-            Are you sure you want to downgrade to free?
-          </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
-        </Box>
+        <Typography variant="h6">
+          Switch to {targetLabel} plan?
+        </Typography>
       </DialogTitle>
+
+      <DialogContent id="confirm-dialog-description">
+        {previewLoading ? (
+          <Stack spacing={1.5} py={1}>
+            <Skeleton variant="rounded" height={40} />
+            <Skeleton variant="rounded" height={32} />
+          </Stack>
+        ) : preview ? (
+          <Stack spacing={1.5} data-testid="downgrade-preview-details">
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="baseline"
+            >
+              <Typography variant="body2" color="text.secondary">
+                Charged today
+              </Typography>
+              <Typography
+                variant="subtitle1"
+                fontWeight={600}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {fCurrency(preview.estimated_charge_today_usd ?? 0)}
+              </Typography>
+            </Stack>
+            {effectiveDate && (
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="baseline"
+              >
+                <Typography variant="caption" color="text.secondary">
+                  Next charge date
+                </Typography>
+                <Typography variant="caption" fontWeight={600}>
+                  {effectiveDate} ({fCurrency(preview.recurring_usd ?? 0)}/mo)
+                </Typography>
+              </Stack>
+            )}
+            {preview.proration_note && (
+              <Typography variant="caption" color="text.secondary">
+                {preview.proration_note}
+              </Typography>
+            )}
+            {removedAddons.length > 0 && (
+              <Alert severity="warning" data-testid="downgrade-removed-addons">
+                <Typography variant="subtitle2" fontWeight={600} mb={0.5}>
+                  Add-ons removed
+                </Typography>
+                {removedAddons.map((addon) => (
+                  <Typography
+                    key={addon.addon || addon.display_name}
+                    variant="caption"
+                    display="block"
+                  >
+                    {addon.display_name}
+                    {addon.effective_date || effectiveDate
+                      ? ` — ends ${addon.effective_date || effectiveDate}`
+                      : ""}
+                    {addon.reason ? ` (${addon.reason})` : ""}
+                  </Typography>
+                ))}
+              </Alert>
+            )}
+            {lostFeatures.length > 0 && (
+              <Box data-testid="downgrade-lost-features">
+                <Typography variant="caption" fontWeight={600} display="block">
+                  Changes effective {effectiveDate || "at period end"}:
+                </Typography>
+                {lostFeatures.map((item) => (
+                  <Typography
+                    key={item}
+                    variant="caption"
+                    color="text.secondary"
+                    display="block"
+                  >
+                    • {item}
+                  </Typography>
+                ))}
+              </Box>
+            )}
+          </Stack>
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            {previewError ||
+              "Your paid subscription and ineligible add-ons will end at the close of the current billing period."}
+          </Typography>
+        )}
+      </DialogContent>
 
       <DialogActions sx={{ padding: 2 }}>
         <Button onClick={onClose} variant="outlined">
@@ -54,7 +152,8 @@ const ConfirmDowngrade = ({ open, onClose, onConfirm, isLoading }) => {
         </Button>
 
         <LoadingButton
-          loading={isLoading}
+          loading={isLoading || previewLoading}
+          disabled={isLoading || previewLoading}
           onClick={onConfirm}
           variant="outlined"
           autoFocus
@@ -63,7 +162,7 @@ const ConfirmDowngrade = ({ open, onClose, onConfirm, isLoading }) => {
           Downgrade Plan
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 
@@ -72,7 +171,9 @@ ConfirmDowngrade.propTypes = {
   onClose: PropTypes.func,
   onConfirm: PropTypes.func,
   isLoading: PropTypes.bool,
-  // count: PropTypes.number,
+  preview: PropTypes.object,
+  previewLoading: PropTypes.bool,
+  previewError: PropTypes.string,
 };
 
 export default ConfirmDowngrade;

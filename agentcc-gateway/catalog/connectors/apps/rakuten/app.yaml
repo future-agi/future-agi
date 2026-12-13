@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rakuten"
+version: "1.0.0"
+name: "Rakuten Ichiba"
+description: "Rakuten RMS marketplace commerce API managing merchant catalog items, stock, and order dispatch."
+vendor:
+  name: "Rakuten Group"
+  domains:
+    - "rakuten.com"
+    - "rakuten.co.jp"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketplace"
+  - "apac-commerce"
+  - "ecommerce"
+tags:
+  - "rakuten"
+  - "rms"
+  - "japan-retail"
+  - "orders"
+docsUrl: "https://webservice.rakuten.co.jp/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://webservice.rakuten.co.jp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

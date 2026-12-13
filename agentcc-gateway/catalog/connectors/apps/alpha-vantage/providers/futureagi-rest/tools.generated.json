@@ -1,0 +1,601 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.alphavantage.co/documentation/",
+    "sha256": "21f9a021dae31e39777d9cc5abc1d018297d858f36870750656596f25ddd0965"
+  },
+  "tools": [
+    {
+      "name": "list_av_fundamentals",
+      "title": "List Alpha Vantage av fundamentals",
+      "description": "Retrieve a paginated list of av fundamentals from Alpha Vantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/fundamentals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string",
+            "description": "INCOME_STATEMENT/BALANCE_SHEET/CASH_FLOW"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av fundamentals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_fundamental",
+      "title": "Get Alpha Vantage av fundamental",
+      "description": "Fetch full details for one Alpha Vantage av fundamental by av_fundamental_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/fundamentals/{av_fundamental_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string",
+            "description": "INCOME_STATEMENT/BALANCE_SHEET/CASH_FLOW"
+          },
+          "av_fundamental_id": {
+            "type": "string",
+            "description": "Alpha Vantage av fundamental identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "av_fundamental_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_av_fundamentals",
+      "title": "Search Alpha Vantage av fundamentals",
+      "description": "Search and filter Alpha Vantage av fundamentals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/fundamentals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string",
+            "description": "INCOME_STATEMENT/BALANCE_SHEET/CASH_FLOW"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for av fundamentals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_av_macro_series",
+      "title": "List Alpha Vantage av macro series",
+      "description": "Retrieve a paginated list of av macro series from Alpha Vantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/economics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "monthly/quarterly/annual"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av macro series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_macro_series_item",
+      "title": "Get Alpha Vantage av macro series item",
+      "description": "Fetch full details for one Alpha Vantage av macro series item by av_macro_series_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/economics/{av_macro_series_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "monthly/quarterly/annual"
+          },
+          "av_macro_series_item_id": {
+            "type": "string",
+            "description": "Alpha Vantage av macro series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "av_macro_series_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_av_macro_series",
+      "title": "Search Alpha Vantage av macro series",
+      "description": "Search and filter Alpha Vantage av macro series by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/economics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "monthly/quarterly/annual"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for av macro series"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_av_commodities",
+      "title": "List Alpha Vantage av commodities",
+      "description": "Retrieve a paginated list of av commodities from Alpha Vantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/commodities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "daily/weekly/monthly"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av commodities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_commodity",
+      "title": "Get Alpha Vantage av commodity",
+      "description": "Fetch full details for one Alpha Vantage av commodity by av_commodity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/commodities/{av_commodity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "daily/weekly/monthly"
+          },
+          "av_commodity_id": {
+            "type": "string",
+            "description": "Alpha Vantage av commodity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "av_commodity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_av_commodities",
+      "title": "Search Alpha Vantage av commodities",
+      "description": "Search and filter Alpha Vantage av commodities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/commodities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "daily/weekly/monthly"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for av commodities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_av_portfolios",
+      "title": "List Alpha Vantage av portfolios",
+      "description": "Retrieve a paginated list of av portfolios from Alpha Vantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/portfolios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av portfolios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_portfolio",
+      "title": "Get Alpha Vantage av portfolio",
+      "description": "Fetch full details for one Alpha Vantage av portfolio by av_portfolio_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/portfolios/{av_portfolio_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "av_portfolio_id": {
+            "type": "string",
+            "description": "Alpha Vantage av portfolio identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "av_portfolio_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_av_portfolio",
+      "title": "Create Alpha Vantage av portfolio",
+      "description": "Create a new av portfolio record in Alpha Vantage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/query/portfolios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tracked portfolio name"
+          },
+          "symbols": {
+            "type": "array",
+            "description": "Ticker symbols",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "name",
+          "symbols"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_av_portfolio",
+      "title": "Delete Alpha Vantage av portfolio",
+      "description": "Permanently delete a av portfolio from Alpha Vantage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/query/portfolios/{av_portfolio_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "av_portfolio_id": {
+            "type": "string",
+            "description": "Alpha Vantage av portfolio identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "av_portfolio_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_av_news_sentiment",
+      "title": "Fetch Alpha Vantage News Sentiment",
+      "description": "Retrieve AI-scored market news sentiment by ticker and financial topic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/news-sentiment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tickers": {
+            "type": "string",
+            "description": "Comma-separated symbols"
+          },
+          "topics": {
+            "type": "string",
+            "description": "earnings/mergers/ipo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "tickers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_av_earnings_cal",
+      "title": "Fetch Alpha Vantage Earnings Calendar",
+      "description": "Pull upcoming corporate earnings release schedule over 3–12 months.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/earnings-calendar"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "horizon": {
+            "type": "string",
+            "description": "3month/6month/12month"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "horizon"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_av_daily_adjusted",
+      "title": "Fetch Alpha Vantage Daily Prices",
+      "description": "Retrieve split- and dividend-adjusted daily stock price series.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/query/time-series-daily-adjusted"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Equity ticker"
+          },
+          "outputsize": {
+            "type": "string",
+            "description": "compact or full"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.alphavantage.co",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

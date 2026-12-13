@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-batch"
+version: "1.0.0"
+name: "AWS Batch"
+description: "Schedule and scale AWS Batch compute environments, job queues, job definitions, and batch runs."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "batch-compute"
+  - "aws"
+  - "cloud-compute"
+tags:
+  - "aws"
+  - "batch"
+  - "hpc"
+  - "queues"
+docsUrl: "https://docs.aws.amazon.com/batch/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/batch/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

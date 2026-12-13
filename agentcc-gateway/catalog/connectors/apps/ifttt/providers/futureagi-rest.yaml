@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "ifttt"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ifttt/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "IFTTT-Service-Key"
+      secret: true
+      label: "IFTTT API key"
+      help: "API credential from your IFTTT developer settings."
+      helpUrl: "https://ifttt.com/docs"
+  verify:
+    tool: "list_ifttt_connections"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://ifttt.com/docs"
+    format: "openapi-3"
+    sha256: "152f3ac259607774314b9084e92e5a12fedce8d32bdfb748fc2f48d85804aed3"
+    licence: "Vendor API specification at ifttt.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://ifttt.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

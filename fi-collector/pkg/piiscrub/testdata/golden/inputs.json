@@ -55,7 +55,7 @@
     {
       "id": "email-iphost-01",
       "text": "user@192.0.2.10",
-      "note": "E1 regex matches an IP host; tldextract fqdn for an IP is unsettled; if dropped, IPv4 remains so predicted 'user@<IP_ADDRESS>'"
+      "note": "E1 regex matches an IP host but only the IPv4 finding survives; the result is 'user@<IP_ADDRESS>'"
     },
     {
       "id": "email-iphost-02",
@@ -65,22 +65,22 @@
     {
       "id": "email-unicode-01",
       "text": "josé@example.com",
-      "note": "E1 Unicode \\w in the local part (Python regex); Go ASCII \\w divergence candidate; predicted redacted whole in Python"
+      "note": "E1 Unicode letter in the local part; both scrubbers replace the whole address with <EMAIL_ADDRESS>"
     },
     {
       "id": "email-unicode-02",
       "text": "user@bücher.example.com",
-      "note": "E1 IDN label under example.com; Unicode \\w plus tldextract; Go divergence candidate"
+      "note": "E1 Unicode domain label under example.com; both scrubbers replace the whole address with <EMAIL_ADDRESS>"
     },
     {
       "id": "email-upper-01",
       "text": "USER@EXAMPLE.COM",
-      "note": "E1 uppercase address; tldextract case handling unverified; predicted redacted"
+      "note": "E1 uppercase address; the whole address is redacted at 1.0"
     },
     {
       "id": "email-pos-05",
       "text": "mail o'brien#x@example.com now",
-      "note": "E1 symbol-class characters (' and #) in the local part; tldextract sees the whole match and may treat '#' as a URL fragment and drop the result; expected.json decides"
+      "note": "E1 allows apostrophe and # in the local part; the address with # here yields no finding, so the text stays unchanged"
     },
     {
       "id": "email-pos-06",
@@ -120,7 +120,7 @@
     {
       "id": "email-merge-space-newline-01",
       "text": "user1@example.com \nuser2@example.com",
-      "note": "stdlib re '$' matches before a final newline so ' \\n' merges and the newline is swallowed; Go regexp divergence; predicted a single <EMAIL_ADDRESS>"
+      "note": "a space followed by a final newline counts as a space gap in both scrubbers; the two addresses merge into one <EMAIL_ADDRESS>"
     },
     {
       "id": "mixed-merge-crosstype-01",
@@ -180,7 +180,7 @@
     {
       "id": "ipv4-unicode-01",
       "text": "é192.0.2.1",
-      "note": "Python Unicode \\b likely blocks the match after 'é'; Go ASCII \\b would match; divergence candidate"
+      "note": "neither scrubber finds a word boundary after 'é'; the address stays unchanged"
     },
     {
       "id": "ipv4-arabic-01",
@@ -245,7 +245,7 @@
     {
       "id": "ipv6-dcolon-02",
       "text": "Foo::Bar::baz",
-      "note": "every '::' predicted redacted; hex-like 'ba' segments may widen a match"
+      "note": "each '::' is a separate IP_ADDRESS finding at 0.6; the surrounding words stay unchanged"
     },
     {
       "id": "ipv6-dcolon-03",
@@ -265,12 +265,12 @@
     {
       "id": "ipv6-mapped-01",
       "text": "addr ::ffff:192.0.2.1 end",
-      "note": "leading \\b blocks the '::ffff' alternative after a space; IPv4 part and I3 '::' still match; same-type containment decides the final spans"
+      "note": "after a space, I3 '::' and the IPv4 address match separately; 'ffff:' stays between the two <IP_ADDRESS> tokens"
     },
     {
       "id": "ipv6-mapped-02",
       "text": "x::ffff:192.0.2.1",
-      "note": "a word char before '::' satisfies \\b so the v4-mapped alternative can match; IPv4 contained in it"
+      "note": "after 'x', I2 matches '::ffff:192' [1,11) and I1 matches the IPv4 address [8,17); the overlapping spans merge to give 'x<IP_ADDRESS>'"
     },
     {
       "id": "ipv6-nat64-01",
@@ -280,7 +280,7 @@
     {
       "id": "ipv6-upper-01",
       "text": "FE80::1",
-      "note": "IGNORECASE on the fe80 literal; predicted '<IP_ADDRESS>1' or whole, alternation decides"
+      "note": "I2 matches 'FE80::' before the final digit; the result is '<IP_ADDRESS>1'"
     },
     {
       "id": "ipv6-eight-01",
@@ -395,7 +395,7 @@
     {
       "id": "cc-fullwidth-01",
       "text": "4１１１ １１１１ １１１１ １１１１",
-      "note": "ASCII 4 then fullwidth digits; Python Unicode \\d plus int() pass Luhn; Go ASCII \\d divergence candidate"
+      "note": "ASCII 4 then fullwidth digits; both scrubbers use Unicode decimal digits for Luhn and replace the whole number with <CREDIT_CARD>"
     },
     {
       "id": "cc-context-01",
@@ -485,7 +485,7 @@
     {
       "id": "ssn-invalid-09",
       "text": "078-05-1120",
-      "note": "prefix '078051120', the publicly voided sample SSN in Presidio's sample list, invalidated; predicted unchanged unless phone matches"
+      "note": "the sample prefix '078051120' rules out an SSN, but the phone matcher finds the whole number at 0.4; replaced with <PHONE_NUMBER>"
     },
     {
       "id": "ssn-prefix-near-01",
@@ -500,12 +500,12 @@
     {
       "id": "ssn-boundary-02",
       "text": "9005550123",
-      "note": "10 digits, SSN4 \\b fails; 900-555-0123 is in the NANP 555-01xx fictional range; predicted no SSN (US phone may match)"
+      "note": "10 digits, so SSN4 has no closing word boundary after the ninth digit; the whole number is redacted as <PHONE_NUMBER> at 0.4"
     },
     {
       "id": "ssn-unicode-01",
       "text": "é900-43-2378",
-      "note": "Python Unicode \\b gives no boundary after 'é'; Go ASCII \\b would match; divergence candidate"
+      "note": "no word boundary after 'é', so neither scrubber finds an SSN; Python leaves the text unchanged and Go masks the number as <PHONE_NUMBER>"
     },
     {
       "id": "ssn-context-01",
@@ -545,7 +545,7 @@
     {
       "id": "phone-reject-01",
       "text": "123-456-7890",
-      "note": "invalid area code; VALID leniency predicted to reject"
+      "note": "invalid area code; predicted rejected, but found at 0.4 and redacted as <PHONE_NUMBER>"
     },
     {
       "id": "phone-reject-02",
@@ -560,7 +560,7 @@
     {
       "id": "phone-uk-02",
       "text": "020 7946 0958",
-      "note": "UK national form; region code 'UK' is not ISO (GB) so predicted missed"
+      "note": "UK national form; region code 'UK' is not ISO (GB), yet the number is still found at 0.4 and redacted as <PHONE_NUMBER>"
     },
     {
       "id": "phone-de-01",
@@ -590,12 +590,12 @@
     {
       "id": "phone-adj-02",
       "text": "x2125550123",
-      "note": "ASCII letter directly before the digits; whether leniency VALID rejects adjacent letters is unsettled"
+      "note": "ASCII letter directly before the digits; Python leaves this text unchanged, while Go replaces the digits with <PHONE_NUMBER>"
     },
     {
       "id": "phone-adj-03",
       "text": "é2125550123",
-      "note": "non-ASCII letter directly before the digits; whether leniency VALID rejects adjacent letters is unsettled"
+      "note": "non-ASCII letter directly before the digits; Python leaves this text unchanged, while Go replaces the digits with <PHONE_NUMBER>"
     },
     {
       "id": "phone-nomatch-01",
@@ -605,7 +605,7 @@
     {
       "id": "phone-context-01",
       "text": "Call me at 212-555-0123",
-      "note": "context 'call' boosts 0.4 to 0.75; text must equal phone-context-02 apart from the prefix words"
+      "note": "'Call me at' gives no boost here; the phone scores 0.4 as in phone-context-02, compared with 0.75 in phone-context-03"
     },
     {
       "id": "phone-context-02",
@@ -620,7 +620,7 @@
     {
       "id": "phone-ssn-overlap-01",
       "text": "900-55-0123",
-      "note": "SSN3/SSN5 shape at 0.5 (9xx area never issued); phone matcher may or may not fire; cross-type containment rules decide"
+      "note": "SSN3/SSN5 shape; the only finding is US_SSN at 0.5, replaced by <SSN>"
     },
     {
       "id": "phone-merge-space-01",
@@ -725,7 +725,7 @@
     {
       "id": "iban-absorb-01",
       "text": "AT61 1904 3002 3457 3201 then",
-      "note": "group 1 absorbs ' then' as a fifth group (IGNORECASE), groups 2 and 3 are empty, so every fallback ends after 'then' and fails the checksum; the IBAN is missed; predicted unchanged"
+      "note": "group 1 absorbs ' then' as a fifth group (IGNORECASE), groups 2 and 3 are empty, so every fallback ends after 'then' and fails the checksum; the IBAN is missed, but the four digit groups after 'AT61 ' match CREDIT_CARD; predicted 'AT61 <CREDIT_CARD> then'"
     },
     {
       "id": "iban-context-01",
@@ -735,7 +735,7 @@
     {
       "id": "iban-fold-01",
       "text": "DE89370400440532013\u212a00",
-      "note": "Kelvin sign U+212A (look-alike char, written as a JSON escape) may fold into [A-Z] under IGNORECASE; checksum then hits the ValueError path; RE2 fold divergence candidate"
+      "note": "the Kelvin sign U+212A is not an ASCII letter for the IBAN checksum; no finding, text unchanged"
     },
     {
       "id": "iban-merge-space-01",
@@ -840,7 +840,7 @@
     {
       "id": "crypto-fold-01",
       "text": "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2\u212a",
-      "note": "trailing Kelvin sign U+212A (JSON escape); if IGNORECASE folds it into the class, base58 raises and the address is missed (unchanged); if not, predicted '<CRYPTO>' followed by the Kelvin sign; RE2 fold divergence candidate"
+      "note": "the greedy match includes the trailing Kelvin sign U+212A, which is outside the base58 alphabet; no finding, text unchanged"
     },
     {
       "id": "apikey-pos-01",
@@ -900,12 +900,12 @@
     {
       "id": "apikey-unicode-01",
       "text": "sk-live-EXAMPLEabcdefghijklmé",
-      "note": "Python Unicode \\b gives no boundary before 'é' so no match; Go ASCII \\b would match; divergence candidate"
+      "note": "no word boundary before 'é' in either scrubber; the text stays unchanged"
     },
     {
       "id": "apikey-fold-01",
       "text": "\u017fk-live-EXAMPLEabcdefghijklm",
-      "note": "long s U+017F (look-alike char, written as a JSON escape) may fold to 's' under IGNORECASE; RE2 fold divergence candidate"
+      "note": "long s U+017F matches 's' under case folding; both scrubbers replace the whole key with <API_KEY>"
     },
     {
       "id": "mixed-multi-01",
@@ -935,7 +935,7 @@
     {
       "id": "mixed-multiline-01",
       "text": "Contact sheet\nemail user@example.com\nphone 212-555-0156\ncard 4111 1111 1111 1111\nssn 900-43-2378",
-      "note": "multiline text with four entity types; newlines never merge replacements"
+      "note": "multiline text with four entity types; all four replacements and the intervening newlines are kept"
     },
     {
       "id": "offset-cjk-01",
@@ -1022,7 +1022,7 @@
     {
       "id": "value-json-object-01",
       "value": "{\"msg\": \"reach user@example.com\"}",
-      "note": "JSON object in a string; parsed, scrubbed, re-serialised with json.dumps defaults"
+      "note": "JSON object in a string; the email is redacted and the object re-serialised with default separators"
     },
     {
       "id": "value-json-array-01",
@@ -1032,17 +1032,17 @@
     {
       "id": "value-json-nonascii-01",
       "value": "{\"a\":\"café\"}",
-      "note": "no PII but re-serialised anyway; pins ensure_ascii escaping and ', ' / ': ' separators"
+      "note": "no PII, so the text is returned exactly as it came, not re-serialised; pins its original spelling and separators"
     },
     {
       "id": "value-json-nonascii-02",
       "value": "{\"msg\":\"Grüße an user@example.com 😀\"}",
-      "note": "non-ASCII plus an astral char (surrogate pair under ensure_ascii) plus PII; replacement keeps literal < and >"
+      "note": "non-ASCII plus an astral char plus PII; re-serialised with non-ASCII characters kept as they are, not escaped; replacement keeps literal < and >"
     },
     {
       "id": "value-json-numbers-01",
       "value": "[1.10, 1E2, 12345678901234567890, -0, -0.0, 1e400, 1e16, 1e-7]",
-      "note": "pins Python float repr and big-int round trip through json.loads/json.dumps"
+      "note": "numbers only and nothing redacted, so the text is returned exactly as it came; the 20-digit integer is above the 11-19 digit range scanned for integers"
     },
     {
       "id": "value-json-dupkeys-01",
@@ -1067,7 +1067,7 @@
     {
       "id": "value-json-number-field-01",
       "value": "{\"phone\": 2125550123}",
-      "note": "number inside parsed JSON is never scanned; predicted re-serialised unchanged"
+      "note": "10-digit number inside parsed JSON is below the 11-19 digit range scanned for integers; nothing redacted, so the text is returned as it came"
     },
     {
       "id": "value-json-trailing-comma-01",
@@ -1092,7 +1092,7 @@
     {
       "id": "value-json-lone-surrogate-01",
       "value": "{\"x\":\"\\ud800 user@example.com\"}",
-      "note": "lone surrogate escape inside JSON-in-string; in strict mode a UnicodeError makes the inner string UNSCANNABLE_VALUE, and any other exception is recorded by type; a Go decoder yields U+FFFD here"
+      "note": "lone surrogate escape inside JSON text; both scrubbers mask the inner string as UNSCANNABLE_VALUE rather than substituting U+FFFD"
     },
     {
       "id": "value-json-pii-name-01",
@@ -1107,22 +1107,22 @@
     {
       "id": "value-media-image-01",
       "value": "data:image/png;base64,AAAA user@example.com",
-      "note": "media prefix skips scanning; predicted unchanged"
+      "note": "starts like a media data URI but text follows the payload, so it is not wholly one and is scanned; email redacted"
     },
     {
       "id": "value-media-audio-01",
       "value": "data:audio/wav;base64,UklGR user@example.com 212-555-0123",
-      "note": "audio media prefix; predicted unchanged"
+      "note": "audio media data URI followed by text, so not wholly one; scanned, email and phone redacted"
     },
     {
       "id": "value-media-video-01",
       "value": "data:video/mp4;base64,AAAA 4111 1111 1111 1111",
-      "note": "video media prefix; predicted unchanged"
+      "note": "video media data URI followed by text, so not wholly one; scanned, card redacted"
     },
     {
       "id": "value-media-octet-01",
       "value": "data:application/octet-streamXYZ user@example.com",
-      "note": "octet-stream prefix has no terminator so any suffix also matches; predicted unchanged"
+      "note": "octet-stream prefix with no ;base64, payload is not a media data URI, so it is scanned; email redacted"
     },
     {
       "id": "value-media-upper-01",
@@ -1137,7 +1137,7 @@
     {
       "id": "value-media-in-json-01",
       "value": "[\"data:image/png;base64,x user@example.com\", \"user@example.com\"]",
-      "note": "media check applies per nested string; first element kept, second redacted"
+      "note": "media check applies per nested string; the first element is not wholly a media data URI, so both elements are scanned and each email redacted"
     },
     {
       "id": "value-media-leading-space-01",
@@ -1147,17 +1147,17 @@
     {
       "id": "value-dict-names-collide-01",
       "value": {"user1@example.com": 1, "user2@example.com": 2},
-      "note": "two dict names scrub to the same replacement; predicted mapping '<EMAIL_ADDRESS>' -> 1 and '<EMAIL_ADDRESS>_2' -> 2 (key order of a dict result is not pinned: the golden is key-sorted and compared as dicts)"
+      "note": "two dict names scrub to the same replacement; predicted mapping '<EMAIL_ADDRESS>' -> 1 and '<EMAIL_ADDRESS>_2' -> 2 (Python compares dicts; Go also checks input order after renaming)"
     },
     {
       "id": "value-dict-names-collide-02",
       "value": {"user1@example.com": 1, "<EMAIL_ADDRESS>": 2},
-      "note": "scrubbed name avoids an original name that comes later; predicted mapping '<EMAIL_ADDRESS>_2' -> 1 and '<EMAIL_ADDRESS>' -> 2 (key order not pinned)"
+      "note": "scrubbed name avoids an original name that comes later; predicted mapping '<EMAIL_ADDRESS>_2' -> 1 and '<EMAIL_ADDRESS>' -> 2"
     },
     {
       "id": "value-dict-names-collide-03",
       "value": {"a@example.com": 1, "<EMAIL_ADDRESS>_2": 0, "<EMAIL_ADDRESS>": 5},
-      "note": "suffix search skips both original names; predicted mapping '<EMAIL_ADDRESS>_3' -> 1 with both originals kept (key order not pinned)"
+      "note": "suffix search skips both original names; predicted mapping '<EMAIL_ADDRESS>_3' -> 1 with both originals kept"
     },
     {
       "id": "value-key-media-01",
@@ -1167,12 +1167,12 @@
     {
       "id": "value-scalars-01",
       "value": [2125550123, true, false, null, 0, -1.5],
-      "note": "non-str scalars are never scanned; predicted unchanged"
+      "note": "the 10-digit int is below the 11-19 digit range scanned for integers; bools, null, 0 and floats are never scanned; predicted unchanged"
     },
     {
       "id": "value-int-01",
       "value": 4111111111111111,
-      "note": "top-level int is returned unchanged"
+      "note": "16-digit top-level int outside the epoch windows is scanned as its decimal text; the card number is replaced by a token string"
     },
     {
       "id": "value-empty-01",
@@ -1249,12 +1249,12 @@
     {
       "id": "attr-noncontent-01",
       "attributes": {"input.mime_type": "user@example.com", "llm.model_name": "user@example.com", "service.name": "user@example.com", "openinference.span.kind": "LLM"},
-      "note": "no content substring or structural suffix; llm.model_name is scrubbed as caller text, the others pass through unchanged"
+      "note": "none is a content key; Python scrubs llm.model_name as a column source and leaves the other values unchanged; Go keeps all four"
     },
     {
       "id": "attr-content-int-01",
       "attributes": {"llm.token_count.prompt": 42, "http.request.body.size": 4111111111111111},
-      "note": "content substrings 'prompt' and '.body' match but int values pass through unchanged"
+      "note": "content substrings 'prompt' and '.body' match; 42 is too short to scan and passes through, while the 16-digit int is scanned and replaced by a card token string"
     },
     {
       "id": "attr-content-query-01",
@@ -1294,12 +1294,12 @@
     {
       "id": "attr-unicode-lower-01",
       "attributes": {"\u0130NPUT.VALUE": "user@example.com"},
-      "note": "dotted capital I U+0130 (written as a JSON escape); Python lower gives 'i' plus U+0307 so not content; Go ToLower gives 'input.value'; divergence candidate"
+      "note": "Python lower and Go keyLower both expand U+0130 to 'i' plus U+0307; the key does not contain 'input.value' and the email stays unchanged"
     },
     {
       "id": "attr-nested-names-01",
       "attributes": {"input.value": {"user@example.com": "x"}, "user@example.com": "y"},
-      "note": "nested dict names under a content key are scrubbed; top-level names never are, and this one is not content (mapping only; key order not pinned)"
+      "note": "the nested dict key under input.value becomes <EMAIL_ADDRESS>; the top-level key with the same spelling stays unchanged"
     },
     {
       "id": "attr-list-value-01",
@@ -1309,7 +1309,7 @@
     {
       "id": "attr-media-01",
       "attributes": {"input.value": "data:image/png;base64,AAAA user@example.com"},
-      "note": "media prefix under a content key; unchanged"
+      "note": "media prefix under a content key, but text follows the payload, so it is scanned; email redacted"
     },
     {
       "id": "attr-empty-values-01",
@@ -1319,7 +1319,7 @@
     {
       "id": "attr-event-choice-01",
       "attributes": {"gen_ai.choice": "{\"message\": {\"content\": \"reply to user@example.com\"}}"},
-      "note": "event attribute shape; content-key substring message"
+      "note": "event attribute shape; gen_ai.choice is an exact content key name, so the JSON value is scanned and the email redacted"
     },
     {
       "id": "attr-messages-input-01",

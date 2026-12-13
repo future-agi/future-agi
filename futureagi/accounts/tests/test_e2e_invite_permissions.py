@@ -1027,7 +1027,7 @@ class TestRemovedMemberInvite:
 
     @pytest.mark.parametrize("expired", [False, True])
     def test_ws_admin_resend_answers_the_same_for_someone_active_elsewhere(
-        self, organization, workspace, user, expired
+        self, organization, workspace, user, expired, django_capture_on_commit_callbacks
     ):
         other_org = Organization.objects.create(name="Elsewhere Org")
         set_workspace_context(organization=other_org)
@@ -1054,26 +1054,28 @@ class TestRemovedMemberInvite:
         try:
             for address in addresses:
                 payload = _invite_payload(address, Level.VIEWER, workspace)
-                with patch("accounts.views.rbac_views.send_invite_email"):
+                with (
+                    patch("accounts.utils.email_helper"),
+                    django_capture_on_commit_callbacks(execute=True),
+                ):
                     first = client.post(INVITE_URL, payload, format="json")
                 assert first.status_code == status.HTTP_200_OK, first.json()
                 if expired:
                     OrganizationInvite.objects.filter(
                         organization=organization, target_email=address
                     ).update(created_at=timezone.now() - timedelta(days=8))
-                with patch("accounts.views.rbac_views.send_invite_email") as send:
+                with (
+                    patch("accounts.utils.email_helper") as mail,
+                    django_capture_on_commit_callbacks(execute=True),
+                ):
                     answers[address] = client.post(INVITE_URL, payload, format="json")
-                resend_mails[address] = [call.args[0] for call in send.call_args_list]
+                resend_mails[address] = [call.args[3] for call in mail.call_args_list]
         finally:
             client.stop_workspace_injection()
 
         # The same answer, rows and mail for both: nothing outside this
         # organization shows.
         for address, resent in answers.items():
-            assert resent.status_code == status.HTTP_200_OK, resent.json()
-            result = resent.json().get("result", resent.json())
-            assert address in result["invited"]
-            assert resend_mails[address] == [address]
             membership = OrganizationMembership.all_objects.get(
                 user__email=address, organization=organization
             )
@@ -1083,6 +1085,10 @@ class TestRemovedMemberInvite:
                 organization=organization, target_email=address
             )
             assert invite.status == InviteStatus.PENDING
+            assert resent.status_code == status.HTTP_200_OK, resent.json()
+            result = resent.json().get("result", resent.json())
+            assert address in result["invited"]
+            assert resend_mails[address] == [[address]]
             # A resend refreshes the invite's expiry, whether or not it had
             # expired, the same way for both addresses.
             assert invite.is_expired is False
@@ -1092,7 +1098,7 @@ class TestRemovedMemberInvite:
         assert first_body == second_body
 
     def test_member_lists_answer_the_same_for_both_after_a_ws_admin_resend(
-        self, organization, workspace, user
+        self, organization, workspace, user, django_capture_on_commit_callbacks
     ):
         from ai_tools.base import ToolContext
         from ai_tools.tests.conftest import run_tool
@@ -1121,7 +1127,10 @@ class TestRemovedMemberInvite:
             for address in addresses:
                 payload = _invite_payload(address, Level.VIEWER, workspace)
                 for _ in range(2):  # the invite, then a resend
-                    with patch("accounts.views.rbac_views.send_invite_email"):
+                    with (
+                        patch("accounts.utils.email_helper"),
+                        django_capture_on_commit_callbacks(execute=True),
+                    ):
                         sent = client.post(INVITE_URL, payload, format="json")
                     assert sent.status_code == status.HTTP_200_OK, sent.json()
             listed = client.get(USER_LIST_URL)
@@ -1147,8 +1156,10 @@ class TestRemovedMemberInvite:
 
     @pytest.mark.parametrize("deleted", [False, True])
     def test_a_removal_between_the_read_and_the_write_is_not_undone(
-        self, organization, workspace, deleted
+        self, organization, workspace, deleted, django_capture_on_commit_callbacks
     ):
+        from accounts.views import rbac_views
+
         member = _make_user_with_role(
             organization, "member-race@futureagi.com", "Member", Level.MEMBER
         )
@@ -1161,23 +1172,27 @@ class TestRemovedMemberInvite:
             Level.WORKSPACE_ADMIN,
         )
 
+        real_target = rbac_views._invite_target
+
         def removed_meanwhile(*args, **kwargs):
             # An org Admin's removal commits after the view read the member as
-            # active and before it writes. Removal leaves the row turned off;
-            # the deleted state is checked too.
-            OrganizationMembership.all_objects.filter(
-                user=member, organization=organization
-            ).update(is_active=False, deleted=deleted)
-            return True
+            # active and before the write takes the account lock. Removal
+            # leaves the row turned off; the deleted state is checked too.
+            if kwargs.get("for_update"):
+                OrganizationMembership.all_objects.filter(
+                    user=member, organization=organization
+                ).update(is_active=False, deleted=deleted)
+            return real_target(*args, **kwargs)
 
         client = _make_client(ws_admin, workspace)
         try:
             with (
                 patch(
-                    "accounts.views.rbac_views.existing_member_access_will_change",
+                    "accounts.views.rbac_views._invite_target",
                     side_effect=removed_meanwhile,
                 ),
-                patch("accounts.views.rbac_views.send_invite_email") as send,
+                patch("accounts.utils.email_helper") as send,
+                django_capture_on_commit_callbacks(execute=True),
             ):
                 resp = client.post(
                     INVITE_URL,
@@ -1205,7 +1220,7 @@ class TestRemovedMemberInvite:
         ).exists()
 
     def test_a_removal_after_the_first_check_is_seen_under_the_lock(
-        self, organization, workspace
+        self, organization, workspace, django_capture_on_commit_callbacks
     ):
         from accounts.views import rbac_views
 
@@ -1219,22 +1234,29 @@ class TestRemovedMemberInvite:
         )
         payload = _invite_payload("joining-later@example.com", Level.VIEWER, workspace)
         client = _make_client(ws_admin, workspace)
-        real_revocable = rbac_views._revocable_workspace_ids
+        real_target = rbac_views._invite_target
 
         def removed_after_the_check(*args, **kwargs):
-            # Runs after the request-wide check and before the address's write.
-            OrganizationMembership.all_objects.filter(
-                user__email="joining-later@example.com", organization=organization
-            ).update(is_active=False, deleted=True)
-            return real_revocable(*args, **kwargs)
+            # Runs after the request-wide check and before the address's write
+            # takes the account lock.
+            if kwargs.get("for_update"):
+                OrganizationMembership.all_objects.filter(
+                    user__email="joining-later@example.com",
+                    organization=organization,
+                ).update(is_active=False, deleted=True)
+            return real_target(*args, **kwargs)
 
         try:
-            with patch("accounts.views.rbac_views.send_invite_email") as send:
-                first = client.post(INVITE_URL, payload, format="json")
+            with patch("accounts.utils.email_helper") as send:
+                with django_capture_on_commit_callbacks(execute=True):
+                    first = client.post(INVITE_URL, payload, format="json")
                 send.reset_mock()
-                with patch(
-                    "accounts.views.rbac_views._revocable_workspace_ids",
-                    side_effect=removed_after_the_check,
+                with (
+                    patch(
+                        "accounts.views.rbac_views._invite_target",
+                        side_effect=removed_after_the_check,
+                    ),
+                    django_capture_on_commit_callbacks(execute=True),
                 ):
                     resent = client.post(INVITE_URL, payload, format="json")
         finally:

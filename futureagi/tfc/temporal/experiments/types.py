@@ -54,7 +54,7 @@ class SetupExperimentOutput:
     prompt_configs: list  # List of prompt configurations (V1: from JSON, V2: from EPC)
     eval_template_ids: list  # List of evaluation template IDs
     status: str
-    agent_configs: list = None  # V2 only: list of agent config dicts
+    agent_configs: list | None = None  # V2 only: list of agent config dicts
     experiment_type: str = "llm"  # V2: experiment type (llm, tts, stt, image)
     has_base_column: bool = True  # Whether experiment has a base column
 
@@ -170,6 +170,21 @@ class ProcessPromptWorkflowInput:
     model: Any  # Can be string OR dict (ModelSpec) - use Any for Temporal serialization
     max_concurrent_rows: int = 10
     task_queue: str = "tasks_l"  # Task queue for activities
+    # Continuation state carried across Temporal continue_as_new hops so large
+    # datasets never exceed workflow history event or payload limits.
+    row_offset: int = 0
+    column_id: str | None = None
+    experiment_dataset_id: str | None = None
+    row_ids: list[str] | None = None
+    messages: list | None = None
+    model_name: str | None = None
+    model_config: dict | None = None
+    output_format: str | None = None
+    run_prompt_config: dict | None = None
+    completed_count: int = 0
+    failed_count: int = 0
+    completed_row_ids: list[str] | None = None
+    continue_as_new_batch_threshold: int | None = None
 
 
 @dataclass
@@ -380,6 +395,20 @@ class ProcessPromptV2WorkflowInput:
     task_queue: str = "tasks_l"
     rerun_row_ids: List[str] = field(default_factory=list)  # Empty = all rows
     failed_only: bool = False
+    # Continuation state carried across Temporal continue_as_new hops so large
+    # datasets never exceed workflow history event or payload limits.
+    row_offset: int = 0
+    column_id: str | None = None
+    experiment_dataset_id: str | None = None
+    row_ids: list[str] | None = None
+    messages: list | None = None
+    model_name: str | None = None
+    model_config: dict | None = None
+    output_format: str | None = None
+    run_prompt_config: dict | None = None
+    completed_count: int = 0
+    failed_count: int = 0
+    continue_as_new_batch_threshold: int | None = None
 
 
 @dataclass

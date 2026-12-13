@@ -3032,6 +3032,49 @@ class UnmergeableInTheQueue(unittest.TestCase):
             train.tick(Slow(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
         self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
 
+    def test_unmergeable_with_head_commit_is_not_tracked_or_rebuilt(self):
+        payload = self.payload()
+        payload["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            second = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [{"action": "wait", "rollup": 70}])
+        self.assertEqual(live.unmergeable, {})
+        self.assertEqual(app.log, [])
+
+    def test_head_commit_dropping_to_none_starts_timer_on_none_sighting(self):
+        with_commit = self.payload()
+        with_commit["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        without_commit = self.payload()
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            t0 = train.tick(RedReader(with_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t0["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            t1_at = clock[0]
+            t1 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t1["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: t1_at})
+            clock[0] += train.UNMERGEABLE_SECONDS - 1
+            t2 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t2["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            clock[0] += 1
+            t3 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(t3["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 3 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
     def test_a_failed_rollup_write_does_not_stop_the_next_rollup_or_the_batches(self):
         nodes = [rollup_node(70, [(1, sha(1))], in_queue=True), rollup_node(71, [(2, sha(2))], in_queue=True)]
         now = 1_800_000_000
@@ -5705,10 +5748,19 @@ class ConflictCheck(unittest.TestCase):
         self.assertIn("would rebuild", logged["why"])
 
     def test_track_unmergeable_keeps_the_first_sighting_and_forgets_a_recovery(self):
-        entries = [{"state": "UNMERGEABLE", "pullRequest": {"number": 70}},
-                   {"state": "QUEUED", "pullRequest": {"number": 71}}]
-        self.assertEqual(train.track_unmergeable({70: 5.0, 71: 5.0}, entries, 9.0), {70: 5.0})
-        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0})
+        entries = [{"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 70}},
+                   {"state": "QUEUED", "pullRequest": {"number": 71}},
+                   {"state": "UNMERGEABLE", "headCommit": {"oid": "g72"}, "pullRequest": {"number": 72}},
+                   {"state": "UNMERGEABLE", "pullRequest": {"number": 73}}]
+        self.assertEqual(
+            train.track_unmergeable({70: 5.0, 71: 5.0, 72: 5.0}, entries, 9.0),
+            {70: 5.0, 73: 9.0},
+        )
+        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0, 73: 9.0})
+        transitioned = [
+            {"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 72}},
+        ]
+        self.assertEqual(train.track_unmergeable({}, transitioned, 20.0), {72: 20.0})
 
     def test_a_deferred_member_waits_until_dev_or_its_head_moves(self):
         payload = data([pr_node(n) for n in (1, 2, 3)])
@@ -7092,6 +7144,121 @@ class SmartBoarder(unittest.TestCase):
         mixed_reason = train.exclusion(view(mixed_floor), cfg(), {})
         self.assertIsInstance(mixed_reason, train.Alone)
         self.assertIn("high-risk path", mixed_reason)
+
+
+class FastTick(unittest.TestCase):
+    """Slow-tick safeguards and per-tick observability: consistent read_at
+    clock, unread solo_red caching, and breaker_calls reporting."""
+
+    def unmergeable_payload(self):
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=True)
+        payload = data([pr_node(1), pr_node(2)], [node], base_red=[7540])
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"position": 1, "state": "AWAITING_CHECKS", "headCommit": {"oid": "g9"},
+             "pullRequest": {"number": 9, "headRefOid": sha(9), "files": {"nodes": []}}},
+            {"position": 6, "state": "UNMERGEABLE", "headCommit": None,
+             "pullRequest": {"number": 70, "headRefOid": sha(70), "files": {"nodes": []}}},
+        ]
+        return payload
+
+    def test_slow_tick_over_unmergeable_seconds_does_not_rebuild_on_first_sighting(self):
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+
+        class Slow(RedReader):
+            def attach_checks(self, d, required, c):
+                clock[0] += train.UNMERGEABLE_SECONDS + 220  # 400 s tick
+
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(Slow(self.unmergeable_payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
+            self.assertEqual(app.log, [], "first sighting must wait even on a >180 s tick")
+            second = train.tick(RedReader(self.unmergeable_payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 6 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
+    def test_solo_red_unread_cache_skips_repeat_scans_and_invalidates_on_change(self):
+        listing = "repos/o/r/actions/runs?event=merge_group&per_page=100&page="
+        other = [{"id": i, "conclusion": "success", "created_at": "2026-12-08T11:00:00Z",
+                  "head_sha": sha(i), "head_branch": f"gh-readonly-queue/dev/pr-9-{sha(i)}",
+                  "workflow_id": i} for i in range(100)]
+
+        def solo_node(head_num, removed_at):
+            n = pr_node(21, files=(".github/workflows/x.yml",))
+            n["headRefOid"] = sha(head_num)
+            for r in n["reviews"]["nodes"]:
+                r["commit"] = {"oid": sha(head_num)}
+            n["comments"] = {"nodes": [
+                comment_by_train(f"sent alone\n\n<!-- devflow-train:solo pr=21 sha={sha(head_num)} -->", 1)
+            ]}
+            n["timelineItems"] = {"nodes": [
+                {"__typename": "AddedToMergeQueueEvent"},
+                {"__typename": "RemovedFromMergeQueueEvent", "reason": "FAILED_CHECKS",
+                 "createdAt": removed_at, "actor": {"__typename": "Bot", "login": "github-merge-queue"}},
+            ]}
+            return n
+
+        routes = [(listing + str(i), {"workflow_runs": other}) for i in range(1, train.QUEUE_RUN_PAGES + 1)]
+        reader = RedReader(data(admitted=[solo_node(21, "2026-12-08T10:00:00Z")]), routes)
+
+        with mock.patch("sys.stdout"):
+            t1 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t1["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+        self.assertIn(21, reader.solo_red_unread)
+
+        # Tick 2: same head_sha and queue_last -> cached unread, zero merge_group scans.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(21, "2026-12-08T10:00:00Z")])
+        with mock.patch("sys.stdout"):
+            t2 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t2["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), 0)
+
+        # Tick 3: queue_last changes -> cache invalidated, scans again.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(21, "2026-12-08T10:30:00Z")])
+        with mock.patch("sys.stdout"):
+            t3 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t3["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+
+        # Tick 4: head_sha moves -> cache invalidated, scans again.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(22, "2026-12-08T10:30:00Z")])
+        with mock.patch("sys.stdout"):
+            t4 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t4["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+
+        # Tick 5: PR no longer needs solo_red classification -> cache entry pruned.
+        reader.paths.clear()
+        reader.payload = data(admitted=[pr_node(21)])
+        with mock.patch("sys.stdout"):
+            train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(reader.solo_red_unread, {})
+
+    def test_breaker_calls_delta_reported_in_api_block(self):
+        class CountingBreaker:
+            def __init__(self):
+                self.request_count = 10
+
+        breaker = CountingBreaker()
+
+        def fake_breaker(api, file_trips):
+            api.request_count += 7
+            return set()
+
+        with mock.patch.object(train, "run_breaker", side_effect=fake_breaker), mock.patch("sys.stdout"):
+            with_breaker = train.tick(RedReader(data([pr_node(1)]), []), REQUIRED, cfg(), None, breaker)
+            without_breaker = train.tick(RedReader(data([pr_node(1)]), []), REQUIRED, cfg(), None, None)
+        self.assertEqual(with_breaker["api"]["breaker_calls"], 7)
+        self.assertEqual(without_breaker["api"]["breaker_calls"], 0)
 
 
 if __name__ == "__main__":

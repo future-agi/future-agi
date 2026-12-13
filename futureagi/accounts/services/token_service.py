@@ -39,14 +39,9 @@ def accept_pending_invites(user):
     already-open session is the existing user's accept. A first
     membership in another org stays inactive until this runs.
     """
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_invite import OrganizationInvite
 
-    pending_invites = list(
-        OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            status=InviteStatus.PENDING,
-        )
-    )
+    pending_invites = list(OrganizationInvite.pending_for(user))
     for pending in pending_invites:
         if pending.is_expired:
             continue
@@ -84,7 +79,7 @@ def _mint(user, token_type, timeout, auth_origin=None):
 def issue_tokens(
     user,
     *,
-    accept_invites=True,
+    accept_invites=False,
     access_cache_seconds=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
     refresh_cache_seconds=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
 ):

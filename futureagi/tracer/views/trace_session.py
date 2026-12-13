@@ -428,6 +428,7 @@ def _bounded_session_list_postgres_reads(deadline):
         connection=connection,
         atomic=transaction.atomic,
         check_request=lambda: deadline.remaining_ms(floor_ms=1),
+        release_after_statement=True,
     ):
         yield
 
@@ -1995,7 +1996,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     req_data_config=req_data_config,
                     refresh=refresh,
                     wall_deadline_ms=graph_action_remaining_ms(deadline),
-                    organization_id=str(project.organization_id),
+                    # A request that resolved no workspace queues no refresh.
+                    organization_id=(
+                        str(project.organization_id)
+                        if getattr(request, "workspace", None)
+                        else None
+                    ),
                     workspace_id=(
                         str(request.workspace.id)
                         if getattr(request, "workspace", None)

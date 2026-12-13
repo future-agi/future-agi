@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "recraft"
+version: "1.0.0"
+name: "Recraft"
+description: "Generate editable SVG vectors, cohesive icon sets, and brand-locked illustrations with Recraft V3."
+vendor:
+  name: "Recraft"
+  domains:
+    - "recraft.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "vector-design"
+  - "ai-media"
+  - "branding"
+tags:
+  - "recraft"
+  - "svg"
+  - "icons"
+  - "brand-style"
+docsUrl: "https://www.recraft.ai/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.recraft.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

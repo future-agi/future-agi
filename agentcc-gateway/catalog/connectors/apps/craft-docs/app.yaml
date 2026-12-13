@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "craft-docs"
+version: "1.0.0"
+name: "Craft"
+description: "Structured team documents, nested blocks, daily notes, and shareable spaces."
+vendor:
+  name: "Craft Docs"
+  domains:
+    - "craft.do"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "documents"
+  - "notes"
+  - "workspace"
+tags:
+  - "craft"
+  - "docs"
+  - "blocks"
+  - "notes"
+docsUrl: "https://developer.craft.do"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.craft.do"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shlex
 import uuid
 from collections.abc import Callable, Iterator, Sequence
@@ -213,10 +214,17 @@ class E2BProcess:
                 if step.harness
                 else "--inh-caps=-all --ambient-caps=-all "
             )
-            required = " ALK_PROCESS_ISOLATION=required" if step.harness else ""
+            step_env = dict(step.env)
+            if step.harness:
+                step_env.setdefault("ALK_PROCESS_ISOLATION", "required")
+            extra = "".join(
+                f" {env_key}={shlex.quote(str(env_val))}"
+                for env_key, env_val in step_env.items()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(env_key))
+            )
             return (
                 f"setpriv --reuid={user} --regid={user} --init-groups {grant}-- "
-                f"env HOME=/home/{name} USER={name} LOGNAME={name}{required} "
+                f"env HOME=/home/{name} USER={name} LOGNAME={name}{extra} "
                 f"sh -c {shlex.quote(f'umask 077; {step.command}')}"
             )
 

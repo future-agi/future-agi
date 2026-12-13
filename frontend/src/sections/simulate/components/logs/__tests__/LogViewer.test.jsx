@@ -1066,6 +1066,55 @@ describe("LogViewer", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("loads a step's lines from later pages when the reader opens it", () => {
+    const onLoadMore = vi.fn();
+    const base = makeSampleLog();
+    const world = (lines) => ({
+      id: "world",
+      label: "Build world",
+      status: "done",
+      startMs: 0,
+      ms: 1000,
+      lines,
+    });
+    const page = (cursor, lines) =>
+      makeSampleLog({
+        nextCursor: cursor,
+        steps: [...base.steps, world(lines)],
+      });
+    const { rerender } = render(
+      <LogViewer log={page("c2", [])} onLoadMore={onLoadMore} />,
+    );
+    expect(onLoadMore).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Build world/ }));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    rerender(
+      <LogViewer log={page("c2", [])} onLoadMore={onLoadMore} loadingMore />,
+    );
+    expect(screen.getAllByTestId("step-lines-loading")).toHaveLength(3);
+
+    // The next page still has none of its lines: keep paging.
+    rerender(<LogViewer log={page("c3", [])} onLoadMore={onLoadMore} />);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    const line = {
+      id: "w-1",
+      t: 10,
+      level: "info",
+      source: "world",
+      text: "seeded db",
+    };
+    rerender(<LogViewer log={page(null, [line])} onLoadMore={onLoadMore} />);
+    expect(screen.getAllByText("seeded db").length).toBeGreaterThan(0);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    rerender(<LogViewer log={page(null, [])} onLoadMore={onLoadMore} />);
+    expect(
+      screen.getByText("No lines were logged for this step."),
+    ).toBeInTheDocument();
+  });
+
   it("shows honest 4 MiB / 50k lines Download tooltip in compact mode", async () => {
     const log = makeSampleLog();
     render(<LogViewer log={log} compact hideFacts />);
@@ -1250,6 +1299,61 @@ describe("LogsDrawer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close logs" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a back arrow and a close X in its header that both call onClose", () => {
+    const onClose = vi.fn();
+    render(
+      <LogsDrawer
+        open
+        onClose={onClose}
+        log={makeSampleLog()}
+        title="Code scan"
+        backLabel="Back to connect agent"
+      />,
+    );
+    const header = screen.getByTestId("logs-drawer-header");
+    const buttons = within(header).getAllByRole("button");
+    expect(buttons[0]).toHaveAccessibleName("Back to connect agent");
+    expect(buttons[buttons.length - 1]).toHaveAccessibleName("Close logs");
+
+    fireEvent.click(buttons[0]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(header).getByRole("button", { name: "Close logs" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("labels the back arrow Back when no backLabel is given", () => {
+    render(
+      <LogsDrawer
+        open
+        onClose={vi.fn()}
+        log={makeSampleLog()}
+        title="Build log"
+      />,
+    );
+    expect(
+      within(screen.getByTestId("logs-drawer-header")).getByRole("button", {
+        name: "Back",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(
+      <LogsDrawer
+        open
+        onClose={onClose}
+        log={makeSampleLog()}
+        title="Build log"
+      />,
+    );
+    fireEvent.keyDown(screen.getByTestId("logs-drawer-header"), {
+      key: "Escape",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose.mock.calls[0][1]).toBe("escapeKeyDown");
   });
 });
 
