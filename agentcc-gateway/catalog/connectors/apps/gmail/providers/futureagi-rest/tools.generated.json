@@ -729,7 +729,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "posture": "ask",
       "scopes": [
@@ -742,54 +742,72 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "criteria": {
+          "body": {
             "type": "object",
-            "description": "Matching criteria such as from, to, subject, query, or hasAttachment.",
+            "description": "The filter to create.",
             "properties": {
-              "from": {
-                "type": "string"
+              "criteria": {
+                "type": "object",
+                "description": "Matching criteria for the filter.",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The sender's display name or email address."
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "The recipient's display name or email address. Includes recipients in the \"to\", \"cc\", and \"bcc\" header fields. You can use simply the local part of the email address. For example, \"example\" and \"example@\" both match \"example@gmail.com\". This field is case-insensitive."
+                  },
+                  "subject": {
+                    "type": "string",
+                    "description": "Case-insensitive phrase found in the message's subject. Trailing and leading whitespace are be trimmed and adjacent spaces are collapsed."
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "Only return messages matching the specified query. Supports the same query format as the Gmail search box. For example, `\"from:someuser@example.com rfc822msgid: is:unread\"`."
+                  },
+                  "hasAttachment": {
+                    "type": "boolean",
+                    "description": "Whether the message has any attachment."
+                  }
+                },
+                "additionalProperties": false
               },
-              "to": {
-                "type": "string"
-              },
-              "subject": {
-                "type": "string"
-              },
-              "query": {
-                "type": "string"
-              },
-              "hasAttachment": {
-                "type": "boolean"
+              "action": {
+                "type": "object",
+                "description": "Action that the filter performs.",
+                "properties": {
+                  "addLabelIds": {
+                    "type": "array",
+                    "description": "List of labels to add to the message.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "removeLabelIds": {
+                    "type": "array",
+                    "description": "List of labels to remove from the message.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "forward": {
+                    "type": "string",
+                    "description": "Email address that the message should be forwarded to. This effectively redirects the message to the address specified in this field, maintaining the original sender in the \"From\" field."
+                  }
+                },
+                "additionalProperties": false
               }
             },
-            "additionalProperties": false
-          },
-          "action": {
-            "type": "object",
-            "description": "Actions applied to matching messages (addLabelIds, removeLabelIds, forward).",
-            "properties": {
-              "addLabelIds": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "removeLabelIds": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "forward": {
-                "type": "string"
-              }
-            },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "required": [
+              "criteria",
+              "action"
+            ]
           }
         },
         "required": [
-          "criteria",
-          "action"
+          "body"
         ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
