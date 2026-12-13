@@ -43,6 +43,7 @@ from agentcc.services.account_pool_persistence import (
     update_persisted_account,
 )
 from agentcc.services.gateway_client import GatewayClientError
+from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
@@ -87,22 +88,22 @@ def _verified_caller_context(request):
             "missing_organization",
             "Active organization context is required.",
         )
-    membership = (
-        OrganizationMembership.no_workspace_objects.filter(
-            organization=org, user=user, deleted=False
-        )
-        .values("role")
-        .first()
-    )
-    raw_role = membership["role"] if membership is not None else ""
-    role = (
-        str(raw_role or getattr(user, "organization_role", "") or "member")
-        .strip()
-        .lower()
-    )
-    if role in ("org_admin", "organization_admin"):
-        role = "admin"
-    return (str(org.id), str(user.id), role), None
+    membership = OrganizationMembership.no_workspace_objects.filter(
+        organization=org, user=user, deleted=False
+    ).first()
+    return (str(org.id), str(user.id), _pool_role(membership)), None
+
+
+def _pool_role(membership):
+    """The account-pool role the gateway is told: "owner" or "admin" for an
+    organization Owner or Admin by level, else "member". A workspace role
+    string such as "workspace_admin" is an organization Member."""
+    level = membership.level_or_legacy if membership is not None else 0
+    if level >= Level.OWNER:
+        return "owner"
+    if level >= Level.ADMIN:
+        return "admin"
+    return "member"
 
 
 def _proxy_headers(org_id, user_id, role):
@@ -257,11 +258,18 @@ def _enrich_owner_names(org_id, accounts):
     return out
 
 
+def _account_scope(scope):
+    """The scope sent to the gateway: a blank or missing scope is "personal".
+    The gateway reads a blank scope as "workspace_pool", so it is never sent
+    blank."""
+    return str(scope or "").strip().lower() or "personal"
+
+
 def _codex_workspace_sharing_error(org_id, provider, scope):
     """Block sharing one personal Codex (ChatGPT) login org-wide until an admin opts in."""
     if not _is_codex_provider(provider):
         return None
-    if str(scope or "personal").strip().lower() == "personal":
+    if _account_scope(scope) == "personal":
         return None
     if get_persisted_pool_policy(org_id).get(CODEX_SHARING_POLICY_KEY) is True:
         return None
@@ -422,6 +430,7 @@ class AccountPoolsCollectionView(APIView):
         if _is_codex_provider(payload.get("provider")):
             payload["provider"] = "openai-codex"
             payload.setdefault("oauth_provider", "openai-codex")
+        payload["scope"] = _account_scope(payload.get("scope"))
         blocked = _codex_workspace_sharing_error(
             org_id, payload.get("provider"), payload.get("scope")
         )
@@ -482,6 +491,7 @@ class AccountPoolsDetailView(APIView):
         if invalid is not None:
             return invalid
         if "scope" in patch_data:
+            patch_data = {**patch_data, "scope": _account_scope(patch_data["scope"])}
             existing = next(
                 (
                     a
@@ -627,6 +637,7 @@ class AccountPoolsOAuthStartView(APIView):
             data.setdefault("auth_url", CODEX_OAUTH_DEFAULTS["auth_url"])
             data.setdefault("token_url", CODEX_OAUTH_DEFAULTS["token_url"])
             data.setdefault("scopes", CODEX_OAUTH_DEFAULTS["scopes"])
+        data["scope"] = _account_scope(data.get("scope"))
         blocked = _codex_workspace_sharing_error(
             caller[0], data.get("provider"), data.get("scope")
         )

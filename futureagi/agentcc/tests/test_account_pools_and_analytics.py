@@ -1253,3 +1253,105 @@ def test_migrate_legacy_account_pool_api_keys_command_dry_run_and_apply():
     assert legacy_empty_auth.deleted is True
     assert valid_oauth.deleted is False
     assert gw_client.account_pools_request.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "role, level, pool_role",
+    [
+        ("Owner", 15, "owner"),
+        ("Admin", 8, "admin"),
+        ("Member", 3, "member"),
+        ("Viewer", 1, "member"),
+        # Stored by an older migration: a workspace admin is an org Member.
+        ("workspace_admin", 8, "member"),
+        ("workspace_admin", None, "member"),
+        ("Admin", None, "admin"),
+        ("Owner", None, "owner"),
+    ],
+)
+def test_pool_role_follows_the_organization_level(role, level, pool_role):
+    from accounts.models.organization_membership import OrganizationMembership
+    from agentcc.views.account_pools import _pool_role
+
+    membership = OrganizationMembership(role=role, level=level)
+
+    assert _pool_role(membership) == pool_role
+
+
+def test_pool_role_without_a_membership_is_member():
+    from agentcc.views.account_pools import _pool_role
+
+    assert _pool_role(None) == "member"
+
+
+def test_caller_context_sends_member_for_an_org_level_workspace_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+    from agentcc.views.account_pools import _proxy_headers, _verified_caller_context
+
+    user = SimpleNamespace(
+        id="user-9", is_authenticated=True, organization_role="workspace_admin"
+    )
+    request = SimpleNamespace(user=user)
+    membership = OrganizationMembership(role="workspace_admin", level=8)
+    with (
+        patch(
+            f"{_VIEWS}.get_request_organization",
+            return_value=SimpleNamespace(id="org-9"),
+        ),
+        patch(
+            f"{_VIEWS}.OrganizationMembership.no_workspace_objects.filter"
+        ) as members,
+    ):
+        members.return_value.first.return_value = membership
+        caller, err = _verified_caller_context(request)
+
+    assert err is None
+    assert caller == ("org-9", "user-9", "member")
+    headers = _proxy_headers(*caller)
+    assert headers["X-User-Role"] == "member"
+    assert headers["X-Account-Pool-Role"] == "member"
+
+
+@pytest.mark.parametrize("scope", [None, "", "  "])
+def test_a_blank_scope_reaches_the_gateway_as_personal(scope):
+    body = {
+        "provider": "openai-codex",
+        "auth_type": "oauth",
+        "credentials": {"access_token": "tok"},
+    }
+    if scope is not None:
+        body["scope"] = scope
+
+    resp, gw, _ = _create(body, role="admin")
+
+    assert resp.status_code == 201
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_oauth_start_with_a_blank_scope_reaches_the_gateway_as_personal():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"authorize_url": "https://a"})
+    start = factory.post("/s", {"provider": "codex", "scope": ""}, format="json")
+
+    resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw, role="admin")
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_patch_with_a_blank_scope_reaches_the_gateway_as_personal():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"account": {"id": "acc_1"}})
+    req = factory.patch("/agentcc/account-pools/acc_1", {"scope": ""}, format="json")
+
+    with patch(f"{_VIEWS}.update_persisted_account") as update_record:
+        resp, _, _ = _call(
+            AccountPoolsDetailView, req, gw, role="admin", account_id="acc_1"
+        )
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+    update_record.assert_called_once_with("org-1", "acc_1", {"scope": "personal"})
