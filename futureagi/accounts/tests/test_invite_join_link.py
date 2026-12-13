@@ -14,12 +14,16 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings
+from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.invite_tokens import invite_join_token_generator
+from accounts.invite_tokens import (
+    invite_join_token_generator,
+    invite_token_generator,
+)
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -176,6 +180,36 @@ def test_a_token_made_for_another_account_is_refused(user, invited):
     response = sign_in(user).post(_url(invite, _token(invite, someone)))
 
     _assert_refused(response)
+    _assert_still_pending(invite, membership)
+
+
+def test_a_token_for_another_invite_is_refused(user, invited):
+    _, _, membership, invite = invited
+    _, _, other_membership, other_invite = _invite_into_another_org(user)
+    client = sign_in(user)
+
+    _assert_refused(client.get(_url(other_invite, _token(invite, user))))
+    _assert_refused(client.post(_url(other_invite, _token(invite, user))))
+    _assert_refused(client.post(_url(invite, _token(other_invite, user))))
+
+    _assert_still_pending(invite, membership)
+    _assert_still_pending(other_invite, other_membership)
+
+
+def test_other_account_link_tokens_are_refused(user, invited):
+    _, _, membership, invite = invited
+    client = sign_in(user)
+    offer_links = invite_token_generator.for_offer(invite)
+    mailbox_links = invite_token_generator.for_offer(invite, mailbox_only=True)
+    others = [
+        invite_token_generator.make_token(user),
+        f"offer-{offer_links.make_token(user)}",
+        f"mail-{mailbox_links.make_token(user)}",
+        default_token_generator.make_token(user),
+    ]
+
+    for token in others:
+        _assert_refused(client.post(_url(invite, token)))
     _assert_still_pending(invite, membership)
 
 
