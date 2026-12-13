@@ -518,7 +518,7 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 // Legacy org/static checks retain their mutable working view, including on
 // native routes. Selected checks use a separately owned original-wire view.
 func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
-	input := &CheckInput{Request: rc.Request, Metadata: rc.Metadata}
+	input := &CheckInput{Request: rc.Request, Metadata: rc.Metadata, CallerMetadataKeys: rc.CustomMetadataKeys}
 	if input.Request == nil {
 		input.Request = rc.GuardrailRequest
 	}
