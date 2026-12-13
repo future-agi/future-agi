@@ -61,7 +61,7 @@ OUTCOME_BUCKETS = {
 # Why a preview failed, as the setup page shows it. The worker records one of
 # these codes, never an error's own text.
 FAILURES: dict[str | None, str] = {
-    "license":"Topics isn't available to this organization.",
+    "license": "Topics isn't available to this organization.",
     "project_missing": "This project no longer exists.",
     "embeddings_unavailable": "Topics can't be found right now. Try again shortly.",
     "model_unavailable": "The sessions couldn't be read right now. Try again shortly.",
