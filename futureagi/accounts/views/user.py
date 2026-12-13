@@ -317,10 +317,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 currentOrganizationId=str(_login_org.id),
             )
 
-            # Signing in to an organization accepts every invite to it still
-            # pending for this address, an expired one too, and records the
-            # account that accepted them. The token pair above accepted only
-            # the unexpired invites.
+            # The account is already an active member of the organization it
+            # signs in to, so every invite to it still pending for this
+            # address, an expired one too, is marked accepted by this
+            # account. Invites to other organizations stay pending until the
+            # account follows the link in their email.
             from accounts.models.organization_invite import (
                 InviteStatus,
                 OrganizationInvite,

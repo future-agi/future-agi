@@ -35,11 +35,12 @@ export default function InviteJoinPage() {
   const { user, logout } = useAuthContext();
   const { switchOrganization } = useOrganization();
 
-  // "loading" | "ready" | "unavailable"
+  // "loading" | "ready" | "unavailable" | "retry"
   const [status, setStatus] = useState("loading");
   const [offer, setOffer] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [leaving, setLeaving] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,13 +51,19 @@ export default function InviteJoinPage() {
         setOffer(response?.data?.result || null);
         setStatus("ready");
       })
-      .catch(() => {
-        if (!cancelled) setStatus("unavailable");
+      .catch((error) => {
+        if (cancelled) return;
+        // Only the server's refusal means the link can't be used; a limit,
+        // a server error or no answer may pass, so the page offers a retry.
+        const code = error?.statusCode;
+        setStatus(
+          code === 429 || !code || code >= 500 ? "retry" : "unavailable",
+        );
       });
     return () => {
       cancelled = true;
     };
-  }, [inviteId, token]);
+  }, [inviteId, token, attempt]);
 
   const { mutate: join, isPending } = useMutation({
     mutationFn: () =>
@@ -103,11 +110,34 @@ export default function InviteJoinPage() {
       <Tile>{Ic.clock(20)}</Tile>
       <Head
         title="This invitation can’t be used"
-        sub="It may have expired, been cancelled or already been used, or it was sent to a different account than the one you’re signed in with."
+        sub="It may have expired, been cancelled or already been used, or it was sent to a different account than the one you’re signed in with. A sign-in through another organization’s single sign-on can’t accept it either."
       />
       {user?.email && <Alert kind="info">Signed in as {user.email}</Alert>}
       <Button variant="secondary" onClick={signInWithAnotherAccount}>
         Sign in with another account
+      </Button>
+      <div className="sg-row">
+        <LinkBtn onClick={() => navigate(paths.dashboard.root)}>
+          Go to dashboard
+        </LinkBtn>
+      </div>
+    </>
+  );
+
+  const renderRetry = (
+    <>
+      <Tile>{Ic.clock(20)}</Tile>
+      <Head
+        title="We couldn’t load this invitation"
+        sub="This is usually brief. Try again in a moment."
+      />
+      <Button
+        onClick={() => {
+          setStatus("loading");
+          setAttempt((count) => count + 1);
+        }}
+      >
+        Try again
       </Button>
       <div className="sg-row">
         <LinkBtn onClick={() => navigate(paths.dashboard.root)}>
@@ -163,6 +193,7 @@ export default function InviteJoinPage() {
   const renderContent = () => {
     if (status === "loading") return renderLoading;
     if (status === "unavailable") return renderUnavailable;
+    if (status === "retry") return renderRetry;
     return renderOffer;
   };
 

@@ -108,6 +108,30 @@ describe("following an invite link", () => {
     expect(mocks.post).toHaveBeenCalledWith("/join/invite-1/token-1");
   });
 
+  it.each([
+    ["a limit", { statusCode: 429 }],
+    ["a server error", { statusCode: 503 }],
+    ["no answer", new Error("Network Error")],
+  ])("offers a retry after %s, then shows the invite", async (_, failure) => {
+    mocks.get.mockRejectedValueOnce(failure).mockResolvedValue(OFFER);
+    const user = userEvent.setup();
+
+    renderPage();
+    expect(
+      await screen.findByRole("heading", {
+        name: /We couldn.t load this invitation/,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/This invitation can.t be used/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Join Acme" }),
+    ).toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it("says a refused link cannot be used, without naming the invited address", async () => {
     mocks.get.mockRejectedValue(REFUSED);
 

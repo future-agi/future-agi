@@ -183,6 +183,20 @@ def test_a_token_made_for_another_account_is_refused(user, invited):
     _assert_still_pending(invite, membership)
 
 
+def test_a_signed_out_request_neither_reads_nor_joins(user, invited):
+    _, _, membership, invite = invited
+    client = APIClient()
+    url = _url(invite, _token(invite, user))
+
+    for response in (client.get(url), client.post(url)):
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        ), response.content
+        assert "organization_name" not in response.content.decode()
+    _assert_still_pending(invite, membership)
+
+
 def test_a_token_for_another_invite_is_refused(user, invited):
     _, _, membership, invite = invited
     _, _, other_membership, other_invite = _invite_into_another_org(user)
