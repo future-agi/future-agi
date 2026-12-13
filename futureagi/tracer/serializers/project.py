@@ -15,6 +15,19 @@ from tracer.services.user_filter_capabilities import validate_users_filter_capab
 from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
 
 
+def validate_project_move(instance, destination):
+    """Do not carry previously stored span or trace fields into a redacting project."""
+    if instance is None or destination is None or instance.project_id == destination.pk:
+        return
+
+    from tracer.utils.create_otel_span import project_pii_redaction_enabled
+
+    if project_pii_redaction_enabled(destination):
+        raise serializers.ValidationError(
+            {"project": "Existing records cannot be moved into a redacting project."}
+        )
+
+
 class ProjectTagsField(JsonValueField):
     """A JSON value PostgreSQL jsonb can store, checked before it reaches the DB."""
 

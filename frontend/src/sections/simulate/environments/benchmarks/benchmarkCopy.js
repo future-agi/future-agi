@@ -4,13 +4,17 @@
 export const IMPORT_STEPS = [
   { key: "choose", number: 1, label: "Choose" },
   { key: "version", number: 2, label: "Version and tasks" },
-  { key: "check", number: 3, label: "Check" },
-  { key: "lock", number: 4, label: "Lock" },
+  { key: "check", number: 3, label: "Check and lock" },
 ];
 
 export const BENCHMARK_COPY = {
   importButton: "Import benchmark",
   dialogTitle: "Import public benchmark",
+  lockSectionTitle: "Lock as a release",
+  discardTitle: "Discard this import?",
+  discardBody:
+    "The benchmark, version, tasks and check results you set up here won't be kept. You'll start again from the beginning.",
+  discardConfirm: "Discard",
   dialogSubtitle:
     "Import a pinned upstream benchmark, verify score parity against its own grader, and lock it as a release.",
   viewerImport: "You don't have permission to import benchmarks.",
@@ -79,14 +83,20 @@ export function paritySummaryOf(parity) {
   return `${matched} of ${total} tasks score the same as upstream${refPart}, including ${knownLabel}`;
 }
 
-export function lockedParitySummaryOf(parity) {
+// The counts behind a locked release's "Matched" badge, without the verdict.
+export function lockedParityDetailOf(parity) {
   if (!parity) return "";
   const matched = parity.matched ?? 0;
   const total = parity.total ?? 0;
   const known = parity.knownFailures ?? 0;
   const knownLabel =
     known === 1 ? "1 known failure" : `${known} known failures`;
-  return `Matched · ${matched} of ${total}, including ${knownLabel}`;
+  return `${matched} of ${total}, including ${knownLabel}`;
+}
+
+export function lockedParitySummaryOf(parity) {
+  if (!parity) return "";
+  return `Matched · ${lockedParityDetailOf(parity)}`;
 }
 
 export const BENCHMARK_CATEGORIES = [

@@ -99,8 +99,16 @@ class TestLinearConnectionFollowsTheRequestOrganization:
         _linear_connection(org_a, ws_a, b"credentials-of-a")
         u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
 
-        # Asking for A resolves to B, which has no Linear connection.
+        # Asking for A, which they were removed from, is refused, and A's
+        # connection is never decrypted. The request is not moved to B either.
         response, decrypted = self._teams(signed_in(u, org_a, ws_a))
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.json()["code"] == "tenant_selection_unavailable"
+        assert decrypted == []
+
+        # Working in B, which has no Linear connection, reads as not connected.
+        response, decrypted = self._teams(signed_in(u, org_b, ws_b))
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert response.json()["result"]["connected"] is False

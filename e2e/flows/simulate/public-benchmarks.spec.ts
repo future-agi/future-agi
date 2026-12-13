@@ -132,7 +132,7 @@ test(
       browserChecks: [
         'the catalog lists τ-bench · Retail, τ-bench · Airline, and τ²-bench, and Continue stays disabled until a benchmark is selected',
         'switching to Subset of tasks displays the explicit warning that scores are for this subset, not the full benchmark',
-        'Distributed: Step 3 shows "sandbox failed before the guest entrypoint started" with an enabled Retry check button and Continue to lock disabled, and Close dismisses the dialog',
+        'Distributed: Step 3 shows "sandbox failed before the guest entrypoint started" with an enabled Retry check button and Lock release disabled, and Close dismisses the dialog',
         'Standalone: Step 3 renders the queued E2B status indicator with Checking… disabled while Close remains enabled and dismisses the dialog',
       ],
       backendChecks: [
@@ -439,7 +439,7 @@ test(
         failureAlert.getByRole('button', { name: 'Retry check', exact: true }),
       ).toBeEnabled({ timeout: UI_READY });
       await expect(
-        dialog.getByRole('button', { name: 'Continue to lock', exact: true }),
+        dialog.getByRole('button', { name: 'Lock release', exact: true }),
       ).toBeDisabled({ timeout: UI_READY });
 
       const closeBtn = dialog.getByRole('button', {

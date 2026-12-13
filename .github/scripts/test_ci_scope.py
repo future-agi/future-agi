@@ -1597,18 +1597,24 @@ class CandidateScope(unittest.TestCase):
                 self.assertTrue(
                     any(scope["matches"]((pattern,), path) for path in tracked)
                 )
-        # The suite's modules, as futureagi/tracer/tests/conftest.py marks them.
+        # The suite's modules, as futureagi/tracer/tests/conftest.py marks them
+        # via the single source of truth in futureagi/.ci/suite_paths.py.
         conftest = (ROOT / "futureagi/tracer/tests/conftest.py").read_text()
-        modules = ast.literal_eval(
-            re.search(r"^METRICS_SUITE_MODULES = (\(.*\))$", conftest, re.M).group(1)
+        self.assertIn(
+            "METRICS_SUITE_MODULES = _SUITE_PATHS.METRICS_SUITE_MODULES", conftest
         )
+        suite_paths = runpy.run_path(str(ROOT / "futureagi/.ci/suite_paths.py"))
+        modules = suite_paths["METRICS_SUITE_MODULES"]
         suite = [
             path.relative_to(ROOT).as_posix()
             for pattern in modules
             for path in (ROOT / "futureagi/tracer/tests").glob(pattern)
         ]
         self.assertTrue(suite)
-        for path in suite + ["futureagi/tracer/tests/conftest.py"]:
+        for path in suite + [
+            "futureagi/tracer/tests/conftest.py",
+            "futureagi/.ci/suite_paths.py",
+        ]:
             self.assertTrue(scope["matches"](scope["METRICS_INPUTS"], path.encode()), path)
         # Every frontend file a suite module names (a quoted "frontend/..."
         # literal) keeps the Metrics legs when it changes.

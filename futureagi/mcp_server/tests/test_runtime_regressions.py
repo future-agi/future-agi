@@ -94,6 +94,73 @@ def test_usage_never_persists_nested_provider_credentials(mcp_session):
     assert params["api_key"] == "secret-provider-key"
 
 
+@pytest.mark.django_db
+def test_usage_keeps_candidate_ids_and_token_counts_with_their_errors(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    epoch_id = str(uuid.uuid4())
+    candidate_id = str(uuid.uuid4())
+    record_usage(
+        mcp_session,
+        "make_epoch_candidate_default",
+        "epoch",
+        {"id": epoch_id, "candidate_id": candidate_id},
+        "error",
+        "Candidate refused by checks",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {"prompt_config": [{"configuration": {"max_tokens": 256}}]},
+        "error",
+        "Requested version not found",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "save_environment_drafts",
+        "epoch",
+        {"candidates": {"a": str(uuid.uuid4()), "b": str(uuid.uuid4())}},
+        "error",
+        "Drafts refused",
+        10,
+    )
+    epoch, prompt, drafts = mcp_session.usage_records.order_by("called_at")
+    assert epoch.request_params["candidate_id"] == candidate_id
+    assert epoch.error_message == "Candidate refused by checks"
+    config = prompt.request_params["prompt_config"][0]["configuration"]
+    assert config["max_tokens"] == 256
+    assert prompt.error_message == "Requested version not found"
+    assert "[Filtered]" not in drafts.request_params["candidates"].values()
+    assert drafts.error_message == "Drafts refused"
+
+
+@pytest.mark.django_db
+def test_usage_still_filters_token_names_with_unexpected_values(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {
+            "max_tokens": "sk-live-secret",
+            "candidate_id": "sk-live-secret",
+            "access_token": "sk-live-secret",
+        },
+        "error",
+        "Invalid sk-live-secret",
+        10,
+    )
+    record = mcp_session.usage_records.get()
+    assert record.request_params["max_tokens"] == "[Filtered]"
+    assert record.request_params["candidate_id"] == "[Filtered]"
+    assert record.request_params["access_token"] == "[Filtered]"
+    assert "sk-live-secret" not in record.error_message
+
+
 def test_minimal_dataset_request_has_a_valid_model_type():
     serializer = CreateEmptyDatasetRequestSerializer(
         data={"new_dataset_name": "MCP dataset"}
@@ -621,8 +688,12 @@ def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
         is_active=True,
     )
 
+    # Below organization Admin, a read with no workspace reads no rows, so the
+    # member never reaches the draft check: the template is not found, which
+    # this view answers with 404.
     response = _open_without_a_workspace(member, template)
-    assert response.status_code == 403
+    assert response.status_code == 404, response.data
+    assert "No PromptTemplate matches" in str(response.data)
     assert not _versions(template).exists()
 
     response = _open_without_a_workspace(admin, admin_template)

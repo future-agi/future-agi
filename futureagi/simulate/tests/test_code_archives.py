@@ -365,6 +365,7 @@ def test_a_build_preflight_reads_a_private_source_with_its_workspaces_connection
         1,
         [],
         [],
+        [],
     )
     # GitHub connections are org-level, so any workspace (or org-level check)
     # within the same organization can use the connected installation.
@@ -372,6 +373,7 @@ def test_a_build_preflight_reads_a_private_source_with_its_workspaces_connection
         [],
         [],
         1,
+        [],
         [],
         [],
     )

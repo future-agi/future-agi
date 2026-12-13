@@ -4,14 +4,17 @@ import { fireEvent, render, screen } from "src/utils/test-utils";
 import ExecutionDetailView from "../ExecutionDetailView";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 
-const { detailProps } = vi.hoisted(() => ({ detailProps: vi.fn() }));
+const { detailProps, invalidateQueries } = vi.hoisted(() => ({
+  detailProps: vi.fn(),
+  invalidateQueries: vi.fn(),
+}));
 
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useGetExecutionDetail: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries }),
 }));
 
 // Records the props it is given and shows which step it would read.
@@ -396,5 +399,32 @@ describe("ExecutionDetailView node output list", () => {
     });
     rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
     expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
+  });
+
+  it("refreshes a settled step's detail unless its read was refused", () => {
+    invalidateQueries.mockClear();
+    render(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+
+    // The planner's record is "success", a terminal status, so its detail is
+    // marked stale (ExecutionDetailView.jsx:72-88) through a filter whose
+    // predicate leaves out a refused read (:86; isNotRefusedQuery and
+    // isRefusedRead, utils/workflowExecution.js:36-43).
+    const refresh = invalidateQueries.mock.calls
+      .map(([filters]) => filters)
+      .find(({ queryKey }) => queryKey.includes("ne-plan"));
+    expect(refresh.queryKey).toEqual([
+      "agent-playground",
+      "node-execution-detail",
+      "exec-root",
+      "ne-plan",
+    ]);
+    // Query state as react-query hands it to the predicate.
+    const lastRead = (error) => ({ state: { error } });
+    expect(refresh.predicate(lastRead({ statusCode: 403 }))).toBe(false);
+    expect(refresh.predicate(lastRead({ response: { status: 404 } }))).toBe(
+      false,
+    );
+    expect(refresh.predicate(lastRead({ statusCode: 503 }))).toBe(true);
+    expect(refresh.predicate(lastRead(null))).toBe(true);
   });
 });
