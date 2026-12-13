@@ -834,6 +834,31 @@ export interface RBACMessageResponseApi {
   result: RBACMessageResultApi;
 }
 
+export interface InviteJoinPreviewResultApi {
+  /** @minLength 1 */
+  organization_name: string;
+  org_level: number;
+  /** @minLength 1 */
+  org_role: string;
+  invited_by: string;
+}
+
+export interface InviteJoinPreviewResponseApi {
+  status: boolean;
+  result: InviteJoinPreviewResultApi;
+}
+
+export interface InviteJoinResultApi {
+  organization_id: string;
+  /** @minLength 1 */
+  organization_name: string;
+}
+
+export interface InviteJoinResponseApi {
+  status: boolean;
+  result: InviteJoinResultApi;
+}
+
 export type InviteResendApiOrgLevel =
   (typeof InviteResendApiOrgLevel)[keyof typeof InviteResendApiOrgLevel];
 

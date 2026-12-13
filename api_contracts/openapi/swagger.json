@@ -2784,6 +2784,138 @@
             },
             "parameters": []
         },
+        "/accounts/organization/invite/join/{invite_id}/{token}/": {
+            "get": {
+                "operationId": "accounts_organization_invite_join_read",
+                "description": "GET  /accounts/organization/invite/join/{invite_id}/{token}/\n     What the invite offers the signed-in account it was sent to.\nPOST /accounts/organization/invite/join/{invite_id}/{token}/\n     Accept it: the signed-in account joins the organization.\n\nOnly the person's own signed-in session may join: not an API key, a\nconnected app, a session support started for them, or a session scoped\nto a SAML organization.\n\nA resend refreshes the same offer, so by design a link from an earlier\nemail for that offer stays valid while the link lasts and the offer is\npending.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InviteJoinPreviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "accounts_organization_invite_join_create",
+                "description": "GET  /accounts/organization/invite/join/{invite_id}/{token}/\n     What the invite offers the signed-in account it was sent to.\nPOST /accounts/organization/invite/join/{invite_id}/{token}/\n     Accept it: the signed-in account joins the organization.\n\nOnly the person's own signed-in session may join: not an API key, a\nconnected app, a session support started for them, or a session scoped\nto a SAML organization.\n\nA resend refreshes the same offer, so by design a link from an earlier\nemail for that offer stays valid while the link lasts and the offer is\npending.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountsEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InviteJoinResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "invite_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "token",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/accounts/organization/invite/resend/": {
             "post": {
                 "operationId": "accounts_organization_invite_resend_create",
@@ -132655,6 +132787,86 @@
                 },
                 "result": {
                     "$ref": "#/definitions/RBACMessageResult"
+                }
+            }
+        },
+        "InviteJoinPreviewResult": {
+            "required": [
+                "organization_name",
+                "org_level",
+                "org_role",
+                "invited_by"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_name": {
+                    "title": "Organization name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "org_level": {
+                    "title": "Org level",
+                    "type": "integer"
+                },
+                "org_role": {
+                    "title": "Org role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "invited_by": {
+                    "title": "Invited by",
+                    "type": "string"
+                }
+            }
+        },
+        "InviteJoinPreviewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteJoinPreviewResult"
+                }
+            }
+        },
+        "InviteJoinResult": {
+            "required": [
+                "organization_id",
+                "organization_name"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "organization_name": {
+                    "title": "Organization name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "InviteJoinResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteJoinResult"
                 }
             }
         },

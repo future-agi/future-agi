@@ -47,6 +47,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/accounts/organization/2fa-policy/": ["get", "put"],
       "/accounts/organization/invite/": ["post"],
       "/accounts/organization/invite/cancel/": ["delete"],
+      "/accounts/organization/invite/join/{invite_id}/{token}/": [
+        "get",
+        "post",
+      ],
       "/accounts/organization/invite/resend/": ["post"],
       "/accounts/organization/members/": ["get"],
       "/accounts/organization/members/reactivate/": ["post"],
@@ -2168,6 +2172,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/accounts/organization/2fa-policy/": ["get", "put"],
   "/accounts/organization/invite/": ["post"],
   "/accounts/organization/invite/cancel/": ["delete"],
+  "/accounts/organization/invite/join/{invite_id}/{token}/": ["get", "post"],
   "/accounts/organization/invite/resend/": ["post"],
   "/accounts/organization/members/": ["get"],
   "/accounts/organization/members/reactivate/": ["post"],

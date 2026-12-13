@@ -1435,6 +1435,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/organization/invite/join/{invite_id}/{token}/": {
+      get: {
+        operationId: "accounts_organization_invite_join_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InviteJoinPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "accounts_organization_invite_join_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountsEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InviteJoinResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/organization/invite/resend/": {
       post: {
         operationId: "accounts_organization_invite_resend_create",
@@ -109815,6 +109879,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InviteJoinPreviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/InviteJoinPreviewResult",
+        },
+      },
+    },
+    InviteJoinResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/InviteJoinResult",
+        },
+      },
+    },
     InviteResend: {
       required: ["invite_id"],
       type: "object",
@@ -166915,6 +167005,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/InviteLink",
           },
+        },
+      },
+    },
+    InviteJoinPreviewResult: {
+      required: ["organization_name", "org_level", "org_role", "invited_by"],
+      type: "object",
+      properties: {
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+          minLength: 1,
+        },
+        org_level: {
+          title: "Org level",
+          type: "integer",
+        },
+        org_role: {
+          title: "Org role",
+          type: "string",
+          minLength: 1,
+        },
+        invited_by: {
+          title: "Invited by",
+          type: "string",
+        },
+      },
+    },
+    InviteJoinResult: {
+      required: ["organization_id", "organization_name"],
+      type: "object",
+      properties: {
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+          minLength: 1,
         },
       },
     },

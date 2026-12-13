@@ -984,6 +984,8 @@ import type {
   InviteCancelApi,
   InviteCreateApi,
   InviteCreateResponseApi,
+  InviteJoinPreviewResponseApi,
+  InviteJoinResponseApi,
   InviteResendApi,
   IssuedLicenseResponseApi,
   JudgeAgreementResponseApi,
@@ -5898,6 +5900,187 @@ export const accountsOrganizationInviteCancelDelete = async (
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(inviteCancelApi),
+    },
+  );
+};
+
+export type accountsOrganizationInviteJoinReadResponse200 = {
+  data: InviteJoinPreviewResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteJoinReadResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteJoinReadResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteJoinReadResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteJoinReadResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteJoinReadResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteJoinReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteJoinReadResponseSuccess =
+  accountsOrganizationInviteJoinReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteJoinReadResponseError = (
+  | accountsOrganizationInviteJoinReadResponse400
+  | accountsOrganizationInviteJoinReadResponse401
+  | accountsOrganizationInviteJoinReadResponse403
+  | accountsOrganizationInviteJoinReadResponse404
+  | accountsOrganizationInviteJoinReadResponse500
+  | accountsOrganizationInviteJoinReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteJoinReadResponse =
+  | accountsOrganizationInviteJoinReadResponseSuccess
+  | accountsOrganizationInviteJoinReadResponseError;
+
+export const getAccountsOrganizationInviteJoinReadUrl = (
+  inviteId: string,
+  token: string,
+) => {
+  return `/accounts/organization/invite/join/${inviteId}/${token}/`;
+};
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const accountsOrganizationInviteJoinRead = async (
+  inviteId: string,
+  token: string,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteJoinReadResponse> => {
+  return apiMutator<accountsOrganizationInviteJoinReadResponse>(
+    getAccountsOrganizationInviteJoinReadUrl(inviteId, token),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsOrganizationInviteJoinCreateResponse200 = {
+  data: InviteJoinResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteJoinCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteJoinCreateResponseSuccess =
+  accountsOrganizationInviteJoinCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteJoinCreateResponseError = (
+  | accountsOrganizationInviteJoinCreateResponse400
+  | accountsOrganizationInviteJoinCreateResponse401
+  | accountsOrganizationInviteJoinCreateResponse403
+  | accountsOrganizationInviteJoinCreateResponse404
+  | accountsOrganizationInviteJoinCreateResponse500
+  | accountsOrganizationInviteJoinCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse =
+  | accountsOrganizationInviteJoinCreateResponseSuccess
+  | accountsOrganizationInviteJoinCreateResponseError;
+
+export const getAccountsOrganizationInviteJoinCreateUrl = (
+  inviteId: string,
+  token: string,
+) => {
+  return `/accounts/organization/invite/join/${inviteId}/${token}/`;
+};
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const accountsOrganizationInviteJoinCreate = async (
+  inviteId: string,
+  token: string,
+  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteJoinCreateResponse> => {
+  return apiMutator<accountsOrganizationInviteJoinCreateResponse>(
+    getAccountsOrganizationInviteJoinCreateUrl(inviteId, token),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountsEmptyRequestApi),
     },
   );
 };
