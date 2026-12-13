@@ -4,6 +4,7 @@ Note: OTel imports are lazy to avoid slow startup when OTEL_ENABLED=false.
 """
 
 import os
+import sys
 from typing import TYPE_CHECKING, Optional
 
 import structlog
@@ -22,8 +23,29 @@ def _str_to_bool(val: Optional[str]) -> bool:
     return val.lower() not in ("false", "0", "no", "off", "disabled")
 
 
+def _is_test_settings() -> bool:
+    """Return True when Django is configured with the test settings module."""
+    if os.getenv("DJANGO_SETTINGS_MODULE") == "tfc.settings.test":
+        return True
+    if "tfc.settings.test" in sys.modules:
+        return True
+    django_conf = sys.modules.get("django.conf")
+    settings = getattr(django_conf, "settings", None)
+    if settings is None or not settings.configured:
+        return False
+    return bool(getattr(settings, "TESTING", False))
+
+
+def _resolve_otel_enabled() -> bool:
+    """Resolve OTEL_ENABLED from the environment, defaulting off in test runs."""
+    raw = os.getenv("OTEL_ENABLED")
+    if raw is not None and raw.strip():
+        return _str_to_bool(raw.strip())
+    return not _is_test_settings()
+
+
 # Global flag to check if OTel is enabled
-OTEL_ENABLED = _str_to_bool(os.getenv("OTEL_ENABLED", "true"))
+OTEL_ENABLED = _resolve_otel_enabled()
 
 # Singleton for initialized state
 _initialized = False
