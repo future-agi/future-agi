@@ -1102,9 +1102,14 @@ class TestEngineModelCalls:
         gateway.assert_not_called()
 
     def test_a_deleted_environment_s_fix_makes_no_billed_model_call(
-        self, source_run, gateway, billed, temporal, django_capture_on_commit_callbacks
+        self,
+        api_client,
+        source_run,
+        gateway,
+        billed,
+        temporal,
+        django_capture_on_commit_callbacks,
     ):
-        from simulate.services import agent_fix_models
         from simulate.services.hosted_harness import delete_environment
 
         fix_run = _armed(_fix_run(source_run))
@@ -1113,14 +1118,12 @@ class TestEngineModelCalls:
             django_capture_on_commit_callbacks(execute=True),
         ):
             delete_environment(source_run.environment)
-        body = json.dumps({"model": ENGINE_MODEL, "messages": []}).encode()
 
-        with pytest.raises(HostedHarnessError) as refused:
-            agent_fix_models.complete(fix_run, body)
+        response = self._complete(api_client, fix_run)
 
-        assert (refused.value.code, refused.value.status_code) == (
-            "fix_run_not_running",
+        assert (response.status_code, response.json()["error"]) == (
             409,
+            "fix_run_not_running",
         )
         fix_run.refresh_from_db()
         assert fix_run.state == AgentFixRun.State.STOPPING

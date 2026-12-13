@@ -17,6 +17,7 @@ from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
+    AgentFixRun,
     AgentVersion,
     CallExecution,
     EvidenceImport,
@@ -4258,18 +4259,18 @@ def delete_environment(
     """Hide an environment and request cleanup for every live hosted sandbox. One still
     waiting for its design to be approved never started, so it is closed in place. Its
     active Epoch is asked to stop, so its engine makes no more billed model calls."""
-    from simulate.models import AgentFixRun
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
     parent_cancel_id = None
-    active_fixes = AgentFixRun.no_workspace_objects.filter(
-        environment_id=job.id, state__in=AgentFixRun.ACTIVE_STATES
-    ).order_by("id")
     with transaction.atomic():
         # The Epochs before the environment: an engine's check run locks its Epoch, then
         # the environment, and the same order here cannot deadlock with it.
-        list(active_fixes.select_for_update())
+        active_fixes = list(
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(environment_id=job.id, state__in=AgentFixRun.ACTIVE_STATES)
+            .order_by("id")
+        )
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
@@ -4297,7 +4298,7 @@ def delete_environment(
         # Once the environment is gone its Epoch can no longer be reached to stop it.
         from simulate.services.agent_fix_runs import request_stop
 
-        for fix_run in list(active_fixes):
+        for fix_run in active_fixes:
             request_stop(fix_run)
 
         # Its evidence imports go with it, and a transcript's stored text with them.
@@ -4499,7 +4500,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             )
             return locked
         locked.cancel_requested_at = timezone.now()
-        locked.cancel_reason = reason
+        # Once a delete has claimed the job, later cancellations (such as an Epoch
+        # closing its open check runs) must not clear DELETE_CANCEL_REASON or
+        # finish_deferred_delete will skip hiding the finished child.
+        if locked.cancel_reason != DELETE_CANCEL_REASON:
+            locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
         locked.cancel_confirmed_by = ""
         locked.state = HostedHarnessJob.State.CLEANING_UP
