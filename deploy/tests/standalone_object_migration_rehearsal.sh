@@ -25,8 +25,12 @@
 #       hold only the seeded keys; the bucket policy is v1.66.0's or none (the
 #       copier leaves out a policy VersityGW refuses, and the app writes one).
 #   (c) migrate-object-store again: nothing to do, exit 0.
-#   (e) --restore-legacy, then FROM's MinIO: every seeded object reads back, and
-#       MinIO's tree outside .minio.sys is as it was before the migration.
+#   (e) --restore-legacy, then FROM's MinIO as v1.66.0 runs it: every seeded
+#       object reads back with the same sha256, size, content type and
+#       metadata, listings hold only the seeded keys, the bucket policy is
+#       v1.66.0's, and MinIO's tree outside .minio.sys (owner, mode, sha256),
+#       /data/objects' own mode and owner included, is as it was before the
+#       migration.
 #   (d) migrate-object-store stopped (docker kill) during the copy, then run
 #       again: it completes with (b)'s manifest, and (b)'s read-back passes.
 #   (f) a volume with too little free space: refused (exit 3), nothing changed.
@@ -185,6 +189,14 @@ manifest_of() {
   on_volume "$VOLUME" 'cat /data/objects-migration/manifest.jsonl' | sort -u
 }
 
+# listing file: the mode and owner of the listed directory itself, from the
+# row `tree --strict` writes for it (path ".").
+root_row() {
+  local row
+  row=$(grep -m1 "^\.$(printf '\t')" "$1") || return 1
+  cut -f5,6 <<<"$row"
+}
+
 log "FROM $FROM_IMAGE"
 log "TO $TO_IMAGE"
 docker image inspect "$TO_IMAGE" >/dev/null 2>&1 || fail "there is no image $TO_IMAGE"
@@ -217,30 +229,35 @@ tree "$VOLUME" objects --skip .minio.sys > "$WORK/legacy-data.txt"
 # The object store program runs as `objects`, which cannot look inside this
 # root-owned 0700 /data/objects: only bin/start, which finds .minio.sys as
 # root, can tell it to refuse.
-# --strict lists /data/objects itself first, as "."; fields 5 and 6 are its
-# mode and owner.
-IFS= read -r root_row < "$WORK/legacy-tree.txt"
-[ "$(cut -f1,5,6 <<<"$root_row")" = "$(printf '.\t0o700\t0:0')" ] \
-  || fail "(a) v1.66.0 did not leave /data/objects root-owned with mode 0700: $root_row"
+[ "$(root_row "$WORK/legacy-tree.txt")" = "$(printf '0o700\t0:0')" ] \
+  || fail "(a) v1.66.0 did not leave /data/objects root-owned with mode 0700"
 guard="$PROJECT-guard"
 docker run -d --name "$guard" --label "$LABEL=$ID" --network none \
   --env-file "$WORK/store.env" -v "$VOLUME:/data" "$TO_IMAGE" >/dev/null
+guard_failed() {
+  printf '%s\n' "$logs" | tail -n 40 >&2
+  fail "(a) $1"
+}
 logs=""
 for _ in $(seq 1 180); do
   logs=$(docker logs "$guard" 2>&1 || true)
   ! grep -qxF -- "$GUARD_MESSAGE" <<<"$logs" || break
   sleep 1
 done
-grep -qxF -- "$GUARD_MESSAGE" <<<"$logs" || {
-  printf '%s\n' "$logs" | tail -n 40 >&2
-  fail "(a) TO's start on the MinIO tree does not log the migration message as one line"
-}
-# The container may have stopped since (other programs need Postgres); its
-# processes are checked while it runs.
-if [ "$(docker inspect --format '{{.State.Running}}' "$guard")" = true ]; then
-  procs=$(docker exec "$guard" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null; true' || true)
-  ! grep -qx versitygw <<<"$procs" || fail "(a) VersityGW runs on the MinIO tree"
-fi
+grep -qxF -- "$GUARD_MESSAGE" <<<"$logs" \
+  || guard_failed "TO's start on the MinIO tree does not log the migration message as one line"
+# A wrapper that exited instead of waiting would be started again by
+# supervisord within seconds, and log the message again.
+sleep 5
+logs=$(docker logs "$guard" 2>&1 || true)
+logged=$(grep -cxF -- "$GUARD_MESSAGE" <<<"$logs" || true)
+[ "$logged" -eq 1 ] \
+  || guard_failed "the migration message was logged $logged times: the start wrapper did not wait"
+[ "$(docker inspect --format '{{.State.Running}}' "$guard")" = true ] \
+  || guard_failed "TO's container stopped on the MinIO tree"
+procs=$(docker exec "$guard" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null; true') \
+  || guard_failed "cannot list the processes of TO's container"
+! grep -qx versitygw <<<"$procs" || guard_failed "VersityGW runs on the MinIO tree"
 docker rm -f "$guard" >/dev/null
 tree "$VOLUME" objects --strict > "$WORK/after-guard.txt"
 if ! cmp -s "$WORK/legacy-tree.txt" "$WORK/after-guard.txt"; then
@@ -285,6 +302,11 @@ on_volume "$VOLUME" 'test -f /data/objects/.minio.sys/format.json &&
   test -d /data/objects.versity-post-migration &&
   test -f /data/objects-migration.restored/DONE && ! test -e /data/objects-migration' \
   || fail "(e) the MinIO tree is not back in place"
+# /data/objects itself, as --restore-legacy left it (before the old MinIO's
+# start sets its mode): the mode and owner it had before the migration.
+tree "$VOLUME" objects --strict > "$WORK/restored-tree.txt"
+[ "$(root_row "$WORK/restored-tree.txt")" = "$(root_row "$WORK/legacy-tree.txt")" ] \
+  || fail "(e) /data/objects does not have its mode and owner from before the migration"
 start_from_minio "$VOLUME" "$PROJECT-from"
 if ! helper "$NET" "$TO_IMAGE" check --endpoint minio:9000 --seed /work/seed.json \
     --policy same > "$WORK/check-e.txt" 2>&1; then
@@ -297,7 +319,7 @@ if ! cmp -s "$WORK/legacy-data.txt" "$WORK/restored-data.txt"; then
   diff "$WORK/legacy-data.txt" "$WORK/restored-data.txt" | head -n 20 >&2 || true
   fail "(e) MinIO's tree differs from before the migration"
 fi
-pass "(e) after --restore-legacy v1.66.0's MinIO serves every seeded object, and its tree is as before"
+pass "(e) after --restore-legacy v1.66.0's MinIO serves every seeded object, and its tree, /data/objects itself included, is as before"
 
 # ---- (d) a copy stopped half way, then run again ----------------------------
 migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
