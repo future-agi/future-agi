@@ -176,7 +176,9 @@ class HostedHarnessGatewayWorkflow:
                         "cancel_hosted_harness_attempt",
                         attempt_input,
                         task_queue=QUEUE_RUNNER,
-                        start_to_close_timeout=timedelta(minutes=4),
+                        # Fits the guest's 120 s shutdown window and the delete; see
+                        # the budget above _CANCEL_SEAL_CAP_SECONDS.
+                        start_to_close_timeout=timedelta(minutes=6),
                         retry_policy=RetryPolicy(maximum_attempts=3),
                         result_type=HostedHarnessPollOutput,
                     )

@@ -355,7 +355,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	if resp.StatusCode >= 400 {
 		resp.Body.Close()
 		p.releaseSemaphore()
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, models.UpstreamRejectionMessage(resp.StatusCode))
+		return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil

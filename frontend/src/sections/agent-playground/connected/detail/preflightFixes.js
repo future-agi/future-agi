@@ -66,8 +66,9 @@ const keyText = (failure, label, keysShown) => {
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
   if (check.status === "in_progress") {
+    const verb = version?.checkStep === "reading" ? "read" : "checked";
     return {
-      text: `${version?.label ?? "This version"} is still being checked. This updates on its own.`,
+      text: `${version?.label ?? "This version"} is still being ${verb}. This updates on its own.`,
       action: null,
     };
   }

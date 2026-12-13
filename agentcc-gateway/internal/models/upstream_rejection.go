@@ -6,18 +6,18 @@ import (
 )
 
 // NativeRelayStatusError accepts only 2xx responses. Provider error statuses
-// keep their HTTP meaning; any other non-success status becomes a 502.
+// keep their HTTP meaning and map to UpstreamRejection; any other non-success
+// status becomes a 502.
 func NativeRelayStatusError(status int) *APIError {
 	if status >= http.StatusOK && status < http.StatusMultipleChoices {
 		return nil
 	}
-	errType, message := upstreamRejectionText(status)
+	if status >= 400 && status < 600 {
+		return UpstreamRejection(status)
+	}
+	_, message := upstreamRejectionText(status)
 	err := ErrUpstreamProvider(status, message)
 	err.UpstreamStatus = status
-	if status >= 400 && status < 600 {
-		err.Status = status
-		err.Type = errType
-	}
 	return err
 }
 

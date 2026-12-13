@@ -243,7 +243,7 @@ const ALL_CATALOG_ITEMS = [
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
     keywords: "upload folder files local code",
-    setup: { panel: "upload", title: "Upload a folder", flush: true },
+    setup: { panel: "upload", title: "Upload a folder or ZIP", flush: true },
   },
   hosted(
     "vapi",
@@ -363,6 +363,17 @@ const ALL_CATALOG_ITEMS = [
     channels: ["chat"],
     setup: { panel: "cuaEndpoint", title: "Remote CUA endpoint" },
   },
+  {
+    id: "url_to_gym",
+    tab: "other",
+    name: "Website URL (URL-to-Gym)",
+    next: "Capture a live website into a sealed, RL-ready offline environment",
+    icon: "solar:global-linear",
+    keywords: "website url gym capture replay hybrid clone browser cua",
+    // Builds an environment from a website URL rather than connecting an external agent.
+    channels: [],
+    setup: { panel: "urlToGym", title: "Website URL (URL-to-Gym)" },
+  },
   closed(
     "sierra",
     "Sierra",
@@ -408,6 +419,7 @@ const LIVE_IN_PROD = new Set([
   "livekit",
   "phone",
   "cua_endpoint",
+  "url_to_gym",
 ]);
 
 export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>
