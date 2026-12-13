@@ -17,20 +17,13 @@ export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
     storageMode === "off";
   if (!isOff) return null;
 
-  const contentMode =
-    typeof logging?.content_mode === "string" && logging.content_mode.trim()
-      ? logging.content_mode.trim()
-      : null;
-
   return (
     <Alert
       severity="info"
       data-testid="request-logging-off-banner"
       sx={sx}
     >
-      Request logging is off: requests are not stored.
-      {contentMode ? ` Mode: ${contentMode}.` : ""}{" "}
-      Check{" "}
+      Request logging is off, so new requests aren&apos;t stored. Check{" "}
       <Link
         component={RouterLink}
         href={paths.dashboard.gateway.settings}
@@ -48,7 +41,6 @@ RequestLoggingOffBanner.propTypes = {
   logging: PropTypes.shape({
     request_logging: PropTypes.bool,
     storage_mode: PropTypes.string,
-    content_mode: PropTypes.string,
   }),
   storageMode: PropTypes.string,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),

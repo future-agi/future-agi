@@ -38,13 +38,13 @@ describe("SourceStatus hosted deployment states", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows disabled-hosting guidance when UNAVAILABLE carries a disabled code", () => {
+  it("shows disabled-hosting guidance when the session exchange says Omega isn't available here", () => {
     const status = hostedStatus({
       isError: true,
       error: new OmegaError({
         state: OMEGA_STATE.UNAVAILABLE,
         status: 503,
-        code: "not_configured",
+        code: "session_exchange_unavailable",
       }),
     });
 
@@ -56,23 +56,65 @@ describe("SourceStatus hosted deployment states", () => {
     expect(screen.getByRole("link", { name: "Open Studio" })).toBeInTheDocument();
   });
 
-  it("shows workspace-access guidance and Open Studio without Retry on REFUSED", () => {
+  it.each([
+    ["no answer", null],
+    ["a 502", 502],
+  ])(
+    "reads the session exchange's %s as a load failure, not hosting off",
+    (_label, status) => {
+      const result = hostedStatus({
+        isError: true,
+        error: new OmegaError({
+          state: OMEGA_STATE.UNAVAILABLE,
+          status,
+          code: "session_exchange_unavailable",
+        }),
+      });
+
+      render(<SourceStatusCard status={result} onRetry={vi.fn()} />);
+      expect(
+        screen.getByText("Hosted agents couldn't load."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/not enabled on this deployment/i),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("says why a refusal happened in the refusal's own words, with Retry and Open Studio", () => {
+    const message =
+      "Omega couldn't confirm your Future AGI sign-in. Try again in a moment.";
     const status = hostedStatus({
       isError: true,
       error: new OmegaError({
         state: OMEGA_STATE.REFUSED,
-        status: 403,
+        status: 401,
+        code: "unauthenticated",
+        message,
       }),
     });
 
     render(<SourceStatusCard status={status} onRetry={vi.fn()} />);
+    expect(screen.getByText(message)).toBeInTheDocument();
     expect(
-      screen.getByText(/workspace access does not include hosted agents/i),
-    ).toBeInTheDocument();
+      screen.queryByText(/workspace access does not include hosted agents/i),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Studio" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Retry hosted agents" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Retry hosted agents" }),
+    ).toBeInTheDocument();
+  });
+
+  it("uses the shared access sentence for a refusal that sent no words of its own", () => {
+    const status = hostedStatus({
+      isError: true,
+      error: new OmegaError({ state: OMEGA_STATE.REFUSED, status: 403 }),
+    });
+
+    render(<SourceStatusCard status={status} onRetry={vi.fn()} />);
+    expect(
+      screen.getByText(/Ask a workspace owner or admin if you need access\./),
+    ).toBeInTheDocument();
   });
 
   it("keeps transient error copy and Retry while exposing Setup guide and Open Studio on generic UNAVAILABLE", () => {

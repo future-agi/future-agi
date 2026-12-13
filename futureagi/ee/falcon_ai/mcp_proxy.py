@@ -10,7 +10,7 @@ import structlog
 from django.conf import settings
 from django.utils import timezone
 
-from agentcc.services.credential_manager import decrypt_token
+from agentcc.services.credential_manager import decrypt_token  # noqa: F401
 from ee.falcon_ai import outbound
 from ee.falcon_ai._ssrf_compat import (
     EndpointPolicy,
@@ -27,7 +27,7 @@ from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
 
-_ORIG_DECRYPT_TOKEN = decrypt_token
+_DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
 
 TOKEN_REFRESH_TIMEOUT = "The connector's token refresh timed out."
@@ -324,24 +324,27 @@ class MCPConnectorProxy:
         if before_send:
             before_send()
         check_connector_call_address(url)
+        req_headers = {**(headers or {}), "Accept-Encoding": "identity"}
         with outbound.client(self._background_timeout(timeout)) as client:
-            response = client.post(url, json=init_payload, headers=headers)
-        response.raise_for_status()
-        session_id = response.headers.get("mcp-session-id")
+            with client.stream(
+                "POST", url, json=init_payload, headers=req_headers
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
-        # Send initialized notification (no id = notification)
-        notif_payload = {
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized",
-        }
-        notif_headers = {**headers}
-        if session_id:
-            notif_headers["Mcp-Session-Id"] = session_id
-        self._check_background()
-        if before_send:
-            before_send()
-        with outbound.client(self._background_timeout(timeout)) as client:
-            client.post(url, json=notif_payload, headers=notif_headers)
+            # Send initialized notification (no id = notification)
+            notif_payload = {
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized",
+            }
+            notif_headers = {**req_headers}
+            if session_id:
+                notif_headers["Mcp-Session-Id"] = session_id
+            self._check_background()
+            if before_send:
+                before_send()
+            with client.stream("POST", url, json=notif_payload, headers=notif_headers):
+                pass
 
         return session_id
 
@@ -361,33 +364,37 @@ class MCPConnectorProxy:
             },
         }
         check_connector_call_address(url)
+        req_headers = {**(headers or {}), "Accept-Encoding": "identity"}
         async with outbound.async_client(self._background_timeout(timeout)) as client:
             await self._check_background_async()
             if before_send:
                 await before_send()
-            response = await client.post(
+            async with client.stream(
+                "POST",
                 url,
                 json=init_payload,
-                headers=headers,
-            )
-            response.raise_for_status()
-            session_id = response.headers.get("mcp-session-id")
+                headers=req_headers,
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
             notif_payload = {
                 "jsonrpc": "2.0",
                 "method": "notifications/initialized",
             }
-            notif_headers = {**headers}
+            notif_headers = {**req_headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
             await self._check_background_async()
             if before_send:
                 await before_send()
-            await client.post(
+            async with client.stream(
+                "POST",
                 url,
                 json=notif_payload,
                 headers=notif_headers,
-            )
+            ):
+                pass
 
             return session_id
 
@@ -662,9 +669,7 @@ class MCPConnectorProxy:
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
 
-            saved = await database_sync_to_async(self._save_discovery)(
-                connector, tools
-            )
+            saved = await database_sync_to_async(self._save_discovery)(connector, tools)
             if saved is False:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
@@ -897,7 +902,7 @@ class MCPConnectorProxy:
                 error="MCP request failed",
             )
             return {
-                "content": "MCP tool call failed",
+                "content": _tool_call_error_content(error),
                 "is_error": True,
             }
 
@@ -953,16 +958,17 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type in ("api_key", "bearer"):
+            # A header name the outbound client will not send carries no
+            # credential, so the stored secret is not decrypted for it.
             if connector.auth_type == "api_key" and not outbound.header_name_allowed(
                 connector.auth_header_name
             ):
                 return headers
-            decrypt_fn = (
-                decrypt_token
-                if decrypt_token is not _ORIG_DECRYPT_TOKEN
-                else decrypt_falcon_token
+            value = (
+                decrypt_token(connector.auth_header_value)
+                if decrypt_token is not _DEFAULT_DECRYPT_TOKEN
+                else decrypt_falcon_token(connector.auth_header_value)
             )
-            value = decrypt_fn(connector.auth_header_value)
             if not value:
                 raise FalconCredentialError("Connector credential is missing")
             if connector.auth_type == "api_key":
