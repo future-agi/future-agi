@@ -44,12 +44,7 @@ export default function FalconAIFab() {
     if (!falconAllowed) return undefined;
 
     const handleKeyDown = (e) => {
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === "k"
-      ) {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === "k") {
         e.preventDefault();
         e.stopPropagation();
         openFalconAI();

@@ -14,7 +14,9 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
+    PLATFORM_ALLOWED_IPS,
     PLATFORM_SPEECH_RELAY,
+    key_allowed_ips,
     platform_key_metadata,
     platform_speech_relay,
 )
@@ -87,6 +89,7 @@ def gateway_key_payload(key):
         "key_prefix": key.key_prefix,
         "models": key.allowed_models or [],
         "providers": key.allowed_providers or [],
+        "allowed_ips": key_allowed_ips(key.metadata),
         "metadata": metadata,
         "metadata_enforcement": key.metadata_enforcement,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
@@ -114,6 +117,7 @@ def provision_key(
     project=None,
     models=None,
     providers=None,
+    allowed_ips=None,
     metadata=None,
     organization=None,
     metadata_enforcement="off",
@@ -141,6 +145,7 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
+        allowed_ips=allowed_ips,
         metadata=platform_key_metadata(
             metadata, org.id if org else None, user_id=user.pk if user else None
         ),
@@ -182,7 +187,11 @@ def provision_key(
                 "status": AgentccAPIKey.ACTIVE,
                 "allowed_models": result.get("models") or [],
                 "allowed_providers": result.get("providers") or [],
-                "metadata": gw_metadata,
+                "metadata": (
+                    {**gw_metadata, PLATFORM_ALLOWED_IPS: list(allowed_ips)}
+                    if allowed_ips
+                    else gw_metadata
+                ),
                 "metadata_enforcement": metadata_enforcement,
                 "deleted": False,
             },
@@ -223,6 +232,7 @@ def update_key(api_key, **kwargs):
     Update an API key on the Go gateway and update the local record.
     Accepted kwargs: name, owner, models, providers, metadata.
     """
+    existing_allowed_ips = key_allowed_ips(api_key.metadata)
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
         # the key's own org_id and never a reserved name: the person a key
@@ -241,6 +251,15 @@ def update_key(api_key, **kwargs):
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
                 PLATFORM_SPEECH_RELAY
             ]
+        if existing_allowed_ips and "allowed_ips" not in kwargs:
+            kwargs["metadata"][PLATFORM_ALLOWED_IPS] = existing_allowed_ips
+    if "allowed_ips" in kwargs:
+        target_meta = dict(kwargs.get("metadata") or api_key.metadata or {})
+        if kwargs["allowed_ips"]:
+            target_meta[PLATFORM_ALLOWED_IPS] = list(kwargs["allowed_ips"])
+        else:
+            target_meta.pop(PLATFORM_ALLOWED_IPS, None)
+        kwargs["metadata"] = target_meta
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
@@ -248,6 +267,7 @@ def update_key(api_key, **kwargs):
         "owner": "owner",
         "allowed_models": "models",
         "allowed_providers": "providers",
+        "allowed_ips": "allowed_ips",
         "metadata": "metadata",
         "metadata_enforcement": "metadata_enforcement",
     }
@@ -255,7 +275,10 @@ def update_key(api_key, **kwargs):
         if local_field in kwargs:
             gw_kwargs[gw_field] = kwargs[local_field]
     if "metadata" in kwargs:
-        gw_kwargs["metadata"] = gw_metadata
+        if "gw_metadata" in locals():
+            gw_kwargs["metadata"] = gw_metadata
+        else:
+            gw_kwargs.pop("metadata", None)
 
     if kwargs.get("metadata_enforcement", "off") != "off" and api_key.organization_id:
         from agentcc.services.org_config_service import get_or_create_org_config
@@ -307,6 +330,57 @@ def revoke_key(api_key):
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
+
+
+def revoke_user_keys(user_id, organization_id):
+    """Revoke all active gateway API keys owned by ``user_id`` in ``organization_id``.
+
+    Marks keys locally as REVOKED immediately (security-first) and pushes each
+    revocation to the Go gateway. Gateway errors are logged so member removal
+    or deactivation never fails closed on a transient gateway outage.
+    Returns ``(revoked_count, gateway_failures)``.
+    """
+    active_keys = list(
+        AgentccAPIKey.no_workspace_objects.filter(
+            user_id=user_id,
+            organization_id=organization_id,
+            status=AgentccAPIKey.ACTIVE,
+            deleted=False,
+        )
+    )
+    if not active_keys:
+        return 0, 0
+
+    from accounts.models.audit_log import AuditAction, AuditScope
+    from tfc.utils.audit import log_audit
+
+    revoked_count = 0
+    gateway_failures = 0
+    for api_key in active_keys:
+        _, gateway_failed = revoke_key(api_key)
+        revoked_count += 1
+        if gateway_failed:
+            gateway_failures += 1
+        try:
+            log_audit(
+                organization=api_key.organization,
+                action=AuditAction.GATEWAY_KEY_REVOKED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=api_key.id,
+                changes={"status": AgentccAPIKey.REVOKED},
+                metadata={
+                    "key_prefix": api_key.key_prefix,
+                    "gateway_key_id": api_key.gateway_key_id,
+                    "gateway_failed": gateway_failed,
+                    "reason": "member_deactivated_or_removed",
+                },
+            )
+        except Exception:  # noqa: BLE001 - audit failure must not undo revocation
+            logger.warning(
+                "gateway_key_revoke_audit_failed",
+                key_id=api_key.gateway_key_id,
+            )
+    return revoked_count, gateway_failures
 
 
 # The gateway replica that answered did not hold the key, and wrote a durable

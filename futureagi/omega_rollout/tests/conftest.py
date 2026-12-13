@@ -1,18 +1,16 @@
-"""Tenants for the rollout CLI tests: A (admitted to the product under test), B (not
+"""Tenants for the rollout tests (READINESS 3.13): A (admitted to the product under test), B (not
 admitted), and A2, a second workspace of org A with a workspace-level deny. Plus a staff operator
 holding `operate_rollout`, a staff reader without it, and an ordinary member."""
 
 from __future__ import annotations
 
-import uuid
+from typing import Any
 
 import pytest
 from django.contrib.auth.models import Permission
 
-from accounts.models.organization import Organization
-from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from omega_hub.tests.helpers import make_person, session_client
 from omega_rollout import ops
 from omega_rollout import products as p
 from tfc.constants.levels import Level
@@ -24,84 +22,49 @@ WORKSPACE_CONTEXT_MIDDLEWARE = (
 
 @pytest.fixture(autouse=True)
 def request_scoped_workspace_context(settings):
+    # tfc.settings.test drops this middleware, which lets one test request's workspace filter the next
+    # one's queries; production runs it (see omega_hub/tests/conftest.py).
     if WORKSPACE_CONTEXT_MIDDLEWARE not in settings.MIDDLEWARE:
         settings.MIDDLEWARE = [*settings.MIDDLEWARE, WORKSPACE_CONTEXT_MIDDLEWARE]
     yield settings
 
 
-class Person:
-    def __init__(self, user, organization, workspace):
-        self.user = user
-        self.organization = organization
-        self.workspace = workspace
-
-    @property
-    def email(self) -> str:
-        return self.user.email
-
-
-def make_person(
-    name: str,
-    *,
-    org_level: int = Level.OWNER,
-    workspace_level: int = Level.WORKSPACE_ADMIN,
-    organization: Organization | None = None,
-) -> Person:
-    organization = organization or Organization.objects.create(
-        name=f"{name} org {uuid.uuid4().hex[:6]}"
-    )
-    user = User.objects.create_user(
-        email=f"{name}-{uuid.uuid4().hex[:8]}@futureagi.com",
-        password="testpassword123",
-        name=name.title(),
-        organization=organization,
-        organization_role=Level.LEVEL_TO_ORG_STRING.get(org_level, "Member"),
-    )
-    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
-        user=user,
-        organization=organization,
-        defaults={
-            "role": Level.LEVEL_TO_ORG_STRING.get(org_level, "Member"),
-            "level": org_level,
-            "is_active": True,
-        },
-    )
-    workspace = Workspace.no_workspace_objects.filter(
-        organization=organization, is_default=True
-    ).first()
-    if workspace is None:
-        workspace = Workspace.objects.create(
-            name=f"{name} ws",
-            organization=organization,
-            is_default=True,
-            is_active=True,
-            created_by=user,
-        )
-    WorkspaceMembership.no_workspace_objects.get_or_create(
-        user=user,
-        workspace=workspace,
-        defaults={
-            "role": {
-                8: "Workspace Admin",
-                3: "Workspace Member",
-                1: "Workspace Viewer",
-            }[workspace_level],
-            "level": workspace_level,
-            "is_active": True,
-            "organization_membership": membership,
-        },
-    )
-    return Person(user, organization, workspace)
-
-
 class Tenants:
-    pass
+    operator: Any
+    reader: Any
+    a: Any
+    b: Any
+    a2: Any
+    member_b: Any
+
+
+def key_client(api_key, secret_key):
+    """A client that signs in with an org API key pair, as an SDK or a script does."""
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=api_key, HTTP_X_SECRET_KEY=secret_key)
+    return client
+
+
+def client_for(person, workspace=None):
+    client = session_client(person)
+    if workspace is not None:
+        client.credentials(
+            **{
+                **getattr(client, "_credentials", {}),
+                "HTTP_X_WORKSPACE_ID": str(workspace.pk),
+            }
+        )
+    return client
 
 
 @pytest.fixture
 def tenants(db):
     t = Tenants()
     t.operator = make_person("rollout-operator", org_level=Level.OWNER)
+    t.operator.user.is_staff = True
+    t.operator.user.save(update_fields=["is_staff"])
     t.operator.user.user_permissions.add(
         Permission.objects.get(
             content_type__app_label="omega_rollout", codename="operate_rollout"
@@ -119,6 +82,8 @@ def tenants(db):
         is_active=True,
         created_by=t.a.user,
     )
+    from accounts.models.organization_membership import OrganizationMembership
+
     membership = OrganizationMembership.no_workspace_objects.get(
         user=t.a.user, organization=t.a.organization
     )
@@ -139,6 +104,7 @@ def tenants(db):
 
 
 def admit(tenants, product, *, stage=p.S1, deny_a2=True):
+    """Put `product` at `stage`, admit org A as a partner, and deny A's second workspace A2."""
     actor = tenants.operator.user
     ops.set_stage(product, stage, actor=actor, reason="test")
     ops.set_access(
@@ -158,3 +124,10 @@ def admit(tenants, product, *, stage=p.S1, deny_a2=True):
             actor=actor,
             reason="test workspace deny",
         )
+
+
+@pytest.fixture
+def admit_all(tenants):
+    for product in p.HOSTED_PRODUCTS:
+        admit(tenants, product)
+    return tenants

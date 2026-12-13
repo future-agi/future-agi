@@ -24,8 +24,11 @@ from pathlib import Path
 from typing import Any
 
 INDEX_PATH = Path(__file__).resolve().parent / "connector_parity_index.json.gz"
+_CATALOG_DIR = Path(__file__).resolve().parents[1] / "connector_catalog"
 CATALOG_BUNDLE_PATH = (
-    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+    _CATALOG_DIR / "catalog.json"
+    if (_CATALOG_DIR / "catalog.json").is_file()
+    else _CATALOG_DIR / "catalog.json.gz"
 )
 
 

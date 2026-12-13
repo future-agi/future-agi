@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -29,6 +29,7 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
+    ParseError,
     PermissionDenied,
 )
 from rest_framework.response import Response
@@ -494,6 +495,7 @@ class APIKeyAuthentication(BaseAuthentication):
 
                 # Set workspace context after JWT authentication
                 self._set_workspace_context(request, user)
+                self._enforce_org_2fa(request, user)
                 return user, token
             except SamlCredentialInvalid as exc:
                 security_logger.warning(
@@ -555,6 +557,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             self._set_api_key_context(request, user, org_api_key)
+            self._enforce_org_2fa(request, user)
             record_client_seen(
                 getattr(request, "workspace", None),
                 request.headers.get("User-Agent"),
@@ -568,6 +571,18 @@ class APIKeyAuthentication(BaseAuthentication):
         request.org_api_key = org_api_key
         self._bind_user_context(user)
         self._set_workspace_context(request, user)
+
+    def _enforce_org_2fa(self, request, user):
+        """Enforce organization Require-2FA policy for DRF-authenticated requests."""
+        from accounts.middleware.require_2fa import evaluate_org_2fa
+
+        org = getattr(request, "organization", None)
+        decision, grace_end = evaluate_org_2fa(request, user, org)
+        if decision == "block":
+            raise PermissionDenied("2FA required", code="2fa_required")
+        if decision == "grace" and grace_end is not None:
+            django_request = getattr(request, "_request", request)
+            django_request._two_factor_grace_ends = grace_end
 
     @staticmethod
     def _bind_request_scope(
@@ -1855,6 +1870,13 @@ def custom_exception_handler(exc, context):
             **_cache_unavailable_metadata(exc),
         )
         exc = CacheUnavailable()
+    if isinstance(exc, Http404):
+        msg = str(exc)
+        if re.fullmatch(r"No [A-Za-z0-9_]+ matches the given query\.", msg):
+            exc = Http404("Not found.")
+    elif isinstance(exc, ParseError):
+        exc = ParseError("Malformed JSON request body.")
+
     response = exception_handler(exc, context)
 
     if isinstance(exc, FeatureUnavailable):

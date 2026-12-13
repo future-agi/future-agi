@@ -2739,7 +2739,9 @@ class PreviewRunPromptColumnView(APIView):
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
             model_manager = LiteLLMModelManager(
-                config.get("model", ""), organization_id=organization_id
+                config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             provider = model_manager.get_provider(
                 model_name=config.get("model", ""), organization_id=organization_id
@@ -3526,10 +3528,14 @@ class LiteLLMModelVoicesView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
-                model_name=model_name, organization_id=organization.id
+                model_name=model_name,
+                organization_id=organization.id,
+                workspace_id=workspace_id,
             )
 
             # Find the specific model

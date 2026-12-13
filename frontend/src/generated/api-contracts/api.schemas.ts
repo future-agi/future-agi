@@ -4534,6 +4534,8 @@ export const CapabilityFeatureApiReasonCode = {
   FEATURE_NOT_IN_GRACE: "FEATURE_NOT_IN_GRACE",
   EE_CODE_UNAVAILABLE: "EE_CODE_UNAVAILABLE",
   RESOLVER_UNAVAILABLE: "RESOLVER_UNAVAILABLE",
+  PRODUCT_NOT_ADMITTED: "PRODUCT_NOT_ADMITTED",
+  PRODUCT_PAUSED: "PRODUCT_PAUSED",
   QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
   SERVICE_UNAVAILABLE: "SERVICE_UNAVAILABLE",
   NETWORK_REQUIRED: "NETWORK_REQUIRED",
@@ -46045,6 +46047,7 @@ export interface SendChatRequestApi {
   messages?: ChatMessageContractApi[];
   metrics?: SendChatRequestApiMetrics;
   initiate_chat?: boolean;
+  final_turn?: boolean;
 }
 
 export interface ChatSendMessageResultApi {

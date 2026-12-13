@@ -10582,6 +10582,8 @@ export const ApiCapabilitiesListResponse = zod.object({
         "FEATURE_NOT_IN_GRACE",
         "EE_CODE_UNAVAILABLE",
         "RESOLVER_UNAVAILABLE",
+        "PRODUCT_NOT_ADMITTED",
+        "PRODUCT_PAUSED",
         "QUOTA_EXCEEDED",
         "SERVICE_UNAVAILABLE",
         "NETWORK_REQUIRED",
@@ -13007,6 +13009,13 @@ export const FalconAiConversationsStreamStatusListResponse = zod.object({
   result: zod.object({
     stream_status: zod.string().min(1),
   }),
+});
+
+/**
+ * Serve a private Falcon upload via short-lived signed token with safe headers.
+ */
+export const FalconAiFilesDownloadReadParams = zod.object({
+  token: zod.string(),
 });
 
 /**
@@ -110504,6 +110513,8 @@ export const SimulateCallExecutionsChatSendMessageCreateParams = zod.object({
 
 export const simulateCallExecutionsChatSendMessageCreateBodyInitiateChatDefault =
   false;
+export const simulateCallExecutionsChatSendMessageCreateBodyFinalTurnDefault =
+  false;
 
 export const SimulateCallExecutionsChatSendMessageCreateBody = zod.object({
   messages: zod
@@ -110535,6 +110546,9 @@ export const SimulateCallExecutionsChatSendMessageCreateBody = zod.object({
     .default(
       simulateCallExecutionsChatSendMessageCreateBodyInitiateChatDefault,
     ),
+  final_turn: zod
+    .boolean()
+    .default(simulateCallExecutionsChatSendMessageCreateBodyFinalTurnDefault),
 });
 
 export const simulateCallExecutionsChatSendMessageCreateResponseStatusDefault =

@@ -27,7 +27,9 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIsNotNone(match, "[program:objects] section missing")
         section = match.group(1)
         self.assertIn("user=objects", section)
-        self.assertIn("--address 127.0.0.1:9007", section)
+        self.assertIn("--port 127.0.0.1:9007", section)
+        self.assertIn("versitygw", section)
+        self.assertIn("--health /minio/health/live", section)
         self.assertNotIn("--address :9005", section)
 
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
@@ -60,8 +62,11 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
             encoding="utf-8"
         )
-        self.assertIn("chmod 0755 /usr/local/bin/minio", dockerfile)
-        self.assertIn("chmod u-s,g-s /usr/local/bin/minio", dockerfile)
+        self.assertIn("versity/versitygw:", dockerfile)
+        self.assertNotIn("ghcr.io/coollabsio/minio", dockerfile)
+        self.assertNotIn("RELEASE.2025-10-15", dockerfile)
+        self.assertIn("chmod 0755 /usr/local/bin/versitygw", dockerfile)
+        self.assertIn("chmod u-s,g-s /usr/local/bin/versitygw", dockerfile)
         self.assertIn("STORAGE_BACKEND=s3", dockerfile)
 
     def test_gateway_otel_example_and_compose_forward_project_and_fi_keys(self):

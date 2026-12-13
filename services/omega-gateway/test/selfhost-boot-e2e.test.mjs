@@ -168,7 +168,13 @@ test("real server.mjs boots from local.env.example + shipped selfhost-route-poli
   );
   const eeUrl = `http://127.0.0.1:${fakeEe.address().port}`;
 
+  const documentedEnv = { ...exampleEnv };
+  delete documentedEnv.PORT;
+  delete documentedEnv.HOST;
+  delete documentedEnv.OMEGA_ASSERTION_JWKS_FILE;
+  delete documentedEnv.OMEGA_HOST_EVENTS_SECRETS_FILE;
   const gw = await startChildGateway(t, {
+    ...documentedEnv,
     OMEGA_REMOTE_BASE_URL: eeUrl,
     OMEGA_SESSION_EXCHANGE_URL: `${eeUrl}/exchange`,
     OMEGA_GATEWAY_ROUTE_POLICY_FILE: resolvedPolicyPath,
@@ -186,14 +192,15 @@ test("real server.mjs boots from local.env.example + shipped selfhost-route-poli
 
   const token = mintAssertion();
 
-  const admitted = await fetch(`${gw.base}/workspace/fleet/slo`, {
+  const basePath = (documentedEnv.OMEGA_GATEWAY_BASE_PATH || "").replace(/\/$/, "");
+  const admitted = await fetch(`${gw.base}${basePath}/workspace/fleet/slo`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(admitted.status, 200);
   const body = await admitted.json();
   assert.equal(body.ok, true);
 
-  const unlisted = await fetch(`${gw.base}/workspace/nope`, {
+  const unlisted = await fetch(`${gw.base}${basePath}/workspace/nope`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(unlisted.status, 403);

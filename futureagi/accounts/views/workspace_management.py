@@ -1910,6 +1910,10 @@ class DeleteUserAPIView(APIView):
                     # Delete user
                     target_user.delete()
 
+                from agentcc.services.auth_bridge import revoke_user_keys
+
+                revoke_user_keys(target_user_id, organization.id)
+
                 return self._gm.success_response(
                     {
                         "message": "User deleted from organization successfully",
@@ -2000,8 +2004,10 @@ class DeactivateUserAPIView(APIView):
                         target_user.deactivate_account(organization.id)
 
             # The membership bulk updates above send no model signal.
+            from agentcc.services.auth_bridge import revoke_user_keys
             from sockets.membership import close_sockets_for_membership
 
+            revoke_user_keys(target_user_id, organization.id)
             close_sockets_for_membership(target_user_id, organization.id)
 
             return self._gm.success_response(

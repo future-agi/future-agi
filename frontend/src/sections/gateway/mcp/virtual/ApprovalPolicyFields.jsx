@@ -1,12 +1,25 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Box, MenuItem, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Chip,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import SectionTitle from "../components/SectionTitle";
-import { approvalForm, approvalPatch } from "./approvalPolicy";
+import {
+  approvalForm,
+  approvalPatch,
+  classifyToolApproval,
+} from "./approvalPolicy";
 
 export default function ApprovalPolicyFields({
   policy,
   disabled = false,
+  toolsPreview = [],
   onChange,
 }) {
   const [form, setForm] = useState(() => approvalForm(policy));
@@ -28,6 +41,13 @@ export default function ApprovalPolicyFields({
       onChange(undefined, err.message);
     }
   };
+  const effectivePolicy = {
+    require: form.require,
+    tools: form.tools
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  };
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       <SectionTitle
@@ -45,8 +65,20 @@ export default function ApprovalPolicyFields({
       >
         <MenuItem value="none">No tools</MenuItem>
         <MenuItem value="listed">Selected tools</MenuItem>
-        <MenuItem value="destructive">Destructive tools</MenuItem>
+        <MenuItem value="write">
+          Write and destructive tools (and unreviewed servers)
+        </MenuItem>
+        <MenuItem value="destructive">
+          Destructive tools (and unreviewed servers)
+        </MenuItem>
       </TextField>
+      {(form.require === "write" || form.require === "destructive") && (
+        <Alert severity="info">
+          Read-only tool annotations are only trusted on servers with Trusted
+          annotations enabled. Tools on unreviewed servers—including read-only
+          tools—will also wait for approval until that server is marked trusted.
+        </Alert>
+      )}
       {form.require !== "none" && (
         <>
           {form.require === "listed" && (
@@ -80,6 +112,44 @@ export default function ApprovalPolicyFields({
             inputProps={{ inputMode: "numeric" }}
             onChange={(e) => change("ttl", e.target.value)}
           />
+          {toolsPreview.length > 0 && (
+            <Box
+              data-testid="approval-policy-preview"
+              sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+            >
+              <Typography typography="s2" color="text.secondary">
+                Effective tool approval preview
+              </Typography>
+              {toolsPreview.map((item) => {
+                const decision = classifyToolApproval({
+                  policy: effectivePolicy,
+                  tool: item,
+                  serverTrustedAnnotations: Boolean(
+                    item.serverTrustedAnnotations,
+                  ),
+                });
+                return (
+                  <Stack
+                    key={item.fullName || item.name}
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    spacing={1}
+                  >
+                    <Typography typography="s2">
+                      {item.fullName || item.name}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={decision.label}
+                      color={decision.requiresApproval ? "warning" : "default"}
+                      variant="outlined"
+                    />
+                  </Stack>
+                );
+              })}
+            </Box>
+          )}
           <Typography typography="s2" color="text.secondary">
             The agent receives a pending refusal. An Owner or Admin decides,
             then the agent retries the same tool, arguments, key and run.
@@ -95,5 +165,13 @@ export default function ApprovalPolicyFields({
 ApprovalPolicyFields.propTypes = {
   policy: PropTypes.object,
   disabled: PropTypes.bool,
+  toolsPreview: PropTypes.arrayOf(
+    PropTypes.shape({
+      name: PropTypes.string,
+      fullName: PropTypes.string,
+      annotations: PropTypes.object,
+      serverTrustedAnnotations: PropTypes.bool,
+    }),
+  ),
   onChange: PropTypes.func.isRequired,
 };

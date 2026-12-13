@@ -7,7 +7,6 @@ Tasks for:
 - Clustering project errors
 """
 
-import gc
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -262,7 +261,6 @@ def analyze_single_trace(
 
         return {"success": False, "trace_id": trace_id, "error": str(e)}
     finally:
-        gc.collect()
         close_old_connections()
 
 

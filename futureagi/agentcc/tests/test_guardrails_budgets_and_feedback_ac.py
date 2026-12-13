@@ -87,6 +87,18 @@ class TestBudgetKeyValidationAndTimeoutClear:
         assert err is not None
         assert "nonexistent-key" in err
 
+        # Unenforceable key forms (Django key UUID and key prefix) must be refused at save time.
+        for bad_ident in (str(api_key.id), "sk-agentcc-prod"):
+            form_err = budget_keys_validation_error(
+                organization,
+                {
+                    "enabled": True,
+                    "keys": {bad_ident: {"limit": 10, "period": "daily"}},
+                },
+            )
+            assert form_err is not None
+            assert bad_ident in form_err
+
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_update_config_allows_null_timeout_ms_to_clear_timeout(
         self, mock_push, auth_client, organization
