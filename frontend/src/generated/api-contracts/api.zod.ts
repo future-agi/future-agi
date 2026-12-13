@@ -5067,6 +5067,7 @@ Authenticated by admin token (not user JWT).
  */
 
 export const agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault = `off`;
+export const agentccApiKeysBulkListResponseResultItemAllowedIpsDefault = [];
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -5086,6 +5087,9 @@ export const AgentccApiKeysBulkListResponse = zod.object({
           agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault,
         ),
       expires_at: zod.string().datetime({ offset: true }).nullable(),
+      allowed_ips: zod
+        .array(zod.string().min(1))
+        .default(agentccApiKeysBulkListResponseResultItemAllowedIpsDefault),
     }),
   ),
 });

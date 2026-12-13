@@ -138073,6 +138073,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "date-time",
           "x-nullable": true,
         },
+        allowed_ips: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
       },
     },
     AWSMarketplaceSignupResult: {

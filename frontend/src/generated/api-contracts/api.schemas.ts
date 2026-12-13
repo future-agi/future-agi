@@ -2851,6 +2851,7 @@ export interface APIKeyBulkItemApi {
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   expires_at: string | null;
+  allowed_ips?: string[];
 }
 
 export interface APIKeyBulkResponseApi {
