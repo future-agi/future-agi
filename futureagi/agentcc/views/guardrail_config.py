@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
 from agentcc.serializers.contracts import (
+    MAX_CEL_EXPRESSION_LENGTH,
     AgentccErrorResponseSerializer,
     PIIEntitiesResponseSerializer,
     TopicCategoriesResponseSerializer,
@@ -149,17 +150,15 @@ class AgentccGuardrailConfigViewSet(BaseModelViewSetMixinWithUserOrg, GenericVie
         )
 
 
-def _validate_cel_syntax(expression):
-    """
-    Basic CEL expression syntax validation.
-    Checks parentheses balancing, basic operator usage, and common patterns.
-    Returns (valid: bool, error: str or None).
-    """
-    if not isinstance(expression, str) or not expression.strip():
-        return False, "Expression must be a non-empty string"
+_EMPTY_PARENS_CALL_RE = re.compile(r"\w\(\)")
+_DANGLING_OPERATOR_RE = re.compile(r"[&|]{3}")
+_COMPARISON_RE = re.compile(r"[=!<>]=?|in\b|contains|matches|startsWith|endsWith")
+_FUNCTION_CALL_RE = re.compile(r"\w\(")
+_IDENTIFIER_RE = re.compile(r"[a-zA-Z_]")
 
-    expr = expression.strip()
 
+def _scan_cel_syntax(expr: str) -> tuple[bool, str | None]:
+    """Scan a trimmed CEL expression in linear time."""
     # Check balanced parentheses
     depth = 0
     for ch in expr:
@@ -173,19 +172,17 @@ def _validate_cel_syntax(expression):
         return False, "Unbalanced parentheses: missing ')'"
 
     # Check for empty parentheses (likely a mistake)
-    if "()" in expr and not re.search(r"\w+\(\)", expr):
+    if "()" in expr and not _EMPTY_PARENS_CALL_RE.search(expr):
         return False, "Empty parentheses without function call"
 
     # Check for dangling operators
-    if re.search(r"[&|]{3,}", expr):
+    if _DANGLING_OPERATOR_RE.search(expr):
         return False, "Invalid operator sequence"
 
     # Basic structure check — must contain at least one comparison or function call
-    has_comparison = bool(
-        re.search(r"[=!<>]=?|in\b|contains|matches|startsWith|endsWith", expr)
-    )
-    has_function = bool(re.search(r"\w+\(", expr))
-    has_identifier = bool(re.search(r"[a-zA-Z_]\w*", expr))
+    has_comparison = bool(_COMPARISON_RE.search(expr))
+    has_function = bool(_FUNCTION_CALL_RE.search(expr))
+    has_identifier = bool(_IDENTIFIER_RE.search(expr))
 
     if not (has_comparison or has_function or has_identifier):
         return (
@@ -194,3 +191,25 @@ def _validate_cel_syntax(expression):
         )
 
     return True, None
+
+
+def _validate_cel_syntax(expression: object) -> tuple[bool, str | None]:
+    """
+    Basic CEL expression syntax validation.
+    Checks length bounds, parentheses balancing, operator usage, and basic structure.
+    Returns (valid: bool, error: str or None).
+    """
+    if not isinstance(expression, str):
+        return False, "Expression must be a non-empty string"
+
+    if len(expression) > MAX_CEL_EXPRESSION_LENGTH:
+        return (
+            False,
+            f"Expression must be at most {MAX_CEL_EXPRESSION_LENGTH} characters",
+        )
+
+    expr = expression.strip()
+    if not expr:
+        return False, "Expression must be a non-empty string"
+
+    return _scan_cel_syntax(expr)
