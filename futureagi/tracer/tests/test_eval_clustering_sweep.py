@@ -19,8 +19,16 @@ from tracer.tasks.eval_clustering import (
 
 
 @pytest.fixture
-def _clean_eval_tasks(db):
-    """Clear leftover EvalTask rows inside this test's transaction."""
+def _clean_eval_tasks(db, monkeypatch):
+    """Clear leftover EvalTask rows inside this test's transaction.
+
+    Patch ``close_old_connections`` to a no-op so calling the activity body
+    inline inside pytest-django's TestCase transaction does not close the
+    test database connection mid-test.
+    """
+    monkeypatch.setattr(
+        "tracer.tasks.eval_clustering.close_old_connections", lambda: None
+    )
     EvalTask.all_objects.all().delete()
 
 
