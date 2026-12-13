@@ -787,6 +787,262 @@ class TestBatchCreate:
         assert second.json()["result"]["call_execution_ids"] == [str(call.id)]
 
 
+def _start_two_case_run(auth_client, run_test):
+    """Start an SDK run with two one-call scenarios; returns the run id and a
+    function that posts a batch body and returns the response."""
+    second_scenario = Scenarios.objects.create(
+        name="Second ALK Reclaim Scenario",
+        description="Second case of a run whose page was lost",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=run_test.organization,
+        workspace=run_test.workspace,
+        agent_definition=run_test.agent_definition,
+        simulator_agent=run_test.simulator_agent,
+        status=StatusType.COMPLETED.value,
+    )
+    run_test.scenarios.add(second_scenario)
+    start = auth_client.post(
+        f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+        {},
+        format="json",
+    )
+    assert start.status_code == 200, start.content
+    test_execution_id = start.json()["result"]["test_execution_id"]
+
+    def _batch(body):
+        return auth_client.post(
+            f"{ALK_BASE}/test-executions/{test_execution_id}/batch/",
+            body,
+            format="json",
+        )
+
+    return test_execution_id, _batch
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestBatchReclaimAfterLostPage:
+    """A runner whose page failed asks again for the whole execution. Rows an
+    earlier page claimed, but that have not started, must come back so their
+    results can still land."""
+
+    def test_whole_run_count_returns_rows_an_earlier_page_claimed(
+        self, auth_client, run_test
+    ):
+        te_id, batch = _start_two_case_run(auth_client, run_test)
+        first = batch({"count": 1})
+        assert first.status_code == 200, first.content
+        (first_id,) = first.json()["result"]["call_execution_ids"]
+
+        again = batch({"count": 2})
+
+        assert again.status_code == 200, again.content
+        ids = again.json()["result"]["call_execution_ids"]
+        assert len(ids) == 2
+        assert ids[0] == first_id
+        assert again.json()["result"]["has_more"] is False
+        execution = SimTestExecution.objects.get(id=te_id)
+        assert execution.calls.count() == 2
+        assert execution.total_calls == 2
+
+    def test_whole_run_count_after_everything_was_claimed_is_idempotent(
+        self, auth_client, run_test
+    ):
+        te_id, batch = _start_two_case_run(auth_client, run_test)
+        claimed = batch({})
+        assert claimed.status_code == 200, claimed.content
+        claimed_ids = claimed.json()["result"]["call_execution_ids"]
+        assert len(claimed_ids) == 2
+
+        again = batch({"count": 2})
+
+        assert again.status_code == 200, again.content
+        assert again.json()["result"]["call_execution_ids"] == claimed_ids
+        execution = SimTestExecution.objects.get(id=te_id)
+        assert execution.calls.count() == 2
+        assert execution.total_calls == 2
+        # A plain next-page request still reports there is nothing left.
+        assert batch({}).status_code == 400
+
+    def test_started_and_finished_rows_are_never_reissued(self, auth_client, run_test):
+        _, batch = _start_two_case_run(auth_client, run_test)
+        first_id, second_id = batch({}).json()["result"]["call_execution_ids"]
+        CallExecution.objects.filter(id=first_id).update(
+            status=CallExecution.CallStatus.ONGOING
+        )
+
+        again = batch({"count": 2})
+        assert again.status_code == 200, again.content
+        assert again.json()["result"]["call_execution_ids"] == [second_id]
+
+        CallExecution.objects.filter(id=second_id).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        assert batch({"count": 2}).status_code == 400
+
+    def test_page_sized_count_never_reissues_a_claimed_row(self, auth_client, run_test):
+        _, batch = _start_two_case_run(auth_client, run_test)
+        (first_id,) = batch({"count": 1}).json()["result"]["call_execution_ids"]
+        (second_id,) = batch({"count": 1}).json()["result"]["call_execution_ids"]
+
+        assert second_id != first_id
+        assert batch({"count": 1}).status_code == 400
+
+    def test_hosted_precreated_whole_run_reclaim(self, api_client, run_test):
+        from django.test import override_settings
+
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            create_alk_sim_test_execution,
+            precreate_alk_sim_call_executions,
+        )
+
+        for idx in range(14):
+            extra = Scenarios.objects.create(
+                name=f"Hosted Reclaim Scenario {idx}",
+                description="Hosted scenario for 15-case reclaim test",
+                source="test",
+                scenario_type=Scenarios.ScenarioTypes.DATASET,
+                organization=run_test.organization,
+                workspace=run_test.workspace,
+                agent_definition=run_test.agent_definition,
+                simulator_agent=run_test.simulator_agent,
+                status=StatusType.COMPLETED.value,
+            )
+            run_test.scenarios.add(extra)
+
+        execution = create_alk_sim_test_execution(
+            run_test, result_sink=HOSTED_RUNNER_RESULT_SINK
+        )
+        precreated_ids = precreate_alk_sim_call_executions(execution)
+        assert len(precreated_ids) == 15
+
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+        with override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET):
+            first_page = api_client.post(
+                f"{ALK_BASE}/test-executions/{execution.id}/batch/",
+                {},
+                format="json",
+            )
+            assert first_page.status_code == 200, first_page.content
+            first_payload = first_page.json()["result"]
+            assert len(first_payload["call_execution_ids"]) == 10
+            assert first_payload["call_execution_ids"] == precreated_ids[:10]
+            assert first_payload["has_more"] is True
+
+            reclaim = api_client.post(
+                f"{ALK_BASE}/test-executions/{execution.id}/batch/",
+                {"count": 15},
+                format="json",
+            )
+
+        assert reclaim.status_code == 200, reclaim.content
+        reclaim_payload = reclaim.json()["result"]
+        assert reclaim_payload["call_execution_ids"] == precreated_ids
+        assert reclaim_payload["has_more"] is False
+        execution.refresh_from_db()
+        assert execution.calls.count() == 15
+        assert execution.total_calls == 15
+        for call in execution.calls.all():
+            assert call.call_metadata["alk_batch_claimed"] is True
+
+    def test_whole_run_reclaim_skips_platform_owned_call_for_sdk_caller(
+        self, auth_client, run_test
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            with_result_sink,
+        )
+
+        _, batch = _start_two_case_run(auth_client, run_test)
+        first_id, second_id = batch({}).json()["result"]["call_execution_ids"]
+
+        # Hand the first call over to the platform runner while leaving it PENDING.
+        first_call = CallExecution.objects.get(id=first_id)
+        first_call.call_metadata = with_result_sink({}, HOSTED_RUNNER_RESULT_SINK)
+        first_call.save(update_fields=["call_metadata"])
+
+        reclaim = batch({"count": 2})
+        assert reclaim.status_code == 200, reclaim.content
+        assert reclaim.json()["result"]["call_execution_ids"] == [second_id]
+        assert reclaim.json()["result"]["has_more"] is False
+        first_call.refresh_from_db()
+        assert "alk_batch_claimed" not in first_call.call_metadata
+
+        # Once the second call is also handed to the platform, whole-run reclaim
+        # returns nothing for the SDK caller.
+        second_call = CallExecution.objects.get(id=second_id)
+        second_call.call_metadata = with_result_sink(
+            second_call.call_metadata, HOSTED_RUNNER_RESULT_SINK
+        )
+        second_call.save(update_fields=["call_metadata"])
+
+        assert batch({"count": 2}).status_code == 400
+
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_whole_run_reclaim_returns_same_ids_without_duplicates(
+        self, run_test
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from django.db import connections
+
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            create_alk_sim_call_execution_batch,
+            create_alk_sim_test_execution,
+            precreate_alk_sim_call_executions,
+        )
+
+        for idx in range(4):
+            extra = Scenarios.objects.create(
+                name=f"Concurrent Reclaim Scenario {idx}",
+                description="Concurrent whole-run reclaim scenario",
+                source="test",
+                scenario_type=Scenarios.ScenarioTypes.DATASET,
+                organization=run_test.organization,
+                workspace=run_test.workspace,
+                agent_definition=run_test.agent_definition,
+                simulator_agent=run_test.simulator_agent,
+                status=StatusType.COMPLETED.value,
+            )
+            run_test.scenarios.add(extra)
+
+        execution = create_alk_sim_test_execution(
+            run_test, result_sink=HOSTED_RUNNER_RESULT_SINK
+        )
+        precreated_ids = precreate_alk_sim_call_executions(execution)
+        assert len(precreated_ids) == 5
+        # Simulate an earlier page having already claimed 2 rows.
+        first_batch = create_alk_sim_call_execution_batch(execution, count=2)
+        assert first_batch.call_execution_ids == precreated_ids[:2]
+
+        barrier = Barrier(2)
+
+        def _allocate():
+            try:
+                barrier.wait(timeout=5)
+                result = create_alk_sim_call_execution_batch(execution, count=5)
+                return result.call_execution_ids
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            future_a = pool.submit(_allocate)
+            future_b = pool.submit(_allocate)
+            ids_a = future_a.result(timeout=15)
+            ids_b = future_b.result(timeout=15)
+
+        assert ids_a == precreated_ids
+        assert ids_b == precreated_ids
+        execution.refresh_from_db()
+        assert execution.calls.count() == 5
+        assert execution.total_calls == 5
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db
