@@ -3,7 +3,6 @@ package gemini
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -28,19 +27,29 @@ func newStreamState(model string) *streamState {
 	}
 }
 
-// parseStreamData parses a Gemini SSE data payload and returns a StreamChunk.
-func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) {
+// isStreamErrorEvent reports whether an event's data is an upstream error
+// object sent in place of a chunk. Decoding finds a top-level error field in
+// data joined from several lines or led by whitespace. The prefix check keeps
+// an error payload that is not valid JSON from being skipped as a bad chunk.
+func isStreamErrorEvent(data string) bool {
+	if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+		return true
+	}
 	var resp struct {
-		geminiResponse
 		Error json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal([]byte(data), &resp); err != nil {
-		return nil, err
+		return false
 	}
-	// A failing upstream sends an error object in place of a chunk. Returned
-	// as an APIError so the read loop ends the stream with it.
-	if errField := strings.TrimSpace(string(resp.Error)); errField != "" && errField != "null" {
-		return nil, parseGeminiError(http.StatusBadGateway, []byte(data))
+	errField := strings.TrimSpace(string(resp.Error))
+	return errField != "" && errField != "null"
+}
+
+// parseStreamData parses a Gemini SSE data payload and returns a StreamChunk.
+func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) {
+	var resp geminiResponse
+	if err := json.Unmarshal([]byte(data), &resp); err != nil {
+		return nil, err
 	}
 
 	chunk := &models.StreamChunk{

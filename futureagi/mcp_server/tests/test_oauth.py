@@ -675,9 +675,19 @@ class TestSDKTokenEndpointCodeReplay:
     VERIFIER = "v" * 64
 
     @pytest.fixture(autouse=True)
-    def _clear_cache(self):
+    def _clear_cache(self, monkeypatch):
         from django.core.cache import cache
 
+        from mcp_server import oauth_provider
+
+        # These tests use synthetic UUIDs with no database to pin SDK code
+        # replay and client-binding behaviour.
+        monkeypatch.setattr(
+            oauth_provider,
+            "_grant_connection",
+            lambda *args, **kwargs: ("connection-1", "gen-1", None),
+        )
+        monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
         cache.clear()
         yield
         cache.clear()

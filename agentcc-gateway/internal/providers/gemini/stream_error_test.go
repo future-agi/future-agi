@@ -115,3 +115,51 @@ func TestStreamChatCompletion_EventDataLimit(t *testing.T) {
 		t.Fatalf("expected a size error and no chunks, got %v and %d chunks", err, len(chunks))
 	}
 }
+
+// A Vertex error event split over several data lines still goes through the
+// redacting parser: the echoed bearer token is withheld and a 401 drops the
+// rejected token. A prefix check on the joined data would miss this event.
+func TestStreamChatCompletion_VertexMultiLineErrorEventWithheld(t *testing.T) {
+	const (
+		token1        = "ya29.a0VertexMultiLineToken/One-0001"
+		token2        = "ya29.a0VertexMultiLineToken/Two-0002"
+		upstreamNoise = "vertex-multiline-detail-marker"
+	)
+	logs := captureGeminiLogs(t)
+	_, metaHits := newVertexMetadataServer(t, func(hit int32) string {
+		if hit == 1 {
+			return token1
+		}
+		return token2
+	})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\r\n: heartbeat\r\ndata:  \"error\": {\"code\": 401,\r\n"+
+			"data: \"message\": \"midstream revoked "+tok+" ("+upstreamNoise+")\",\r\n"+
+			"data: \"status\": \"UNAUTHENTICATED\"}}\r\n\r\n")
+	}))
+	defer upstream.Close()
+
+	p := newVertexProviderWithMetadata(t, upstream)
+	chunks, errs := p.StreamChatCompletion(context.Background(), &models.ChatCompletionRequest{
+		Model:    "gemini-2.5-flash",
+		Stream:   true,
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	})
+	gotChunks := 0
+	for range chunks {
+		gotChunks++
+	}
+	err := <-errs
+	if gotChunks != 1 {
+		t.Errorf("got %d chunks before the error event, want 1", gotChunks)
+	}
+	assertWithheldRejection(t, err, http.StatusUnauthorized, logs(), token1, upstreamNoise)
+	if got := p.tokenProvider.Token(); got != token2 || metaHits.Load() != 2 {
+		t.Errorf("multi-line 401 event did not invalidate the token: next token=%q hits=%d", got, metaHits.Load())
+	}
+}
