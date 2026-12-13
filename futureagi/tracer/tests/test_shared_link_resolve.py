@@ -1884,3 +1884,58 @@ def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
     span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
     assert span_ids == [observation_span.id]
     assert replay_span not in span_ids
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "acl_email,viewer_email,expected_status",
+    [
+        ("Viewer@Example.COM", "viewer@example.com", status.HTTP_200_OK),
+        ("viewer@example.com", "VIEWER@EXAMPLE.COM", status.HTTP_200_OK),
+        ("kelvin@example.com", "\u212aelvin@example.com", status.HTTP_403_FORBIDDEN),
+        ("admin@example.com", "adm\u0130n@example.com", status.HTTP_403_FORBIDDEN),
+        # U+0131 (dotless i) and U+017F (long s) fold onto ASCII under
+        # Postgres UPPER(), so these two catch an email__iexact regression.
+        ("admin@example.com", "adm\u0131n@example.com", status.HTTP_403_FORBIDDEN),
+        ("sam@example.com", "\u017fam@example.com", status.HTTP_403_FORBIDDEN),
+    ],
+)
+def test_restricted_shared_link_uses_ascii_only_case_folding(
+    api_client,
+    auth_client,
+    organization,
+    workspace,
+    user,
+    acl_email,
+    viewer_email,
+    expected_status,
+):
+    dashboard = Dashboard.objects.create(
+        workspace=workspace,
+        name="ASCII case fold test dashboard",
+        created_by=user,
+        updated_by=user,
+    )
+    create_resp = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "dashboard",
+            "resource_id": str(dashboard.id),
+            "access_type": "restricted",
+            "emails": [acl_email],
+        },
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["result"]["token"]
+
+    viewer = User.objects.create_user(
+        email=viewer_email,
+        password="testpassword123",
+        name="Shared Link Case Test Viewer",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=viewer)
+    resp = api_client.get(f"/tracer/shared/{token}/")
+    assert resp.status_code == expected_status
