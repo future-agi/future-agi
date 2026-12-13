@@ -3409,7 +3409,7 @@ def test_the_assistant_leaves_a_member_whose_membership_here_ended(
         actor, tool_context.workspace, target, role="workspace_admin"
     )
 
-    assert result.error_code == "VALIDATION_ERROR", result.content
+    assert result.error_code == "NOT_FOUND", result.content
     seat.refresh_from_db()
     assert not seat.is_active
     assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
@@ -3431,23 +3431,25 @@ def test_add_workspace_member_reads_the_membership_again_under_the_account_lock(
         is_active=True,
         created_by=tool_context.user,
     )
-    lock = member_role_service.lock_owner_accounts
+    lock = member_role_service._lock_accounts
 
-    def remove_then_lock(organization, target_user_id):
+    def remove_then_lock(organization, *user_ids):
         # Change the stored row between the initial read and the real lock.
         rows = OrganizationMembership.no_workspace_objects.filter(
-            organization=organization, user_id=target_user_id, is_active=True
+            organization=organization, user_id=target.id, is_active=True
         )
         assert rows.update(is_active=False) == 1
-        return lock(organization, target_user_id)
+        return lock(organization, *user_ids)
 
     account_lock = mocker.patch.object(
-        member_role_service, "lock_owner_accounts", side_effect=remove_then_lock
+        member_role_service, "_lock_accounts", side_effect=remove_then_lock
     )
 
     result = _add_to_workspace(tool_context, workspace, target)
 
-    account_lock.assert_called_once_with(org, target.id)
+    account_lock.assert_called_once()
+    assert account_lock.call_args.args[0] == org
+    assert target.id in account_lock.call_args.args[1:]
     assert result.error_code == "VALIDATION_ERROR", result.content
     assert not WorkspaceMembership._base_manager.filter(
         user=target, workspace=workspace
@@ -3464,7 +3466,9 @@ def test_the_assistant_refuses_an_unknown_workspace_role(tool_context):
     )
     target = _member_in_the_organization(tool_context)
 
-    result = _add_to_workspace(actor, tool_context.workspace, target, role="Owner")
+    result = _add_to_workspace(
+        actor, tool_context.workspace, target, role="SuperAdmin"
+    )
 
     assert result.error_code == "VALIDATION_ERROR", result.content
     seat = WorkspaceMembership.no_workspace_objects.get(

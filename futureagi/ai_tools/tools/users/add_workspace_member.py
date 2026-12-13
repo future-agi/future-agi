@@ -87,23 +87,17 @@ class AddWorkspaceMemberTool(BaseTool):
         except Workspace.DoesNotExist:
             return ToolResult.not_found("Workspace", str(params.workspace_id))
 
-        # The target belongs to this organization through its membership row
-        # here, whichever organization the account itself points at.
+        # The target belongs to this organization through its active membership
+        # row here, whichever organization the account itself points at.
         target_membership = (
             OrganizationMembership.no_workspace_objects.filter(
-                user_id=params.user_id, organization=org
+                user_id=params.user_id, organization=org, is_active=True
             )
             .select_related("user")
             .first()
         )
         if target_membership is None:
             return ToolResult.not_found("User", str(params.user_id))
-        if not target_membership.is_active:
-            return ToolResult.error(
-                "Workspace access requires an active organization membership. "
-                "The person must accept their invitation or be reactivated first.",
-                error_code="VALIDATION_ERROR",
-            )
         target_user = target_membership.user
 
         # As on the Members page: below Owner, only members below your own
