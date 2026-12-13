@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Typography, Box, Stack, Grid, Button, Divider } from "@mui/material";
+import { Alert, Typography, Box, Stack, Grid, Button, Divider, Link } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { val } from "../utils/analyticsHelpers";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
+
+export const CACHE_SETUP_DOCS_URL =
+  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
 
 const CacheStatusView = ({ config, gatewayId }) => {
   const cache = config?.cache;
@@ -115,6 +118,23 @@ const CacheStatusView = ({ config, gatewayId }) => {
         {!cache?.enabled && (
           <>
             <Divider sx={{ my: 2 }} />
+            <Alert severity="info" sx={{ mb: 2 }}>
+              <Typography variant="body2">
+                Gateway response caching is disabled on self-hosted installs by
+                default. To turn it on, set <code>cache.enabled: true</code> in
+                the gateway config file referenced by{" "}
+                <code>AGENTCC_CONFIG_PATH</code>, restart the gateway, and
+                enable caching for your organization below.{" "}
+                <Link
+                  href={CACHE_SETUP_DOCS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  underline="hover"
+                >
+                  Gateway response cache setup guide
+                </Link>
+              </Typography>
+            </Alert>
             <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
               <Iconify
                 icon="solar:refresh-linear"
@@ -195,6 +215,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab={editorTab}
+        gatewayCacheEnabled={Boolean(cache?.enabled)}
       />
     </Stack>
   );

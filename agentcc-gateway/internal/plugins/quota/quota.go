@@ -66,10 +66,11 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
 		return pipeline.ResultError(&models.APIError{
-			Status:  http.StatusTooManyRequests,
-			Type:    models.ErrTypeRateLimit,
-			Code:    "usage_paused",
-			Message: "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
+			Status:     http.StatusTooManyRequests,
+			Type:       models.ErrTypeRateLimit,
+			Code:       "usage_paused",
+			RetryAfter: "1",
+			Message:    "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
 		})
 	}
 
@@ -92,10 +93,11 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	if current >= limit {
 		return pipeline.ResultError(&models.APIError{
-			Status:  http.StatusTooManyRequests,
-			Type:    models.ErrTypeRateLimit,
-			Code:    "quota_exceeded",
-			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to Pay-as-you-go for unlimited requests.", current, limit),
+			Status:     http.StatusTooManyRequests,
+			Type:       models.ErrTypeRateLimit,
+			Code:       "quota_exceeded",
+			RetryAfter: "1",
+			Message:    fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to Pay-as-you-go for unlimited requests.", current, limit),
 		})
 	}
 

@@ -197,7 +197,7 @@ const AlertRulesTab = ({ rules, onDelete, isDeleting }) => (
 const CHANNEL_ICONS = {
   webhook: "solar:link-circle-linear",
   email: "solar:letter-linear",
-  slack: "mdi:slack",
+  slack: "solar:hashtag-square-linear",
   pagerduty: "solar:smartphone-linear",
 };
 

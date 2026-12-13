@@ -42,4 +42,15 @@ describe("knowledge base ProcessingStatusCell", () => {
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.queryByTestId("kb-file-error-icon")).not.toBeInTheDocument();
   });
+
+  it("exposes the failed-file error affordance as a keyboard-focusable button with aria-label", () => {
+    const error = "Embedding service unavailable";
+    render(<ProcessingStatusCell value="Failed" data={{ error }} />);
+
+    const btn = screen.getByRole("button", {
+      name: `Indexing error: ${error}`,
+    });
+    btn.focus();
+    expect(btn).toHaveFocus();
+  });
 });

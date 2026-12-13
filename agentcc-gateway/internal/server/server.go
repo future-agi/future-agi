@@ -63,6 +63,8 @@ type Server struct {
 	keyStore            *auth.KeyStore
 	keyHandlers         *KeyHandlers
 	metricsRegistry     *metrics.Registry
+	logFlusherDroppedFn func() int64
+	otelDroppedFn       func() int64
 	batchProcessor      *batch.Processor
 	clusterMgr          *cluster.Manager
 	TenantStore         *tenant.Store
@@ -604,6 +606,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if metricsRegistry != nil {
 		router.Handle("GET", "/-/metrics", s.metricsHandler)
 	}
+	router.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
 
 	// Batch API endpoints.
 	batchInspection := s.registerInternalInspection("internal.batch", "batch executor has no authenticated inspection context")
@@ -1040,6 +1043,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	var handler http.Handler = router
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
+	handler = middleware.InFlightLimit(cfg.Server.MaxInFlight)(handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
@@ -1945,4 +1949,30 @@ func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (allowed []string, denied []
 		return nil, nil, false
 	}
 	return key.AllowedTools, key.DeniedTools, true
+}
+
+// SetTelemetryDropSources wires live dropped-record counters for /-/telemetry-drops
+// so drop counts remain inspectable even when Prometheus scraping is off (OME-1912, OME-1930).
+func (s *Server) SetTelemetryDropSources(logFlusherDropped, otelDropped func() int64) {
+	s.logFlusherDroppedFn = logFlusherDropped
+	s.otelDroppedFn = otelDropped
+}
+
+func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	var logDropped, otelDropped int64
+	if s.logFlusherDroppedFn != nil {
+		logDropped = s.logFlusherDroppedFn()
+	}
+	if s.otelDroppedFn != nil {
+		otelDropped = s.otelDroppedFn()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]int64{
+		"log_flusher_dropped_records": logDropped,
+		"otel_spans_dropped":          otelDropped,
+	})
 }

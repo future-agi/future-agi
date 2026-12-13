@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
@@ -88,7 +90,17 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// start of the attempt.
 		apiKey = cur
 	} else if rawKey := extractBearerToken(rc.Metadata["authorization"]); rawKey != "" {
-		apiKey = p.keyStore.Authenticate(rawKey)
+		k, err := p.keyStore.AuthenticateContext(ctx, rawKey)
+		if err != nil && errors.Is(err, authpkg.ErrAuthStoreUnavailable) {
+			return pipeline.ResultError(&models.APIError{
+				Status:     http.StatusServiceUnavailable,
+				Type:       models.ErrTypeServer,
+				Code:       "auth_store_unavailable",
+				Message:    "Authentication store temporarily unavailable; retry shortly",
+				RetryAfter: "1",
+			})
+		}
+		apiKey = k
 	}
 	if apiKey == nil {
 		return pipeline.ResultError(models.ErrUnauthorized(

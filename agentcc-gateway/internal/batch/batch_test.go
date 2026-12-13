@@ -247,7 +247,7 @@ func TestCancel(t *testing.T) {
 	if failed != 1 || cancelled != 4 {
 		t.Fatalf("result counts: errors = %d, cancelled = %d, want 1 and 4", failed, cancelled)
 	}
-	if s := b.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 4 {
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 4 {
 		t.Fatalf("unexpected summary after cancellation: %+v", s)
 	}
 }
@@ -330,7 +330,7 @@ func TestCancelActiveRepeated(t *testing.T) {
 	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
 		t.Fatalf("unexpected cancelled handler result: %+v", result)
 	}
-	if s := b.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 0 {
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {
 		t.Fatalf("unexpected summary after drainage: %+v", s)
 	}
 }
@@ -485,5 +485,26 @@ func TestErrorResultsOmitProviderCredential(t *testing.T) {
 	}
 	if !strings.Contains(got, "invalid key") {
 		t.Errorf("the batch result lost its diagnosis: %q", got)
+	}
+}
+
+func TestBatchAllFailedSetsStatusFailedAndZeroCompleted(t *testing.T) {
+	p := NewProcessor(func(_ context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		return nil, nil, errors.New("upstream error")
+	})
+	b := p.Submit([]*models.ChatCompletionRequest{{Model: "m1"}, {Model: "m2"}}, 2)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b.GetStatus() != "processing" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b.GetStatus() != "failed" {
+		t.Fatalf("Status = %q, want failed when every item fails", b.GetStatus())
+	}
+	s := b.Summary()
+	if s.Completed != 0 || s.Failed != 2 || s.Cancelled != 0 {
+		t.Fatalf("Summary = %+v, want Completed=0 Failed=2 Cancelled=0", s)
 	}
 }

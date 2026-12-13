@@ -295,7 +295,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 			b.mu.Lock()
 			b.Results[idx] = result
 			b.mu.Unlock()
-			b.completed.Add(1)
+			if err == nil {
+				b.completed.Add(1)
+			}
 		}(i, req)
 	}
 
@@ -303,7 +305,11 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 
 	b.mu.Lock()
 	if b.Status == "processing" {
-		b.Status = "completed"
+		if b.failed.Load() > 0 && b.completed.Load() == 0 && b.cancelled.Load() == 0 {
+			b.Status = "failed"
+		} else {
+			b.Status = "completed"
+		}
 	}
 	now := time.Now()
 	b.CompletedAt = &now

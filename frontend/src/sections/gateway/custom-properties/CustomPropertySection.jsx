@@ -50,8 +50,8 @@ const CHIP_ROLE = {
 
 const TYPE_ICONS = {
   string: "solar:notes-linear",
-  number: "mdi:numeric",
-  boolean: "mdi:toggle-switch-outline",
+  number: "solar:hashtag-linear",
+  boolean: "solar:slider-minimalistic-horizontal-linear",
   enum: "solar:list-linear",
 };
 

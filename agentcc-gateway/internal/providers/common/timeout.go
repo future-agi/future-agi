@@ -27,7 +27,7 @@ import (
 // duplicate work needs a retry policy that excludes timeouts, which is a
 // separate change.
 func TimedOut(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || timedOut(err)
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || timedOut(err)
 }
 
 // timedOut asks the error alone, which is all there is to ask once a response

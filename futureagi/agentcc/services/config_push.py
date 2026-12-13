@@ -906,6 +906,37 @@ def _provider_entry(provider_name, raw):
     return entry
 
 
+def _normalize_models_list(models):
+    """Map legacy object-shaped model entries (e.g. ``{"name": "m"}``) to IDs."""
+    if not isinstance(models, list):
+        return models
+    normalized: list[object] = []
+    seen = set()
+    for item in models:
+        if isinstance(item, dict):
+            candidate = (
+                item.get("id")
+                or item.get("name")
+                or item.get("model")
+                or item.get("model_id")
+            )
+            if isinstance(candidate, str):
+                value = candidate.strip()
+                if value and value not in seen:
+                    seen.add(value)
+                    normalized.append(value)
+            else:
+                normalized.append(item)
+        elif isinstance(item, str):
+            value = item.strip()
+            if value and value not in seen:
+                seen.add(value)
+                normalized.append(value)
+        else:
+            normalized.append(item)
+    return normalized
+
+
 def _provider_raw(cred, decrypted):
     """``(raw, unsupported)``: the provider config the push assembles for
     ``cred``, before the contract reads it, and the credential names it has
@@ -918,7 +949,7 @@ def _provider_raw(cred, decrypted):
         **saved,
         "base_url": cred.base_url,
         "api_format": cred.api_format,
-        "models": cred.models_list,
+        "models": _normalize_models_list(cred.models_list),
         "enabled": True,
         "timeout": cred.default_timeout_seconds,
         "max_concurrent": cred.max_concurrent,

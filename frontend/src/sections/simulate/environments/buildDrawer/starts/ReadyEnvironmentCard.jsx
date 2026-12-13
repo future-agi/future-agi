@@ -104,7 +104,12 @@ export default function ReadyEnvironmentCard({ world, onOpen }) {
           variant="outlined"
           color="inherit"
           onClick={() => onOpen(world, "start")}
-          sx={{ ...BTN_SX, borderColor: "divider", whiteSpace: "nowrap" }}
+          sx={{
+            ...BTN_SX,
+            borderColor: "divider",
+            whiteSpace: "nowrap",
+            width: { xs: "100%", sm: "auto" },
+          }}
         >
           Use with my agent
         </Button>

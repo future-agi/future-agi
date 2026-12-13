@@ -366,6 +366,7 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		{"FI_OTLP_MAX_BODY_MIB", &c.Server.MaxBodyMiB},
 		{"FI_OTLP_MAX_CONNECTIONS", &c.Server.MaxConnections},
 		{"FI_INSERT_CONCURRENCY", &c.Server.InsertConcurrency},
+		{"FI_INGEST_BATCH_SIZE", &c.Server.BatchMaxRows},
 	} {
 		if v := os.Getenv(o.env); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {

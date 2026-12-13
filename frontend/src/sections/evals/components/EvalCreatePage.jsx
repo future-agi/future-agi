@@ -450,31 +450,8 @@ function EvalCreateForm() {
       return;
     }
 
-    // No URL draft — create a new one
-    if (!draftId) {
-      draftCreating.current = true;
-      (async () => {
-        try {
-          const { data } = await axios.post(
-            endpoints.develop.eval.createEvalTemplateV2,
-            {
-              is_draft: true,
-              eval_type: agentEvalLocked ? "llm" : "agent",
-              output_type: "pass_fail",
-              model: "turing_large",
-              pass_threshold: 0.5,
-            },
-          );
-          const id = data?.result?.id;
-          if (id) {
-            setDraftId(id);
-            navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
-          }
-        } catch {
-          // ignore — user can retry
-        }
-      })();
-    }
+    // OME-1652 AC3: do not eagerly POST an empty draft on mount; create one
+    // lazily via ensureDraft() once the user actually edits, tests, or saves.
   }, [capabilitiesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-save config to draft (debounced, skip initial load)
@@ -594,6 +571,86 @@ function EvalCreateForm() {
     isJevModel,
   ]);
 
+  const draftIdRef = useRef(draftId);
+  useEffect(() => {
+    draftIdRef.current = draftId;
+  }, [draftId]);
+  const draftPromiseRef = useRef(null);
+  const initialSnapshotRef = useRef(null);
+
+  const ensureDraft = useCallback(async () => {
+    if (draftIdRef.current) return draftIdRef.current;
+    if (draftPromiseRef.current) return draftPromiseRef.current;
+    draftCreating.current = true;
+    const payload = buildUpdatePayload();
+    const pending = (async () => {
+      try {
+        const { data } = await axios.post(
+          endpoints.develop.eval.createEvalTemplateV2,
+          {
+            is_draft: true,
+            ...(jevUnrunnable ? withoutJevFields(payload) : payload),
+          },
+        );
+        const id = data?.result?.id || null;
+        if (id) {
+          draftIdRef.current = id;
+          setDraftId(id);
+          navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
+        }
+        return id;
+      } catch {
+        return null;
+      } finally {
+        draftCreating.current = false;
+        draftPromiseRef.current = null;
+      }
+    })();
+    draftPromiseRef.current = pending;
+    return pending;
+  }, [buildUpdatePayload, jevUnrunnable, navigate]);
+
+  // Capture the clean form baseline only AFTER capabilities finish loading AND
+  // capability-driven defaults (evalType fallback for locked agentic evals and
+  // clearing Turing model when TURING_MODELS is denied) have settled.
+  const capabilityDefaultsSettled =
+    !capabilitiesLoading &&
+    evalTypeDefaulted.current &&
+    !(agentEvalLocked && evalType === "agent") &&
+    !(fagiModelsDenied && FAGI_MODEL_VALUES.has(model));
+
+  useEffect(() => {
+    if (urlDraftId || draftId) return;
+    if (!capabilityDefaultsSettled) return;
+    const currentSnapshot = JSON.stringify({
+      name: name.trim(),
+      description,
+      tags,
+      ...buildUpdatePayload(),
+    });
+    if (initialSnapshotRef.current === null) {
+      initialSnapshotRef.current = currentSnapshot;
+      return;
+    }
+    if (currentSnapshot === initialSnapshotRef.current) return;
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(() => {
+      ensureDraft();
+    }, 800);
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    };
+  }, [
+    urlDraftId,
+    draftId,
+    capabilityDefaultsSettled,
+    name,
+    description,
+    tags,
+    buildUpdatePayload,
+    ensureDraft,
+  ]);
+
   useEffect(() => {
     if (!draftId) return;
     if (autoSaveSkipFirst.current) {
@@ -651,28 +708,37 @@ function EvalCreateForm() {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
-    if (!draftId) {
-      enqueueSnackbar("Draft not ready yet, please try again", {
-        variant: "warning",
-      });
-      return;
-    }
     try {
       const tagsToSave = withPendingTag(tags, customTagInput);
-
-      // Publish the draft: set name, mark visible
-      await publishDraft.mutateAsync({
+      const publishPayload = {
         name: name.trim(),
         ...buildUpdatePayload(),
         description: description || null,
         tags: tagsToSave,
         publish: true,
-      });
+      };
+      let targetId = draftId;
+      if (!targetId) {
+        targetId = await ensureDraft();
+        if (!targetId) {
+          enqueueSnackbar("Draft not ready yet, please try again", {
+            variant: "warning",
+          });
+          return;
+        }
+        await axios.put(endpoints.develop.eval.updateEvalTemplate(targetId), {
+          ...publishPayload,
+          is_draft: false,
+        });
+      } else {
+        // Publish the draft: set name, mark visible
+        await publishDraft.mutateAsync(publishPayload);
+      }
       setTags(tagsToSave);
       setCustomTagInput("");
       publishedRef.current = true;
       enqueueSnackbar("Evaluation saved successfully", { variant: "success" });
-      navigate(`/dashboard/evaluations/${draftId}`);
+      navigate(`/dashboard/evaluations/${targetId}`);
     } catch (error) {
       enqueueSnackbar(
         getSafeActionErrorMessage(error, "Failed to save evaluation"),
@@ -761,12 +827,6 @@ function EvalCreateForm() {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
-    if (mode === "single" && !draftId) {
-      enqueueSnackbar("Draft not ready yet, please wait", {
-        variant: "warning",
-      });
-      return;
-    }
     // Arm a fresh epoch for this test. If an older test is still in flight,
     // its late result will compare against this new epoch and be ignored.
     testEpochRef.current += 1;
@@ -777,8 +837,20 @@ function EvalCreateForm() {
 
     try {
       if (mode === "single") {
-        await updateDraft.mutateAsync(buildUpdatePayload());
-        testPlaygroundRef.current?.runTest?.(draftId);
+        let activeId = draftId;
+        if (!activeId) {
+          activeId = await ensureDraft();
+          if (!activeId) {
+            setIsTesting(false);
+            enqueueSnackbar("Draft not ready yet, please wait", {
+              variant: "warning",
+            });
+            return;
+          }
+        } else {
+          await updateDraft.mutateAsync(buildUpdatePayload());
+        }
+        testPlaygroundRef.current?.runTest?.(activeId);
       } else {
         testPlaygroundRef.current?.runTest?.();
       }

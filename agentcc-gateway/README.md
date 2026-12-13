@@ -1158,6 +1158,25 @@ rules still apply.
 
 ---
 
+## CORS preflight behaviour
+
+When `cors.enabled` is `false` (the default), cross-origin `OPTIONS` preflight requests are rejected with `403 Forbidden` rather than returning permissive `Access-Control-Allow-Origin` headers. Enable `cors.enabled: true` and list explicit origins in `cors.allowed_origins` when browser clients call the gateway directly.
+
+---
+
+## MCP tool names: gateway vs local CLI
+
+The AI Gateway namespaces MCP tools with a **double underscore** (`__`), while the local Omega CLI namespaces them with a **single underscore** (`_`):
+
+| Surface | Format | Example (`cfdocs`) |
+|---|---|---|
+| AI Gateway (`/mcp`, `tools/list`) | `<server>__<tool>` | `cfdocs__search_cloudflare_documentation` |
+| Local Omega CLI (`omega mcp`, agent specs) | `<server>_<tool>` | `cfdocs_search_cloudflare_documentation` |
+
+When copying a tool name from the gateway into a local Omega agent spec, replace `__` with `_`.
+
+---
+
 ## 🖥️ Self-host
 
 | Deployment | Status | Notes |

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -156,11 +157,20 @@ const configKeyIDPrefix = "cfg_"
 const legacyConfigKeyIDPrefix = "key_"
 
 // KeyStore manages API keys.
+// ErrAuthStoreUnavailable is returned when an external revocation or auth state
+// check fails transiently (e.g. Redis timeout or open circuit breaker).
+// Request handlers map this to 503 with Retry-After rather than 401 (OME-1907).
+var ErrAuthStoreUnavailable = errors.New("auth store unavailable")
+
+// RevocationChecker checks whether a key ID has been revoked in a shared store.
+type RevocationChecker func(ctx context.Context, keyID string) (bool, error)
+
 type KeyStore struct {
-	mu      sync.RWMutex
-	byHash  map[string]*APIKey // SHA-256 hash → key
-	byID    map[string]*APIKey // key ID → key
-	counter int
+	mu                sync.RWMutex
+	byHash            map[string]*APIKey // SHA-256 hash → key
+	byID              map[string]*APIKey // key ID → key
+	counter           int
+	revocationChecker RevocationChecker
 
 	// legacyConfigIDs holds the key_N id each managed config key had before
 	// config keys moved to cfg_N. It is fixed once NewKeyStore returns.
@@ -243,19 +253,46 @@ func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 // Returns the APIKey if found, nil otherwise.
 // Uses direct map lookup on the SHA-256 hash — safe because SHA-256 is a
 // one-way function and timing on hash comparisons doesn't leak the raw key.
-func (ks *KeyStore) Authenticate(rawKey string) *APIKey {
+// SetRevocationChecker attaches an optional shared revocation store check.
+func (ks *KeyStore) SetRevocationChecker(fn RevocationChecker) {
+	ks.mu.Lock()
+	ks.revocationChecker = fn
+	ks.mu.Unlock()
+}
+
+// AuthenticateContext validates rawKey against the store and any configured
+// revocation checker, returning ErrAuthStoreUnavailable on transient store errors.
+func (ks *KeyStore) AuthenticateContext(ctx context.Context, rawKey string) (*APIKey, error) {
 	hash := HashKey(rawKey)
 
 	ks.mu.RLock()
 	key, ok := ks.byHash[hash]
+	checker := ks.revocationChecker
 	ks.mu.RUnlock()
 
 	if !ok || !key.IsActive() {
-		return nil
+		return nil, nil
+	}
+	if checker != nil {
+		revoked, err := checker(ctx, key.ID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
+		}
+		if revoked {
+			return nil, nil
+		}
 	}
 	// Best-effort last-used timestamp — atomic pointer swap, no write lock needed.
 	now := time.Now()
 	key.lastUsedAt.Store(&now)
+	return key, nil
+}
+
+func (ks *KeyStore) Authenticate(rawKey string) *APIKey {
+	key, err := ks.AuthenticateContext(context.Background(), rawKey)
+	if err != nil {
+		return nil
+	}
 	return key
 }
 

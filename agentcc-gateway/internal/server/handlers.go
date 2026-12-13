@@ -1210,6 +1210,10 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 
 	// Caller dimensions, from the x-agentcc-metadata header and the body's
 	// own metadata field (with security key blocklist).
+	if metaErr := validateCallerMetadataLimits(r, req.Extra["metadata"]); metaErr != nil {
+		models.WriteError(w, metaErr)
+		return
+	}
 	applyCallerMetadata(rc, r, req.Extra["metadata"])
 	applyCallerExtras(rc, req.Extra)
 	if sid := r.Header.Get("x-agentcc-session-id"); sid != "" {
@@ -1399,6 +1403,14 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.N != nil && *req.N > 1 && !supportsMultiChoice(rc.Provider) {
+		models.WriteError(w, models.ErrBadRequest(
+			"unsupported_parameter",
+			fmt.Sprintf("Parameter 'n' > 1 is not supported by provider %q", rc.Provider),
+		))
+		return
+	}
+
 	// Check for async inference request.
 	if h.AsyncMiddleware(w, r, rc) {
 		return
@@ -1483,11 +1495,43 @@ func (h *Handlers) mirrorTargetCheck(rc *models.RequestContext) routing.MirrorTa
 // one of the org's own providers lists the model but cannot be built (its
 // base_url was refused, say) that is the reason to report: the generic
 // answer would send the caller looking at their API key instead.
+func (h *Handlers) modelKnownInCatalog(model string) bool {
+	if db := h.ModelDB(); db != nil {
+		if _, ok := db.GetExact(model); ok {
+			return true
+		}
+	}
+	if mf := h.modelFallbacks.Load(); mf != nil && mf.HasFallbacks(model) {
+		return true
+	}
+	if h.registry != nil {
+		if rtr := h.registry.Router(); rtr != nil && rtr.HasTargets(model) {
+			return true
+		}
+		if !strings.Contains(model, "/") && len(h.registry.ProvidersFor(model)) > 0 {
+			return true
+		}
+		for _, m := range h.registry.ListAllModels() {
+			if m.ID == model || (m.OwnedBy != "" && strings.EqualFold(m.OwnedBy+"/"+m.ID, model)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (h *Handlers) unavailableModelError(rc *models.RequestContext, model string) error {
+	orgHasAlias := false
 	if orgID, orgCfg := h.resolveOrgConfig(rc); orgID != "" {
 		if _, providerID, _, err := h.orgProviderFor(orgID, orgCfg, model); err != nil {
 			return orgProviderError(model, providerID, err)
 		}
+		if orgCfg != nil && orgCfg.Routing != nil && len(orgCfg.Routing.ModelFallbacks[model]) > 0 {
+			orgHasAlias = true
+		}
+	}
+	if !orgHasAlias && !h.modelKnownInCatalog(model) {
+		return models.ErrNotFound("model_not_found", fmt.Sprintf("Model %q not found", model))
 	}
 	return models.ErrForbidden(fmt.Sprintf("model %q is not available for this API key", model))
 }
@@ -2779,13 +2823,75 @@ func (h *Handlers) ModelDB() *modeldb.ModelDB {
 	return h.modelDB.Load()
 }
 
-// discoveryModels gives list and detail the same provider for each visible ID.
+// discoveryModels gives list and detail the same provider for each visible ID,
+// filtered to what the caller's API key is permitted to invoke (OME-1521).
 func (h *Handlers) discoveryModels(r *http.Request) []models.ModelObject {
 	var global []models.ModelObject
 	if h.globalModelsVisible(r) {
 		global = h.registry.ListAllModels()
 	}
-	return mergeModelObjects(global, h.orgScopedModels(r, global))
+	merged := mergeModelObjects(global, h.orgScopedModels(r, global))
+	ki := h.lookupHeaderKey(r)
+	if ki == nil || (len(ki.AllowedModels) == 0 && len(ki.AllowedProviders) == 0) {
+		return merged
+	}
+	return filterDiscoveryModelsForKey(ki, merged)
+}
+
+func keyAllowsProvider(ki *authpkg.APIKey, provider string) bool {
+	if ki == nil || ki.KeyType == "internal" || len(ki.AllowedProviders) == 0 {
+		return true
+	}
+	for _, p := range ki.AllowedProviders {
+		if p == "*" || strings.EqualFold(p, provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchedAllowedModelID returns the callable model ID for m if ki permits it.
+// Supports both bare IDs ("gpt-4o-mini") and provider-qualified IDs
+// ("openrouter/openai/gpt-4o-mini"), matching the provider prefix case-insensitively.
+func matchedAllowedModelID(ki *authpkg.APIKey, m models.ModelObject) (string, bool) {
+	if ki == nil || len(ki.AllowedModels) == 0 {
+		return m.ID, true
+	}
+	if ki.CanAccessModel(m.ID) {
+		return m.ID, true
+	}
+	if m.OwnedBy != "" {
+		qualified := m.OwnedBy + "/" + m.ID
+		if ki.CanAccessModel(qualified) {
+			return qualified, true
+		}
+		// Handle case-variant provider names (e.g. stored "OpenRouter" vs key "openrouter/...")
+		prefix := m.OwnedBy + "/"
+		for _, allowed := range ki.AllowedModels {
+			if len(allowed) > len(prefix) && strings.EqualFold(allowed[:len(prefix)], prefix) && allowed[len(prefix):] == m.ID {
+				return allowed, true
+			}
+		}
+	}
+	return "", false
+}
+
+func filterDiscoveryModelsForKey(ki *authpkg.APIKey, in []models.ModelObject) []models.ModelObject {
+	out := make([]models.ModelObject, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, m := range in {
+		if !keyAllowsProvider(ki, m.OwnedBy) {
+			continue
+		}
+		id, ok := matchedAllowedModelID(ki, m)
+		if !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
+		m.ID = id
+		out = append(out, m)
+	}
+	return out
 }
 
 // ListModels handles GET /v1/models.

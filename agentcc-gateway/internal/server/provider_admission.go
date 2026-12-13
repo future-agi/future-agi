@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -53,6 +54,10 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	}
 	defer lease.Abandon()
 	err = call()
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		rc.SetMetadata("call_end", "client_cancelled")
+		err = context.Canceled
+	}
 	lease.Complete(ctx, err)
 	return err
 }

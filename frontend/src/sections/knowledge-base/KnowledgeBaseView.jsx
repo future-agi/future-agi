@@ -1,3 +1,4 @@
+import { KB_ONBOARDING_FORMATS_COPY } from "./supportedFormats";
 import { Box, Button } from "@mui/material";
 import React, { useRef, useState } from "react";
 import PageHeadings from "../develop-detail/Common/PageHeadings";
@@ -58,7 +59,7 @@ const KnowledgeBaseView = () => {
             {
               title: "Upload documents",
               description:
-                "PDF, DOCX, TXT or RTF, here or with the SDK.",
+                KB_ONBOARDING_FORMATS_COPY,
             },
             {
               title: "Wait for processing",

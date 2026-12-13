@@ -518,7 +518,7 @@ const PlaygroundTab = ({ gatewayId }) => {
           <TextField
             size="small"
             label="Model (optional)"
-            placeholder="e.g. gpt-4o-mini"
+            placeholder="e.g. provider/model-id"
             value={model}
             onChange={(e) => setModel(e.target.value)}
             sx={{ width: 240 }}

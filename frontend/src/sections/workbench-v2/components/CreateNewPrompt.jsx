@@ -1,15 +1,13 @@
 import React, { useCallback, useState } from "react";
 import {
-  Dialog,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
-import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { CREATE_PROMPT_OPTIONS } from "../common";
 import { useNavigate, useParams } from "react-router";
@@ -140,9 +138,9 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
-      onClose={onClose}
+      onClose={isLoading ? undefined : onClose}
       PaperProps={{
         sx: {
           width: "560px",
@@ -163,18 +161,6 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
           >
             Create a new prompt
           </Typography>
-          <IconButton
-            disabled={isLoading}
-            onClick={onClose}
-            sx={{
-              position: "absolute",
-              top: "12px",
-              right: "12px",
-              color: "text.primary",
-            }}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent sx={{ padding: 0, lineHeight: 0 }}>
@@ -201,7 +187,7 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
           ))}
         </Stack>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"testing"
+	"time"
 )
 
 type timeoutErr struct{}
@@ -16,7 +17,9 @@ func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return false }
 
 func TestTimedOut(t *testing.T) {
-	done, cancel := context.WithCancel(context.Background())
+	expired, cancelExp := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExp()
+	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	var netErr net.Error = timeoutErr{}
@@ -27,7 +30,8 @@ func TestTimedOut(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"the request deadline expired", done, errors.New("whatever"), true},
+		{"the request deadline expired", expired, errors.New("whatever"), true},
+		{"client cancelled context", cancelled, context.Canceled, false},
 		{"a client timeout, ctx still live", context.Background(), &url.Error{Op: "Post", Err: netErr}, true},
 		{"a bare deadline error", context.Background(), context.DeadlineExceeded, true},
 		{"an i/o deadline error", context.Background(), os.ErrDeadlineExceeded, true},

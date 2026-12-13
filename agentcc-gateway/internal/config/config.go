@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -337,15 +338,17 @@ type KeyGuardrailOverride struct {
 }
 
 type ServerConfig struct {
-	Port                  int           `yaml:"port" json:"port"`
-	Host                  string        `yaml:"host" json:"host"`
-	ReadHeaderTimeout     time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
-	ReadTimeout           time.Duration `yaml:"read_timeout" json:"read_timeout"`
-	WriteTimeout          time.Duration `yaml:"write_timeout" json:"write_timeout"`
-	IdleTimeout           time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
-	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
-	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
-	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	Port               int           `yaml:"port" json:"port"`
+	Host               string        `yaml:"host" json:"host"`
+	ReadHeaderTimeout  time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
+	ReadTimeout        time.Duration `yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout       time.Duration `yaml:"write_timeout" json:"write_timeout"`
+	IdleTimeout        time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
+	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
+	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	// MaxInFlight caps concurrent active requests before shedding with 503 Retry-After: 1.
+	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
@@ -1084,6 +1087,8 @@ type OTelConfig struct {
 	// FlushInterval overrides how often buffered spans flush to the collector.
 	// Zero keeps the exporter's default (5s).
 	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+	MaxQueueSize  int           `yaml:"max_queue_size" json:"max_queue_size"`
+	MaxRetries    int           `yaml:"max_retries" json:"max_retries"`
 
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
@@ -1320,7 +1325,8 @@ func loadDefaults() *Config {
 			IdleTimeout:           120 * time.Second,
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:           max(runtime.GOMAXPROCS(0)*64, 512),
+			MaxHeaderBytes:        1 << 20, // 1MB (matches Go's default)
 			DefaultRequestTimeout: 60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -1614,6 +1620,7 @@ func envInt(name string, dst *int) {
 }
 
 func loadFromEnv(cfg *Config) {
+	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	for name, target := range map[string]*bool{"AGENTCC_VIDEO_ENABLED": &cfg.Video.Enabled, "AGENTCC_VIDEO_KILL_SWITCH": &cfg.Video.KillSwitch} {
 		if value, ok := os.LookupEnv(name); ok {
 			if b, err := strconv.ParseBool(value); err == nil {

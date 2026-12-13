@@ -4,6 +4,9 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 
 from __future__ import annotations
 
+import base64
+from urllib.parse import quote
+
 import json
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
@@ -609,19 +612,88 @@ def read_version(
     )
 
 
+_SCRUB_MIN_SECRET_LEN = 6
+_REDACTED_MARKER = "[REDACTED]"
+
+
+def _secret_variants(secret_values: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """Return raw, base64, url-safe base64, and URL-encoded forms of each secret."""
+    seen: set[str] = set()
+    for raw in secret_values or ():
+        value = raw.strip()
+        if len(value) < _SCRUB_MIN_SECRET_LEN:
+            continue
+        raw_bytes = value.encode("utf-8")
+        b64_std = base64.b64encode(raw_bytes).decode("ascii")
+        b64_url = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
+        url_enc = quote(value, safe="")
+        for candidate in (
+            value,
+            b64_std,
+            b64_std.rstrip("="),
+            b64_url,
+            b64_url.rstrip("="),
+            url_enc,
+        ):
+            if len(candidate) >= _SCRUB_MIN_SECRET_LEN:
+                seen.add(candidate)
+    return tuple(sorted(seen, key=len, reverse=True))
+
+
+def _scrub_text(text: str, variants: tuple[str, ...]) -> str:
+    if not text or not variants:
+        return text
+    out = text
+    for variant in variants:
+        if variant in out:
+            out = out.replace(variant, _REDACTED_MARKER)
+    return out
+
+
+def _scrub_with_variants(value: Any, variants: tuple[str, ...]) -> Any:
+    """Recursively scrub secret variants from both keys and values of collected docs."""
+    if not variants:
+        return value
+    if isinstance(value, str):
+        return _scrub_text(value, variants)
+    if isinstance(value, dict):
+        return {
+            (_scrub_text(k, variants) if isinstance(k, str) else k): _scrub_with_variants(
+                v, variants
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_with_variants(item, variants) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_with_variants(item, variants) for item in value)
+    return value
+
+
 def _collected(
     run: SandboxRun,
 ) -> tuple[dict | None, dict | None, dict | None, dict | None]:
+    variants = _secret_variants(run.secret_values)
     try:
         reading = collect_reading(run.sandbox)
     except ReadingResultInvalid as error:
         failure = _crashed(run) if run.exit_code else _invalid(error)
-        return failure, None, None, _spend(run.sandbox)
+        return _scrub_with_variants(failure, variants), None, None, _spend(run.sandbox)
     if reading.failure is not None:
-        return reading.failure, None, None, _spend(run.sandbox)
+        return (
+            _scrub_with_variants(reading.failure, variants),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     if run.exit_code:
-        return _crashed(run), None, None, _spend(run.sandbox)
-    return None, reading.agent, reading.contract, _spend(run.sandbox)
+        return _scrub_with_variants(_crashed(run), variants), None, None, _spend(run.sandbox)
+    return (
+        None,
+        _scrub_with_variants(reading.agent, variants),
+        _scrub_with_variants(reading.contract, variants),
+        _spend(run.sandbox),
+    )
 
 
 def hosted_reading_agent(
@@ -1123,19 +1195,21 @@ def scan_source(scan_id: UUID | str) -> None:
             organization_id=scan.organization_id,
             resource_id=scan.id,
         )
+        variants = _secret_variants(run.secret_values)
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
+            failure = _crashed(run) if run.exit_code else _invalid(error)
             return (
-                (_crashed(run) if run.exit_code else _invalid(error)),
+                _scrub_with_variants(failure, variants),
                 None,
                 _spend(run.sandbox),
             )
         if found.failure is not None:
-            return found.failure, None, _spend(run.sandbox)
+            return _scrub_with_variants(found.failure, variants), None, _spend(run.sandbox)
         if run.exit_code:
-            return _crashed(run), None, _spend(run.sandbox)
-        return None, found.scan, _spend(run.sandbox)
+            return _scrub_with_variants(_crashed(run), variants), None, _spend(run.sandbox)
+        return None, _scrub_with_variants(found.scan, variants), _spend(run.sandbox)
 
     job_document = scan_job_document(scan)
     failure, report, spend = run_reading(

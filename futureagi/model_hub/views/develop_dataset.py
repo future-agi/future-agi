@@ -16402,7 +16402,7 @@ class CreateKnowledgeBaseView(APIView):
                         return {"status": False, "error": "File is password-protected"}
                     return {"status": False, "error": "Invalid DOCX file"}
 
-            elif extension == "txt":
+            elif extension in ("txt", "md"):
                 try:
                     content = file_bytes.decode("utf-8")
                     if not content.strip():
@@ -16425,6 +16425,15 @@ class CreateKnowledgeBaseView(APIView):
                         }
                 except Exception:
                     return {"status": False, "error": "Invalid RTF file"}
+
+            else:
+                return {
+                    "status": False,
+                    "error": (
+                        f"Unsupported file format '.{extension}'. "
+                        "Supported formats: PDF, DOCX, TXT, MD, RTF."
+                    ),
+                }
 
             return {"status": True}
 

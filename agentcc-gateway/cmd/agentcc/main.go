@@ -618,6 +618,22 @@ func main() {
 	costPlugin.SetPriceTables(srv.ServedPriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
+	srv.SetTelemetryDropSources(
+		func() int64 { return loggingPlugin.Dropped() },
+		func() int64 { return otelPlugin.Dropped() },
+	)
+	if metricsRegistry != nil {
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_log_flusher_dropped_records_total",
+			"Total request log records dropped by the webhook log flusher",
+			func() int64 { return loggingPlugin.Dropped() },
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_otel_spans_dropped_total",
+			"Total OTel trace spans dropped by the gateway exporter",
+			func() int64 { return otelPlugin.Dropped() },
+		)
+	}
 
 	// Register onChange callback on tenantStore so that periodic sync (MergeBulk)
 	// evicts the OrgProviderCache for any org whose config changed. Without this,

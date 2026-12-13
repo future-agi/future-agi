@@ -226,6 +226,11 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Code == "guardrail_unavailable" || err.Code == "guardrail_misconfigured" {
 		w.Header().Set("x-should-retry", "false")
 	}
+	if err.Type == ErrTypeGuardrail || err.Code == "guardrail_blocked" {
+		if w.Header().Get("x-agentcc-guardrail-triggered") == "" {
+			w.Header().Set("x-agentcc-guardrail-triggered", "true")
+		}
+	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
 			Message: RedactForCaller(err.Message),

@@ -624,3 +624,12 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 		}
 	}
 }
+
+// GetExact returns model info only for an exact key match without prefix stripping.
+func (db *ModelDB) GetExact(model string) (*ModelInfo, bool) {
+	if db == nil {
+		return nil, false
+	}
+	info, ok := db.models[model]
+	return info, ok
+}

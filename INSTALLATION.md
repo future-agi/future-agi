@@ -390,6 +390,35 @@ and ClickHouse, so keep code-eval authorship to people you trust with the
 databases on any install that holds sensitive data. (Distributed's
 `code-executor` is on a network of its own; see below.)
 
+
+#### Sizing and trace throughput
+
+In Standalone mode, `fi-collector` runs with conservative defaults sized for a single shared container:
+
+- `FI_COLLECTOR_GOMEMLIMIT=512MiB` (derives a ~216 MiB ingest byte budget: ~72 MiB wire pool, ~144 MiB work pool)
+- `FI_INSERT_CONCURRENCY=3` concurrent ClickHouse inserts
+- `FI_INGEST_BATCH_SIZE=5000` max rows per insert batch
+- `FI_INGEST_MAX_WAIT=2s` max wait for ingest budget before returning HTTP `503` (`"server busy"`) with `Retry-After: 1`
+
+On an `n2d-standard-32` Standalone host over HTTP/JSON, the default settings sustain roughly **3,200–4,100 spans/s** before shedding bursts with `503 server busy`. Tuned throughput above the default ceiling is unmeasured and depends on host CPU/RAM and ClickHouse write capacity.
+
+To raise the ceiling on larger Standalone hosts, set the following overrides in `.env` and apply them with `docker compose up -d` (note: `docker compose restart` does not reload changed `.env` values):
+
+```bash
+FI_COLLECTOR_GOMEMLIMIT=2GiB
+FI_INGEST_BUDGET_MIB=768
+FI_INSERT_CONCURRENCY=8
+FI_INGEST_BATCH_SIZE=5000
+FI_INGEST_MAX_WAIT=5s
+```
+
+To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the container:
+
+```bash
+docker compose exec app curl -sf http://127.0.0.1:9464/metrics | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
+docker compose exec app curl -sf http://127.0.0.1:9464/healthz
+```
+
 ### Distributed (at scale)
 
 `docker-compose.distributed.yml` runs every service in its own container:
@@ -982,6 +1011,42 @@ Your `config.yaml` is git-ignored. The example uses `${VAR}` interpolation so
 the real key never has to live in the file, but treat it as a secret anyway.
 The gateway runs as uid 65532 in Distributed, so a mounted config must be
 readable by that user (mode `0644`).
+
+
+### Gateway response cache
+
+The AI Gateway response cache is **off by default** on self-hosted installations. Enabling it requires both a gateway config setting and an organization opt-in:
+
+1. Create or edit `agentcc-gateway/config.yaml` (starting from `agentcc-gateway/config.example.yaml`) and enable caching:
+   ```yaml
+   cache:
+     enabled: true
+     skip_org_disabled: true
+     l1:
+       backend: memory
+       max_entries: 10000
+       ttl: 1h
+   ```
+2. Point `.env` at your gateway configuration file:
+   ```bash
+   AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml
+   ```
+3. Recreate the container so Docker Compose picks up the updated `AGENTCC_CONFIG_PATH` mount (`docker compose restart` does not re-read changed `.env` mounts):
+   ```bash
+   docker compose up -d
+   ```
+4. Opt in at the organization level under **AI Gateway → Settings → Org config → Edit → Cache** (or **AI Gateway → Providers → Cache → Configure Cache**) and save with caching enabled.
+
+Repeated identical non-streaming requests then return `X-Agentcc-Cache: hit_exact` with zero upstream provider cost.
+
+### MCP tool names: gateway vs local CLI
+
+The AI Gateway exposes MCP tools as `<server>__<tool>` (double underscore), whereas the local Omega CLI uses `<server>_<tool>` (single underscore):
+
+| Surface | Format | Example (`cfdocs`) |
+|---|---|---|
+| AI Gateway (`/mcp`, `tools/list`) | `<server>__<tool>` | `cfdocs__search_cloudflare_documentation` |
+| Local Omega CLI (`omega mcp`, agent specs) | `<server>_<tool>` | `cfdocs_search_cloudflare_documentation` |
 
 ### Gateway video job state
 

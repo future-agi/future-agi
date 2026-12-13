@@ -109,7 +109,7 @@ const ModelMapConfigTab = ({ modelMap, onChange }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Model name (e.g. gpt-4o)"
+                placeholder="Model name (e.g. provider/model-id)"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();

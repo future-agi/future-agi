@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sort"
 	"sync"
@@ -188,6 +189,9 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 	// Provider call
 	if err := ctx.Err(); err != nil {
 		rc.Flags.Timeout = true
+		if errors.Is(err, context.Canceled) {
+			rc.SetMetadata("call_end", "client_cancelled")
+		}
 		e.RunPostPlugins(ctx, rc)
 		return models.ErrRequestTimeout("request timed out before provider call")
 	}

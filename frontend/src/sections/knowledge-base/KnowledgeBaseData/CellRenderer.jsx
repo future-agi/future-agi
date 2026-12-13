@@ -1,5 +1,5 @@
 import React from "react";
-import { Box } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import { format } from "date-fns";
 import Iconify from "src/components/iconify";
@@ -38,12 +38,18 @@ export const ProcessingStatusCell = ({ value, data }) => {
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>
-          <Iconify
-            icon="solar:info-circle-linear"
-            color="text.secondary"
-            width={14}
-            height={14}
-          />
+          <IconButton
+            size="small"
+            aria-label={`Indexing error: ${data.error}`}
+            sx={{ p: 0.25, color: "text.secondary" }}
+          >
+            <Iconify
+              icon="solar:info-circle-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
+            />
+          </IconButton>
         </CustomTooltip>
       )}
     </Box>

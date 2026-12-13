@@ -304,8 +304,8 @@ const ManageExperimentEvalsDrawer = ({
             height: "100%",
             display: "flex",
             flexDirection: "column",
-            width: "31vw",
-            minWidth: "400px",
+            width: { xs: "100vw", sm: 640 },
+            maxWidth: "100vw",
             backgroundColor: theme.palette.background.paper,
           }}
         >

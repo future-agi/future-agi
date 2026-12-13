@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Button, Divider, Stack, useTheme } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import PageHeader from "src/components/page-header/PageHeader";
 import { useParams } from "react-router";
 import { usePromptStore } from "./store/usePromptStore";
 import ActionBar from "./components/ActionBar";
@@ -75,25 +76,19 @@ export default function FolderView() {
         position: "relative",
       }}
     >
-      <Stack
-        sx={{
-          p: theme.spacing(2),
-          pt: 0,
-        }}
-        display={"flex"}
-        direction={"row"}
-        alignItems={"center"}
-        justifyContent={"space-between"}
-        gap={2}
-      >
-        <FormSearchField
-          placeholder={placeholder}
-          sx={{ minWidth: "360px", flexGrow: 1 }}
-          searchQuery={searchQuery}
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-        />
-
-        <Stack
+            <Box sx={{ px: theme.spacing(2), pb: theme.spacing(1.5) }}>
+        <PageHeader
+          title={
+            selectedFolder?.name ||
+            (folder === "my-templates" ? "Templates" : "Prompts")
+          }
+          description={
+            folder === "my-templates"
+              ? "Reusable prompt templates shared across your workspace."
+              : "Write, test, and version prompts for your applications."
+          }
+          actions={
+            <Stack
           sx={{
             ml: "auto",
           }}
@@ -132,7 +127,16 @@ export default function FolderView() {
             Create prompt
           </Button>
         </Stack>
-      </Stack>
+      
+          }
+        />
+        <FormSearchField
+          placeholder={placeholder}
+          sx={{ minWidth: "360px", maxWidth: "480px" }}
+          searchQuery={searchQuery}
+          onChange={(e) => onSearchQueryChange(e.target.value)}
+        />
+      </Box>
       {!debouncedSearchQuery && (
         <>
           <Divider

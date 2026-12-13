@@ -2,6 +2,8 @@
 import React, { useState } from "react";
 import Section from "src/components/section";
 import {
+  Alert,
+  Link,
   Stack,
   Typography,
   TextField,
@@ -68,13 +70,13 @@ const L1_BACKENDS = [
   { value: "memory", label: "Memory (In-Process)", icon: "solar:cpu-linear" },
   { value: "disk", label: "Disk (Local File)", icon: "solar:server-linear" },
   { value: "redis", label: "Redis", icon: "solar:database-linear" },
-  { value: "s3", label: "Amazon S3", icon: "mdi:aws" },
+  { value: "s3", label: "Amazon S3", icon: "solar:cloud-storage-linear" },
   {
     value: "azure-blob",
     label: "Azure Blob Storage",
-    icon: "mdi:microsoft-azure",
+    icon: "solar:cloud-linear",
   },
-  { value: "gcs", label: "Google Cloud Storage", icon: "mdi:google-cloud" },
+  { value: "gcs", label: "Google Cloud Storage", icon: "solar:cloud-linear" },
 ];
 
 const L2_BACKENDS = [
@@ -514,7 +516,10 @@ const L2_BACKEND_CONFIGS = {
 };
 
 // ---------- Main component ----------
-const CacheConfigTab = ({ cache, onChange }) => {
+export const CACHE_SETUP_DOCS_URL =
+  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
+
+const CacheConfigTab = ({ cache, onChange, gatewayCacheEnabled }) => {
   const config = cache || {};
   const semantic = config.semantic || {};
   const edge = config.edge || {};
@@ -557,8 +562,30 @@ const CacheConfigTab = ({ cache, onChange }) => {
     gcs: "gcs",
   }[l1Backend];
 
+  const showGatewaySetupNotice =
+    gatewayCacheEnabled === false ||
+    (gatewayCacheEnabled === undefined && !config.enabled);
+
   return (
     <Stack spacing={2}>
+      {showGatewaySetupNotice && (
+        <Alert severity="info">
+          <Typography variant="body2">
+            Response caching requires the gateway-level cache to be enabled. Set{" "}
+            <code>cache.enabled: true</code> in the gateway config pointed to by{" "}
+            <code>AGENTCC_CONFIG_PATH</code> before enabling caching for this
+            organization.{" "}
+            <Link
+              href={CACHE_SETUP_DOCS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              underline="hover"
+            >
+              Gateway response cache setup guide
+            </Link>
+          </Typography>
+        </Alert>
+      )}
       {/* ===================== CACHE ENABLED + BASICS ===================== */}
       <CollapsibleSection
         title="Cache Settings"

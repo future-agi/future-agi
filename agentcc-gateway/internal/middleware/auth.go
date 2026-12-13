@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -37,7 +39,18 @@ func KeyAuth(keyStore *auth.KeyStore, enabled ...bool) func(http.Handler) http.H
 				return
 			}
 
-			if !anyKeyAuthenticates(keyStore, extractRequestAPIKeys(r)) {
+			ok, err := anyKeyAuthenticatesContext(r.Context(), keyStore, extractRequestAPIKeys(r))
+			if err != nil && errors.Is(err, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, &models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "auth_store_unavailable",
+					Message:    "Authentication store temporarily unavailable; retry shortly",
+					RetryAfter: "1",
+				})
+				return
+			}
+			if !ok {
 				models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 				return
 			}
@@ -56,14 +69,19 @@ func isPublicOrSeparatelyAuthenticatedPath(path string) bool {
 	}
 }
 
-// anyKeyAuthenticates reports whether at least one candidate key is valid.
-func anyKeyAuthenticates(keyStore *auth.KeyStore, candidates []string) bool {
+func anyKeyAuthenticatesContext(ctx context.Context, keyStore *auth.KeyStore, candidates []string) (bool, error) {
+	var storeErr error
 	for _, key := range candidates {
-		if keyStore.Authenticate(key) != nil {
-			return true
+		k, err := keyStore.AuthenticateContext(ctx, key)
+		if err != nil {
+			storeErr = err
+			continue
+		}
+		if k != nil {
+			return true, nil
 		}
 	}
-	return false
+	return false, storeErr
 }
 
 // AuthenticateRequestAPIKey returns the first valid candidate in KeyAuth order.
