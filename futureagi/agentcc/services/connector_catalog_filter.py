@@ -369,7 +369,6 @@ def filter_app_providers(
     return result
 
 
-
 _DOUBLED_WORD_RE = re.compile(r"\b([A-Za-z]{2,})\s+\1\b", re.IGNORECASE)
 _ENGLISH_DOUBLED_WORDS = frozenset({"that", "had", "is", "in", "to"})
 
