@@ -241,3 +241,42 @@ def test_nonfinite_skill_score_preserves_skill_name_and_metadata(bad_score):
     assert retained["langfuse.skill.score"] is None
     assert retained["available_skills"] == [{"name": "refund", "score": None}]
     json.dumps(retained, allow_nan=False)
+
+
+def _nested_list_json(depth):
+    return "[" * depth + "]" * depth
+
+
+def test_deeply_nested_metadata_string_never_raises():
+    """A deep but small metadata string is reported, never raised into ingest."""
+    source = {
+        "langfuse.trace.id": "trace-a",
+        "langfuse.observation.metadata": '{"skills": ' + _nested_list_json(600) + "}",
+    }
+    result = normalize_langfuse_skills(source)
+    assert result["fi.external.langfuse.skills_status"] in {"retained", "invalid"}
+
+
+def _nested_list(depth):
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_nesting_past_the_recursion_limit_is_invalid_not_raised():
+    result = normalize_langfuse_skills(
+        {"langfuse.trace.id": "trace-a", "langfuse.skill.tree": _nested_list(5000)}
+    )
+    assert result == {"fi.external.langfuse.skills_status": "invalid"}
+
+
+def test_native_availability_past_the_recursion_limit_is_dropped_as_invalid():
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.trace.id": "trace-a",
+            "langfuse.observation.skills_available": _nested_list(5000),
+        }
+    )
+    assert result["fi.external.langfuse.skills_status"] == "invalid"
+    assert result["fi.external.langfuse.skills"] == {"langfuse.trace.id": "trace-a"}
