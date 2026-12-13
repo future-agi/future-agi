@@ -509,6 +509,7 @@ const ChatDetailDrawerV2 = ({
           onClose={() => setTagsAnchorEl(null)}
           traceId={data.trace_id}
           currentTags={data?.tags || data?.trace?.tags || []}
+          projectId={projectId}
           onSuccess={() =>
             queryClient.invalidateQueries({ queryKey: ["chatCallDetail"] })
           }
