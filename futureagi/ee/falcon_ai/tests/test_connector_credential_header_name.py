@@ -191,6 +191,7 @@ def test_a_call_under_such_a_name_carries_no_credential_and_decrypts_none(
         raise AssertionError("the stored credential was decrypted")
 
     monkeypatch.setattr(mcp_proxy, "decrypt_falcon_token", no_decrypt)
+    monkeypatch.setattr(mcp_proxy, "decrypt_token", no_decrypt)
 
     headers = mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
 

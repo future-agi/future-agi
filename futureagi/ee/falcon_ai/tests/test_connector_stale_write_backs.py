@@ -711,6 +711,9 @@ class TestDiscovery:
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).last_error == ""
 
+    # database_sync_to_async closes stale connections around each call, which
+    # would close the test's own connection inside a non-transactional test.
+    @pytest.mark.django_db(transaction=True)
     def test_tools_answered_to_the_async_discovery_after_a_repoint_are_not_saved(
         self, user, workspace, monkeypatch
     ):
@@ -738,6 +741,7 @@ class TestDiscovery:
         }
         _assert_row_keeps_the_repoint(connector)
 
+    @pytest.mark.django_db(transaction=True)
     def test_with_no_repoint_the_async_discovery_saves_the_tools(
         self, user, workspace, monkeypatch
     ):
