@@ -51,7 +51,11 @@ from tracer.utils.filter_operators import (
     JSON_ARRAY_FILTER_MAX_STRING_UTF8_BYTES,
     JSON_ARRAY_FILTER_MAX_TOTAL_STRING_UTF8_BYTES,
 )
-from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1156,6 +1160,47 @@ _TEXT_VALUE_LANES = (
     ("string_present", "string_value"),
     ("legacy_present", "legacy_value_raw"),
 )
+
+
+def _withhold_file_evidence_values(rows: list[dict[str, Any]]) -> None:
+    """Check, in place, each text lane of a replayed row the way every other
+    read path checks a stored value (``stored_attribute_value``), before any
+    count, cursor or search reads it.
+
+    Text that names the skill file-read namespace, stored under an ordinary key
+    before writers cleaned it, is served cleaned; when it cannot be shown free
+    of evidence it reads as empty, like a withheld recording value: the row is
+    still consumed as holding the key, and no other lane is read in its place.
+    Text that does not name the namespace is left exactly as stored."""
+
+    for row in rows:
+        if int(row.get("is_deleted") or 0):
+            continue
+        if row.get("string_present"):
+            text = row.get("string_value")
+            if isinstance(text, str):
+                cleaned = stored_attribute_value(text)
+                if cleaned is not text:
+                    row["string_value"] = cleaned
+        if row.get("legacy_present"):
+            raw = row.get("legacy_value_raw")
+            # The legacy lane holds each value JSON-encoded: check the value it
+            # encodes, not the encoding. Text with neither the name nor an escape
+            # cannot name the namespace, so it is not decoded.
+            if not isinstance(raw, str) or ("files_read" not in raw and "\\" not in raw):
+                continue
+            try:
+                value = json.loads(raw)
+            except (TypeError, ValueError, RecursionError):
+                value = raw
+            cleaned = stored_attribute_value(value)
+            if cleaned is value:
+                continue
+            if cleaned in ("", None) or cleaned == {} or cleaned == []:
+                row["legacy_present"] = 0
+                row["legacy_value_raw"] = ""
+            else:
+                row["legacy_value_raw"] = json.dumps(cleaned, separators=(",", ":"))
 
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
@@ -2291,6 +2336,11 @@ class AttributeReadSelector:
             raise IncompleteLatestStateReplay(
                 "Attribute candidate latest-state replay was incomplete"
             )
+        if attribute_key is not None and sql in _VALUE_TARGET_SQLS:
+            # After the latest-state replay, before any count, cursor or search:
+            # values stored with file-read evidence are served as every other
+            # read path serves them.
+            _withhold_file_evidence_values(rows)
         if (
             self._gates_values
             and attribute_key is not None
