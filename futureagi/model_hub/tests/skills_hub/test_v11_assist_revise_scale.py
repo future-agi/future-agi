@@ -436,7 +436,9 @@ def test_concurrent_revisions_keep_cases_and_proposals_separate(
     assert no_dispatch.call_count == 2
     assert {call.kwargs["job_id"] for call in no_dispatch.call_args_list} == set(ids)
     assert provider_stub.await_count == 2
-    sent = [_failures(call.kwargs["messages"]) for call in provider_stub.await_args_list]
+    sent = [
+        _failures(call.kwargs["messages"]) for call in provider_stub.await_args_list
+    ]
     assert {row["id"]: row["prompt"] for (row,) in sent} == {
         case["id"]: case["prompt"] for case in failed
     }
