@@ -199,7 +199,7 @@ class ObjectReads(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
-    def seeded(self, base=None):
+    def seeded(self, base=None, signed="ok"):
         base = base or self.base
         return "booting\nOBJECT_READS " + json.dumps(
             {
@@ -208,6 +208,7 @@ class ObjectReads(unittest.TestCase):
                 "private": base + PRIVATE,
                 "presigned": base + PRIVATE + "?X-Amz-Signature=0f",
                 "image": base + IMAGE,
+                "signed": signed,
             }
         )
 
@@ -249,7 +250,28 @@ class ObjectReads(unittest.TestCase):
     def test_every_read_answers_as_a_browser_needs(self):
         result = self.run_check(self.seeded())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("PASS  "), 4, result.stdout)
+        self.assertEqual(result.stdout.count("PASS  "), 5, result.stdout)
+
+    def test_a_signed_read_the_storage_refuses_fails(self):
+        result = self.run_check(self.seeded(signed="refused: S3Error AccessDenied"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "agent-fix/ object, signed by the app in the app container: "
+            "refused: S3Error AccessDenied",
+            result.stderr,
+        )
+
+    def test_failure_output_keeps_no_signature_or_access_key(self):
+        result = self.run_check(
+            "GET http://localhost:9005/b/k?X-Amz-Signature=5ec7e7&X-Amz-Credential=AK1"
+            "\n<Error><AWSAccessKeyId>AKIDEXAMPLE7</AWSAccessKeyId>"
+            "<SignatureProvided>5ec7e7</SignatureProvided></Error>",
+            seed_status=1,
+        )
+        self.assertEqual(result.returncode, 1)
+        for secret in ("5ec7e7", "AKIDEXAMPLE7", "AK1"):
+            self.assertNotIn(secret, result.stderr)
+        self.assertIn("<AWSAccessKeyId>[redacted]</AWSAccessKeyId>", result.stderr)
 
     def test_an_agent_fix_object_readable_without_a_signature_fails(self):
         self.server.agent_fix_open = True
@@ -278,11 +300,9 @@ class ObjectReads(unittest.TestCase):
         self.assertNotIn("X-Amz-Signature", result.stderr)
 
     def test_seeding_that_fails_shows_why(self):
-        result = self.run_check(
-            "BucketPolicyError: Storage refused the access policy", seed_status=1
-        )
+        result = self.run_check("S3Error: MalformedPolicy", seed_status=1)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Storage refused the access policy", result.stderr)
+        self.assertIn("S3Error: MalformedPolicy", result.stderr)
 
     def test_seeding_that_prints_no_urls_fails(self):
         result = self.run_check("booting")
@@ -303,7 +323,7 @@ class ObjectReads(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.server.traces, 1)
         self.assertEqual(
-            self.object_reads_log.count("PASS  "), 4, self.object_reads_log
+            self.object_reads_log.count("PASS  "), 5, self.object_reads_log
         )
 
     def test_a_failed_read_fails_the_standalone_install_jobs_trace_step(self):

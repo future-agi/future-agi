@@ -17,11 +17,13 @@
 #   agent-fix/ object, unsigned         403
 #   agent-fix/ object, presigned        200 with the seeded body
 #   dataset image                       200, image/png, the seeded bytes
+# and, in the app container, the agent-fix/ object read with the app's own
+# signed request returns the seeded body.
 # Every URL must start with OBJECT_READS_BASE, by default MINIO_URL's default
 # http://localhost:${MINIO_API_PORT:-9005}: the port published on the host.
 # The seeded objects are removed afterwards.
 #
-# Exit 0 when all four hold; otherwise 1, naming each that did not on stderr.
+# Exit 0 when all five hold; otherwise 1, naming each that did not on stderr.
 set -euo pipefail
 
 service=${OBJECT_READS_SERVICE:-app}
@@ -62,6 +64,18 @@ for key in (public_key, private_key):
     )
 image_key = f"images/object-reads-{seed}/{uuid.uuid4()}"
 image = upload_image_to_s3(os.environ["OBJECT_READS_PNG"], object_key=image_key)
+# The app reads agent-fix/ objects with requests signed by its own keys, as
+# agent contracts and code archives do; the bucket policy must not refuse it.
+try:
+    response = client.get_object(bucket, private_key)
+    try:
+        signed = "ok" if response.read() == body else "other content"
+    finally:
+        response.close()
+        response.release_conn()
+except Exception as exc:
+    code = getattr(exc, "code", "")
+    signed = f"refused: {type(exc).__name__} {code}".strip()
 print(
     "OBJECT_READS "
     + json.dumps(
@@ -71,6 +85,7 @@ print(
             "private": get_object_url(bucket, private_key),
             "presigned": get_presigned_object_url(bucket, private_key),
             "image": image,
+            "signed": signed,
         }
     )
 )
@@ -148,6 +163,12 @@ expect "public object, unsigned" "$(jq -r .public <<<"$seeded")" 200 "$work/body
 expect "agent-fix/ object, unsigned" "$(jq -r .private <<<"$seeded")" 403 "" ""
 expect "agent-fix/ object, presigned" "$(jq -r .presigned <<<"$seeded")" 200 "$work/body" ""
 expect "dataset image, unsigned" "$(jq -r .image <<<"$seeded")" 200 "$work/image" image/png
+signed=$(jq -r '.signed // "not reported"' <<<"$seeded")
+if [ "$signed" = ok ]; then
+  echo "PASS  agent-fix/ object, signed by the app: read"
+else
+  failures+=("agent-fix/ object, signed by the app in the $service container: $signed")
+fi
 
 docker compose exec -T -e OBJECT_READS_KEYS="$(jq -c .keys <<<"$seeded")" "$service" \
   python manage.py shell -c "$cleanup_code" > "$work/cleanup.log" 2>&1 \
