@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "6912a084f13f338950dd5c197ccb31bcab764cd4a8593faef77a3099b5e2f8af",
-      "after_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
+      "before_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
+      "after_sha256": "8df73a59a7cf70e80c6d4479beffb44b8a6991d7b60bc6679de38a6169c1f654",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -86,8 +86,8 @@
           "clickhouse:storage_policies"
         ],
         "mitigation": "Inspect the exact destination with writers stopped. CREATE IF NOT EXISTS adds absent objects only to a compatible, empty selected layout; a complete retained layout is inspection-only except for replacement of stale, password-backed dictionaries. No POPULATE, existing-table rewrite, or automatic DDL rollback. Inspect partial state before rerunning; for a failed automatic transition use the sealed cold backup, not blanket drops.",
-        "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
-        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906546297",
+        "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
     },
@@ -807,8 +807,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
-      "after_sha256": "b6e41e107cf75cf6ee7fef97bdb5b5796accefac3aeb5daced16fcd5286141d7",
+      "before_sha256": "b6e41e107cf75cf6ee7fef97bdb5b5796accefac3aeb5daced16fcd5286141d7",
+      "after_sha256": "25e1987bc5dcfb97f020596d4ec14db35e05ff10ae84fb6ef7130782696b85f1",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -819,8 +819,8 @@
           "clickhouse:simulate_call_execution",
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Inspection metadata update only: registers additive LowCardinality(String) columns environment and release (with constant defaults) in _SPAN_COLUMNS to match 028_environment_release.sql and validates source-owned PostgreSQL column type mappings across packaged CDC migrations in _source_definitions. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/9914#discussion_r4905421187",
+        "mitigation": "Inspection metadata update only: _SPAN_COLUMNS registers the 039 DEFAULT multiIf expressions for the environment and release LowCardinality(String) columns, which supersede the 028 constant defaults, so bootstrap inspection matches the packaged schema. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906542917",
         "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
