@@ -152,7 +152,12 @@ export default function SQLQueryView() {
       current = false;
     };
   }, [observeId, search]);
+  const executionUnavailable = catalog?.query_execution_available === false;
+  const executionUnavailableReason =
+    catalog?.query_unavailable_reason ||
+    "SQL query execution is not configured for this workspace. Configure the dedicated read-only ClickHouse SQL connection first.";
   const execute = (reuse = true) => {
+    if (executionUnavailable) return;
     // run clears the previous job synchronously and ignores superseded replies.
     // Capture the project/window here; the returned job supplies the SQL that ran.
     setSubmitted({ sql, projectId: observeId, hours });
@@ -170,7 +175,7 @@ export default function SQLQueryView() {
     }
   };
   runRef.current = () => {
-    if (!busy && catalog && sql.trim()) execute();
+    if (!busy && catalog && !executionUnavailable && sql.trim()) execute();
   };
   // An example replaces the editor text and starts a new, unsaved query, so
   // saving it never overwrites the saved query that was open. Undo restores.
@@ -362,6 +367,9 @@ export default function SQLQueryView() {
               {catalog.identity_semantics}
             </Typography>
           </Stack>
+        )}
+        {executionUnavailable && (
+          <Alert severity="warning">{executionUnavailableReason}</Alert>
         )}
         {(error || queryError) && (
           <Alert severity="error" onClose={() => setError("")}>
@@ -804,11 +812,15 @@ export default function SQLQueryView() {
                 startIcon={<Iconify icon="solar:play-bold" />}
                 sx={{ ...PRIMARY_BUTTON_SX, px: 1.75 }}
                 onClick={() => execute()}
-                title={`Run query (${shortcut}+Enter)`}
+                title={
+                  executionUnavailable
+                    ? executionUnavailableReason
+                    : `Run query (${shortcut}+Enter)`
+                }
                 aria-keyshortcuts={
                   shortcut === "⌘" ? "Meta+Enter" : "Control+Enter"
                 }
-                disabled={busy || !catalog || !sql.trim()}
+                disabled={busy || !catalog || executionUnavailable || !sql.trim()}
               >
                 Run query
               </Button>
@@ -935,12 +947,16 @@ export default function SQLQueryView() {
                     Results
                   </Typography>
                   <StatePill
-                    state={busy ? job?.state || "submitting" : job?.state}
+                    state={
+                      busy
+                        ? job?.state || "submitting"
+                        : job?.state || (queryError ? "failed" : undefined)
+                    }
                     role="status"
                   >
                     {busy
                       ? `Query ${job?.state || "submitting"}…`
-                      : job?.state || "Ready"}
+                      : job?.state || (queryError ? "failed" : "Ready")}
                   </StatePill>
                 </Stack>
                 {job &&
@@ -1084,15 +1100,15 @@ export default function SQLQueryView() {
               finishedAt={job?.finished_at}
               reused={job?.reused}
               onRefresh={() => execute(false)}
-              disabled={busy || !catalog || !sql.trim()}
+              disabled={busy || !catalog || executionUnavailable || !sql.trim()}
             />
             {busy && <LinearProgress aria-label="Query in progress" />}
             <Box
               sx={{ p: { xs: 1.5, md: 2 }, minHeight: 180, minWidth: 0 }}
               aria-busy={busy}
             >
-              {job?.error ? (
-                <Alert severity="error">{job.error}</Alert>
+              {job?.error || queryError ? (
+                <Alert severity="error">{job?.error || queryError}</Alert>
               ) : job?.expired ? (
                 <Alert severity="info">
                   These results expired. Run the query again.

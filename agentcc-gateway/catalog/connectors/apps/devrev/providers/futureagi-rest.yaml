@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "devrev"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/devrev/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "DevRev API key"
+      help: "API credential from your DevRev developer settings."
+      helpUrl: "https://developer.devrev.ai/"
+  verify:
+    tool: "list_rev_orgs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.devrev.ai/"
+    format: "openapi-3"
+    sha256: "3e4e6033b0f0113682462d3ae5b0bd0d075e4a8ed3d2c08036f3b73a913367a8"
+    licence: "Vendor API specification at devrev.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.devrev.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

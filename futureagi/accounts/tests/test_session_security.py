@@ -1110,6 +1110,7 @@ class TestLoginRateLimiting:
             assert resp.status_code == status.HTTP_400_BAD_REQUEST
             data = resp.json()
             result = data.get("result", data)
-            # Should contain error, remaining_attempts, and structured error_code
-            assert "error" in result or "remaining_attempts" in result
+            # Should contain error and structured error_code without remaining_attempts
+            assert "error" in result
+            assert "remaining_attempts" not in result
             assert result.get("error_code") == "LOGIN_INVALID_CREDENTIALS"

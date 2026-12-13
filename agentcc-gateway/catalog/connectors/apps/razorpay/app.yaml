@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: razorpay
+version: 1.0.1
+name: Razorpay
+description: "Manage Razorpay payments, orders, payment links, refunds, QR codes, settlements and payouts."
+vendor:
+  name: Razorpay
+  domains: [razorpay.com]
+  githubOrgs: [razorpay]
+eeCategory: data
+group: other
+categories: [data, payments]
+tags: [payments, orders, refunds, settlements]
+docsUrl: https://razorpay.com/docs/mcp-server/remote.md
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#0C2451" d="M22.436 0l-11.91 7.773-1.174 4.276 6.625-4.297L11.65 24h4.391l6.395-24zM14.26 10.098L3.389 17.166 1.564 24h9.008l3.688-13.902Z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M22.436 0l-11.91 7.773-1.174 4.276 6.625-4.297L11.65 24h4.391l6.395-24zM14.26 10.098L3.389 17.166 1.564 24h9.008l3.688-13.902Z"/></svg>'
+  color: '#0C2451'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/razorpay.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://razorpay.com/docs/mcp-server/remote.md
+    fetchedAt: 2026-11-19
+  - fact: vendor.githubOrgs
+    url: https://github.com/razorpay/razorpay-mcp-server
+    fetchedAt: 2026-11-19

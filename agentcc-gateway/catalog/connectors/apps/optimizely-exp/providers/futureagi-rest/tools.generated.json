@@ -1,0 +1,717 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.developers.optimizely.com",
+    "sha256": "01b4347b369b480fee4382046851ee4325a0be13f6ee7b2d2c6701b45e97db73"
+  },
+  "tools": [
+    {
+      "name": "list_opt_experiments",
+      "title": "List Optimizely Experimentation opt experiments",
+      "description": "Retrieve a paginated list of opt experiments from Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum opt experiments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_opt_experiment",
+      "title": "Get Optimizely Experimentation opt experiment",
+      "description": "Fetch full details for one Optimizely Experimentation opt experiment by opt_experiment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/experiments/{opt_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_experiment_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt experiment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_opt_experiment",
+      "title": "Create Optimizely Experimentation opt experiment",
+      "description": "Create a new opt experiment record in Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "variations": {
+            "type": "array",
+            "description": "Experiment variation configs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "name",
+          "project_id",
+          "variations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_opt_experiment",
+      "title": "Update Optimizely Experimentation opt experiment",
+      "description": "Update fields on an existing Optimizely Experimentation opt experiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/experiments/{opt_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_experiment_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt experiment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "variations": {
+            "type": "array",
+            "description": "Experiment variation configs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_opt_experiment",
+      "title": "Delete Optimizely Experimentation opt experiment",
+      "description": "Permanently delete a opt experiment from Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/experiments/{opt_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_experiment_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt experiment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_opt_audiences",
+      "title": "List Optimizely Experimentation opt audiences",
+      "description": "Retrieve a paginated list of opt audiences from Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum opt audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_opt_audience",
+      "title": "Get Optimizely Experimentation opt audience",
+      "description": "Fetch full details for one Optimizely Experimentation opt audience by opt_audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audiences/{opt_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_audience_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_opt_audience",
+      "title": "Create Optimizely Experimentation opt audience",
+      "description": "Create a new opt audience record in Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Targeting audience name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "conditions": {
+            "type": "string",
+            "description": "Audience condition JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "name",
+          "project_id",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_opt_audience",
+      "title": "Update Optimizely Experimentation opt audience",
+      "description": "Update fields on an existing Optimizely Experimentation opt audience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/audiences/{opt_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_audience_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt audience identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Targeting audience name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "conditions": {
+            "type": "string",
+            "description": "Audience condition JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_opt_events",
+      "title": "List Optimizely Experimentation opt events",
+      "description": "Retrieve a paginated list of opt events from Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum opt events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_opt_event",
+      "title": "Get Optimizely Experimentation opt event",
+      "description": "Fetch full details for one Optimizely Experimentation opt event by opt_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/events/{opt_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_event_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_opt_event",
+      "title": "Create Optimizely Experimentation opt event",
+      "description": "Create a new opt event record in Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Conversion event key"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "key",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_opt_event",
+      "title": "Update Optimizely Experimentation opt event",
+      "description": "Update fields on an existing Optimizely Experimentation opt event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/events/{opt_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_event_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt event identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Conversion event key"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_opt_flags",
+      "title": "List Optimizely Experimentation opt flags",
+      "description": "Retrieve a paginated list of opt flags from Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum opt flags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_opt_flag",
+      "title": "Get Optimizely Experimentation opt flag",
+      "description": "Fetch full details for one Optimizely Experimentation opt flag by opt_flag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/flags/{opt_flag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_flag_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt flag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_flag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_opt_flag",
+      "title": "Create Optimizely Experimentation opt flag",
+      "description": "Create a new opt flag record in Optimizely Experimentation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Feature flag key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Flag display name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "key",
+          "name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_opt_flag",
+      "title": "Update Optimizely Experimentation opt flag",
+      "description": "Update fields on an existing Optimizely Experimentation opt flag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/flags/{opt_flag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opt_flag_id": {
+            "type": "string",
+            "description": "Optimizely Experimentation opt flag identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Feature flag key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Flag display name"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "opt_flag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_experiment_results",
+      "title": "Get Optimizely experiment results",
+      "description": "Retrieve statistical significance, lift, and visitor counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/experiments/{experiment_id}/results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "integer",
+            "description": "Experiment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_opt_experiment",
+      "title": "Start Optimizely experiment",
+      "description": "Transition a configured Optimizely experiment to running state.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/experiments/{experiment_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "integer",
+            "description": "Experiment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimizely.com",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

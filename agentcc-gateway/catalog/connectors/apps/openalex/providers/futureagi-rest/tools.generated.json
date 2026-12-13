@@ -1,0 +1,542 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.openalex.org/",
+    "sha256": "16e747bda799d4c90d217d329e43182bc3b6231815af66fbc816de7361082235"
+  },
+  "tools": [
+    {
+      "name": "list_scholarly_works",
+      "title": "List OpenAlex scholarly works",
+      "description": "Retrieve a paginated list of scholarly works from OpenAlex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scholarly works per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scholarly_work",
+      "title": "Get OpenAlex scholarly work",
+      "description": "Fetch full details for one OpenAlex scholarly work by work_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/{work_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "description": "OpenAlex scholarly work identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "work_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_scholarly_works",
+      "title": "Search OpenAlex scholarly works",
+      "description": "Search and filter OpenAlex scholarly works by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for scholarly works"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_research_authors",
+      "title": "List OpenAlex research authors",
+      "description": "Retrieve a paginated list of research authors from OpenAlex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/authors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum research authors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_research_author",
+      "title": "Get OpenAlex research author",
+      "description": "Fetch full details for one OpenAlex research author by author_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/authors/{author_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "OpenAlex research author identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "author_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_research_authors",
+      "title": "Search OpenAlex research authors",
+      "description": "Search and filter OpenAlex research authors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/authors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for research authors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_academic_insts",
+      "title": "List OpenAlex academic insts",
+      "description": "Retrieve a paginated list of academic insts from OpenAlex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/institutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum academic insts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_academic_inst",
+      "title": "Get OpenAlex academic inst",
+      "description": "Fetch full details for one OpenAlex academic inst by inst_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/institutions/{inst_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "OpenAlex academic inst identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_academic_insts",
+      "title": "Search OpenAlex academic insts",
+      "description": "Search and filter OpenAlex academic insts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/institutions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for academic insts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_research_topics",
+      "title": "List OpenAlex research topics",
+      "description": "Retrieve a paginated list of research topics from OpenAlex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum research topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_research_topic",
+      "title": "Get OpenAlex research topic",
+      "description": "Fetch full details for one OpenAlex research topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "OpenAlex research topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_research_topics",
+      "title": "Search OpenAlex research topics",
+      "description": "Search and filter OpenAlex research topics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/topics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for research topics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "group_works_by_field",
+      "title": "Aggregate OpenAlex publication stats",
+      "description": "Group scholarly output counts by year, open-access status, or institution.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "OpenAlex filter expression"
+          },
+          "group_by": {
+            "type": "string",
+            "description": "Field to aggregate e.g. publication_year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "filter",
+          "group_by"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_citing_works",
+      "title": "Find papers citing an OpenAlex work",
+      "description": "Retrieve forward citation papers referencing a target OpenAlex work ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "cites:Wxxxx filter expression"
+          },
+          "sort": {
+            "type": "string",
+            "description": "cited_by_count:desc"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_funder_grants",
+      "title": "Search OpenAlex research funders",
+      "description": "Inspect grant agencies, funded paper counts, and h-index impact metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/funders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Funding agency name e.g. NSF or NIH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "search"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "autocomplete_openalex",
+      "title": "Autocomplete scholarly entities",
+      "description": "Fast typeahead search across papers, journals, authors, and universities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/autocomplete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query phrase"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openalex.org",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

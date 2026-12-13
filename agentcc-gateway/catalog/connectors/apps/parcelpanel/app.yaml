@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "parcelpanel"
+version: "1.0.0"
+name: "ParcelPanel"
+description: "Synchronize e-commerce order tracking pages, carrier checkpoints, and customs holds in ParcelPanel."
+vendor:
+  name: "ParcelPanel"
+  domains:
+    - "parcelpanel.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "parcel-tracking"
+  - "ecommerce-fulfillment"
+  - "logistics"
+tags:
+  - "parcelpanel"
+  - "branded-tracking"
+  - "dropshipping"
+  - "couriers"
+docsUrl: "https://docs.parcelpanel.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.parcelpanel.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

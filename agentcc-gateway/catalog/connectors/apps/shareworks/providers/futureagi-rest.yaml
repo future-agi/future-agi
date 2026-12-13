@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "shareworks"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/shareworks/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Morgan Stanley Shareworks API key"
+      help: "API credential from your Morgan Stanley Shareworks developer settings."
+      helpUrl: "https://www.morganstanley.com/atwork/employees/shareworks"
+  verify:
+    tool: "list_sw_participants"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.morganstanley.com/atwork/employees/shareworks"
+    format: "openapi-3"
+    sha256: "748d535d0ade0c37356bfb2a2c9541642c06e21e295ba5a49f6f5ba0c7f5ce85"
+    licence: "Vendor API specification at shareworks.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.morganstanley.com/atwork/employees/shareworks"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

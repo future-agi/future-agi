@@ -13,10 +13,12 @@ const EvalCreate = () => {
         sx={{
           backgroundColor: "background.paper",
           height: "100%",
+          flex: 1,
+          minHeight: 0,
           p: 2,
           display: "flex",
           flexDirection: "column",
-          overflow: "hidden",
+          overflow: "auto",
         }}
       >
         <EvalCreatePage />

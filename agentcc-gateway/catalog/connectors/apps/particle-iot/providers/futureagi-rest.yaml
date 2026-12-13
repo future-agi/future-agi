@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "particle-iot"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/particle-iot/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Particle IoT API key"
+      help: "API credential from your Particle IoT developer settings."
+      helpUrl: "https://docs.particle.io/reference/cloud-apis/api/"
+  verify:
+    tool: "list_particle_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.particle.io/reference/cloud-apis/api/"
+    format: "openapi-3"
+    sha256: "f17d70d871f7753a1cf477464ec25fba92c350010dc68fe41ef84be08690fa56"
+    licence: "Vendor API specification at particle.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.particle.io/reference/cloud-apis/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

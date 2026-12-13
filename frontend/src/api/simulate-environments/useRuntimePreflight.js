@@ -1,11 +1,18 @@
 import { useMutation } from "@tanstack/react-query";
 import { preflightHarnessJob } from "src/api/harness/harness";
 import { draftToPreflightPayload } from "src/api/simulate-environments/preflightPayload";
+import {
+  hasBlockingPreflightCheck,
+  normalizePreflightResult,
+} from "src/api/simulate-environments/preflightChecks";
+
+export { hasBlockingPreflightCheck, normalizePreflightResult };
 
 /**
  * Submit the source and write-only credential values for hosted preflight.
- * The response carries readiness and a credential report (requirements,
- * alternatives, and live probes), not a checks/state array.
+ * The response carries readiness, static source checks (`checks[]`, `elapsed_ms`,
+ * `source`), and a credential report (requirements, alternatives, and live probes).
+ * Any check with `status: "block"` marks the result not ready to submit.
  *
  * `credentialValues` is the raw `{ ALIAS: value }` map (from prepareSourceForBuild)
  * for the write-only `credential_values` preflight field: it drives the live
@@ -28,7 +35,8 @@ export function useRuntimePreflight() {
       if (credentialValues && Object.keys(credentialValues).length) {
         payload.credential_values = credentialValues;
       }
-      return preflightHarnessJob(payload);
+      const response = await preflightHarnessJob(payload);
+      return normalizePreflightResult(response);
     },
   });
 }

@@ -1,0 +1,559 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://platform.stability.ai/docs/api-reference",
+    "sha256": "90e2d8b17e227db84f562fe78687f297d06851012e230f32b21230e5db6dbeed"
+  },
+  "tools": [
+    {
+      "name": "list_sd_generations",
+      "title": "List Stability AI sd generations",
+      "description": "Retrieve a paginated list of sd generations from Stability AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/stable-image/generate/sd3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sd generations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sd_generation",
+      "title": "Get Stability AI sd generation",
+      "description": "Fetch full details for one Stability AI sd generation by gen_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/stable-image/generate/sd3/{gen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gen_id": {
+            "type": "string",
+            "description": "Stability AI sd generation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "gen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sd_generation",
+      "title": "Create Stability AI sd generation",
+      "description": "Create a new sd generation record in Stability AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2beta/stable-image/generate/sd3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Image generation prompt"
+          },
+          "model": {
+            "type": "string",
+            "description": "sd3.5-large or sd3.5-medium"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "prompt",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_image_upscales",
+      "title": "List Stability AI image upscales",
+      "description": "Retrieve a paginated list of image upscales from Stability AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/stable-image/upscale/creative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum image upscales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_image_upscale",
+      "title": "Get Stability AI image upscale",
+      "description": "Fetch full details for one Stability AI image upscale by upscale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/stable-image/upscale/creative/{upscale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "upscale_id": {
+            "type": "string",
+            "description": "Stability AI image upscale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "upscale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_image_upscale",
+      "title": "Create Stability AI image upscale",
+      "description": "Create a new image upscale record in Stability AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2beta/stable-image/upscale/creative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Source image URL to upscale"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Detail restoration guidance prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "image_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_control_structures",
+      "title": "List Stability AI control structures",
+      "description": "Retrieve a paginated list of control structures from Stability AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/stable-image/control/structure"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum control structures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_control_structure",
+      "title": "Get Stability AI control structure",
+      "description": "Fetch full details for one Stability AI control structure by control_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/stable-image/control/structure/{control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "description": "Stability AI control structure identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_control_structure",
+      "title": "Create Stability AI control structure",
+      "description": "Create a new control structure record in Stability AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2beta/stable-image/control/structure"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Structural guide image URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Target style prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "image_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mesh_3d_jobs",
+      "title": "List Stability AI mesh 3d jobs",
+      "description": "Retrieve a paginated list of mesh 3d jobs from Stability AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/3d/stable-fast-3d"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mesh 3d jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mesh_3d_job",
+      "title": "Get Stability AI mesh 3d job",
+      "description": "Fetch full details for one Stability AI mesh 3d job by mesh_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/3d/stable-fast-3d/{mesh_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mesh_id": {
+            "type": "string",
+            "description": "Stability AI mesh 3d job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "mesh_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mesh_3d_job",
+      "title": "Create Stability AI mesh 3d job",
+      "description": "Create a new mesh 3d job record in Stability AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2beta/3d/stable-fast-3d"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Single-object image URL"
+          },
+          "texture_resolution": {
+            "type": "integer",
+            "description": "Output GLB texture size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mesh_3d_job",
+      "title": "Delete Stability AI mesh 3d job",
+      "description": "Permanently delete a mesh 3d job from Stability AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2beta/3d/stable-fast-3d/{mesh_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mesh_id": {
+            "type": "string",
+            "description": "Stability AI mesh 3d job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "mesh_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inpaint_masked_region",
+      "title": "Inpaint image region via Stability",
+      "description": "Replace a masked region of an image using Stable Image Edit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2beta/stable-image/edit/inpaint"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Original image URL"
+          },
+          "mask_url": {
+            "type": "string",
+            "description": "Binary mask image URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Inpaint fill prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "image_url",
+          "mask_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "erase_unwanted_object",
+      "title": "Erase object from photo",
+      "description": "Remove unwanted objects seamlessly using Stability Erase endpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2beta/stable-image/edit/erase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Source photo URL"
+          },
+          "mask_url": {
+            "type": "string",
+            "description": "Object mask URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai",
+        "required": [
+          "image_url",
+          "mask_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stability_balance",
+      "title": "Check Stability AI credit balance",
+      "description": "Retrieve current organization API credit balance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2beta/user/balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.stability.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

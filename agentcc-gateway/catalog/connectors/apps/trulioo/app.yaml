@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trulioo"
+version: "1.0.0"
+name: "Trulioo"
+description: "Global identity and business verification platform spanning 195 countries and 450+ data sources."
+vendor:
+  name: "Trulioo"
+  domains:
+    - "trulioo.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "kyb"
+  - "identity-verification"
+tags:
+  - "trulioo"
+  - "globalgateway"
+  - "eidv"
+  - "watchlists"
+docsUrl: "https://developer.trulioo.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.trulioo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

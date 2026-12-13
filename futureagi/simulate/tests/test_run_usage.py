@@ -29,6 +29,7 @@ OTHER_PROJECT = "5f0c1a52-0000-4000-8000-000000000002"
 JOB = "7a1d0c33-0000-4000-8000-000000000001"
 OTHER_JOB = "7a1d0c33-0000-4000-8000-000000000002"
 START = datetime(2026, 11, 9, 10, tzinfo=UTC)
+END = START + timedelta(hours=1)
 
 
 @pytest.fixture(scope="module")
@@ -92,6 +93,8 @@ def spans(ch_database, table):
         name="",
         status="",
         latency_ms=0,
+        version=1,
+        is_deleted=0,
     ):
         writer.insert(
             "spans",
@@ -116,8 +119,9 @@ def spans(ch_database, table):
                     },
                     numbers or {},
                     json.dumps(overflow or {}),
-                    {"fi": {"simulation": {"job_id": job}}},
-                    1,
+                    {"fi": {"simulation": {"job_id": job}}} if job is not None else {},
+                    is_deleted,
+                    version,
                 ]
             ],
             column_names=[
@@ -137,6 +141,7 @@ def spans(ch_database, table):
                 "attrs_number",
                 "attributes_extra",
                 "resource_attrs",
+                "is_deleted",
                 "_version",
             ],
         )
@@ -157,9 +162,7 @@ REJECTED_REPORT = {
 
 
 def _traced(monkeypatch):
-    job = SimpleNamespace(
-        id=JOB, created_at=START, terminal_at=START + timedelta(hours=1)
-    )
+    job = SimpleNamespace(id=JOB, created_at=START, terminal_at=END)
     monkeypatch.setattr(
         run_traces_v3,
         "run_traces_source",
@@ -714,6 +717,302 @@ def test_a_listed_trace_s_root_is_its_earliest_span_with_no_parent(spans, monkey
         (older, "book_ride", at[2], "ERROR", 1830),
     ]
     assert {one.call_execution_id for one in listed} == {call}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("root_at", "root_job"),
+    [
+        pytest.param(END + timedelta(minutes=5), JOB, id="after_terminal_at"),
+        pytest.param(START - timedelta(minutes=2), JOB, id="before_created_at"),
+        pytest.param(START + timedelta(minutes=4), None, id="missing_job_id"),
+    ],
+)
+def test_listed_trace_resolves_root_ingested_after_children_outside_job_window(
+    spans, monkeypatch, root_at, root_job
+):
+    _traced(monkeypatch)
+    call = str(uuid.uuid4())
+    trace_id, root_id, in_window_trace = (str(uuid.uuid4()) for _ in range(3))
+    in_window_at = START + timedelta(minutes=3)
+
+    # Child span is ingested first inside the job window with the call mark.
+    spans(
+        trace_id,
+        call=call,
+        parent=root_id,
+        name="child_step",
+        status="OK",
+        latency_ms=40,
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        in_window_trace,
+        call=call,
+        name="in_window_root",
+        status="OK",
+        latency_ms=10,
+        at=in_window_at,
+    )
+    # Root span is ingested afterwards in a separate insert outside the job filter.
+    spans(
+        trace_id,
+        span_id=root_id,
+        job=root_job,
+        parent="",
+        name="handle_order",
+        status="OK",
+        latency_ms=950,
+        at=root_at,
+    )
+
+    listed = run_traces_v3.read_run_traces(
+        run_traces_v3.run_traces_source(None),
+        call_execution_id=call,
+        resolve_missing_roots=True,
+    )
+
+    expected = sorted(
+        [
+            (trace_id, "handle_order", root_at, "OK", 950),
+            (in_window_trace, "in_window_root", in_window_at, "OK", 10),
+        ],
+        key=lambda row: (-row[2].timestamp(), row[0]),
+    )
+    assert [
+        (one.trace_id, one.name, one.start_time, one.status, one.latency_ms)
+        for one in listed
+    ] == expected
+    assert {one.call_execution_id for one in listed} == {call}
+
+
+@pytest.mark.integration
+def test_listed_trace_excludes_tombstoned_and_reparented_roots_in_fallback(
+    spans, monkeypatch
+):
+    _traced(monkeypatch)
+    call = str(uuid.uuid4())
+    tombstoned_trace, reparented_trace = str(uuid.uuid4()), str(uuid.uuid4())
+    tombstoned_root, reparented_root = str(uuid.uuid4()), str(uuid.uuid4())
+    late_at = END + timedelta(minutes=2)
+
+    spans(
+        tombstoned_trace,
+        call=call,
+        parent=tombstoned_root,
+        name="child",
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        tombstoned_trace,
+        span_id=tombstoned_root,
+        parent="",
+        name="deleted_root",
+        status="OK",
+        latency_ms=100,
+        at=late_at,
+        version=1,
+    )
+    spans(
+        tombstoned_trace,
+        span_id=tombstoned_root,
+        parent="",
+        name="deleted_root",
+        status="OK",
+        latency_ms=100,
+        at=late_at,
+        is_deleted=1,
+        version=2,
+    )
+
+    spans(
+        reparented_trace,
+        call=call,
+        parent=reparented_root,
+        name="child",
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        reparented_trace,
+        span_id=reparented_root,
+        parent="",
+        name="was_root",
+        status="OK",
+        latency_ms=200,
+        at=late_at,
+        version=1,
+    )
+    spans(
+        reparented_trace,
+        span_id=reparented_root,
+        parent="external-parent",
+        name="was_root",
+        status="OK",
+        latency_ms=200,
+        at=late_at,
+        version=2,
+    )
+
+    listed = run_traces_v3.read_run_traces(
+        run_traces_v3.run_traces_source(None),
+        call_execution_id=call,
+        resolve_missing_roots=True,
+    )
+
+    assert [
+        (one.trace_id, one.name, one.start_time, one.status, one.latency_ms)
+        for one in listed
+    ] == [
+        (tid, None, None, None, None)
+        for tid in sorted((tombstoned_trace, reparented_trace))
+    ]
+
+
+@pytest.mark.integration
+def test_listed_trace_fallback_picks_earliest_root_and_ignores_other_project(
+    spans, monkeypatch
+):
+    _traced(monkeypatch)
+    call = str(uuid.uuid4())
+    multi_root_trace, foreign_only_trace = str(uuid.uuid4()), str(uuid.uuid4())
+    root_a, root_b = "span-a", "span-b"
+    tied_at = END + timedelta(minutes=3)
+
+    spans(
+        multi_root_trace,
+        call=call,
+        parent=root_a,
+        name="child",
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        multi_root_trace,
+        span_id=root_b,
+        parent="",
+        name="later_id_root",
+        status="OK",
+        latency_ms=50,
+        at=tied_at,
+    )
+    spans(
+        multi_root_trace,
+        span_id=root_a,
+        parent="",
+        name="earlier_id_root",
+        status="ERROR",
+        latency_ms=75,
+        at=tied_at,
+    )
+    spans(
+        multi_root_trace,
+        parent="",
+        name="later_time_root",
+        status="OK",
+        latency_ms=99,
+        at=tied_at + timedelta(seconds=10),
+    )
+
+    spans(
+        foreign_only_trace,
+        call=call,
+        parent="missing-root",
+        name="orphan",
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        foreign_only_trace,
+        project=OTHER_PROJECT,
+        parent="",
+        name="foreign_root",
+        status="OK",
+        latency_ms=12,
+        at=tied_at,
+    )
+
+    listed = run_traces_v3.read_run_traces(
+        run_traces_v3.run_traces_source(None),
+        call_execution_id=call,
+        resolve_missing_roots=True,
+    )
+
+    assert [
+        (one.trace_id, one.name, one.start_time, one.status, one.latency_ms)
+        for one in listed
+    ] == [
+        (foreign_only_trace, None, None, None, None),
+        (multi_root_trace, "earlier_id_root", tied_at, "ERROR", 75),
+    ]
+
+
+@pytest.mark.integration
+def test_default_read_run_traces_does_not_resolve_roots_outside_job_scope(
+    spans, monkeypatch
+):
+    _traced(monkeypatch)
+    call = str(uuid.uuid4())
+    trace_id, root_id = str(uuid.uuid4()), str(uuid.uuid4())
+    spans(
+        trace_id,
+        call=call,
+        parent=root_id,
+        name="child_step",
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        trace_id,
+        span_id=root_id,
+        job=None,
+        parent="",
+        name="unmarked_root",
+        status="OK",
+        latency_ms=300,
+        at=END + timedelta(minutes=5),
+    )
+
+    listed = run_traces_v3.read_run_traces(
+        run_traces_v3.run_traces_source(None), call_execution_id=call
+    )
+
+    assert [
+        (one.trace_id, one.name, one.start_time, one.status, one.latency_ms)
+        for one in listed
+    ] == [(trace_id, None, None, None, None)]
+
+
+@pytest.mark.integration
+def test_listed_trace_fallback_ignores_stale_root_from_older_run_outside_margin(
+    spans, monkeypatch
+):
+    _traced(monkeypatch)
+    call = str(uuid.uuid4())
+    trace_id, root_id = str(uuid.uuid4()), str(uuid.uuid4())
+    spans(
+        trace_id,
+        call=call,
+        parent=root_id,
+        name="child_step",
+        at=START + timedelta(minutes=1),
+    )
+    spans(
+        trace_id,
+        span_id=root_id,
+        parent="",
+        name="ancient_reused_trace_root",
+        status="OK",
+        latency_ms=10,
+        at=START - timedelta(days=3),
+    )
+
+    listed = run_traces_v3.read_run_traces(
+        run_traces_v3.run_traces_source(None),
+        call_execution_id=call,
+        resolve_missing_roots=True,
+    )
+
+    assert [
+        (one.trace_id, one.name, one.start_time, one.status, one.latency_ms)
+        for one in listed
+    ] == [(trace_id, None, None, None, None)]
 
 
 @pytest.mark.integration

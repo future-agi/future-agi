@@ -404,4 +404,35 @@ describe("keyGate", () => {
     expect(keyGate(undefined).proceed).toBe(false);
     expect(keyGate({ ready_to_submit: false }).proceed).toBe(false);
   });
+
+  it("never lets a report proceed when any check has status=block, even alongside unchecked keys or ready_to_submit=true", () => {
+    const withUnchecked = keyGate(
+      report({
+        checks: [
+          {
+            id: "source.secret_in_repo",
+            status: "block",
+            reason_code: "secret_in_repo",
+          },
+          failed("credentials_valid", []),
+        ],
+        probe: [openaiProbe({ retryable: true })],
+      }),
+    );
+    expect(withUnchecked.proceed).toBe(false);
+
+    const withReadyFlag = keyGate(
+      report({
+        ready: true,
+        checks: [
+          {
+            id: "source.language",
+            status: "block",
+            reason_code: "language_unsupported",
+          },
+        ],
+      }),
+    );
+    expect(withReadyFlag.proceed).toBe(false);
+  });
 });

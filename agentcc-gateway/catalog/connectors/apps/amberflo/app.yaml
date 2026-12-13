@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "amberflo"
+version: "1.0.0"
+name: "Amberflo"
+description: "Cloud-native usage metering and billing platform with real-time cost tracking and prepaid credits."
+vendor:
+  name: "Amberflo"
+  domains:
+    - "amberflo.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "billing"
+  - "usage-billing"
+  - "cloud"
+tags:
+  - "amberflo"
+  - "metering"
+  - "prepaid-credits"
+  - "ai-pricing"
+docsUrl: "https://docs.amberflo.io/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.amberflo.io/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

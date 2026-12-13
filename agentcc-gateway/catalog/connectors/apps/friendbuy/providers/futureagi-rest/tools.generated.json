@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.friendbuy.com/",
+    "sha256": "b39a371e6d4e884f360c1c44c421d254eed6b951f09ee7faeae8c7e5505ebdee"
+  },
+  "tools": [
+    {
+      "name": "list_fb_customers",
+      "title": "List Friendbuy fb customers",
+      "description": "Retrieve a paginated list of fb customers from Friendbuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_customer",
+      "title": "Get Friendbuy fb customer",
+      "description": "Fetch full details for one Friendbuy fb customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Friendbuy fb customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_customer",
+      "title": "Create Friendbuy fb customer",
+      "description": "Create a new fb customer record in Friendbuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Merchant customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "email",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fb_customer",
+      "title": "Update Friendbuy fb customer",
+      "description": "Update fields on an existing Friendbuy fb customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Merchant customer ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_events",
+      "title": "List Friendbuy fb events",
+      "description": "Retrieve a paginated list of fb events from Friendbuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/event"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_event",
+      "title": "Get Friendbuy fb event",
+      "description": "Fetch full details for one Friendbuy fb event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/event/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Friendbuy fb event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_event",
+      "title": "Create Friendbuy fb event",
+      "description": "Create a new fb event record in Friendbuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/event"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_type": {
+            "type": "string",
+            "description": "purchase or sign_up"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "event_type",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_event",
+      "title": "Delete Friendbuy fb event",
+      "description": "Permanently delete a fb event from Friendbuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/event/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Friendbuy fb event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_coupons",
+      "title": "List Friendbuy fb coupons",
+      "description": "Retrieve a paginated list of fb coupons from Friendbuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_coupon",
+      "title": "Get Friendbuy fb coupon",
+      "description": "Fetch full details for one Friendbuy fb coupon by coupon_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/coupons/{coupon_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_code": {
+            "type": "string",
+            "description": "Friendbuy fb coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "coupon_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_coupon",
+      "title": "Create Friendbuy fb coupon",
+      "description": "Create a new fb coupon record in Friendbuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Referral reward coupon"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "code",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_coupon",
+      "title": "Delete Friendbuy fb coupon",
+      "description": "Permanently delete a fb coupon from Friendbuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/coupons/{coupon_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_code": {
+            "type": "string",
+            "description": "Friendbuy fb coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "coupon_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_widgets",
+      "title": "List Friendbuy fb widgets",
+      "description": "Retrieve a paginated list of fb widgets from Friendbuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb widgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_widget",
+      "title": "Get Friendbuy fb widget",
+      "description": "Fetch full details for one Friendbuy fb widget by widget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/widgets/{widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "widget_id": {
+            "type": "string",
+            "description": "Friendbuy fb widget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_widget",
+      "title": "Create Friendbuy fb widget",
+      "description": "Create a new fb widget record in Friendbuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Referral widget title"
+          },
+          "placement": {
+            "type": "string",
+            "description": "post_purchase or ribbon"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fb_widget",
+      "title": "Update Friendbuy fb widget",
+      "description": "Update fields on an existing Friendbuy fb widget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/widgets/{widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "widget_id": {
+            "type": "string",
+            "description": "Friendbuy fb widget identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Referral widget title"
+          },
+          "placement": {
+            "type": "string",
+            "description": "post_purchase or ribbon"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_friendbuy_purchase",
+      "title": "Track Friendbuy referral purchase",
+      "description": "Report a completed ecommerce order to validate referral attribution and rewards.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/event/purchase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order reference"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order subtotal"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "customer": {
+            "type": "object",
+            "description": "Buyer email and ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "order_id",
+          "amount",
+          "currency",
+          "customer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_friendbuy_advocate_stats",
+      "title": "Get Friendbuy advocate stats",
+      "description": "Retrieve shares, friend clicks, and earned referral credits for a customer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fbot.me",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

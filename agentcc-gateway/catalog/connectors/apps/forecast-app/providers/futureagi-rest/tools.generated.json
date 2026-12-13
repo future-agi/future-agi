@@ -1,0 +1,736 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.forecast.it",
+    "sha256": "cc47676457a1e9f0c933d6cd011447f27b4fcab38d19b2cd1c0a1c1b2d2fd0c8"
+  },
+  "tools": [
+    {
+      "name": "list_fc_projects",
+      "title": "List Forecast fc projects",
+      "description": "Retrieve a paginated list of fc projects from Forecast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fc projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fc_project",
+      "title": "Get Forecast fc project",
+      "description": "Fetch full details for one Forecast fc project by fc_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{fc_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fc_project_id": {
+            "type": "string",
+            "description": "Forecast fc project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "fc_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fc_project",
+      "title": "Create Forecast fc project",
+      "description": "Create a new fc project record in Forecast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project title"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "budget_type": {
+            "type": "string",
+            "description": "FIXED_PRICE or TIME_AND_MATERIALS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "name",
+          "budget_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fc_project",
+      "title": "Update Forecast fc project",
+      "description": "Update fields on an existing Forecast fc project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{fc_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fc_project_id": {
+            "type": "string",
+            "description": "Forecast fc project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project title"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "budget_type": {
+            "type": "string",
+            "description": "FIXED_PRICE or TIME_AND_MATERIALS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "fc_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fc_project",
+      "title": "Delete Forecast fc project",
+      "description": "Permanently delete a fc project from Forecast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{fc_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fc_project_id": {
+            "type": "string",
+            "description": "Forecast fc project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "fc_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fc_tasks",
+      "title": "List Forecast fc tasks",
+      "description": "Retrieve a paginated list of fc tasks from Forecast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fc tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fc_task",
+      "title": "Get Forecast fc task",
+      "description": "Fetch full details for one Forecast fc task by fc_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/tasks/{fc_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "fc_task_id": {
+            "type": "string",
+            "description": "Forecast fc task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id",
+          "fc_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fc_task",
+      "title": "Create Forecast fc task",
+      "description": "Create a new fc task record in Forecast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "estimate": {
+            "type": "number",
+            "description": "Estimated minutes"
+          },
+          "assigned_persons": {
+            "type": "array",
+            "description": "Assignee IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fc_task",
+      "title": "Update Forecast fc task",
+      "description": "Update fields on an existing Forecast fc task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}/tasks/{fc_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "fc_task_id": {
+            "type": "string",
+            "description": "Forecast fc task identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "estimate": {
+            "type": "number",
+            "description": "Estimated minutes"
+          },
+          "assigned_persons": {
+            "type": "array",
+            "description": "Assignee IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id",
+          "fc_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fc_allocations",
+      "title": "List Forecast fc allocations",
+      "description": "Retrieve a paginated list of fc allocations from Forecast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/allocations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fc allocations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fc_allocation",
+      "title": "Get Forecast fc allocation",
+      "description": "Fetch full details for one Forecast fc allocation by fc_allocation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/allocations/{fc_allocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fc_allocation_id": {
+            "type": "string",
+            "description": "Forecast fc allocation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "fc_allocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fc_allocation",
+      "title": "Create Forecast fc allocation",
+      "description": "Create a new fc allocation record in Forecast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/allocations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "project": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "person",
+          "project",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fc_allocation",
+      "title": "Update Forecast fc allocation",
+      "description": "Update fields on an existing Forecast fc allocation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/allocations/{fc_allocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fc_allocation_id": {
+            "type": "string",
+            "description": "Forecast fc allocation identifier"
+          },
+          "person": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "project": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "fc_allocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fc_milestones",
+      "title": "List Forecast fc milestones",
+      "description": "Retrieve a paginated list of fc milestones from Forecast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fc milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fc_milestone",
+      "title": "Get Forecast fc milestone",
+      "description": "Fetch full details for one Forecast fc milestone by fc_milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/milestones/{fc_milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "fc_milestone_id": {
+            "type": "string",
+            "description": "Forecast fc milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id",
+          "fc_milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fc_milestone",
+      "title": "Create Forecast fc milestone",
+      "description": "Create a new fc milestone record in Forecast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Milestone name"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id",
+          "name",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "register_fc_time",
+      "title": "Register Forecast time entry",
+      "description": "Submit billable or non-billable logged time on a Forecast task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/time_registrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "person": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "time_registered": {
+            "type": "integer",
+            "description": "Minutes logged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "task",
+          "person",
+          "date",
+          "time_registered"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fc_project_margin",
+      "title": "Fetch Forecast project margin",
+      "description": "Calculate actual cost, revenue, and profit margin on a project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/financials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forecast.it",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

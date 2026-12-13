@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "swiftlane"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/swiftlane/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Swiftlane API key"
+      help: "API credential from your Swiftlane developer settings."
+      helpUrl: "https://docs.swiftlane.com/"
+  verify:
+    tool: "list_sl_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.swiftlane.com/"
+    format: "openapi-3"
+    sha256: "4cf6a78a2fd2a51de2cb397ccf32547b8eb0b01c7562eaf0e1c26ced00eb54d3"
+    licence: "Vendor API specification at swiftlane.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.swiftlane.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

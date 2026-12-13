@@ -1,3 +1,10 @@
+import {
+  choiceKey,
+  choiceOf,
+  mergeChoices,
+  normaliseChoices,
+} from "src/sections/agent-playground/connect/envChoices";
+
 // The Values tab's pending change: values to set (new or changed) and names to
 // remove, saved together as one new version.
 
@@ -156,20 +163,38 @@ const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PASS|DSN|CREDENTIAL|AUTH)/i;
 
 export const isSecretName = (name) => SECRET_NAME.test(name);
 
+const needed = (row) => Number(!!row.required || !!row.choice);
+
 const REQUIRED_FIRST = (a, b) =>
-  Number(!!b.required) - Number(!!a.required) || a.name.localeCompare(b.name);
+  needed(b) - needed(a) || a.name.localeCompare(b.name);
+
+export const valueChoices = (requiredChoices = [], missingChoices = []) =>
+  mergeChoices(requiredChoices, missingChoices);
 
 export function envValueRows({
   stored = [],
   missingRequired = [],
+  requiredChoices = [],
+  missingRequiredChoices = [],
   toUpdate = [],
   draft,
 }) {
+  const groups = valueChoices(requiredChoices, missingRequiredChoices);
+  const missingKeys = new Set(
+    normaliseChoices(missingRequiredChoices).map(choiceKey),
+  );
   const rows = new Map();
   stored.forEach((row) => rows.set(row.name, { ...row, stored: true }));
   missingRequired.forEach((name) =>
     rows.set(name, { stored: false, ...rows.get(name), name, required: true }),
   );
+  groups
+    .filter((group) => missingKeys.has(choiceKey(group)))
+    .forEach((group) =>
+      group.names.forEach((name) =>
+        rows.set(name, { stored: false, ...rows.get(name), name }),
+      ),
+    );
   toUpdate.forEach(({ name, reason }) =>
     rows.set(name, { stored: false, ...rows.get(name), name, problem: reason }),
   );
@@ -177,7 +202,14 @@ export function envValueRows({
     if (!rows.has(name)) rows.set(name, { name, stored: false, added: true });
   });
   return [...rows.values()]
-    .map((row) => ({ ...row, file: isCredentialFile(row.name) }))
+    .map((row) => {
+      const choice = choiceOf(groups, row.name);
+      return {
+        ...row,
+        ...(choice ? { required: false, choice } : {}),
+        file: isCredentialFile(row.name),
+      };
+    })
     .sort(REQUIRED_FIRST);
 }
 
@@ -199,7 +231,7 @@ export const stillRejected = (rejected, draft, name) =>
   rejected[name] !== undefined &&
   draft.set[name] === rejected[name];
 
-export function requiredCount(rows, draft) {
+export function requiredCount(rows, draft, groups = []) {
   const required = rows.filter((row) => row.required);
   const hasFile = Object.keys(filesOf(draft)).length > 0;
   const isSet = (row) => {
@@ -207,10 +239,20 @@ export function requiredCount(rows, draft) {
     if (row.file && hasFile) return true;
     return row.stored || !!draft.set[row.name];
   };
-  const missing = required.filter((row) => !isSet(row)).map((row) => row.name);
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  const missing = [
+    ...required.filter((row) => !isSet(row)).map((row) => row.name),
+    ...normaliseChoices(groups)
+      .filter((group) => {
+        const held = group.names.filter((name) => byName.has(name));
+        return held.length > 0 && !held.some((name) => isSet(byName.get(name)));
+      })
+      .map((group) => group.label),
+  ];
+  const total = required.length + normaliseChoices(groups).length;
   return {
-    set: required.length - missing.length,
-    total: required.length,
+    set: total - missing.length,
+    total,
     missing,
   };
 }

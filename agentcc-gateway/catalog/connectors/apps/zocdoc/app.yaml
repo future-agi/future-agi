@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zocdoc"
+version: "1.0.0"
+name: "Zocdoc"
+description: "Synchronize provider availability, accepted insurance plans, and patient bookings on Zocdoc."
+vendor:
+  name: "Zocdoc"
+  domains:
+    - "zocdoc.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "scheduling"
+  - "patient-access"
+tags:
+  - "zocdoc"
+  - "provider-directory"
+  - "insurance"
+  - "bookings"
+docsUrl: "https://developers.zocdoc.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.zocdoc.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

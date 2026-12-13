@@ -222,7 +222,7 @@ class ReleaseImageAssemblyTests(unittest.TestCase):
         dockerfile = (directory / "Dockerfile").read_text()
         copies = [line.split()[1] for line in dockerfile.splitlines()
                   if line.startswith("COPY ") and not line.startswith("COPY --from=")]
-        self.assertEqual(copies, ["nginx.conf", "starting.html", "supervisord.conf", "bin/"])
+        self.assertEqual(copies, ["nginx.conf", "nginx-objects.conf", "starting.html", "supervisord.conf", "bin/"])
         self.assertTrue(all((directory / source).exists() for source in copies))
         self.assertIn('ENTRYPOINT ["/opt/futureagi/bin/start"]', dockerfile)
         self.assertIn("HEALTHCHECK --interval=15s --timeout=10s --start-period=3600s --retries=5", dockerfile)

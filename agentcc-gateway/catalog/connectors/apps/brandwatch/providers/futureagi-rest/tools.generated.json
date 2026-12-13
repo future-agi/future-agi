@@ -1,0 +1,799 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.brandwatch.com/docs",
+    "sha256": "49828bfa404e123fab2e48404569716c6fd81d70b2b914d568a2e840449bd234"
+  },
+  "tools": [
+    {
+      "name": "list_bw_queries",
+      "title": "List Brandwatch bw queries",
+      "description": "Retrieve a paginated list of bw queries from Brandwatch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_query",
+      "title": "Get Brandwatch bw query",
+      "description": "Fetch full details for one Brandwatch bw query by query_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Brandwatch bw query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_query",
+      "title": "Create Brandwatch bw query",
+      "description": "Create a new bw query record in Brandwatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Social listening query title"
+          },
+          "included_terms": {
+            "type": "string",
+            "description": "Boolean search string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "name",
+          "included_terms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bw_query",
+      "title": "Update Brandwatch bw query",
+      "description": "Update fields on an existing Brandwatch bw query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Brandwatch bw query identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Social listening query title"
+          },
+          "included_terms": {
+            "type": "string",
+            "description": "Boolean search string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bw_query",
+      "title": "Delete Brandwatch bw query",
+      "description": "Permanently delete a bw query from Brandwatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Brandwatch bw query identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_mentions",
+      "title": "List Brandwatch bw mentions",
+      "description": "Retrieve a paginated list of bw mentions from Brandwatch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/data/mentions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw mentions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_mention",
+      "title": "Get Brandwatch bw mention",
+      "description": "Fetch full details for one Brandwatch bw mention by mention_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/data/mentions/{mention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "mention_id": {
+            "type": "string",
+            "description": "Brandwatch bw mention identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "mention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bw_mentions",
+      "title": "Search Brandwatch bw mentions",
+      "description": "Search and filter Brandwatch bw mentions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/data/mentions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bw mentions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bw_mention",
+      "title": "Update Brandwatch bw mention",
+      "description": "Update fields on an existing Brandwatch bw mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/data/mentions/{mention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "mention_id": {
+            "type": "string",
+            "description": "Brandwatch bw mention identifier"
+          },
+          "query_id": {
+            "type": "integer",
+            "description": "Query ID"
+          },
+          "sentiment": {
+            "type": "string",
+            "description": "positive, neutral, or negative"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "mention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_categories",
+      "title": "List Brandwatch bw categories",
+      "description": "Retrieve a paginated list of bw categories from Brandwatch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/rulecategories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_category",
+      "title": "Get Brandwatch bw category",
+      "description": "Fetch full details for one Brandwatch bw category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/rulecategories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Brandwatch bw category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_category",
+      "title": "Create Brandwatch bw category",
+      "description": "Create a new bw category record in Brandwatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/rulecategories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mention taxonomy category"
+          },
+          "children": {
+            "type": "array",
+            "description": "Subcategories",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bw_category",
+      "title": "Update Brandwatch bw category",
+      "description": "Update fields on an existing Brandwatch bw category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/rulecategories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Brandwatch bw category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mention taxonomy category"
+          },
+          "children": {
+            "type": "array",
+            "description": "Subcategories",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_rules",
+      "title": "List Brandwatch bw rules",
+      "description": "Retrieve a paginated list of bw rules from Brandwatch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_rule",
+      "title": "Get Brandwatch bw rule",
+      "description": "Fetch full details for one Brandwatch bw rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Brandwatch bw rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_rule",
+      "title": "Create Brandwatch bw rule",
+      "description": "Create a new bw rule record in Brandwatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Auto-categorization rule"
+          },
+          "filter": {
+            "type": "object",
+            "description": "Mention filter spec"
+          },
+          "rule_action": {
+            "type": "object",
+            "description": "Tag or sentiment override"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "name",
+          "filter",
+          "rule_action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bw_rule",
+      "title": "Delete Brandwatch bw rule",
+      "description": "Permanently delete a bw rule from Brandwatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Brandwatch bw rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brandwatch_volume_chart",
+      "title": "Get Brandwatch mention volume chart",
+      "description": "Retrieve time-series mention volume broken down by sentiment or network.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/data/volume/queries/days"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "query_id": {
+            "type": "integer",
+            "description": "Query ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "query_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brandwatch_top_authors",
+      "title": "Get Brandwatch top social authors",
+      "description": "Fetch most influential authors and publishers discussing a brand query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/data/mentions/authors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Brandwatch project id parameter"
+          },
+          "query_id": {
+            "type": "integer",
+            "description": "Query ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brandwatch.com",
+        "required": [
+          "project_id",
+          "query_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

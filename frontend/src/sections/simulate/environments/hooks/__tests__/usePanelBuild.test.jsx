@@ -356,3 +356,18 @@ describe("usePanelBuild key gate", () => {
     expect(build.canCommit).toBe(false);
   });
 });
+
+describe("usePanelBuild resetPreflight", () => {
+  beforeEach(() => {
+    preflightState.data = undefined;
+  });
+
+  it("keeps the same resetPreflight across renders", () => {
+    const { result, rerender } = renderHook(() => usePanelBuild());
+    const first = result.current.resetPreflight;
+
+    rerender();
+
+    expect(result.current.resetPreflight).toBe(first);
+  });
+});

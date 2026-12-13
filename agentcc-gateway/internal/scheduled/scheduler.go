@@ -208,7 +208,7 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 		// that stopped after it was sent may have completed upstream: neither
 		// is re-queued.
 		terminal := errors.Is(err, ErrNotAuthorized) || errors.Is(err, ErrRefusedByPolicy) ||
-			errors.Is(err, ErrOutcomeUnknown) || isToolRefusal(err)
+			errors.Is(err, ErrOutcomeUnknown) || isToolRefusal(err) || isMetadataRefusal(err)
 		if !terminal && job.Attempts < job.MaxAttempts {
 			job.Status = StatusPending
 			job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
@@ -315,4 +315,10 @@ func (s *Scheduler) Stop() {
 	case <-time.After(30 * time.Second):
 		slog.Warn("scheduler: shutdown timed out")
 	}
+}
+
+// Missing metadata is deterministic; replaying the same request cannot repair it.
+func isMetadataRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.Code == "metadata_required"
 }

@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.preset.io",
+    "sha256": "82142f15d004f4d59016963e897b28469ba51b0e0edef00ded9ccc30deaf88af"
+  },
+  "tools": [
+    {
+      "name": "list_superset_charts",
+      "title": "List Preset superset charts",
+      "description": "Retrieve a paginated list of superset charts from Preset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum superset charts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_superset_chart",
+      "title": "Get Preset superset chart",
+      "description": "Fetch full details for one Preset superset chart by superset_chart_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chart/{superset_chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_chart_id": {
+            "type": "string",
+            "description": "Preset superset chart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_superset_chart",
+      "title": "Create Preset superset chart",
+      "description": "Create a new superset chart record in Preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slice_name": {
+            "type": "string",
+            "description": "Chart title"
+          },
+          "viz_type": {
+            "type": "string",
+            "description": "Visualization type slug"
+          },
+          "datasource_id": {
+            "type": "integer",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "slice_name",
+          "viz_type",
+          "datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_superset_chart",
+      "title": "Update Preset superset chart",
+      "description": "Update fields on an existing Preset superset chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/chart/{superset_chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_chart_id": {
+            "type": "string",
+            "description": "Preset superset chart identifier"
+          },
+          "slice_name": {
+            "type": "string",
+            "description": "Chart title"
+          },
+          "viz_type": {
+            "type": "string",
+            "description": "Visualization type slug"
+          },
+          "datasource_id": {
+            "type": "integer",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_superset_chart",
+      "title": "Delete Preset superset chart",
+      "description": "Permanently delete a superset chart from Preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/chart/{superset_chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_chart_id": {
+            "type": "string",
+            "description": "Preset superset chart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_superset_dashboards",
+      "title": "List Preset superset dashboards",
+      "description": "Retrieve a paginated list of superset dashboards from Preset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum superset dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_superset_dashboard",
+      "title": "Get Preset superset dashboard",
+      "description": "Fetch full details for one Preset superset dashboard by superset_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboard/{superset_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_dashboard_id": {
+            "type": "string",
+            "description": "Preset superset dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_superset_dashboard",
+      "title": "Create Preset superset dashboard",
+      "description": "Create a new superset dashboard record in Preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dashboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Published visibility flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "dashboard_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_superset_dashboard",
+      "title": "Update Preset superset dashboard",
+      "description": "Update fields on an existing Preset superset dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/dashboard/{superset_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_dashboard_id": {
+            "type": "string",
+            "description": "Preset superset dashboard identifier"
+          },
+          "dashboard_title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Published visibility flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_superset_datasets",
+      "title": "List Preset superset datasets",
+      "description": "Retrieve a paginated list of superset datasets from Preset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum superset datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_superset_dataset",
+      "title": "Get Preset superset dataset",
+      "description": "Fetch full details for one Preset superset dataset by superset_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dataset/{superset_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_dataset_id": {
+            "type": "string",
+            "description": "Preset superset dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_superset_dataset",
+      "title": "Create Preset superset dataset",
+      "description": "Create a new superset dataset record in Preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "database": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "schema": {
+            "type": "string",
+            "description": "Database schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "table_name",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_superset_dataset",
+      "title": "Update Preset superset dataset",
+      "description": "Update fields on an existing Preset superset dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/dataset/{superset_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "superset_dataset_id": {
+            "type": "string",
+            "description": "Preset superset dataset identifier"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "database": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "schema": {
+            "type": "string",
+            "description": "Database schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "superset_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_preset_workspaces",
+      "title": "List Preset preset workspaces",
+      "description": "Retrieve a paginated list of preset workspaces from Preset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum preset workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_preset_workspace",
+      "title": "Get Preset preset workspace",
+      "description": "Fetch full details for one Preset preset workspace by preset_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{preset_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_workspace_id": {
+            "type": "string",
+            "description": "Preset preset workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "preset_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_preset_workspace",
+      "title": "Create Preset preset workspace",
+      "description": "Create a new preset workspace record in Preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Workspace title"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "title",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_sqllab_query",
+      "title": "Execute Preset SQL Lab query",
+      "description": "Run an analytical query in Preset SQL Lab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sqllab/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "integer",
+            "description": "Database connection ID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "database_id",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guest_token",
+      "title": "Create Preset guest embed token",
+      "description": "Issue a short-lived guest token with RLS clauses for embedding.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/security/guest_token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resources": {
+            "type": "array",
+            "description": "Dashboard resource specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rls": {
+            "type": "array",
+            "description": "Row-level security clauses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.app.preset.io",
+        "required": [
+          "resources"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

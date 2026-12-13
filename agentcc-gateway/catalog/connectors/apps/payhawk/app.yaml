@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "payhawk"
+version: "1.0.0"
+name: "Payhawk"
+description: "Global spend platform unifying corporate Visa cards, AP bills, expenses, and ERP sync."
+vendor:
+  name: "Payhawk"
+  domains:
+    - "payhawk.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spend-mgmt"
+  - "corporate-cards"
+  - "ap-automation"
+tags:
+  - "payhawk"
+  - "europe"
+  - "expenses"
+  - "erp-sync"
+docsUrl: "https://developers.payhawk.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.payhawk.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

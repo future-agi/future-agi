@@ -1863,6 +1863,49 @@ class TestRunEpoch:
         # One of the two can fail while the other passes: variations of that one.
         assert job.launch["max_minutes"] == suite + VARIATIONS_PER_CASE
 
+    def test_room_and_time_limit_use_worst_case_oversampled_count_below_floor(
+        self, environment, issue, user, settings, django_capture_on_commit_callbacks
+    ):
+        # At floor 12 with 6 drafted scenarios, 5 failing adds 20 variations (total 25),
+        # which exceeds 6 failing adding 18 variations (total 24).
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        job, _case = _in_review(environment, issue, user, drafts=6)
+        held = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).count()
+
+        # Room for 19 variations (enough for 6 failing -> 18) must refuse because 5 failing needs 20.
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+                held + 6 + 19,
+            ),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
+        assert refused.value.code == "scenario_limit_exceeded"
+
+        with (
+            patch(
+                "simulate.services.agent_fix_issue.default_max_minutes",
+                side_effect=lambda cases: cases,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            jobs.run_issue_job(
+                job,
+                case_ids=_kept(job),
+                launch=IssueLaunch(surfaces=["prompt"], budget_credits=500),
+                user=user,
+            )
+
+        job.refresh_from_db()
+        environment.refresh_from_db()
+        suite = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).count()
+        assert job.launch["max_minutes"] == suite + 20
+
     def test_fewer_scenarios_than_an_epoch_starts_from_are_refused_first(
         self, environment, issue, user, settings
     ):

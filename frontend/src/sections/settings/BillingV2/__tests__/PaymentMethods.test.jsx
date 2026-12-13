@@ -35,9 +35,17 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
 }));
+
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 function renderWithQuery(ui) {
   const qc = new QueryClient({

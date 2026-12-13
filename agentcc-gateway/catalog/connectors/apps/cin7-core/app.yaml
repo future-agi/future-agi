@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "cin7-core"
+version: "1.0.0"
+name: "Cin7 Core"
+description: "Manage omnichannel wholesale inventory, bills of materials, assemblies, and transfers in Cin7 Core."
+vendor:
+  name: "Cin7"
+  domains:
+    - "cin7.com"
+    - "dearsystems.com"
+    - "apiary.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "inventory"
+  - "wholesale"
+  - "supply-chain"
+tags:
+  - "cin7"
+  - "dear"
+  - "bom"
+  - "b2b-orders"
+docsUrl: "https://dearinventory.docs.apiary.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dearinventory.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

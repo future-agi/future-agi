@@ -1,0 +1,797 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.devcycle.com/management-api/",
+    "sha256": "120c8d15fb14d7476f5259c2d6967f261e4491b293081112b0bbdb34e31177ca"
+  },
+  "tools": [
+    {
+      "name": "list_dcyc_features",
+      "title": "List DevCycle dcyc features",
+      "description": "Retrieve a paginated list of dcyc features from DevCycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "DevCycle project key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcyc features per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcyc_feature",
+      "title": "Get DevCycle dcyc feature",
+      "description": "Fetch full details for one DevCycle dcyc feature by feature_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/features/{feature_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "DevCycle project key"
+          },
+          "feature_key": {
+            "type": "string",
+            "description": "DevCycle dcyc feature identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "feature_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcyc_feature",
+      "title": "Create DevCycle dcyc feature",
+      "description": "Create a new dcyc feature record in DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_key}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "DevCycle project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Feature slug key"
+          },
+          "type": {
+            "type": "string",
+            "description": "release, experiment, or ops"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "name",
+          "key",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dcyc_feature",
+      "title": "Update DevCycle dcyc feature",
+      "description": "Update fields on an existing DevCycle dcyc feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_key}/features/{feature_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "DevCycle project key"
+          },
+          "feature_key": {
+            "type": "string",
+            "description": "DevCycle dcyc feature identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Feature slug key"
+          },
+          "type": {
+            "type": "string",
+            "description": "release, experiment, or ops"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "feature_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcyc_feature",
+      "title": "Delete DevCycle dcyc feature",
+      "description": "Permanently delete a dcyc feature from DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_key}/features/{feature_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "DevCycle project key"
+          },
+          "feature_key": {
+            "type": "string",
+            "description": "DevCycle dcyc feature identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "feature_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcyc_variables",
+      "title": "List DevCycle dcyc variables",
+      "description": "Retrieve a paginated list of dcyc variables from DevCycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcyc variables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcyc_variable",
+      "title": "Get DevCycle dcyc variable",
+      "description": "Fetch full details for one DevCycle dcyc variable by var_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/variables/{var_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "var_key": {
+            "type": "string",
+            "description": "DevCycle dcyc variable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "var_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcyc_variable",
+      "title": "Create DevCycle dcyc variable",
+      "description": "Create a new dcyc variable record in DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_key}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "key": {
+            "type": "string",
+            "description": "Variable key"
+          },
+          "type": {
+            "type": "string",
+            "description": "Boolean, String, Number, or JSON"
+          },
+          "_feature": {
+            "type": "string",
+            "description": "Parent feature ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "key",
+          "type",
+          "_feature"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcyc_variable",
+      "title": "Delete DevCycle dcyc variable",
+      "description": "Permanently delete a dcyc variable from DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_key}/variables/{var_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "var_key": {
+            "type": "string",
+            "description": "DevCycle dcyc variable identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "var_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcyc_audiences",
+      "title": "List DevCycle dcyc audiences",
+      "description": "Retrieve a paginated list of dcyc audiences from DevCycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcyc audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcyc_audience",
+      "title": "Get DevCycle dcyc audience",
+      "description": "Fetch full details for one DevCycle dcyc audience by audience_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/audiences/{audience_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "audience_key": {
+            "type": "string",
+            "description": "DevCycle dcyc audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "audience_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcyc_audience",
+      "title": "Create DevCycle dcyc audience",
+      "description": "Create a new dcyc audience record in DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_key}/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reusable audience name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Audience slug"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Audience filter rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "name",
+          "key",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcyc_audience",
+      "title": "Delete DevCycle dcyc audience",
+      "description": "Permanently delete a dcyc audience from DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_key}/audiences/{audience_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "audience_key": {
+            "type": "string",
+            "description": "DevCycle dcyc audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "audience_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcyc_environments",
+      "title": "List DevCycle dcyc environments",
+      "description": "Retrieve a paginated list of dcyc environments from DevCycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcyc environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcyc_environment",
+      "title": "Get DevCycle dcyc environment",
+      "description": "Fetch full details for one DevCycle dcyc environment by env_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/environments/{env_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "env_key": {
+            "type": "string",
+            "description": "DevCycle dcyc environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "env_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcyc_environment",
+      "title": "Create DevCycle dcyc environment",
+      "description": "Create a new dcyc environment record in DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_key}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Environment key"
+          },
+          "type": {
+            "type": "string",
+            "description": "development, staging, or production"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "name",
+          "key",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcyc_environment",
+      "title": "Delete DevCycle dcyc environment",
+      "description": "Permanently delete a dcyc environment from DevCycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_key}/environments/{env_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "env_key": {
+            "type": "string",
+            "description": "DevCycle dcyc environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "env_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dcyc_targeting",
+      "title": "Update DevCycle targeting rules",
+      "description": "Configure audience rollout percentages and schedules for a feature env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_key}/features/{feature_key}/configurations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "feature_key": {
+            "type": "string",
+            "description": "Feature key"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Target env key"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "feature_key",
+          "environment",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dcyc_code_usages",
+      "title": "Inspect DevCycle variable code refs",
+      "description": "Retrieve Git file and line references where a feature flag is evaluated.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_key}/features/{feature_key}/code-usages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "feature_key": {
+            "type": "string",
+            "description": "Feature key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devcycle.com",
+        "required": [
+          "project_key",
+          "feature_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

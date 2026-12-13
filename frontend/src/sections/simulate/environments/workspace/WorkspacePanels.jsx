@@ -9,6 +9,10 @@ import { paths } from "src/routes/paths";
 import { BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
+import {
+  unsavedScenarioCount,
+  useDrafts,
+} from "src/api/simulate-environments/versions";
 import OverviewPanel from "./overview/OverviewPanel";
 import RlContractPanel from "./contract/RlContractPanel";
 import WorldPanel from "./world/WorldPanel";
@@ -129,6 +133,11 @@ export default function WorkspacePanels({
     isLoading: fixesLoading,
     error: fixesError,
   } = useEnvironmentFixRuns(env?.id);
+  // Scenarios waiting unsaved, beside the saved count on the tab and the Overview.
+  const { data: drafts } = useDrafts(env?.id, {
+    enabled: Boolean(env?.versioning?.enabled),
+  });
+  const unsavedScenarios = unsavedScenarioCount(drafts, counts?.scenarios);
   const showImprovements =
     fixCount > 0 ||
     (fixesLoading && tab === "improvements") ||
@@ -138,6 +147,7 @@ export default function WorkspacePanels({
     env?.versioning?.enabled || env?.upstreamUpdate?.available,
   );
   // Alignment exists only on a composition: a released environment bound to the agent.
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const tabs = WORKSPACE_TABS.filter(
     (t) =>
       (t.id !== "runs" || showRuns) &&
@@ -147,6 +157,8 @@ export default function WorkspacePanels({
       (t.id !== "composition" || Boolean(env?.composition)) &&
       // Settings opens in a drawer from the gear, never as the page body.
       t.id !== "settings",
+  ).map((t) =>
+    isBenchmark && t.id === "scenarios" ? { ...t, label: "Tasks" } : t,
   );
 
   // Default landing is the Overview, which is also the first tab in the rail.
@@ -164,6 +176,7 @@ export default function WorkspacePanels({
   // The rail's groups, each with the views it can show right now.
   const groups = WORKSPACE_TAB_GROUPS.map((g) => ({
     ...g,
+    label: isBenchmark && g.id === "scenarios" ? "Tasks" : g.label,
     kids: g.children.map((id) => tabs.find((t) => t.id === id)).filter(Boolean),
   })).filter((g) => g.kids.length);
   const activeGroup =
@@ -189,6 +202,12 @@ export default function WorkspacePanels({
     (activeGroup.kids.length > 1 || activeGroup.kids[0].id !== activeGroup.id);
 
   const openRun = (run) => {
+    if (run.adaptationJobId) {
+      navigate(
+        paths.dashboard.simulate.environments.adaptation(run.adaptationJobId),
+      );
+      return;
+    }
     const runTestId = env?.platform?.runTestId;
     if (!runTestId || !run?.executionId) return;
     navigate(
@@ -212,7 +231,8 @@ export default function WorkspacePanels({
   const buildLock =
     env?.buildStatus === BUILD_STATUS.BUILDING
       ? WORKSPACE_COPY.buildLock.building
-      : env?.buildStatus === BUILD_STATUS.FAILED
+      : env?.buildStatus === BUILD_STATUS.FAILED ||
+          env?.buildStatus === BUILD_STATUS.NEEDS_INPUT
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
 
@@ -382,7 +402,9 @@ export default function WorkspacePanels({
             onReinspectImage={handleReinspectImage}
             agentConnected={!!envState?.agent}
             locked={locked}
-            counts={overviewCounts}
+            counts={
+              overviewCounts && { ...overviewCounts, unsavedScenarios }
+            }
             backedWorld={overviewWorld}
             onFork={onFork}
             buildMode={buildMode}
@@ -417,6 +439,7 @@ export default function WorkspacePanels({
           label={label}
           small={small}
           count={badge && !allWaiting ? badgeCount(badge) : null}
+          unsaved={badge === "scenarios" ? unsavedScenarios : 0}
           gaps={gaps}
         />
       </Box>
@@ -454,6 +477,10 @@ export default function WorkspacePanels({
             <Tab
               key={g.id}
               value={g.id}
+              disabled={
+                Boolean(env.adaptationJobId) &&
+                !g.kids.some((t) => t.id === "runs")
+              }
               label={tabLabel(g.label, g.kids, g.badge)}
             />
           ))}
@@ -461,6 +488,7 @@ export default function WorkspacePanels({
         <IconButton
           size="small"
           aria-label="Settings"
+          disabled={Boolean(env.adaptationJobId)}
           aria-pressed={settingsOpen}
           onClick={() => setSettingsOpen(true)}
           sx={{
@@ -557,6 +585,8 @@ WorkspacePanels.propTypes = {
     upstreamUpdate: PropTypes.shape({ available: PropTypes.bool }),
     actorsTab: PropTypes.oneOf(["edit", "list"]),
     buildStatus: PropTypes.string,
+    benchmarkRelease: PropTypes.object,
+    adaptationJobId: PropTypes.string,
   }).isRequired,
   envState: PropTypes.shape({
     agent: PropTypes.shape({ name: PropTypes.string }),

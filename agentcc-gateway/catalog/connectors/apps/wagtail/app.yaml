@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wagtail"
+version: "1.0.0"
+name: "Wagtail"
+description: "Django-based open-source editorial CMS exposing StreamField pages, images, and snippets."
+vendor:
+  name: "Torchbox"
+  domains:
+    - "wagtail.org"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "open-source-cms"
+  - "python-cms"
+  - "publishing"
+tags:
+  - "wagtail"
+  - "django-cms"
+  - "streamfield"
+  - "editorial"
+docsUrl: "https://docs.wagtail.org/en/stable/advanced_topics/api/v2/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wagtail.org/en/stable/advanced_topics/api/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

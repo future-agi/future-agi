@@ -507,9 +507,8 @@ def patch_chauffeur_verbose():
 def patch_voice_verbose():
     """Patch VoiceCompassAgent to show intermediate steps."""
     from ee.agenthub.traceerroragent.voice_compass import (
-        VoiceCompassAgent,
-        VoicePreplanner,
         VoiceCategoryEvaluator,
+        VoicePreplanner,
     )
 
     # Patch Preplanner

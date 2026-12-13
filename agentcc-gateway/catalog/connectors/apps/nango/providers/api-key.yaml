@@ -1,0 +1,43 @@
+# Nango's hosted management MCP server with an environment API key as a
+# bearer token. The vendor's page makes OAuth the default and documents the
+# key as the alternative.
+# Pages cited (saved bytes):
+#   https://nango.dev/docs/reference/backend/management-mcp.md  sha256 5bfa23a83e8eb8dd3c315080e42a326e0f6d7d92d11be4081a008414352efbef  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: nango
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.nango.dev/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Nango environment API key
+      help: "An environment API key from Environment Settings > API Keys. One key covers one environment."
+      helpUrl: https://nango.dev/docs/reference/backend/management-mcp.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://nango.dev/docs/reference/backend/management-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://nango.dev/docs/reference/backend/management-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://nango.dev/docs/reference/backend/management-mcp.md
+    fetchedAt: 2026-11-21

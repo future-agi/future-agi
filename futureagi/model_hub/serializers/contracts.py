@@ -720,7 +720,7 @@ class DatasetRunPromptStatsPromptSerializer(serializers.Serializer):
 class DatasetRunPromptStatsResultSerializer(serializers.Serializer):
     avg_tokens = serializers.FloatField()
     avg_cost = serializers.FloatField()
-    avg_time = serializers.FloatField()
+    avg_time = serializers.FloatField(allow_null=True)
     prompts = DatasetRunPromptStatsPromptSerializer(many=True)
 
 
@@ -1360,6 +1360,18 @@ class ConditionalColumnRequestSerializer(serializers.Serializer):
     config = serializers.ListField(child=serializers.JSONField())
     new_column_name = serializers.CharField()
     concurrency = serializers.IntegerField(required=False, default=5)
+
+
+# Hugging Face models a vector-DB column may embed with (mirrors model serving's
+# approved list so frontend and backend enforce the same allowlist).
+APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
+    {
+        "all-mpnet-base-v2",
+        "all-MiniLM-L6-v2",
+        "sentence-transformers/all-mpnet-base-v2",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    }
+)
 
 
 class RerunOperationRequestSerializer(serializers.Serializer):
@@ -3243,6 +3255,7 @@ class ComparePreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     dataset_ids = serializers.ListField(child=serializers.UUIDField())
     dataset_info = serializers.JSONField(required=False, default=dict)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -3536,6 +3549,7 @@ class PreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     model = serializers.CharField(required=False, allow_blank=True)
     sdk_uuid = serializers.CharField(required=False, allow_blank=True)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(required=False, allow_blank=True)
     protect_flash = serializers.BooleanField(required=False, default=False)
 

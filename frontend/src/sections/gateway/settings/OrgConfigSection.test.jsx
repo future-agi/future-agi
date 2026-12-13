@@ -2,7 +2,26 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { userEvent, render, screen } from "src/utils/test-utils";
 import OrgConfigSection from "./OrgConfigSection";
+import { eventTimeTitle, formatEventTime } from "../utils/eventTime";
 
+vi.mock("ag-grid-react", async () => {
+  const { forwardRef } = await import("react");
+  return {
+    AgGridReact: forwardRef(function MockGrid() {
+      return <div data-testid="ag-grid" />;
+    }),
+  };
+});
+
+let mockOrganizationId = "org-1";
+let mockGatewayId = "gateway-1";
+let mockApplyState = "not_applied";
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    orgLevel: 8,
+    currentOrganizationId: mockOrganizationId,
+  }),
+}));
 const mockMutate = vi.fn();
 const NativeDateTimeFormat = Intl.DateTimeFormat;
 
@@ -16,6 +35,13 @@ let mockProviderHealthReturn = {
   data: { providers: [] },
 };
 
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({
+    user: { organization_role: "Owner" },
+    role: "Owner",
+  }),
+}));
+
 vi.mock("../providers/hooks/useOrgConfig", () => ({
   useOrgConfig: () => mockOrgConfigReturn,
   useCreateOrgConfig: () => ({ mutate: mockMutate, isPending: false }),
@@ -23,14 +49,36 @@ vi.mock("../providers/hooks/useOrgConfig", () => ({
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useProviderHealth: () => mockProviderHealthReturn,
+  useGatewayConfig: () => ({ data: undefined, isLoading: false }),
 }));
 
 vi.mock("../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "gateway-1" }),
+  useGatewayContext: () => ({ gatewayId: mockGatewayId }),
 }));
 
 vi.mock("./OrgConfigEditor", () => ({
-  default: () => <div>Org config editor</div>,
+  default: ({ open, defaultTab, onClose, onSaved, savedReceipt }) =>
+    open ? (
+      <div role="dialog" aria-label="Org config editor">
+        <span>{defaultTab}</span>
+        {savedReceipt && (
+          <span>Editor receipt: {savedReceipt.applyState}</span>
+        )}
+        <button
+          onClick={() =>
+            onSaved({
+              organizationId: mockOrganizationId,
+              gatewayId: mockGatewayId,
+              version: 6,
+              applyState: mockApplyState,
+            })
+          }
+        >
+          Store config
+        </button>
+        <button onClick={onClose}>Close editor</button>
+      </div>
+    ) : null,
 }));
 
 vi.mock("./ConfigHistoryDrawer", () => ({
@@ -39,6 +87,14 @@ vi.mock("./ConfigHistoryDrawer", () => ({
 
 describe("OrgConfigSection", () => {
   beforeEach(() => {
+    mockOrganizationId = "org-1";
+    mockGatewayId = "gateway-1";
+    mockApplyState = "not_applied";
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/gateway/settings?tab=org-config",
+    );
     vi.spyOn(Intl, "DateTimeFormat").mockImplementation((locale, options) =>
       locale === undefined
         ? { resolvedOptions: () => ({ timeZone: "Asia/Kolkata" }) }
@@ -56,16 +112,174 @@ describe("OrgConfigSection", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("discloses the full instant for the local Last Updated time", async () => {
+  it.each([
+    ["not_applied", "Saved · Not applied"],
+    ["unconfirmed", "Saved, application not confirmed"],
+    ["applied", "Saved · Applied to gateway"],
+  ])(
+    "retains the %s receipt after closing and passes it back when reopened",
+    async (state, label) => {
+      mockApplyState = state;
+      mockOrgConfigReturn.data = { version: 5 };
+      render(<OrgConfigSection />);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Edit config" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Store config" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Close editor" }),
+      );
+      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(screen.getByText(/Last save: version 6/)).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Edit config" }),
+      );
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        `Editor receipt: ${state}`,
+      );
+      expect(mockMutate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["organization", "gateway"])(
+    "clears the saved receipt on a %s change",
+    async (scope) => {
+      mockOrgConfigReturn.data = { version: 5 };
+      const { rerender } = render(<OrgConfigSection />);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Edit config" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Store config" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Close editor" }),
+      );
+      expect(screen.getByText("Saved · Not applied")).toBeInTheDocument();
+      if (scope === "organization") mockOrganizationId = "org-2";
+      else mockGatewayId = "gateway-2";
+      rerender(<OrgConfigSection />);
+      expect(
+        screen.queryByText("Saved · Not applied"),
+      ).not.toBeInTheDocument();
+      mockOrganizationId = "org-1";
+      mockGatewayId = "gateway-1";
+      rerender(<OrgConfigSection />);
+      expect(
+        screen.queryByText("Saved · Not applied"),
+      ).not.toBeInTheDocument();
+      expect(mockMutate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the editor mounted through a background config read failure so its save receipt can arrive", async () => {
+    const refetch = vi.fn();
+    mockOrgConfigReturn.data = { version: 5 };
+    const { rerender } = render(<OrgConfigSection />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit config" }),
+    );
+    mockOrgConfigReturn = {
+      ...mockOrgConfigReturn,
+      error: { statusCode: 500 },
+      refetch,
+    };
+    rerender(<OrgConfigSection />);
+    expect(
+      screen.getByRole("dialog", { name: "Org config editor" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Could not refresh organization config/),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Store config" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Close editor" }),
+    );
+    expect(screen.getByText("Saved · Not applied")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(mockMutate).not.toHaveBeenCalled();
+  });
+
+  it("opens only the recognized budget deep link and consumes it on close", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/gateway/settings?tab=org-config&section=budgets&org=org-1&gateway=gw-1",
+    );
+    render(<OrgConfigSection />);
+    expect(
+      screen.getByRole("dialog", { name: "Org config editor" }),
+    ).toHaveTextContent("budgets");
+    await user.click(screen.getByRole("button", { name: "Close editor" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("section")).toBeNull();
+    expect(params.get("tab")).toBe("org-config");
+    expect(params.get("org")).toBe("org-1");
+    expect(params.get("gateway")).toBe("gw-1");
+    expect(mockMutate).not.toHaveBeenCalled();
+  });
+
+  it.each(["providers", "unknown"])(
+    "does not open an editor from an unsupported section=%s",
+    (section) => {
+      window.history.replaceState(
+        {},
+        "",
+        `/dashboard/gateway/settings?tab=org-config&section=${section}`,
+      );
+      render(<OrgConfigSection />);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    },
+  );
+
+  it("waits for config loading and error recovery before opening the linked editor", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/gateway/settings?tab=org-config&section=budgets",
+    );
+    mockOrgConfigReturn.isLoading = true;
+    const { rerender } = render(<OrgConfigSection />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    mockOrgConfigReturn = {
+      data: null,
+      isLoading: false,
+      error: new Error("Unavailable"),
+      refetch: vi.fn(),
+    };
+    rerender(<OrgConfigSection />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    mockOrgConfigReturn = {
+      data: { budgets: { org_period: "daily" } },
+      isLoading: false,
+      error: null,
+    };
+    rerender(<OrgConfigSection />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("budgets");
+  });
+
+  // G2b: Last updated is an event time: absolute, in a <time> whose title is
+  // the full timestamp with its zone.
+  it("shows the Last Updated time as a <time> with the full timestamp in its title", () => {
     mockOrgConfigReturn.data = { created_at: "2025-10-31T00:00:00Z" };
     render(<OrgConfigSection />);
-    const updated = screen.getByText("31 Oct 2025, 5:30 AM");
-    expect(screen.getByText(/Last Updated:/)).toContainElement(updated);
-    await userEvent.setup().tab();
-    expect(updated).toHaveFocus();
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("Asia/Kolkata (UTC+05:30)");
-    expect(tooltip).toHaveTextContent("2025-10-31T00:00:00.000Z");
+    const updated = screen.getByText(formatEventTime("2025-10-31T00:00:00Z"));
+    expect(updated.tagName).toBe("TIME");
+    expect(screen.getByText(/Last updated:/)).toContainElement(updated);
+    expect(updated).toHaveAttribute("datetime", "2025-10-31T00:00:00.000Z");
+    expect(updated).toHaveAttribute(
+      "title",
+      eventTimeTitle("2025-10-31T00:00:00Z"),
+    );
+    expect(updated.getAttribute("title")).toContain("Asia/Kolkata");
   });
 
   it("renders snake_case metadata and guardrail count from rules fallback", () => {
@@ -100,7 +314,7 @@ describe("OrgConfigSection", () => {
 
     render(<OrgConfigSection />);
 
-    expect(screen.getByText(/Last Updated:/)).toBeInTheDocument();
+    expect(screen.getByText(/Last updated:/)).toBeInTheDocument();
     expect(
       screen.getByText(/Update guardrail pii-detector/),
     ).toBeInTheDocument();

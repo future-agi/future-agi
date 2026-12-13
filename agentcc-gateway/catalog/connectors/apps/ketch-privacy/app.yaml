@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "ketch-privacy"
+version: "1.0.0"
+name: "Ketch"
+description: "Programmatic data permissioning and privacy orchestration enforcing consent permits across apps."
+vendor:
+  name: "Ketch"
+  domains:
+    - "ketch.com"
+    - "ketchcdn.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "privacy"
+  - "consent"
+  - "compliance"
+tags:
+  - "ketch"
+  - "permits"
+  - "dsr"
+  - "gdpr"
+  - "cpra"
+docsUrl: "https://developers.ketch.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ketch.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

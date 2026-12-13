@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "geotab"
+version: "1.0.0"
+name: "Geotab"
+description: "Extract GO-device vehicle diagnostics, EV battery SoC, exception rules, and zones from MyGeotab."
+vendor:
+  name: "Geotab"
+  domains:
+    - "geotab.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fleet"
+  - "telematics"
+  - "ev-fleet"
+tags:
+  - "geotab"
+  - "mygeotab"
+  - "obd"
+  - "geofences"
+docsUrl: "https://developers.geotab.com/myGeotab/introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.geotab.com/myGeotab/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

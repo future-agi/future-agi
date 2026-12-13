@@ -46,9 +46,14 @@ class HarnessGitHubInstallationRefSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
 
 
+class HarnessGitHubRequesterSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+
+
 class HarnessGitHubInstallationSerializer(serializers.Serializer):
     action = serializers.CharField(max_length=64)
     installation = HarnessGitHubInstallationRefSerializer()
+    requester = HarnessGitHubRequesterSerializer(required=False, allow_null=True)
 
 
 def _reject_non_finite(value: float) -> None:
@@ -182,7 +187,7 @@ class HarnessCallSerializer(serializers.Serializer):
     attempt_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
-    # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v1".
+    # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v2".
     reward_definition = serializers.CharField(max_length=128, required=False)
 
 

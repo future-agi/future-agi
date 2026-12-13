@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "recharge"
+version: "1.0.0"
+name: "Recharge"
+description: "Ecommerce subscription management platform powering recurring DTC orders, bundles, and portals."
+vendor:
+  name: "Recharge Payments"
+  domains:
+    - "rechargepayments.com"
+    - "rechargeapps.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-subscriptions"
+  - "retention"
+  - "dtc"
+tags:
+  - "subscriptions"
+  - "bundles"
+  - "shopify"
+  - "recurring-orders"
+docsUrl: "https://developer.rechargepayments.com/2021-11"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.rechargepayments.com/2021-11"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

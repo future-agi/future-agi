@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "darktrace"
+version: "1.0.0"
+name: "Darktrace Cyber AI"
+description: "Self-learning Cyber AI platform delivering autonomous network, cloud, and email threat containment."
+vendor:
+  name: "Darktrace"
+  domains:
+    - "darktrace.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ndr"
+  - "ai-security"
+  - "security"
+tags:
+  - "darktrace"
+  - "antigena"
+  - "anomaly-detection"
+  - "soc"
+docsUrl: "https://customerportal.darktrace.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://customerportal.darktrace.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

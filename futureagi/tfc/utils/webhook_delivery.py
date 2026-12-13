@@ -6,16 +6,19 @@ from urllib.parse import urlsplit
 from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool, _resolve_pinned_ip
 
 
-def validate_webhook_url(url: str) -> None:
+def validate_webhook_url(
+    url: str, *, resolve: bool = True, https_only: bool = False
+) -> None:
     """Validate stored destinations; delivery must resolve and pin them again."""
-    _destination(url)
+    _destination(url, resolve=resolve, https_only=https_only)
 
 
-def _destination(url):
+def _destination(url, *, resolve: bool = True, https_only: bool = False):
+    allowed_schemes = ("https",) if https_only else ("http", "https")
     try:
         parsed = urlsplit(url)
         if (
-            parsed.scheme not in ("http", "https")
+            parsed.scheme not in allowed_schemes
             or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
@@ -29,7 +32,7 @@ def _destination(url):
             port = 443 if parsed.scheme == "https" else 80
         if not 1 <= port <= 65535:
             raise ValueError
-        address = _resolve_pinned_ip(parsed.hostname)
+        address = _resolve_pinned_ip(parsed.hostname) if resolve else None
     except (ValueError, UnicodeError):
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
         raise SsrfBlocked(

@@ -1,0 +1,43 @@
+schema: "connector-manifest/v1#provider"
+app: "gitlab-remote-mcp"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://gitlab.com/api/v4/mcp"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "GitLab Remote MCP MCP token"
+      help: "MCP access token from your GitLab Remote MCP workspace."
+      helpUrl: "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

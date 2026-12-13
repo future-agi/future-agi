@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.sendible.com/",
+    "sha256": "395cc974d3807e90b64ad0b9f830bc80c37e4b626e6c5e352267252e9668d972"
+  },
+  "tools": [
+    {
+      "name": "list_smart_queues",
+      "title": "List Sendible smart queues",
+      "description": "Retrieve a paginated list of smart queues from Sendible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_queue",
+      "title": "Get Sendible smart queue",
+      "description": "Fetch full details for one Sendible smart queue by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Sendible smart queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_queue",
+      "title": "Create Sendible smart queue",
+      "description": "Create a new smart queue record in Sendible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Client Smart Queue title"
+          },
+          "recycle": {
+            "type": "boolean",
+            "description": "Recycle queue items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_queue",
+      "title": "Update Sendible smart queue",
+      "description": "Update fields on an existing Sendible smart queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Sendible smart queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client Smart Queue title"
+          },
+          "recycle": {
+            "type": "boolean",
+            "description": "Recycle queue items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smart_queue",
+      "title": "Delete Sendible smart queue",
+      "description": "Permanently delete a smart queue from Sendible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Sendible smart queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sendible_messages",
+      "title": "List Sendible sendible messages",
+      "description": "Retrieve a paginated list of sendible messages from Sendible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sendible messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sendible_message",
+      "title": "Get Sendible sendible message",
+      "description": "Fetch full details for one Sendible sendible message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Sendible sendible message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sendible_message",
+      "title": "Create Sendible sendible message",
+      "description": "Create a new sendible message record in Sendible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Social post message text"
+          },
+          "service_ids": {
+            "type": "array",
+            "description": "Connected social service IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "ISO publish datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "body",
+          "service_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sendible_message",
+      "title": "Update Sendible sendible message",
+      "description": "Update fields on an existing Sendible sendible message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Sendible sendible message identifier"
+          },
+          "body": {
+            "type": "string",
+            "description": "Social post message text"
+          },
+          "service_ids": {
+            "type": "array",
+            "description": "Connected social service IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "ISO publish datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sendible_message",
+      "title": "Delete Sendible sendible message",
+      "description": "Permanently delete a sendible message from Sendible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Sendible sendible message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_social_services",
+      "title": "List Sendible social services",
+      "description": "Retrieve a paginated list of social services from Sendible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum social services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_social_service",
+      "title": "Get Sendible social service",
+      "description": "Fetch full details for one Sendible social service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Sendible social service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_social_services",
+      "title": "Search Sendible social services",
+      "description": "Search and filter Sendible social services by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/services/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for social services"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_social_service",
+      "title": "Update Sendible social service",
+      "description": "Update fields on an existing Sendible social service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Sendible social service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connected profile label"
+          },
+          "network": {
+            "type": "string",
+            "description": "Social network type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_client_dashboards",
+      "title": "List Sendible client dashboards",
+      "description": "Retrieve a paginated list of client dashboards from Sendible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum client dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_client_dashboard",
+      "title": "Get Sendible client dashboard",
+      "description": "Fetch full details for one Sendible client dashboard by dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Sendible client dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_client_dashboard",
+      "title": "Create Sendible client dashboard",
+      "description": "Create a new client dashboard record in Sendible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agency client dashboard name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_client_dashboard",
+      "title": "Update Sendible client dashboard",
+      "description": "Update fields on an existing Sendible client dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Sendible client dashboard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agency client dashboard name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_sendible_message",
+      "title": "Approve client social post",
+      "description": "Approve a drafted Sendible social post pending client review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/messages/{message_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sendible_engagement_report",
+      "title": "Get Sendible client report",
+      "description": "Retrieve cross-network engagement, reach, and click metrics for a dashboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards/{dashboard_id}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendible.com",
+        "required": [
+          "dashboard_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

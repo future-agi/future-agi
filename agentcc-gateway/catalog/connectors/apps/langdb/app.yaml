@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "langdb"
+version: "1.0.0"
+name: "LangDB"
+description: "Rust-powered AI gateway with unified model routing, tracing, and virtual models."
+vendor:
+  name: "LangDB"
+  domains:
+    - "langdb.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-gateway"
+  - "llm-observability"
+  - "sql-ai"
+tags:
+  - "langdb"
+  - "ai-gateway"
+  - "tracing"
+  - "routing"
+docsUrl: "https://docs.langdb.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.langdb.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

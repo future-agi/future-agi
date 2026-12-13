@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "spreedly"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/spreedly/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Spreedly API key"
+      help: "API credential from your Spreedly developer settings."
+      helpUrl: "https://docs.spreedly.com/reference/api/v1/"
+  verify:
+    tool: "list_spreedly_gateways"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.spreedly.com/reference/api/v1/"
+    format: "openapi-3"
+    sha256: "94843aec81d751bb6572ceb72cf2cdb692daa1764099a0aa9fd04e262ef8637e"
+    licence: "Vendor API specification at spreedly.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.spreedly.com/reference/api/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

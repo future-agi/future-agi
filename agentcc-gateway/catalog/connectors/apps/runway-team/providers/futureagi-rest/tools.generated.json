@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.runway.team/api",
+    "sha256": "c8902f35e29320042e1cb248b3fe7c39236150b1fb86587facdeb7d8698ea0ac"
+  },
+  "tools": [
+    {
+      "name": "list_rwm_apps",
+      "title": "List Runway Mobile Release rwm apps",
+      "description": "Retrieve a paginated list of rwm apps from Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwm apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwm_app",
+      "title": "Get Runway Mobile Release rwm app",
+      "description": "Fetch full details for one Runway Mobile Release rwm app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rwm_releases",
+      "title": "List Runway Mobile Release rwm releases",
+      "description": "Retrieve a paginated list of rwm releases from Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway app ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwm releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwm_release",
+      "title": "Get Runway Mobile Release rwm release",
+      "description": "Fetch full details for one Runway Mobile Release rwm release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway app ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rwm_release",
+      "title": "Create Runway Mobile Release rwm release",
+      "description": "Create a new rwm release record in Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway app ID"
+          },
+          "version": {
+            "type": "string",
+            "description": "App release semver"
+          },
+          "releaseType": {
+            "type": "string",
+            "description": "standard or hotfix"
+          },
+          "targetReleaseDate": {
+            "type": "string",
+            "description": "Target ISO release date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rwm_release",
+      "title": "Update Runway Mobile Release rwm release",
+      "description": "Update fields on an existing Runway Mobile Release rwm release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{app_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway app ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm release identifier"
+          },
+          "version": {
+            "type": "string",
+            "description": "App release semver"
+          },
+          "releaseType": {
+            "type": "string",
+            "description": "standard or hotfix"
+          },
+          "targetReleaseDate": {
+            "type": "string",
+            "description": "Target ISO release date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rwm_builds",
+      "title": "List Runway Mobile Release rwm builds",
+      "description": "Retrieve a paginated list of rwm builds from Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway app ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwm builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwm_build",
+      "title": "Get Runway Mobile Release rwm build",
+      "description": "Fetch full details for one Runway Mobile Release rwm build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Runway app ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rwm_checklist_items",
+      "title": "List Runway Mobile Release rwm checklist items",
+      "description": "Retrieve a paginated list of rwm checklist items from Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/checklist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rwm checklist items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rwm_checklist_item",
+      "title": "Get Runway Mobile Release rwm checklist item",
+      "description": "Fetch full details for one Runway Mobile Release rwm checklist item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/checklist/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm checklist item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rwm_checklist_item",
+      "title": "Create Runway Mobile Release rwm checklist item",
+      "description": "Create a new rwm checklist item record in Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/checklist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Release gate checklist item"
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Completion flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rwm_checklist_item",
+      "title": "Update Runway Mobile Release rwm checklist item",
+      "description": "Update fields on an existing Runway Mobile Release rwm checklist item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/checklist/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm checklist item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Release gate checklist item"
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Completion flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rwm_checklist_item",
+      "title": "Delete Runway Mobile Release rwm checklist item",
+      "description": "Permanently delete a rwm checklist item from Runway Mobile Release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/checklist/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Runway Mobile Release rwm checklist item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "halt_rwm_rollout",
+      "title": "Halt mobile phased rollout",
+      "description": "Immediately pause a staged App Store or Google Play rollout on error spikes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/rollout/halt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Halt rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accelerate_rwm_rollout",
+      "title": "Accelerate mobile rollout to 100%",
+      "description": "Expand a healthy phased mobile release immediately to all store users.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/rollout/accelerate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rwm_adoption",
+      "title": "Fetch mobile release adoption stats",
+      "description": "Retrieve crash-free user rate and version adoption telemetry for a release.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/releases/{release_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runway.team",
+        "required": [
+          "app_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

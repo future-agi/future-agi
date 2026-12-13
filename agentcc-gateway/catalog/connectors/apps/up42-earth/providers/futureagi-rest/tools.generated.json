@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.up42.com/developers/api",
+    "sha256": "7cc60603e7b48298ae895ec2a0e49363852f09606f6e19c4035824bbd75b55ec"
+  },
+  "tools": [
+    {
+      "name": "list_up42_orders",
+      "title": "List UP42 up42 orders",
+      "description": "Retrieve a paginated list of up42 orders from UP42.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum up42 orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_up42_order",
+      "title": "Get UP42 up42 order",
+      "description": "Fetch full details for one UP42 up42 order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "UP42 up42 order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_up42_order",
+      "title": "Create UP42 up42 order",
+      "description": "Create a new up42 order record in UP42.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Satellite archive or tasking order"
+          },
+          "data_product_id": {
+            "type": "string",
+            "description": "Pleiades Neo or SPOT product UUID"
+          },
+          "params": {
+            "type": "object",
+            "description": "AOI GeoJSON and scene ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "display_name",
+          "data_product_id",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stac_assets",
+      "title": "List UP42 stac assets",
+      "description": "Retrieve a paginated list of stac assets from UP42.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stac assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stac_asset",
+      "title": "Get UP42 stac asset",
+      "description": "Fetch full details for one UP42 stac asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "UP42 stac asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stac_assets",
+      "title": "Search UP42 stac assets",
+      "description": "Search and filter UP42 stac assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for stac assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stac_asset",
+      "title": "Update UP42 stac asset",
+      "description": "Update fields on an existing UP42 stac asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "UP42 stac asset identifier"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Project classification tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_up42_projects",
+      "title": "List UP42 up42 projects",
+      "description": "Retrieve a paginated list of up42 projects from UP42.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum up42 projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_up42_project",
+      "title": "Get UP42 up42 project",
+      "description": "Fetch full details for one UP42 up42 project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "UP42 up42 project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_up42_project",
+      "title": "Create UP42 up42 project",
+      "description": "Create a new up42 project record in UP42.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Geospatial monitoring project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_up42_project",
+      "title": "Update UP42 up42 project",
+      "description": "Update fields on an existing UP42 up42 project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "UP42 up42 project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Geospatial monitoring project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_up42_project",
+      "title": "Delete UP42 up42 project",
+      "description": "Permanently delete a up42 project from UP42.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "UP42 up42 project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tasking_feasibilities",
+      "title": "List UP42 tasking feasibilities",
+      "description": "Retrieve a paginated list of tasking feasibilities from UP42.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tasking/feasibility"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tasking feasibilities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tasking_feasibility",
+      "title": "Get UP42 tasking feasibility",
+      "description": "Fetch full details for one UP42 tasking feasibility by feasibility_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tasking/feasibility/{feasibility_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feasibility_id": {
+            "type": "string",
+            "description": "UP42 tasking feasibility identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "feasibility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tasking_feasibility",
+      "title": "Create UP42 tasking feasibility",
+      "description": "Create a new tasking feasibility record in UP42.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tasking/feasibility"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geometry": {
+            "type": "object",
+            "description": "Target GeoJSON polygon"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Tasking window start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Tasking window end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "geometry",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_up42_catalog",
+      "title": "Search UP42 multi-sensor catalog",
+      "description": "Search archive optical and SAR imagery from Airbus, Capella, and Hexa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/hosts/oneatlas/stac/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intersects": {
+            "type": "object",
+            "description": "GeoJSON AOI geometry"
+          },
+          "datetime": {
+            "type": "string",
+            "description": "ISO date interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "intersects",
+          "datetime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_order_credits",
+      "title": "Estimate UP42 imagery order cost",
+      "description": "Preview exact UP42 credit pricing for a clipped satellite polygon before buying.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/orders/estimate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_product_id": {
+            "type": "string",
+            "description": "Catalog product UUID"
+          },
+          "params": {
+            "type": "object",
+            "description": "AOI geometry and scene ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "data_product_id",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_tasking_order",
+      "title": "Cancel UP42 satellite tasking",
+      "description": "Abort an uncollected commercial satellite tasking reservation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/orders/{order_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "UP42 order UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.up42.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

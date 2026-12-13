@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tiktok-content"
+version: "1.0.0"
+name: "TikTok Content"
+description: "TikTok Open API for direct video publishing, photo carousels, creator info, and video metrics."
+vendor:
+  name: "TikTok"
+  domains:
+    - "tiktok.com"
+    - "tiktokapis.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "short-video"
+  - "social-network"
+  - "publishing"
+tags:
+  - "tiktok"
+  - "videos"
+  - "creator-api"
+  - "publishing"
+docsUrl: "https://developers.tiktok.com/doc/content-posting-api-get-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.tiktok.com/doc/content-posting-api-get-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

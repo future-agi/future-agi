@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "savvycal"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/savvycal/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SavvyCal API key"
+      help: "API credential from your SavvyCal developer settings."
+      helpUrl: "https://developers.savvycal.com"
+  verify:
+    tool: "list_scheduling_links"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.savvycal.com"
+    format: "openapi-3"
+    sha256: "bc0b79a67543d0b75eb81f23ebbdb57aeee13e1e587be3d54df96b718f3e0f13"
+    licence: "Vendor API specification at savvycal.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.savvycal.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,47 @@
+# Granola's hosted MCP server with MCP OAuth. Its authorization server
+# (https://mcp-auth.granola.ai) advertises a registration endpoint
+# (/oauth2/register), so clients register dynamically (DCR) with no
+# pre-registered client, using PKCE S256. Token endpoint auth methods:
+# none, client_secret_post, client_secret_basic, private_key_jwt. The
+# protected-resource metadata lists the one scope mcp; the AS metadata lists
+# openid, email, profile, offline_access.
+# Evidence (fetched 2026-11-21): docs page
+# https://docs.granola.ai/help-center/sharing/integrations/mcp names the
+# server URL and the sign-in flow; page sha256
+# a28652d5b37ab79336c9ee008af44bd1d43c1609c3228bd365b7ec44cdf74810.
+# Authorization-server metadata response body sha256
+# f3bf32fbe48c45013a2fda9401ec3f58b2c9fcf2edc77fef542ad7da0ad6259c.
+schema: "connector-manifest/v1#provider"
+app: granola
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.granola.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.granola.ai/help-center/sharing/integrations/mcp
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.granola.ai/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.granola.ai/help-center/sharing/integrations/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp-auth.granola.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

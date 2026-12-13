@@ -1,0 +1,48 @@
+# Deepgram's hosted docs MCP server, which serves one documentation-search tool
+# and does not call the speech APIs. Deepgram's setup-mcp skill says this URL
+# accepts a Deepgram API key as "Authorization: Token" or "Authorization:
+# Bearer"; the Bearer form is used. Deepgram's other docs URL,
+# deepgram.mcp.kapa.ai, takes OAuth only and is not used.
+schema: "connector-manifest/v1#provider"
+app: deepgram
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.dx.deepgram.com/kapa/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "A Deepgram API key from the Deepgram Console. This server only searches Deepgram's documentation."
+      helpUrl: https://github.com/deepgram/skills/blob/main/skills/setup-mcp/SKILL.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  source: https://deepgram.com/pricing
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.deepgram.com/developer-tools/agentic-tools
+    fetchedAt: 2026-11-18
+  - fact: auth.kind
+    url: https://github.com/deepgram/skills/blob/main/skills/setup-mcp/SKILL.md
+    fetchedAt: 2026-11-18
+  - fact: auth.credentialParts
+    url: https://github.com/deepgram/skills/blob/main/skills/setup-mcp/SKILL.md
+    fetchedAt: 2026-11-18
+  - fact: auth.credentialParts
+    url: https://github.com/deepgram/skills
+    fetchedAt: 2026-11-18

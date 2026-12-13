@@ -17,6 +17,19 @@ export const sheetSx = {
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);
 
+// Variations written per failing case when picked is below cases_min:
+// base variations_per_case, oversampled up to variations_per_case_max (40%
+// reproduction clears cases_min where uncapped; matches backend variations_per_case_for).
+export function variationsPerCaseFor(picked, limits) {
+  const floor = limits?.cases_min ?? 0;
+  const base = limits?.variations_per_case;
+  if (base == null || base <= 0 || picked <= 0 || picked >= floor) return 0;
+  const cap = Math.max(base, limits?.variations_per_case_max ?? base);
+  const shortfall = floor - picked;
+  const needed = Math.floor((5 * shortfall + 2 * picked - 1) / (2 * picked));
+  return Math.max(base, Math.min(cap, needed));
+}
+
 // The run's scenarios in its locked version's test split; none off one.
 export const testSplitKeys = (options) =>
   (options?.scenarios || [])
@@ -44,7 +57,10 @@ export function countsLine(picked, protectedCount, limits, heldBack) {
   if (held) {
     failing = `${picked} failing: ${picked - held} to fix, ${held} held back to prove it`;
   } else if (needsVariations(picked, limits)) {
-    failing = `${picked} failing, and up to ${picked * limits.variations_per_case} variations of them`;
+    const perCase = variationsPerCaseFor(picked, limits);
+    if (perCase > 0) {
+      failing = `${picked} failing, and up to ${picked * perCase} variations of them`;
+    }
   }
   return `${failing} · ${protectedCount} must-pass`;
 }
@@ -69,13 +85,13 @@ export function variationsNote(picked, limits, agentKind) {
   if (!needsVariations(picked, limits)) return null;
   if (limits?.scenarios_min != null && picked < limits.scenarios_min)
     return null;
-  if (limits?.cases_min == null || limits?.variations_per_case == null)
-    return null;
+  const perCase = variationsPerCaseFor(picked, limits);
+  if (perCase <= 0) return null;
   const needed = limits.cases_min - picked;
-  const max = picked * limits.variations_per_case;
+  const max = picked * perCase;
   const note =
     `An epoch requires at least ${limits.cases_min} total failing scenarios (originals plus variations that fail) to search for a fix. ` +
-    `It writes up to ${max} variations (${limits.variations_per_case} each) first, spending builder credits and time. ` +
+    `It writes up to ${max} variations (${perCase} each) first, spending builder credits and time. ` +
     `At least ${needed} of ${max} variations must also fail or the epoch stops without proposing candidates.`;
   if (
     limits.verified_cases_min == null ||
@@ -249,6 +265,12 @@ export function launchError({
     if (limits.variations_per_case == null || limits.cases_min == null) {
       return `Needs at least ${limits.scenarios_min} failing cases.`;
     }
+    if (
+      limits.variations_per_case_max != null &&
+      limits.variations_per_case_max > limits.variations_per_case
+    ) {
+      return `Needs at least ${limits.scenarios_min} failing cases to start an epoch.`;
+    }
     return `Needs at least ${limits.scenarios_min} failing cases: with ${limits.variations_per_case} variations of each, they can reach the ${limits.cases_min} an epoch needs.`;
   }
   if (targets.length > limits.scenarios_max) {
@@ -303,3 +325,60 @@ export const scenarioStatus = (passed) => {
   if (passed === false) return "Failing";
   return "Not measured";
 };
+
+// Picked at least one failing case, but still below the minimum needed to start
+// even with generated variations.
+export const isBelowScenariosMin = (picked, limits) =>
+  picked > 0 && limits?.scenarios_min != null && picked < limits.scenarios_min;
+
+// Summary line for the Scenarios row: drops variation promises when picked is
+// below scenarios_min and Epoch cannot run.
+export function scenariosSummaryLine(picked, protectedCount, limits, heldBack) {
+  if (isBelowScenariosMin(picked, limits)) {
+    return `${picked} failing · ${protectedCount} must-pass`;
+  }
+  return countsLine(picked, protectedCount, limits, heldBack);
+}
+
+const LAUNCH_BLOCK_TITLE = "Can't run Epoch yet";
+
+// Top-of-panel callout when Epoch cannot start, replacing the ready-to-run
+// summary sentence so a blocked drawer never looks launchable.
+export function launchBlockNotice({
+  blockedReason,
+  error,
+  targets,
+  fixableScenarios = [],
+  limits,
+  testKeys = [],
+  excludedWithoutSubGoalCount = 0,
+}) {
+  if (blockedReason) {
+    return { title: LAUNCH_BLOCK_TITLE, message: blockedReason, hint: null };
+  }
+  if (!error) return null;
+  const fixableCount = fixableScenarios.length;
+  const allInTestSplit =
+    testKeys.length > 0 &&
+    targets.length > 0 &&
+    targets.every((key) => testKeys.includes(key));
+  let hint = null;
+  if (!allInTestSplit && isBelowScenariosMin(targets.length, limits)) {
+    const min = limits.scenarios_min;
+    if (fixableCount >= min) {
+      hint = `Select at least ${min} failing cases below to run Epoch.`;
+    } else if (fixableCount > 0) {
+      hint =
+        excludedWithoutSubGoalCount > 0
+          ? `Add more scenarios with failing checks or pick a run with at least ${min} failing cases.`
+          : `This run has only ${plural(fixableCount, "failing case", "failing cases")}. Add more scenarios or pick a run with at least ${min} failing cases.`;
+    }
+  } else if (
+    targets.length === 0 &&
+    fixableCount === 0 &&
+    excludedWithoutSubGoalCount <= 0
+  ) {
+    hint = "No scenario failed in this run. Pick a run with failing cases.";
+  }
+  return { title: LAUNCH_BLOCK_TITLE, message: error, hint };
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "swell-commerce"
+version: "1.0.0"
+name: "Swell"
+description: "Customizable headless ecommerce API supporting flexible product models, carts, and subscriptions."
+vendor:
+  name: "Swell"
+  domains:
+    - "swell.is"
+    - "swell.store"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "headless-commerce"
+  - "ecommerce"
+  - "subscriptions"
+tags:
+  - "headless-store"
+  - "carts"
+  - "subscriptions"
+  - "catalog"
+docsUrl: "https://developers.swell.is/backend-api/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.swell.is/backend-api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
