@@ -2626,6 +2626,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         body = dict(request.validated_data)
         case_ids = [str(one) for one in body.pop("case_ids")]
+        if body.pop("notify_me", False):
+            body["notify_user_ids"] = [str(request.user.id)]
         evidence_import = _editable_import(job, identifier)
         launch = IssueLaunch.model_validate(body)
         traces = _asked(request, job, evidence_import)

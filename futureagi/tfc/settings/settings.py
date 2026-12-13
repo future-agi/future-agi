@@ -68,6 +68,12 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
     ),
 )
 
+# Enable on producers only after every worker polling the configured exact queue
+# supports the ordered, source-scoped and grouped-filter dashboard namespaces.
+DASHBOARD_V1_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
+)
+
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
 # source selection explicit so contract tests and standalone installs can use
 # the existing PostgreSQL fallback without changing global ClickHouse routing.
@@ -855,7 +861,8 @@ TOPICS_EXPLORE = topics_explore_setting()
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
-# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+# them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
+# connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
 # Celery Configuration Options
@@ -1177,6 +1184,12 @@ ERROR_FEED_OMEGA_LEASE_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_LEASE_SECONDS",
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
     os.getenv("ERROR_FEED_OMEGA_PROJECT_CONCURRENCY", "2")
 )
+ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY = int(
+    os.getenv(
+        "ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY",
+        str(max(20, ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)),
+    )
+)
 # Group completed Omega findings once all enforced budget caps are configured.
 ERROR_FEED_GROUPING_ENABLED = os.getenv("ERROR_FEED_GROUPING_ENABLED", "true") == "true"
 ERROR_FEED_GROUPING_ALL_PROJECTS = (
@@ -1213,12 +1226,17 @@ ERROR_FEED_GROUPING_MERGE_BUDGET_USD = os.getenv(
 ERROR_FEED_GROUPING_DEBOUNCE_SECONDS = int(
     os.getenv("ERROR_FEED_GROUPING_DEBOUNCE_SECONDS", "5")
 )
+# Opt-in rollout flag for LSH candidate narrowing over large F6 candidate sets.
+# Off by default so grouping keeps exact cosine retrieval unless enabled.
+ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
+    "ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 
 # Hosted ALK control plane. HARNESS_PROVIDER chooses the public backend; the managed backend
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
-HARNESS_MAX_ARTIFACT_BYTES = int(os.getenv("HARNESS_MAX_ARTIFACT_BYTES", "1073741824"))
+HARNESS_MAX_ARTIFACT_BYTES = int(os.getenv("HARNESS_MAX_ARTIFACT_BYTES", "5368709120"))
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
 ALK_HARNESS_SANDBOX_TOKEN = os.getenv("ALK_HARNESS_SANDBOX_TOKEN", "")
@@ -1266,6 +1284,20 @@ ALK_HOSTED_SIMULATOR_SECRET_ENV = {
     "SIMULATOR_TTS_PROVIDER": "SIMULATOR_TTS_PROVIDER",
     "SIMULATOR_TTS_MODEL": "SIMULATOR_TTS_MODEL",
 }
+# Hosted cloud browser provider credentials are platform configuration for Future AGI-managed
+# browser provider accounts, resolved only at sandbox launch and never persisted on
+# HostedHarnessJob. Maps RemoteBrowserProvider value -> host environment variable name.
+ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+    "browserbase": "ALK_BROWSERBASE_API_KEY",
+    "steel": "ALK_STEEL_API_KEY",
+    "anchor": "ALK_ANCHOR_API_KEY",
+}
+# Operator-configured provider clients for the periodic remote-browser orphan sweeper.
+# Accepts a dotted import path (via env var) to a callable/mapping, a callable returning
+# {provider_name: client}, or a direct mapping; None disables provider sweeping.
+ALK_REMOTE_BROWSER_SWEEPER_CLIENTS = (
+    os.getenv("ALK_REMOTE_BROWSER_SWEEPER_CLIENTS") or None
+)
 # The platform's own outbound dialer: the LiveKit SIP trunk that places the PSTN call for a
 # phone target. Platform configuration, never customer input, so an empty value means no phone
 # run can be started and preflight says so rather than the run failing after authoring is paid for.
@@ -1381,22 +1413,34 @@ AGENT_FIX_ENGINE_COMMAND = os.getenv(
 # for each check run side by side). Two claims can race past a cap by a few fixes.
 AGENT_FIX_MAX_RUNNING = int(os.getenv("AGENT_FIX_MAX_RUNNING", "10"))
 AGENT_FIX_MAX_RUNNING_PER_ORG = int(os.getenv("AGENT_FIX_MAX_RUNNING_PER_ORG", "3"))
-# How long a fix may wait for room before it fails, free to retry; a fix whose time limit
-# plus AGENT_FIX_TOKEN_GRACE_SECONDS is longer waits that long instead.
-AGENT_FIX_MAX_QUEUED_SECONDS = int(os.getenv("AGENT_FIX_MAX_QUEUED_SECONDS", "3600"))
+# Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
+AGENT_FIX_MAX_QUEUED_PER_ORG = int(os.getenv("AGENT_FIX_MAX_QUEUED_PER_ORG", "10"))
+AGENT_FIX_MONTHLY_RUNS_PER_ORG = int(os.getenv("AGENT_FIX_MONTHLY_RUNS_PER_ORG", "-1"))
+AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+)
+AGENT_FIX_START_RATE_PER_HOUR = int(os.getenv("AGENT_FIX_START_RATE_PER_HOUR", "30"))
+# Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
+# times out in queue). When positive, a fix whose time limit plus
+# AGENT_FIX_TOKEN_GRACE_SECONDS is longer waits that long instead.
+AGENT_FIX_MAX_QUEUED_SECONDS = int(os.getenv("AGENT_FIX_MAX_QUEUED_SECONDS", "0"))
 # Sandboxes one fix may use in all; an engine that dies is started again after a pause.
 AGENT_FIX_MAX_SANDBOX_ATTEMPTS = int(os.getenv("AGENT_FIX_MAX_SANDBOX_ATTEMPTS", "3"))
 # Conversations a fix's check run holds at once. Every run of a fix asks for the same, so
 # its arms stay comparable.
-AGENT_FIX_CHECK_RUN_PARALLELISM = int(os.getenv("AGENT_FIX_CHECK_RUN_PARALLELISM", "2"))
+AGENT_FIX_CHECK_RUN_PARALLELISM = int(os.getenv("AGENT_FIX_CHECK_RUN_PARALLELISM", "6"))
 # The engine reports at least every minute; silent this long, it is treated as dead.
 AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS = int(
     os.getenv("AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS", "600")
 )
 # A check run reserves this much of a fix's budget for each scenario execution, for its
-# simulation, and the second for each platform eval a winner's grading may run on it.
+# simulation (unseeded voice runs use the higher voice floor), and the last for each
+# platform eval a winner's grading may run on it.
 AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = os.getenv(
     "AGENT_FIX_WORST_CASE_USD_PER_EXECUTION", "0.05"
+)
+AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION = os.getenv(
+    "AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION", "0.40"
 )
 AGENT_FIX_WORST_CASE_USD_PER_EVAL = os.getenv(
     "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"
@@ -1690,6 +1734,51 @@ HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
 HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
     "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
+
+
+def _dial_prefix_list(name: str) -> list[str]:
+    return [entry.strip() for entry in os.getenv(name, "").split(",") if entry.strip()]
+
+
+def _optional_positive_env_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "invalid_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    if value <= 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "non_positive_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    return value
+
+
+# Outbound SIP dial destination policy (TH-12113).
+# Comma-separated E.164 prefixes (e.g. "+1,+44,+91" and "+1900,+1976,+1876").
+# When both are empty, any valid E.164 destination is allowed with a warning
+# (OSS self-hosters pay for their own trunk; Cloud sets both in Helm).
+# Carrier-side geo permissions on the outbound trunk remain the primary control.
+PLATFORM_DIAL_ALLOWED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_ALLOWED_PREFIXES"
+)
+PLATFORM_DIAL_BLOCKED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_BLOCKED_PREFIXES"
+)
+# Optional per-run cap on PSTN calls (scenarios * trials) for jobs that dial over
+# platform phone telephony; applies in OSS as well. Unset / None disables the cap.
+PLATFORM_DIAL_MAX_CALLS_PER_RUN: int | None = _optional_positive_env_int(
+    "PLATFORM_DIAL_MAX_CALLS_PER_RUN"
+)
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 

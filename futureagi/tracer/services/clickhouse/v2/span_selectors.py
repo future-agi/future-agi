@@ -22,10 +22,13 @@ SKIP_ATTR_PREFIXES = (
 
 # Heavy content columns fetched in the Phase-1b query, with null-safe defaults.
 # Mutable defaults use a factory so merged rows never share one instance.
-_CONTENT_SCALAR_DEFAULTS: dict[str, str] = {
+_CONTENT_SCALAR_DEFAULTS: dict[str, Any] = {
     "input": "",
     "output": "",
     "attributes_extra": "{}",
+    # Whether a resource path of the span is a simulation mark or link key;
+    # a row with no content read has no flag set.
+    "has_resource_mark": 0,
 }
 _CONTENT_FACTORY_DEFAULTS: dict[str, Any] = {
     "attrs_string": dict,

@@ -9,6 +9,7 @@ from evaluations.engine.refusals import (
     input_too_large_refusal,
 )
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -77,15 +78,25 @@ def _mark_log_row_error(api_call_log_row, reason):
         config_dict.update({"output": {"output": None, "reason": reason}})
         api_call_log_row.config = json.dumps(config_dict, default=str)
         api_call_log_row.save()
-    except Exception:
-        logger.exception("Standalone Eval | Could not record error on cost row")
+    except Exception as e:  # noqa: BLE001 - cost-row error write is best-effort
+        # Raised while handling a failed run: a rendered traceback would chain
+        # the run's exception text, so log the class and frames only.
+        logger.error(
+            "Standalone Eval | Could not record error on cost row",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         try:
             # Config could not be rewritten; still move the status off
             # PROCESSING.
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             api_call_log_row.save()
-        except Exception:
-            logger.exception("Standalone Eval | Could not save ERROR status")
+        except Exception as status_error:  # noqa: BLE001 - best-effort status fallback
+            logger.error(
+                "Standalone Eval | Could not save ERROR status",
+                error_type=type(status_error).__name__,
+                exception_traceback=sanitized_exception_traceback(status_error),
+            )
 
 
 def _evaluation_organization(user, organization=None):
@@ -346,21 +357,31 @@ def _run_eval(
                 workspace_id=str(workspace.id) if workspace else None,
             )
         )
-    except Exception as e:
-        from tfc.ee_gates import jev_error_message
+    except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
+        from model_hub.views.utils.evals import failed_evaluation_reason
 
-        if input_too_large_refusal(e) is not None:
+        refusal = input_too_large_refusal(e)
+        if refusal is not None:
             logger.warning(
                 "Standalone Eval | Refused: input too large to grade",
                 user_id=str(user.id),
                 error_code=INPUT_TOO_LARGE_NOT_SENT,
             )
         else:
-            logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "Standalone Eval | Failed",
+                user_id=str(user.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
         # Best effort: a failure recording the error must not turn the typed
-        # engine failure below into a 500.
-        _mark_log_row_error(api_call_log_row, jev_error_message(e) or str(e))
+        # engine failure below into a 500. A refusal's text is the backend's own.
+        _mark_log_row_error(
+            api_call_log_row,
+            str(refusal) if refusal is not None else failed_evaluation_reason(e),
+        )
 
         raise StandaloneEvaluationError(e)  # noqa: B904
 
@@ -824,15 +845,26 @@ def _run_protect(
                     workspace_id=str(workspace.id) if workspace else None,
                 )
             )
-        except Exception as e:
-            logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
+        except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "Protect Eval | Failed",
+                user_id=str(user.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 config_dict = json.loads(api_call_log_row.config)
                 config_dict.update(
                     {
-                        "output": {"output": None, "reason": str(e)},
+                        "output": {
+                            "output": None,
+                            "reason": failed_evaluation_reason(e),
+                        },
                     }
                 )
                 api_call_log_row.config = json.dumps(config_dict)
@@ -938,5 +970,10 @@ def _run_protect(
     except EvaluationDenied:
         raise
     except Exception as e:
-        logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
+        logger.error(
+            "Protect Eval | Failed",
+            user_id=str(user.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         raise e

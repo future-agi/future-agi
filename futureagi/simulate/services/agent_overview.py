@@ -521,7 +521,8 @@ def hydrate_agent_rows(
 
 
 def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
-    """Read ``(environment_owned, connected_agent, found_check_required)`` in one narrow query."""
+    """Read ``(environment_owned, connected_agent, found_check_required)``."""
+    from simulate.services.agent_connect import has_bound_environment
     from simulate.services.harness_agent_versions import CONNECTED_OWNER
 
     code_sources = (
@@ -548,6 +549,8 @@ def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
             and source_kind in code_sources
         ):
             found_req = True
+    if found_req and has_bound_environment(agent.id):
+        found_req = False
     return managed, connected, found_req
 
 

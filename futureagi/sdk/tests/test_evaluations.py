@@ -12,6 +12,8 @@ from unittest.mock import Mock, patch
 import pytest
 from rest_framework import status
 
+MARKER = "MARKER-judge-text-7f3a"
+
 
 @pytest.fixture
 def api_key(organization, user, db):
@@ -184,6 +186,7 @@ class TestStandaloneEvalCostLogging:
         standalone_billing_unavailable,
         monkeypatch,
     ):
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
         from sdk.utils import evaluations
         from tfc.constants.api_calls import APICallStatusChoices
 
@@ -213,12 +216,86 @@ class TestStandaloneEvalCostLogging:
         assert log_row.status == APICallStatusChoices.ERROR.value
         assert json.loads(log_row.config) == {
             **existing_config,
-            "output": {"output": None, "reason": str(engine_error)},
+            "output": {"output": None, "reason": EVALUATION_FAILED_REASON},
         }
         log_row.save.assert_called_once_with()
         assert str(raised.value) == str(engine_error)
         assert raised.value.args == (engine_error,)
         assert raised.value.__context__ is engine_error
+
+    def test_engine_error_text_is_neither_stored_nor_logged(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        from sdk.utils import evaluations
+
+        inputs = {"input": "test input", "output": "test output"}
+        log_row = Mock(status="processing", config=json.dumps({"mappings": inputs}))
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        engine_error = RuntimeError(f"provider replied 500: {MARKER}")
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=engine_error),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError):
+                evaluations._run_eval(eval_template, inputs, None, user, workspace)
+
+        assert MARKER not in log_row.config
+        assert MARKER not in repr(logs)
+        [failed] = [e for e in logs if e["event"] == "Standalone Eval | Failed"]
+        assert failed["error_type"] == "RuntimeError"
+        assert not [e for e in logs if e.get("exc_info")]
+
+    def test_protect_engine_error_text_is_neither_stored_nor_logged(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        from sdk.utils import evaluations
+
+        log_row = Mock(status="processing", config=json.dumps({}))
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        engine_error = RuntimeError(f"provider replied 500: {MARKER}")
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=engine_error),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError):
+                evaluations._run_protect(
+                    {"input": "test input"},
+                    {},
+                    False,
+                    eval_template.eval_id,
+                    user,
+                    "sdk-uuid",
+                    workspace=workspace,
+                )
+
+        assert MARKER not in log_row.config
+        assert MARKER not in repr(logs)
+        assert {e["event"] for e in logs} >= {"Protect Eval | Failed"}
+        assert not [e for e in logs if e.get("exc_info")]
 
     @pytest.mark.requires_ee
     def test_input_too_large_to_grade_is_recorded_as_an_error_and_not_charged(
@@ -552,6 +629,32 @@ class TestStandaloneEvalV1API:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_protect_failure_logs_only_the_class(self, auth_client):
+        """The view's catch-all keeps the judge's text out of the logs."""
+        from structlog.testing import capture_logs
+
+        from sdk.utils.evaluations import StandaloneEvaluationError
+
+        error = StandaloneEvaluationError(f"provider replied 500: {MARKER}")
+
+        with (
+            capture_logs() as logs,
+            patch("sdk.views.evaluations._run_protect", side_effect=error),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = auth_client.post(
+                "/sdk/api/v1/eval/",
+                {"inputs": [{"input": "test"}], "config": {"1": {}}},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert MARKER not in repr(logs)
+        assert MARKER not in response.content.decode()
+        [failed] = [e for e in logs if e["event"] == "sdk_standalone_eval_failed"]
+        assert failed["error_type"] == "StandaloneEvaluationError"
+        assert not [e for e in logs if e.get("exc_info")]
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -677,12 +780,7 @@ class TestStandaloneEvalV2API:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "k must be an integer" in str(response.json())
 
-    def test_new_eval_engine_error_without_billing_returns_original_error(
-        self, sdk_client, eval_template, standalone_billing_unavailable
-    ):
-        from model_hub.models.evaluation import Evaluation
-
-        engine_error = RuntimeError("Evaluation engine failed")
+    def _post_failing_engine(self, sdk_client, eval_template, engine_error):
         with (
             patch("evaluations.engine.run_eval", side_effect=engine_error) as run,
             patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
@@ -696,20 +794,59 @@ class TestStandaloneEvalV2API:
                 },
                 format="json",
             )
-
         run.assert_called_once()
+        return response
+
+    def test_new_eval_engine_error_without_billing_returns_a_fixed_reason(
+        self, sdk_client, eval_template, standalone_billing_unavailable
+    ):
+        from model_hub.models.evaluation import Evaluation
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
+        engine_error = RuntimeError(f"provider replied 500: {MARKER}")
+        response = self._post_failing_engine(sdk_client, eval_template, engine_error)
+
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
         assert response.json() == {
             "status": False,
             "type": "validation_error",
             "code": "invalid",
-            "detail": str(engine_error),
-            "message": str(engine_error),
-            "error": str(engine_error),
-            "result": str(engine_error),
+            "detail": EVALUATION_FAILED_REASON,
+            "message": EVALUATION_FAILED_REASON,
+            "error": EVALUATION_FAILED_REASON,
+            "result": EVALUATION_FAILED_REASON,
         }
+        assert MARKER not in response.content.decode()
         assert "ee.usage.services.metering" in standalone_billing_unavailable
         assert not Evaluation.objects.filter(eval_template=eval_template).exists()
+
+    def test_new_eval_missing_input_message_is_returned_as_it_is(
+        self, sdk_client, eval_template, standalone_billing_unavailable
+    ):
+        message = (
+            "Missing required input(s) for eval: output. Required keys: "
+            "['input', 'output']. Optional keys: []. Mapped inputs: ['input']. "
+            "Map each missing key to a field in this evaluator's variable mapping."
+        )
+        response = self._post_failing_engine(
+            sdk_client, eval_template, ValueError(message)
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert response.json()["message"] == message
+
+    def test_an_input_check_message_is_returned_as_it_is(self):
+        """The backend's own input check is not a judge error: its text stays."""
+        from sdk.utils.evaluations import StandaloneEvaluationError
+        from sdk.views.evaluations import _standalone_error_response
+        from tfc.utils.general_methods import GeneralMethods
+
+        error = StandaloneEvaluationError("No input received for 'input'.")
+
+        response = _standalone_error_response(GeneralMethods(), error)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["message"] == "No input received for 'input'."
 
     def test_new_eval_post_async_persists_function_params(
         self, auth_client, function_param_eval_template
@@ -928,6 +1065,41 @@ class TestStandaloneEvalV2ErrorMapping:
 
         assert row.status == APICallStatusChoices.ERROR.value
         assert row.save.call_count == 2  # config write, then status-only fallback
+
+    def test_a_failed_cost_row_save_does_not_log_the_judge_text(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+    ):
+        """The save error is raised inside the judge's handler, so it chains it."""
+        from structlog.testing import capture_logs
+
+        from sdk.utils import evaluations
+
+        row = _processing_row()
+        row.save.side_effect = RuntimeError("db down")
+        monkeypatch.setattr(
+            evaluations, "log_and_deduct_cost_for_api_request", Mock(return_value=row)
+        )
+        engine_error = RuntimeError(f"provider replied 500: {MARKER}")
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=engine_error),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError):
+                evaluations._run_eval(
+                    eval_template, {"input": "a", "output": "b"}, None, user, workspace
+                )
+
+        events = {e["event"] for e in logs}
+        assert "Standalone Eval | Could not record error on cost row" in events
+        assert "Standalone Eval | Could not save ERROR status" in events
+        assert MARKER not in repr(logs)
+        assert not [e for e in logs if e.get("exc_info")]
 
     def test_engine_error_with_failing_row_save_is_still_the_typed_400(
         self,

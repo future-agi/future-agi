@@ -20,6 +20,20 @@ from tfc.utils.evaluation_denials import EvaluationDenied
 # =============================================================================
 
 
+def _failure_message(error: BaseException) -> str:
+    """The reason a failed run records and returns, never the judge's text.
+
+    The SDK wraps the run's error as its first argument; a setup error or a
+    missing input inside it keeps its own text, anything else the fixed reason.
+    """
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    cause = error.args[0] if error.args else None
+    return failed_evaluation_reason(
+        cause if isinstance(cause, BaseException) else error
+    )
+
+
 def _run_single_evaluation_sync(evaluation_id: str) -> dict:
     """
     Synchronous implementation of running a single Evaluation.
@@ -131,7 +145,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         elif described:
             code, message = described["code"], described["message"]
         else:
-            code, message = None, str(e)
+            code, message = None, _failure_message(e)
         evaluation.status = StatusChoices.FAILED
         evaluation.error_message = message
         if code and isinstance(evaluation.metadata, (dict, type(None))):
@@ -140,7 +154,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         return {
             "evaluation_id": evaluation_id,
             "status": "FAILED",
-            "error": str(e),
+            "error": message,
         }
 
     finally:
@@ -191,14 +205,17 @@ async def run_single_evaluation_activity(
         )
 
     except Exception as e:
-        activity.logger.exception(
-            f"Error running evaluation {input.evaluation_id}: {e}"
+        # The error class only: the text can quote a judge's reply.
+        activity.logger.error(
+            "Error running evaluation %s: %s",
+            input.evaluation_id,
+            type(e).__name__,
         )
 
         return RunSingleEvaluationOutput(
             evaluation_id=input.evaluation_id,
             status="FAILED",
-            error=str(e),
+            error=_failure_message(e),
         )
 
 
