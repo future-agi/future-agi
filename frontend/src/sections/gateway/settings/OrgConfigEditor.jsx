@@ -181,7 +181,6 @@ const draftBlockedControlSx = {
 };
 
 const ScopedOrgConfigEditor = ({
-  gatewayCacheEnabled,
   open,
   onClose,
   initialConfig,
