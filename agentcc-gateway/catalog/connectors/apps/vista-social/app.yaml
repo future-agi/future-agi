@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vista-social"
+version: "1.0.0"
+name: "Vista Social"
+description: "Modern social media management suite for scheduling short video, social inbox, and listening."
+vendor:
+  name: "Vista Social"
+  domains:
+    - "vistasocial.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-scheduling"
+  - "social-inbox"
+  - "publishing"
+tags:
+  - "social-media"
+  - "reels"
+  - "tiktok"
+  - "reviews"
+docsUrl: "https://docs.vistasocial.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vistasocial.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

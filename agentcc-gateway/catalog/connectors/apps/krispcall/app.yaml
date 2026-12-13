@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "krispcall"
+version: "1.0.0"
+name: "KrispCall"
+description: "Cloud telephony app offering global virtual numbers across 100+ countries and a Unified Callbox."
+vendor:
+  name: "KrispCall"
+  domains:
+    - "krispcall.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-phone"
+  - "virtual-numbers"
+  - "voip"
+tags:
+  - "unified-callbox"
+  - "global-numbers"
+  - "sms"
+  - "voip"
+docsUrl: "https://docs.krispcall.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.krispcall.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

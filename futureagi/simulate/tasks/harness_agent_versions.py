@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ __all__ = [
     "schedule_agent_document_reading",
     "schedule_agent_preflight",
     "schedule_design_reading",
+    "sweep_held_builds",
     "sweep_stale_design_readings",
 ]
 
@@ -130,9 +132,15 @@ def _retries_left(info) -> bool:
     return info is not None and info.attempt < DESIGN_READING_ATTEMPTS
 
 
-def _read_contract(version_id: str, **context: str) -> ReadOutcome:
+def _read_contract(
+    version_id: str,
+    *,
+    still_wanted: Callable[[], bool] | None = None,
+    **context: str,
+) -> ReadOutcome:
     from simulate.services.agent_reading_sandbox import (
         CRASHED,
+        READING_STOPPED,
         ReadOutcome,
         read_version_contract,
     )
@@ -145,10 +153,16 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
             version_id,
             check_id=info.workflow_run_id if info else None,
             environment_id=context.get("environment_id"),
+            still_wanted=still_wanted,
         )
     except AgentReadingCapacityDeferred:
         raise
     except Exception as exc:
+        if getattr(exc, "code", "") == READING_STOPPED:
+            logger.info(
+                "design_reading_stopped", agent_version_id=version_id, **context
+            )
+            return ReadOutcome("failed", code=READING_STOPPED, retryable=False)
         retryable = bool(getattr(exc, "retryable", True))
         if retryable and _retries_left(info):
             raise
@@ -192,7 +206,11 @@ def read_agent_for_design_review(job_id: str) -> str:
                 environment_id=str(job_id),
                 deadline_monotonic=time.monotonic() + READING_ACTIVITY_TIMEOUT_SECONDS,
             ):
-                outcome = _read_contract(version_id, environment_id=job_id)
+                outcome = _read_contract(
+                    version_id,
+                    environment_id=job_id,
+                    still_wanted=lambda: reading_version_id(job_id) is not None,
+                )
         except AgentReadingCapacityDeferred:
             return "capacity_deferred"
         failed = outcome.status == "failed"
@@ -279,9 +297,24 @@ def read_harness_agent_version_contract(
                 code=outcome.code,
                 retryable=outcome.retryable,
             )
+        _tell_first_builds(version_id, outcome)
         return outcome.status
     finally:
         close_old_connections()
+
+
+def _tell_first_builds(version_id: str, outcome: ReadOutcome) -> None:
+    from simulate.services.harness_versioning.first_build import after_version_read
+
+    read = outcome.status != "failed" and outcome.code != "not_found"
+    try:
+        after_version_read(version_id, read=read)
+    except Exception:  # noqa: BLE001 - the next reconcile reads the version again
+        logger.warning(
+            "first_build_offer_not_refreshed",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
 
 
 def schedule_agent_contract_reading(
@@ -304,5 +337,16 @@ def sweep_stale_design_readings() -> dict[str, int]:
     close_old_connections()
     try:
         return sweep_stale_readings()
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(time_limit=300, max_retries=0, queue="default")
+def sweep_held_builds() -> dict[str, int]:
+    from simulate.services.harness_held_builds import sweep_held_builds as sweep
+
+    close_old_connections()
+    try:
+        return sweep()
     finally:
         close_old_connections()

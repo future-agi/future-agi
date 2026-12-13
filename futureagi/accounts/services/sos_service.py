@@ -72,6 +72,13 @@ def build_sos_handoff_url(
     except (User.DoesNotExist, ValidationError, ValueError):
         return None, "Active user not found."
 
+    if (
+        operator is not None
+        and not operator.is_superuser
+        and (target.is_superuser or target.is_staff)
+    ):
+        return None, "Only superusers may impersonate staff or superuser accounts."
+
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 

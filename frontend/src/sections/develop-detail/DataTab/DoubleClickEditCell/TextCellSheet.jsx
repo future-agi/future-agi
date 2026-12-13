@@ -253,7 +253,7 @@ const TextCellSheet = ({ open, params, onClose, onCellValueChanged }) => {
             {title}
           </Typography>
           <IconButton onClick={close} aria-label="Close">
-            <Iconify icon="mdi:close" />
+            <Iconify icon="solar:close-circle-linear" />
           </IconButton>
         </Stack>
         <Box

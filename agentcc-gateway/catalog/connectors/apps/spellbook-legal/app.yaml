@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spellbook-legal"
+version: "1.0.0"
+name: "Spellbook"
+description: "AI contract drafting and playbook-grounded redlining assistant for transactional attorneys."
+vendor:
+  name: "Rally"
+  domains:
+    - "spellbook.legal"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-ai"
+  - "contracts"
+  - "redlining"
+tags:
+  - "spellbook"
+  - "word-addin"
+  - "playbooks"
+  - "clauses"
+docsUrl: "https://www.spellbook.legal/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.spellbook.legal/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

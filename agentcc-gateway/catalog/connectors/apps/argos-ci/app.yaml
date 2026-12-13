@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "argos-ci"
+version: "1.0.0"
+name: "Argos CI"
+description: "Automate Argos CI open-source visual testing builds, screenshot uploads, projects, and approvals."
+vendor:
+  name: "Argos"
+  domains:
+    - "argos-ci.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "visual-testing"
+  - "open-source"
+  - "ci-cd"
+tags:
+  - "argos"
+  - "screenshots"
+  - "playwright"
+  - "visual-diff"
+docsUrl: "https://argos-ci.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://argos-ci.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

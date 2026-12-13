@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gcp-bigtable"
+version: "1.0.0"
+name: "Google Cloud Bigtable"
+description: "Administer Google Cloud Bigtable instances, replicated clusters, tables, and app routing profiles."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "wide-column"
+  - "nosql"
+  - "gcp"
+tags:
+  - "gcp"
+  - "bigtable"
+  - "hbase"
+  - "high-throughput"
+docsUrl: "https://cloud.google.com/bigtable/docs/reference/admin/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/bigtable/docs/reference/admin/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

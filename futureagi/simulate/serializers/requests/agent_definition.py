@@ -42,6 +42,70 @@ _LIVEKIT_LEGACY_SCHEMES = ("wss", "https", "ws", "http")
 _LIVEKIT_STRICT_SCHEMES = ("wss", "https")
 
 
+_BLOCKED_LIVEKIT_HOST_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".localdomain",
+)
+_BLOCKED_LIVEKIT_HOSTS = frozenset(
+    {
+        "localhost",
+        "metadata",
+        "metadata.google.internal",
+        "host.docker.internal",
+        "0.0.0.0",
+    }
+)
+
+
+def _check_livekit_host_ssrf(hostname: str) -> None:
+    """Reject private, loopback, link-local, metadata, or internal LiveKit hosts."""
+    import ipaddress
+    import socket
+
+    from tfc.utils.ssrf_guard import IPClass, classify_ip
+
+    host_clean = hostname.strip().rstrip(".").lower()
+    if (
+        not host_clean
+        or host_clean in _BLOCKED_LIVEKIT_HOSTS
+        or any(host_clean.endswith(sfx) for sfx in _BLOCKED_LIVEKIT_HOST_SUFFIXES)
+    ):
+        raise serializers.ValidationError(
+            "LiveKit URL must point to a public host, not a local or internal address."
+        )
+
+    # Check direct IP literals (including IPv4, IPv6, integer/hex/octal IPv4).
+    ip_candidate = None
+    try:
+        ip_candidate = ipaddress.ip_address(host_clean)
+    except ValueError:
+        try:
+            ip_candidate = ipaddress.IPv4Address(socket.inet_aton(host_clean))
+        except OSError:
+            ip_candidate = None
+
+    if ip_candidate is not None:
+        if classify_ip(ip_candidate) is not IPClass.PUBLIC:
+            raise serializers.ValidationError(
+                "LiveKit URL must point to a public address, not a private or internal IP."
+            )
+        return
+
+    # If the hostname resolves via DNS, ensure every resolved address is public.
+    try:
+        infos = socket.getaddrinfo(host_clean, None)
+    except OSError:
+        return
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        if classify_ip(addr) is not IPClass.PUBLIC:
+            raise serializers.ValidationError(
+                "LiveKit URL host resolves to a private or internal address."
+            )
+
+
 def validate_livekit_url_value(
     value: Any, *, allow_legacy_schemes: bool = False
 ) -> Any:
@@ -61,6 +125,7 @@ def validate_livekit_url_value(
         or parsed.password
     ):
         raise serializers.ValidationError(_LIVEKIT_URL_ERROR)
+    _check_livekit_host_ssrf(parsed.hostname)
     return raw
 
 
@@ -80,9 +145,19 @@ def stored_livekit_url(instance: Any) -> str:
 
 
 def validate_contact_number_value(contact_number: str) -> str:
+    from simulate.services.phone_telephony import (
+        PHONE_DESTINATION_NOT_ALLOWED,
+        dial_destination_error,
+    )
+
     cleaned = contact_number.strip()
     if not E164_PATTERN.fullmatch(cleaned):
         raise serializers.ValidationError({"contact_number": _E164_ERROR})
+    if destination_error := dial_destination_error(cleaned):
+        raise serializers.ValidationError(
+            {"contact_number": destination_error},
+            code=PHONE_DESTINATION_NOT_ALLOWED,
+        )
     return cleaned
 
 
@@ -95,13 +170,7 @@ def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
             except serializers.ValidationError as exc:
                 raise serializers.ValidationError({"livekit_url": exc.detail}) from exc
 
-    effective_provider = str(
-        validated.get("provider") or getattr(agent, "provider", "") or ""
-    ).strip()
-    if (
-        effective_provider not in ("livekit", "livekit_bridge")
-        and "contact_number" in validated
-    ):
+    if "contact_number" in validated:
         cleaned_phone = str(validated.get("contact_number") or "").strip()
         stored_phone = str(getattr(agent, "contact_number", "") or "").strip()
         if cleaned_phone and (agent is None or cleaned_phone != stored_phone):
@@ -384,10 +453,6 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                         }
                     )
 
-                # Validate contact number format when provided
-                if contact_number and contact_number.strip():
-                    validate_contact_number_value(contact_number)
-
                 # Authentication method requirements
                 should_require_auth = provider != "others" and (
                     observability_enabled or not inbound
@@ -421,6 +486,11 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                                 )
                             }
                         )
+
+            # Validate contact number format and dial policy whenever non-blank,
+            # regardless of provider (including LiveKit).
+            if contact_number and contact_number.strip():
+                validate_contact_number_value(contact_number)
 
         # Observability enabled requires api_key and assistant_id
         # (only for non-"others" and non-livekit providers)

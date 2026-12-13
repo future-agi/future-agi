@@ -1,0 +1,824 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.lexoffice.io/docs/",
+    "sha256": "389ff4f2fc6f028d0fa722611467dd0b02a83abadc77e17e1d93c2287b9b6777"
+  },
+  "tools": [
+    {
+      "name": "list_lex_invoices",
+      "title": "List Lexware Office lex invoices",
+      "description": "Retrieve a paginated list of lex invoices from Lexware Office.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid/voided"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lex invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lex_invoice",
+      "title": "Get Lexware Office lex invoice",
+      "description": "Fetch full details for one Lexware Office lex invoice by lex_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{lex_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid/voided"
+          },
+          "lex_invoice_id": {
+            "type": "string",
+            "description": "Lexware Office lex invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lex_invoice",
+      "title": "Create Lexware Office lex invoice",
+      "description": "Create a new lex invoice record in Lexware Office.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid/voided"
+          },
+          "voucher_date": {
+            "type": "string",
+            "description": "ISO voucher date"
+          },
+          "address": {
+            "type": "object",
+            "description": "Recipient billing address"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoice positions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "voucher_date",
+          "address",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lex_invoice",
+      "title": "Update Lexware Office lex invoice",
+      "description": "Update fields on an existing Lexware Office lex invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/invoices/{lex_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid/voided"
+          },
+          "lex_invoice_id": {
+            "type": "string",
+            "description": "Lexware Office lex invoice identifier"
+          },
+          "voucher_date": {
+            "type": "string",
+            "description": "ISO voucher date"
+          },
+          "address": {
+            "type": "object",
+            "description": "Recipient billing address"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoice positions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lex_vouchers",
+      "title": "List Lexware Office lex vouchers",
+      "description": "Retrieve a paginated list of lex vouchers from Lexware Office.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "open/paid/unchecked"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lex vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lex_voucher",
+      "title": "Get Lexware Office lex voucher",
+      "description": "Fetch full details for one Lexware Office lex voucher by lex_voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vouchers/{lex_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "open/paid/unchecked"
+          },
+          "lex_voucher_id": {
+            "type": "string",
+            "description": "Lexware Office lex voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lex_voucher",
+      "title": "Create Lexware Office lex voucher",
+      "description": "Create a new lex voucher record in Lexware Office.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "open/paid/unchecked"
+          },
+          "type": {
+            "type": "string",
+            "description": "purchaseinvoice or salesinvoice"
+          },
+          "voucher_number": {
+            "type": "string",
+            "description": "Receipt number"
+          },
+          "total_gross_amount": {
+            "type": "number",
+            "description": "Gross EUR amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "type",
+          "voucher_number",
+          "total_gross_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lex_voucher",
+      "title": "Update Lexware Office lex voucher",
+      "description": "Update fields on an existing Lexware Office lex voucher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vouchers/{lex_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "open/paid/unchecked"
+          },
+          "lex_voucher_id": {
+            "type": "string",
+            "description": "Lexware Office lex voucher identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "purchaseinvoice or salesinvoice"
+          },
+          "voucher_number": {
+            "type": "string",
+            "description": "Receipt number"
+          },
+          "total_gross_amount": {
+            "type": "number",
+            "description": "Gross EUR amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lex_contacts",
+      "title": "List Lexware Office lex contacts",
+      "description": "Retrieve a paginated list of lex contacts from Lexware Office.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "boolean",
+            "description": "Filter vendors"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lex contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lex_contact",
+      "title": "Get Lexware Office lex contact",
+      "description": "Fetch full details for one Lexware Office lex contact by lex_contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{lex_contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "boolean",
+            "description": "Filter vendors"
+          },
+          "lex_contact_id": {
+            "type": "string",
+            "description": "Lexware Office lex contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lex_contacts",
+      "title": "Search Lexware Office lex contacts",
+      "description": "Search and filter Lexware Office lex contacts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "boolean",
+            "description": "Filter vendors"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lex contacts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lex_contact",
+      "title": "Create Lexware Office lex contact",
+      "description": "Create a new lex contact record in Lexware Office.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "boolean",
+            "description": "Filter vendors"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Company legal name"
+          },
+          "roles": {
+            "type": "object",
+            "description": "customer/vendor roles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "company_name",
+          "roles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lex_contact",
+      "title": "Update Lexware Office lex contact",
+      "description": "Update fields on an existing Lexware Office lex contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{lex_contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "boolean",
+            "description": "Filter vendors"
+          },
+          "lex_contact_id": {
+            "type": "string",
+            "description": "Lexware Office lex contact identifier"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Company legal name"
+          },
+          "roles": {
+            "type": "object",
+            "description": "customer/vendor roles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lex_credit_notes",
+      "title": "List Lexware Office lex credit notes",
+      "description": "Retrieve a paginated list of lex credit notes from Lexware Office.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credit-notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lex credit notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lex_credit_note",
+      "title": "Get Lexware Office lex credit note",
+      "description": "Fetch full details for one Lexware Office lex credit note by lex_credit_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credit-notes/{lex_credit_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid"
+          },
+          "lex_credit_note_id": {
+            "type": "string",
+            "description": "Lexware Office lex credit note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_credit_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lex_credit_note",
+      "title": "Create Lexware Office lex credit note",
+      "description": "Create a new lex credit note record in Lexware Office.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credit-notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid"
+          },
+          "voucher_date": {
+            "type": "string",
+            "description": "Credit note date"
+          },
+          "address": {
+            "type": "object",
+            "description": "Customer address"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Credited lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "voucher_date",
+          "address",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lex_credit_note",
+      "title": "Update Lexware Office lex credit note",
+      "description": "Update fields on an existing Lexware Office lex credit note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/credit-notes/{lex_credit_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_status": {
+            "type": "string",
+            "description": "draft/open/paid"
+          },
+          "lex_credit_note_id": {
+            "type": "string",
+            "description": "Lexware Office lex credit note identifier"
+          },
+          "voucher_date": {
+            "type": "string",
+            "description": "Credit note date"
+          },
+          "address": {
+            "type": "object",
+            "description": "Customer address"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Credited lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "lex_credit_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "render_lex_invoice_pdf",
+      "title": "Render Lexware Invoice PDF",
+      "description": "Trigger PDF/XRechnung document rendering for a finalized invoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{invoice_id}/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Lexware invoice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pursue_lex_dunning",
+      "title": "Create Lexware Payment Dunning",
+      "description": "Generate an overdue payment reminder notice for an unpaid invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dunnings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preceding_sales_voucher_id": {
+            "type": "string",
+            "description": "Overdue invoice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "preceding_sales_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_lex_voucher",
+      "title": "Void Lexware Draft Voucher",
+      "description": "Delete an unfinalized draft voucher in Lexware Office.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vouchers/{voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voucher_id": {
+            "type": "string",
+            "description": "Draft voucher UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lexoffice.io",
+        "required": [
+          "voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

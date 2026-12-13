@@ -1,0 +1,1032 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/line/line-openapi/967498a4e192914679ad0571d5845b29aa9755de/messaging-api.yml",
+    "sha256": "0cb0d8f89372a3e85ed960df6d3b2f343da2f00c149edfd2730cdab6e3415b1b"
+  },
+  "tools": [
+    {
+      "name": "reply_message",
+      "title": "Reply to a LINE event",
+      "description": "Send up to 5 messages as a reply to a webhook event, using the replyToken from that event. The token is single-use and expires quickly. Example body: {\"replyToken\":\"<token>\",\"messages\":[{\"type\":\"text\",\"text\":\"Hello\"}]}.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bot/message/reply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "replyToken": {
+                "type": "string",
+                "description": "replyToken received via webhook."
+              },
+              "messages": {
+                "type": "array",
+                "description": "List of messages.",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Type of message"
+                    },
+                    "quickReply": {
+                      "type": "object",
+                      "description": "Quick reply",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "description": "Quick reply button objects.",
+                          "maxItems": 13,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "imageUrl": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "URL of the icon that is displayed at the beginning of the button",
+                                "maxLength": 2000
+                              },
+                              "action": {
+                                "type": "object",
+                                "description": "Action",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "description": "Type of action"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "description": "Label for the action."
+                                  }
+                                }
+                              },
+                              "type": {
+                                "type": "string",
+                                "description": "`action`",
+                                "default": "action"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sender": {
+                      "type": "object",
+                      "description": "Change icon and display name",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Display name. Certain words such as `LINE` may not be used.",
+                          "maxLength": 20
+                        },
+                        "iconUrl": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "URL of the image to display as an icon when sending a message",
+                          "maxLength": 2000
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              },
+              "notificationDisabled": {
+                "type": "boolean",
+                "description": "`true`: The user doesn’t receive a push notification when a message is sent.\n`false`: The user receives a push notification when the message is sent (unless they have disabled push notifications in LINE and/or their device).\nThe default value is false.\n",
+                "default": false
+              }
+            },
+            "required": [
+              "messages",
+              "replyToken"
+            ],
+            "description": "The reply token and the 1 to 5 messages to send."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "push_message",
+      "title": "Push a message to one chat",
+      "description": "Send up to 5 messages to one user, group or room by its ID. Counts against the monthly message quota. Example body: {\"to\":\"<userId>\",\"messages\":[{\"type\":\"text\",\"text\":\"Hello\"}]}.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bot/message/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "to": {
+                "type": "string",
+                "description": "ID of the receiver."
+              },
+              "messages": {
+                "type": "array",
+                "description": "List of Message objects.",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Type of message"
+                    },
+                    "quickReply": {
+                      "type": "object",
+                      "description": "Quick reply",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "description": "Quick reply button objects.",
+                          "maxItems": 13,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "imageUrl": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "URL of the icon that is displayed at the beginning of the button",
+                                "maxLength": 2000
+                              },
+                              "action": {
+                                "type": "object",
+                                "description": "Action",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "description": "Type of action"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "description": "Label for the action."
+                                  }
+                                }
+                              },
+                              "type": {
+                                "type": "string",
+                                "description": "`action`",
+                                "default": "action"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sender": {
+                      "type": "object",
+                      "description": "Change icon and display name",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Display name. Certain words such as `LINE` may not be used.",
+                          "maxLength": 20
+                        },
+                        "iconUrl": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "URL of the image to display as an icon when sending a message",
+                          "maxLength": 2000
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              },
+              "notificationDisabled": {
+                "type": "boolean",
+                "description": "`true`: The user doesn’t receive a push notification when a message is sent.\n`false`: The user receives a push notification when the message is sent (unless they have disabled push notifications in LINE and/or their device).\nThe default value is false.\n",
+                "default": false
+              },
+              "customAggregationUnits": {
+                "type": "array",
+                "description": "List of aggregation unit name. Case-sensitive.\nThis functions can only be used by corporate users who have submitted the required applications.\n",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "messages",
+              "to"
+            ],
+            "description": "The receiver ID and the 1 to 5 messages to send."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "multicast_message",
+      "title": "Send a message to several users",
+      "description": "Send up to 5 messages to up to 500 users by user ID in one call. Example body: {\"to\":[\"<userId1>\",\"<userId2>\"],\"messages\":[{\"type\":\"text\",\"text\":\"Hello\"}]}.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bot/message/multicast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "messages": {
+                "type": "array",
+                "description": "Messages to send",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Type of message"
+                    },
+                    "quickReply": {
+                      "type": "object",
+                      "description": "Quick reply",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "description": "Quick reply button objects.",
+                          "maxItems": 13,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "imageUrl": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "URL of the icon that is displayed at the beginning of the button",
+                                "maxLength": 2000
+                              },
+                              "action": {
+                                "type": "object",
+                                "description": "Action",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "description": "Type of action"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "description": "Label for the action."
+                                  }
+                                }
+                              },
+                              "type": {
+                                "type": "string",
+                                "description": "`action`",
+                                "default": "action"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sender": {
+                      "type": "object",
+                      "description": "Change icon and display name",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Display name. Certain words such as `LINE` may not be used.",
+                          "maxLength": 20
+                        },
+                        "iconUrl": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "URL of the image to display as an icon when sending a message",
+                          "maxLength": 2000
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              },
+              "to": {
+                "type": "array",
+                "description": "Array of user IDs. Use userId values which are returned in webhook event objects. Do not use LINE IDs found on LINE.",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "notificationDisabled": {
+                "type": "boolean",
+                "description": "`true`: The user doesn’t receive a push notification when a message is sent.\n`false`: The user receives a push notification when the message is sent (unless they have disabled push notifications in LINE and/or their device).\nThe default value is false.\n",
+                "default": false
+              },
+              "customAggregationUnits": {
+                "type": "array",
+                "description": "Name of aggregation unit. Case-sensitive.",
+                "maxItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 30,
+                  "pattern": "^[a-zA-Z0-9_]{1,30}$"
+                }
+              }
+            },
+            "required": [
+              "messages",
+              "to"
+            ],
+            "description": "The receiver user IDs and the 1 to 5 messages to send."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "broadcast_message",
+      "title": "Broadcast a message to all friends",
+      "description": "Send up to 5 messages to every user who has added the Official Account as a friend. Reaches the whole audience and counts against the monthly quota, so confirm before use.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bot/message/broadcast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "messages": {
+                "type": "array",
+                "description": "List of Message objects.",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Type of message"
+                    },
+                    "quickReply": {
+                      "type": "object",
+                      "description": "Quick reply",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "description": "Quick reply button objects.",
+                          "maxItems": 13,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "imageUrl": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "URL of the icon that is displayed at the beginning of the button",
+                                "maxLength": 2000
+                              },
+                              "action": {
+                                "type": "object",
+                                "description": "Action",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "description": "Type of action"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "description": "Label for the action."
+                                  }
+                                }
+                              },
+                              "type": {
+                                "type": "string",
+                                "description": "`action`",
+                                "default": "action"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sender": {
+                      "type": "object",
+                      "description": "Change icon and display name",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Display name. Certain words such as `LINE` may not be used.",
+                          "maxLength": 20
+                        },
+                        "iconUrl": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "URL of the image to display as an icon when sending a message",
+                          "maxLength": 2000
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              },
+              "notificationDisabled": {
+                "type": "boolean",
+                "description": "`true`: The user doesn’t receive a push notification when a message is sent.\n`false`: The user receives a push notification when the message is sent (unless they have disabled push notifications in LINE and/or their device).\nThe default value is false.\n",
+                "default": false
+              }
+            },
+            "required": [
+              "messages"
+            ],
+            "description": "The 1 to 5 messages to send to all friends."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "show_loading_animation",
+      "title": "Show a loading indicator",
+      "description": "Show the loading indicator in a one-on-one chat for 5 to 60 seconds (a multiple of 5). Example body: {\"chatId\":\"<userId>\",\"loadingSeconds\":10}.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bot/chat/loading/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "chatId": {
+                "type": "string",
+                "description": "User ID of the target user for whom the loading animation is to be displayed."
+              },
+              "loadingSeconds": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The number of seconds to display the loading indicator.\nIt must be a multiple of 5. The maximum value is 60 seconds.\n",
+                "minimum": 5,
+                "maximum": 60
+              }
+            },
+            "required": [
+              "chatId"
+            ],
+            "description": "The chat ID and how long to show the indicator."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_bot_info",
+      "title": "Get bot information",
+      "description": "Get the bot's own user ID, basic ID, display name, chat mode and mark-as-read mode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/info"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_profile",
+      "title": "Get a user profile",
+      "description": "Get the display name, picture URL, status message and language of a user who has added the bot as a friend, by userId from a webhook event.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/profile/{userId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User ID"
+          }
+        },
+        "required": [
+          "userId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_message_quota",
+      "title": "Get the monthly message quota",
+      "description": "Get the target limit for sending messages this month. The type is none (unlimited) or limited, with the value.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/message/quota"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_message_quota_consumption",
+      "title": "Get messages sent this month",
+      "description": "Get the number of messages sent this month, which counts toward the quota.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/message/quota/consumption"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_follower_ids",
+      "title": "List follower user IDs",
+      "description": "List the user IDs of the bot's friends. Use limit=300 for a page and pass the returned next token as start for the next page. Available only to verified or premium accounts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/followers/ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "description": "Value of the continuation token found in the next property of the JSON object returned in the response.\nInclude this parameter to get the next array of user IDs."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "default": 300,
+            "maximum": 1000,
+            "description": "The maximum number of user IDs to retrieve in a single request."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_group_summary",
+      "title": "Get a group summary",
+      "description": "Get the group name, picture URL and ID for a group chat the bot has joined, by groupId.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/group/{groupId}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Group ID"
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_group_member_count",
+      "title": "Count group members",
+      "description": "Get the number of members in a group chat the bot has joined, by groupId.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/group/{groupId}/members/count"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Group ID"
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_group_member_ids",
+      "title": "List group member IDs",
+      "description": "List the user IDs of members of a group chat the bot has joined. Pass the returned next token as start for the next page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/group/{groupId}/members/ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Group ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "Value of the continuation token found in the `next` property of the JSON object returned in the response.\nInclude this parameter to get the next array of user IDs for the members of the group."
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_group_member_profile",
+      "title": "Get a group member profile",
+      "description": "Get the display name and picture URL of one member of a group chat the bot has joined, by groupId and userId.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/group/{groupId}/member/{userId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Group ID"
+          },
+          "userId": {
+            "type": "string",
+            "description": "User ID"
+          }
+        },
+        "required": [
+          "groupId",
+          "userId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_rich_menus",
+      "title": "List rich menus",
+      "description": "List the rich menus created for the channel, with their IDs, sizes, areas and names.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/richmenu/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_rich_menu",
+      "title": "Get a rich menu",
+      "description": "Get one rich menu by richMenuId, as returned by list_rich_menus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/richmenu/{richMenuId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "richMenuId": {
+            "type": "string",
+            "description": "ID of a rich menu"
+          }
+        },
+        "required": [
+          "richMenuId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_default_rich_menu_id",
+      "title": "Get the default rich menu ID",
+      "description": "Get the ID of the rich menu shown to every user by default.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/user/all/richmenu"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_sent_push_count",
+      "title": "Count push messages sent on a date",
+      "description": "Get the number of push messages sent on a date. date is yyyyMMdd in UTC+9, for example 20261101.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/message/delivery/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "Date the messages were sent\n\nFormat: `yyyyMMdd` (e.g. `20191231`)\nTimezone: UTC+9"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_sent_reply_count",
+      "title": "Count reply messages sent on a date",
+      "description": "Get the number of reply messages sent on a date. date is yyyyMMdd in UTC+9, for example 20261101.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/message/delivery/reply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "Date the messages were sent\n\nFormat: `yyyyMMdd` (e.g. `20191231`)\nTimezone: UTC+9"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_webhook_endpoint",
+      "title": "Get the webhook endpoint",
+      "description": "Get the webhook URL set for the channel and whether webhook delivery is active.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bot/channel/webhook/endpoint"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.line.me"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

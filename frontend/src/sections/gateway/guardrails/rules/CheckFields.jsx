@@ -1,9 +1,11 @@
 import React from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import MenuItem from "@mui/material/MenuItem";
+import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import { useQuery } from "@tanstack/react-query";
 
@@ -88,8 +90,26 @@ AsyncMultiSelect.propTypes = {
   disabled: PropTypes.bool,
 };
 
+function isCloudFutureAgiHost(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return host === "futureagi.com" || host.endsWith(".futureagi.com");
+  } catch {
+    return false;
+  }
+}
+
+function isSelfHostedOrigin() {
+  if (typeof window === "undefined" || !window.location?.hostname) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host !== "futureagi.com" && !host.endsWith(".futureagi.com");
+}
+
 /** One of a check's own settings, by its catalog field type. */
 export default function CheckField({
+  checkName,
   field,
   value,
   onChange,
@@ -238,20 +258,39 @@ export default function CheckField({
           helperText={field.helperText}
         />
       );
-    default:
+    default: {
+      const showSelfHostCloudWarning =
+        checkName === "futureagi-eval" &&
+        field.key === "base_url" &&
+        isSelfHostedOrigin() &&
+        isCloudFutureAgiHost(value);
       return (
-        <TextField
-          {...common}
-          value={value ?? ""}
-          onChange={(event) => onChange(event.target.value)}
-          placeholder={field.placeholder || field.defaultValue}
-          helperText={field.helperText}
-        />
+        <Stack spacing={1}>
+          <TextField
+            {...common}
+            value={value ?? ""}
+            onChange={(event) => onChange(event.target.value)}
+            placeholder={field.placeholder || field.defaultValue}
+            helperText={field.helperText}
+          />
+          {showSelfHostCloudWarning && (
+            <Alert
+              severity="warning"
+              data-testid="selfhost-cloud-base-url-warning"
+            >
+              This Base URL points to Future AGI Cloud (*.futureagi.com) from a
+              self-hosted installation. Leave Base URL empty to use this
+              platform&apos;s own API.
+            </Alert>
+          )}
+        </Stack>
       );
+    }
   }
 }
 
 CheckField.propTypes = {
+  checkName: PropTypes.string,
   field: PropTypes.shape({
     key: PropTypes.string.isRequired,
     label: PropTypes.string.isRequired,

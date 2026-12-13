@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "anaqua"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/anaqua/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Anaqua IP Management API key"
+      help: "API credential from your Anaqua IP Management developer settings."
+      helpUrl: "https://www.anaqua.com/"
+  verify:
+    tool: "list_anaqua_patents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.anaqua.com/"
+    format: "openapi-3"
+    sha256: "9d06bbfee924b4bf2e5bf4b6ca2be3ece3bbbf681db994c0c78f3d049f3f61bf"
+    licence: "Vendor API specification at anaqua.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.anaqua.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

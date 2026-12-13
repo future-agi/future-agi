@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dnsimple"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dnsimple/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "DNSimple API key"
+      help: "API credential from your DNSimple developer settings."
+      helpUrl: "https://developer.dnsimple.com/v2/"
+  verify:
+    tool: "list_dnsimple_domains"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.dnsimple.com/v2/"
+    format: "openapi-3"
+    sha256: "b55ba4a9013caea9d0734cc9ad90829ee8cc11e8b86e0159204deecdeb08f3c7"
+    licence: "Vendor API specification at dnsimple.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.dnsimple.com/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

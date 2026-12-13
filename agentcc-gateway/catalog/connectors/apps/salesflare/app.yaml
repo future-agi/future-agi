@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "salesflare"
+version: "1.0.0"
+name: "Salesflare"
+description: "Automated B2B CRM capturing email touchpoints, smart accounts, and deal workflows."
+vendor:
+  name: "Salesflare"
+  domains:
+    - "salesflare.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales-automation"
+  - "b2b"
+tags:
+  - "crm"
+  - "smart-crm"
+  - "email-workflows"
+  - "b2b"
+docsUrl: "https://api.salesflare.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.salesflare.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

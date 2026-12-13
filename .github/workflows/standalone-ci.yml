@@ -876,9 +876,23 @@ jobs:
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
           deadline=$(( $(date +%s) + 600 ))
           while true; do
+            app_logs=$(docker compose logs --no-color app 2>&1 || true)
+            if printf '%s\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
+              echo "::error::Standalone default compose smoke detected [bootstrap] FAILED in app logs"
+              docker compose ps -a || true
+              printf '%s\n' "$app_logs" | tail -n 200 || true
+              exit 1
+            fi
             code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
             if [ "$code" = "200" ]; then
-              echo "Standalone default compose smoke passed: /health/ returned HTTP 200"
+              post_logs=$(docker compose logs --no-color app 2>&1 || true)
+              if printf '%s\n' "$post_logs" | grep -Fq '[bootstrap] FAILED'; then
+                echo "::error::Standalone default compose smoke detected [bootstrap] FAILED in app logs"
+                docker compose ps -a || true
+                printf '%s\n' "$post_logs" | tail -n 200 || true
+                exit 1
+              fi
+              echo "Standalone default compose smoke passed: /health/ returned HTTP 200 with zero bootstrap failures"
               exit 0
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then

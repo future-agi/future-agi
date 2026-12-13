@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: dropbox
+version: 1.0.1
+name: Dropbox
+description: "Search, read, organize and share files and folders in Dropbox."
+vendor:
+  name: Dropbox
+  domains: [dropbox.com, dropboxapi.com]
+eeCategory: productivity
+group: other
+categories: [productivity, file-storage]
+tags: [files, folders, sharing]
+docsUrl: https://help.dropbox.com/integrations/connect-dropbox-mcp-server
+archetype: cloud-drive
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#0061FF" d="M6 1.807L0 5.629l6 3.822 6.001-3.822L6 1.807zM18 1.807l-6 3.822 6 3.822 6-3.822-6-3.822zM0 13.274l6 3.822 6.001-3.822L6 9.452l-6 3.822zM18 9.452l-6 3.822 6 3.822 6-3.822-6-3.822zM6 18.371l6.001 3.822 6-3.822-6-3.822L6 18.371z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M6 1.807L0 5.629l6 3.822 6.001-3.822L6 1.807zM18 1.807l-6 3.822 6 3.822 6-3.822-6-3.822zM0 13.274l6 3.822 6.001-3.822L6 9.452l-6 3.822zM18 9.452l-6 3.822 6 3.822 6-3.822-6-3.822zM6 18.371l6.001 3.822 6-3.822-6-3.822L6 18.371z"/></svg>'
+  color: '#0061FF'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/dropbox.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://help.dropbox.com/integrations/connect-dropbox-mcp-server
+    fetchedAt: 2026-11-15
+  - fact: vendor.domains
+    url: https://docs.dropboxapi.com/dropbox-api/docs/get-started/authorization
+    fetchedAt: 2026-11-15

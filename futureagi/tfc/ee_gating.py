@@ -52,6 +52,7 @@ class EEFeature(str, Enum):
     REQUIRED_LABELS = "required_labels"
     AUDIT_LOGS = "audit_logs"
     SCIM = "scim"
+    SAML_SSO = "saml_sso"
     VOICE_SIM = "voice_sim"
     SYNTHETIC_DATA = "synthetic_data"
     AGENTIC_EVAL = "agentic_eval"

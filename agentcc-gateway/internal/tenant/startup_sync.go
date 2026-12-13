@@ -134,6 +134,9 @@ func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Durati
 // onReady once the initial control-plane sync has loaded both org configs and
 // API keys (or immediately when startup sync is disabled).
 func RunControlPlaneSyncWithReady(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore, onReady func()) {
+	if keyStore != nil {
+		keyStore.SetDelegationSyncInterval(interval)
+	}
 	if !startup {
 		if onReady != nil {
 			onReady()

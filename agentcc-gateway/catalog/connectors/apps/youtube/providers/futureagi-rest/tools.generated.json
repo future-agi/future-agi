@@ -1,0 +1,197 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.google.com/youtube/v3/docs",
+    "sha256": "3b480ce846ef7b0829de06a821a6d5d912bdf5a5f9c0c36211399a9a1c721c77"
+  },
+  "tools": [
+    {
+      "name": "search_videos",
+      "title": "Search YouTube videos",
+      "description": "Search YouTube videos, channels, and playlists by keyword.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/youtube.readonly"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/youtube/v3/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "string",
+            "description": "snippet"
+          },
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "type": {
+            "type": "string",
+            "description": "Resource type",
+            "enum": [
+              "video",
+              "channel",
+              "playlist"
+            ]
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "part",
+          "q"
+        ],
+        "x-origin": "https://www.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_details",
+      "title": "Get YouTube video statistics",
+      "description": "Retrieve snippet, contentDetails, and view/like statistics for YouTube video IDs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/youtube.readonly"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/youtube/v3/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "string",
+            "description": "snippet,statistics,contentDetails"
+          },
+          "id": {
+            "type": "string",
+            "description": "Comma-separated video IDs"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "part",
+          "id"
+        ],
+        "x-origin": "https://www.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_channel_details",
+      "title": "Get YouTube channel details",
+      "description": "Retrieve subscriber count, view count, and uploads playlist for a YouTube channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/youtube.readonly"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/youtube/v3/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "string",
+            "description": "snippet,statistics"
+          },
+          "id": {
+            "type": "string",
+            "description": "Channel ID"
+          },
+          "forHandle": {
+            "type": "string",
+            "description": "Channel @handle"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "part"
+        ],
+        "x-origin": "https://www.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_comment_threads",
+      "title": "List YouTube video comments",
+      "description": "List top-level comments on a YouTube video.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/youtube.readonly"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/youtube/v3/commentThreads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "string",
+            "description": "snippet"
+          },
+          "videoId": {
+            "type": "string",
+            "description": "Video ID"
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Max comments",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "part",
+          "videoId"
+        ],
+        "x-origin": "https://www.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

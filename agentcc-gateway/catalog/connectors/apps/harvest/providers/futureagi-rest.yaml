@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "harvest"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/harvest/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Harvest API key"
+      help: "API credential from your Harvest developer settings."
+      helpUrl: "https://help.getharvest.com/api-v2"
+  verify:
+    tool: "list_harvest_time_entries"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.getharvest.com/api-v2"
+    format: "openapi-3"
+    sha256: "c887f163325ec0224958a7525f573b41c0d89fb32ea42948c4303949f8860565"
+    licence: "Vendor API specification at getharvest.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.getharvest.com/api-v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

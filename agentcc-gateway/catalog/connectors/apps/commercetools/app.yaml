@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "commercetools"
+version: "1.0.0"
+name: "commercetools"
+description: "MACH composable commerce platform powering headless catalogs, carts, pricing, and orders."
+vendor:
+  name: "commercetools"
+  domains:
+    - "commercetools.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "composable-commerce"
+  - "headless-commerce"
+  - "ecommerce"
+tags:
+  - "mach"
+  - "headless-commerce"
+  - "carts"
+  - "prices"
+docsUrl: "https://docs.commercetools.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.commercetools.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

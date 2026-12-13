@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "aws-cloudwatch"
+version: "1.0.0"
+name: "AWS CloudWatch"
+description: "Query CloudWatch metrics, list alarms, and publish custom telemetry via Amazon CloudWatch."
+vendor:
+  name: "AWS CloudWatch"
+  domains:
+    - "amazonaws.com"
+    - "aws.amazon.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "monitoring"
+  - "cloud-infrastructure"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+  - "monitoring"
+docsUrl: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

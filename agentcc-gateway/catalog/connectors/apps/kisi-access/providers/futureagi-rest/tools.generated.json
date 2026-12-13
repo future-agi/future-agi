@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.kisi.io/docs",
+    "sha256": "ea9b1a7bcc7385ba71484ec02b01a73ed6538c24f36bbb157db795f6d2b5c48c"
+  },
+  "tools": [
+    {
+      "name": "list_kisi_places",
+      "title": "List Kisi kisi places",
+      "description": "Retrieve a paginated list of kisi places from Kisi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/places"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kisi places per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kisi_place",
+      "title": "Get Kisi kisi place",
+      "description": "Fetch full details for one Kisi kisi place by place_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/places/{place_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Kisi kisi place identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kisi_place",
+      "title": "Create Kisi kisi place",
+      "description": "Create a new kisi place record in Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/places"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Office floor or HQ place name"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Building latitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kisi_place",
+      "title": "Update Kisi kisi place",
+      "description": "Update fields on an existing Kisi kisi place.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/places/{place_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Kisi kisi place identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Office floor or HQ place name"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Building latitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kisi_place",
+      "title": "Delete Kisi kisi place",
+      "description": "Permanently delete a kisi place from Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/places/{place_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Kisi kisi place identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kisi_locks",
+      "title": "List Kisi kisi locks",
+      "description": "Retrieve a paginated list of kisi locks from Kisi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kisi locks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kisi_lock",
+      "title": "Get Kisi kisi lock",
+      "description": "Fetch full details for one Kisi kisi lock by lock_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lock_id": {
+            "type": "string",
+            "description": "Kisi kisi lock identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kisi_lock",
+      "title": "Create Kisi kisi lock",
+      "description": "Create a new kisi lock record in Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Entry door lock name"
+          },
+          "place_id": {
+            "type": "integer",
+            "description": "Parent Kisi place ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "name",
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kisi_lock",
+      "title": "Update Kisi kisi lock",
+      "description": "Update fields on an existing Kisi kisi lock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lock_id": {
+            "type": "string",
+            "description": "Kisi kisi lock identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Entry door lock name"
+          },
+          "place_id": {
+            "type": "integer",
+            "description": "Parent Kisi place ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kisi_lock",
+      "title": "Delete Kisi kisi lock",
+      "description": "Permanently delete a kisi lock from Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lock_id": {
+            "type": "string",
+            "description": "Kisi kisi lock identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_door_shares",
+      "title": "List Kisi door shares",
+      "description": "Retrieve a paginated list of door shares from Kisi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/group_locks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum door shares per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_door_share",
+      "title": "Get Kisi door share",
+      "description": "Fetch full details for one Kisi door share by share_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/group_locks/{share_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_id": {
+            "type": "string",
+            "description": "Kisi door share identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "share_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_door_share",
+      "title": "Create Kisi door share",
+      "description": "Create a new door share record in Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/group_locks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "integer",
+            "description": "Kisi member group ID"
+          },
+          "lock_id": {
+            "type": "integer",
+            "description": "Door lock ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "group_id",
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_door_share",
+      "title": "Delete Kisi door share",
+      "description": "Permanently delete a door share from Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/group_locks/{share_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "share_id": {
+            "type": "string",
+            "description": "Kisi door share identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "share_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kisi_cards",
+      "title": "List Kisi kisi cards",
+      "description": "Retrieve a paginated list of kisi cards from Kisi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kisi cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kisi_card",
+      "title": "Get Kisi kisi card",
+      "description": "Fetch full details for one Kisi kisi card by card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cards/{card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Kisi kisi card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kisi_card",
+      "title": "Create Kisi kisi card",
+      "description": "Create a new kisi card record in Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "NFC card UID hex string"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Assigned member ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "token",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kisi_card",
+      "title": "Delete Kisi kisi card",
+      "description": "Permanently delete a kisi card from Kisi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cards/{card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Kisi kisi card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_kisi_unlock",
+      "title": "Unlock Kisi office door",
+      "description": "Dispatch a cloud-authenticated door unlock event to a Kisi reader.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locks/{lock_id}/unlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lock_id": {
+            "type": "string",
+            "description": "Kisi lock ID"
+          },
+          "proximity_proof": {
+            "type": "string",
+            "description": "Optional BLE proof token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_place_lockdown",
+      "title": "Activate Kisi facility lockdown",
+      "description": "Immediately lock down all doors across a Kisi office place in an emergency.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/places/{place_id}/lockdown"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Kisi place ID"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Enable or clear lockdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kisi.io",
+        "required": [
+          "place_id",
+          "active"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

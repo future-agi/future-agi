@@ -289,3 +289,25 @@ def test_a_rerun_keeps_what_the_row_holds_now_not_what_it_held_when_loaded(
     call.refresh_from_db()
 
     assert call.call_metadata["written_meanwhile"] is True
+
+
+def test_call_rerun_clears_provider_end_reason_ttfw_and_media_connected_offset(
+    call_execution,
+):
+    call = _finished(call_execution)
+    call.call_metadata = {
+        **call.call_metadata,
+        "provider_end_reason": "inactivity",
+        "ttfw_ms": 1500,
+        "media_connected_offset_ms": 12000,
+        "alk_batch_claimed": True,
+    }
+    call.save()
+
+    clear_call_for_rerun(call, clear_metadata=False)
+    call.refresh_from_db()
+
+    assert "provider_end_reason" not in call.call_metadata
+    assert "ttfw_ms" not in call.call_metadata
+    assert "media_connected_offset_ms" not in call.call_metadata
+    assert call.call_metadata["alk_batch_claimed"] is True

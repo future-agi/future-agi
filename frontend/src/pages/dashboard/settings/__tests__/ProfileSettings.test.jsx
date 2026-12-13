@@ -24,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     },
     auth: {
       passwordResetInitiate: "/accounts/password-reset-initiate/",
+      changePassword: "/accounts/change-password/",
     },
   },
 }));
@@ -105,7 +106,7 @@ describe("ProfileSettings", () => {
         return Promise.resolve({
           data: {
             name: "Kartik",
-            email: "kartik.nvj@futureagi.com",
+            email: "alex.tester@example.com",
             org_name: "Future AGI",
           },
         });

@@ -37,7 +37,7 @@ export const RowNotFound = ({ onOpenHistory, onClose, onFirstRow, detail }) => (
     sx={{ py: 8, px: 3, textAlign: "center" }}
     data-testid="row-not-found"
   >
-    <Iconify icon="mdi:table-off" width={30} sx={{ color: "text.disabled" }} />
+    <Iconify icon="solar:widget-linear" width={30} sx={{ color: "text.disabled" }} />
     <Typography
       typography="s1"
       color="text.primary"
@@ -87,12 +87,12 @@ const TONES = {
     bgcolor: alpha(t.palette.amber[500], 0.12),
     color:
       t.palette.mode === "dark" ? t.palette.amber[500] : t.palette.amber[800],
-    icon: "mdi:alert-outline",
+    icon: "solar:danger-triangle-linear",
   }),
   grey: (t) => ({
     bgcolor: t.palette.action.hover,
     color: t.palette.text.secondary,
-    icon: "mdi:eye-outline",
+    icon: "solar:eye-linear",
   }),
   red: (t) => ({
     bgcolor: alpha(t.palette.red[600], 0.1),
@@ -174,8 +174,8 @@ export const RowBanner = ({
           (tone === "red"
             ? "solar:trash-bin-trash-linear"
             : tone === "amber"
-              ? "mdi:alert-outline"
-              : "mdi:eye-outline")
+              ? "solar:danger-triangle-linear"
+              : "solar:eye-linear")
         }
         width={16}
       />

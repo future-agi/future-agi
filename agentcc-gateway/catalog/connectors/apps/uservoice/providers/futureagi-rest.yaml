@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "uservoice"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/uservoice/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "UserVoice API key"
+      help: "API credential from your UserVoice developer settings."
+      helpUrl: "https://developer.uservoice.com/docs/api/v2/reference/"
+  verify:
+    tool: "list_idea_forums"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.uservoice.com/docs/api/v2/reference/"
+    format: "openapi-3"
+    sha256: "368db50e1d102a2f5d3723ae20b1590700a42c5c1506595a8106b7bf899c478d"
+    licence: "Vendor API specification at uservoice.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.uservoice.com/docs/api/v2/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

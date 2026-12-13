@@ -158,4 +158,36 @@ describe("AutoReloadSettingsCard", () => {
       screen.getByText(/single credit wallet/i),
     ).toBeInTheDocument();
   });
+
+  it("disables and labels the auto-reload switch when managed models are disabled", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          gateway_warning: "managed_models_disabled",
+        },
+      },
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+
+    const toggle = screen.getByLabelText(
+      "Enable automatic credit reload (unavailable)",
+    );
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(
+      screen.getByText(/no Future AGI models are served/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    ).toBeDisabled();
+  });
 });

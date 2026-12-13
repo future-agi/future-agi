@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cyclr.com",
+    "sha256": "0aa996fa496b35f27451b860e403da4f7cb2661f1993fde2e70f79849104ce7c"
+  },
+  "tools": [
+    {
+      "name": "list_cyclr_accounts",
+      "title": "List Cyclr cyclr accounts",
+      "description": "Retrieve a paginated list of cyclr accounts from Cyclr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyclr accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyclr_account",
+      "title": "Get Cyclr cyclr account",
+      "description": "Fetch full details for one Cyclr cyclr account by cyclr_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/accounts/{cyclr_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_account_id": {
+            "type": "string",
+            "description": "Cyclr cyclr account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cyclr_account",
+      "title": "Create Cyclr cyclr account",
+      "description": "Create a new cyclr account record in Cyclr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tenant account name"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "External tenant key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "name",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cyclr_account",
+      "title": "Update Cyclr cyclr account",
+      "description": "Update fields on an existing Cyclr cyclr account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/accounts/{cyclr_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_account_id": {
+            "type": "string",
+            "description": "Cyclr cyclr account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant account name"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "External tenant key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cyclr_account",
+      "title": "Delete Cyclr cyclr account",
+      "description": "Permanently delete a cyclr account from Cyclr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/accounts/{cyclr_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_account_id": {
+            "type": "string",
+            "description": "Cyclr cyclr account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cyclr_cycles",
+      "title": "List Cyclr cyclr cycles",
+      "description": "Retrieve a paginated list of cyclr cycles from Cyclr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/cycles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyclr cycles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyclr_cycle",
+      "title": "Get Cyclr cyclr cycle",
+      "description": "Fetch full details for one Cyclr cyclr cycle by cyclr_cycle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/cycles/{cyclr_cycle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_cycle_id": {
+            "type": "string",
+            "description": "Cyclr cyclr cycle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cyclr_cycle",
+      "title": "Create Cyclr cyclr cycle",
+      "description": "Create a new cyclr cycle record in Cyclr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/cycles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Integration cycle name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Cycle description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cyclr_cycle",
+      "title": "Update Cyclr cyclr cycle",
+      "description": "Update fields on an existing Cyclr cyclr cycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/cycles/{cyclr_cycle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_cycle_id": {
+            "type": "string",
+            "description": "Cyclr cyclr cycle identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Integration cycle name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Cycle description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cyclr_cycle",
+      "title": "Delete Cyclr cyclr cycle",
+      "description": "Permanently delete a cyclr cycle from Cyclr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/cycles/{cyclr_cycle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_cycle_id": {
+            "type": "string",
+            "description": "Cyclr cyclr cycle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cyclr_templates",
+      "title": "List Cyclr cyclr templates",
+      "description": "Retrieve a paginated list of cyclr templates from Cyclr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cyclr templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cyclr_template",
+      "title": "Get Cyclr cyclr template",
+      "description": "Fetch full details for one Cyclr cyclr template by cyclr_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/templates/{cyclr_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_template_id": {
+            "type": "string",
+            "description": "Cyclr cyclr template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cyclr_template",
+      "title": "Create Cyclr cyclr template",
+      "description": "Create a new cyclr template record in Cyclr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Marketplace template name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Template category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cyclr_template",
+      "title": "Update Cyclr cyclr template",
+      "description": "Update fields on an existing Cyclr cyclr template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/templates/{cyclr_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cyclr_template_id": {
+            "type": "string",
+            "description": "Cyclr cyclr template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Marketplace template name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Template category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cyclr_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_account_connectors",
+      "title": "List Cyclr account connectors",
+      "description": "Retrieve a paginated list of account connectors from Cyclr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/account/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum account connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_account_connector",
+      "title": "Get Cyclr account connector",
+      "description": "Fetch full details for one Cyclr account connector by account_connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/account/connectors/{account_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_connector_id": {
+            "type": "string",
+            "description": "Cyclr account connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "account_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_account_connector",
+      "title": "Create Cyclr account connector",
+      "description": "Create a new account connector record in Cyclr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/account/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connector_id": {
+            "type": "integer",
+            "description": "Connector catalog ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connector display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "connector_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_cyclr_cycle",
+      "title": "Activate Cyclr cycle",
+      "description": "Start scheduled and webhook execution of a customer Cyclr cycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1.0/cycles/{cycle_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "description": "Cycle ID"
+          },
+          "run_now": {
+            "type": "boolean",
+            "description": "Execute immediately"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "install_cyclr_template",
+      "title": "Install Cyclr template",
+      "description": "Instantiate a published integration template into a tenant account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/templates/{template_id}/install"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Target tenant account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cyclr.com",
+        "required": [
+          "template_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

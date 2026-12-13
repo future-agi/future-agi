@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.gainsight.com/gainsight_nxt/API_and_Developer_Docs/",
+    "sha256": "00044b0f781a21d0a2cd2e49628117080402d3210d800fbe6a81667cb1b0d12a"
+  },
+  "tools": [
+    {
+      "name": "list_cs_companies",
+      "title": "List Gainsight cs companies",
+      "description": "Retrieve a paginated list of cs companies from Gainsight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/objects/company"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_company",
+      "title": "Get Gainsight cs company",
+      "description": "Fetch full details for one Gainsight cs company by company_gsid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/objects/company/{company_gsid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_gsid": {
+            "type": "string",
+            "description": "Gainsight cs company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "company_gsid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_company",
+      "title": "Create Gainsight cs company",
+      "description": "Create a new cs company record in Gainsight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data/objects/company"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer company name"
+          },
+          "arr": {
+            "type": "number",
+            "description": "Annual recurring revenue"
+          },
+          "renewal_date": {
+            "type": "string",
+            "description": "Renewal ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_company",
+      "title": "Update Gainsight cs company",
+      "description": "Update fields on an existing Gainsight cs company.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/data/objects/company/{company_gsid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_gsid": {
+            "type": "string",
+            "description": "Gainsight cs company identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer company name"
+          },
+          "arr": {
+            "type": "number",
+            "description": "Annual recurring revenue"
+          },
+          "renewal_date": {
+            "type": "string",
+            "description": "Renewal ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "company_gsid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_success_ctas",
+      "title": "List Gainsight success ctas",
+      "description": "Retrieve a paginated list of success ctas from Gainsight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cockpit/cta"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum success ctas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_success_cta",
+      "title": "Get Gainsight success cta",
+      "description": "Fetch full details for one Gainsight success cta by cta_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cockpit/cta/{cta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cta_id": {
+            "type": "string",
+            "description": "Gainsight success cta identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_success_cta",
+      "title": "Create Gainsight success cta",
+      "description": "Create a new success cta record in Gainsight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cockpit/cta"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Call-to-Action title"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company GSID"
+          },
+          "priority": {
+            "type": "string",
+            "description": "High, Medium, or Low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "name",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_success_cta",
+      "title": "Update Gainsight success cta",
+      "description": "Update fields on an existing Gainsight success cta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cockpit/cta/{cta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cta_id": {
+            "type": "string",
+            "description": "Gainsight success cta identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Call-to-Action title"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company GSID"
+          },
+          "priority": {
+            "type": "string",
+            "description": "High, Medium, or Low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_success_cta",
+      "title": "Delete Gainsight success cta",
+      "description": "Permanently delete a success cta from Gainsight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cockpit/cta/{cta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cta_id": {
+            "type": "string",
+            "description": "Gainsight success cta identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_health_scorecards",
+      "title": "List Gainsight health scorecards",
+      "description": "Retrieve a paginated list of health scorecards from Gainsight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum health scorecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_health_scorecard",
+      "title": "Get Gainsight health scorecard",
+      "description": "Fetch full details for one Gainsight health scorecard by scorecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_id": {
+            "type": "string",
+            "description": "Gainsight health scorecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_health_scorecard",
+      "title": "Create Gainsight health scorecard",
+      "description": "Create a new health scorecard record in Gainsight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company GSID"
+          },
+          "measure_id": {
+            "type": "string",
+            "description": "Health measure ID"
+          },
+          "score": {
+            "type": "integer",
+            "description": "0-100 health score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "company_id",
+          "measure_id",
+          "score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_health_scorecard",
+      "title": "Update Gainsight health scorecard",
+      "description": "Update fields on an existing Gainsight health scorecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_id": {
+            "type": "string",
+            "description": "Gainsight health scorecard identifier"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company GSID"
+          },
+          "measure_id": {
+            "type": "string",
+            "description": "Health measure ID"
+          },
+          "score": {
+            "type": "integer",
+            "description": "0-100 health score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_success_plans",
+      "title": "List Gainsight success plans",
+      "description": "Retrieve a paginated list of success plans from Gainsight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/success-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum success plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_success_plan",
+      "title": "Get Gainsight success plan",
+      "description": "Fetch full details for one Gainsight success plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/success-plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Gainsight success plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_success_plan",
+      "title": "Create Gainsight success plan",
+      "description": "Create a new success plan record in Gainsight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/success-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Joint success plan title"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company GSID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "name",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_success_plan",
+      "title": "Delete Gainsight success plan",
+      "description": "Permanently delete a success plan from Gainsight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/success-plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Gainsight success plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_gainsight_mda",
+      "title": "Query Gainsight MDA object",
+      "description": "Execute a structured read query against Gainsight Matrix Data Architecture tables.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data/objects/query/{object_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_name": {
+            "type": "string",
+            "description": "MDA object API name"
+          },
+          "select": {
+            "type": "array",
+            "description": "Selected fields",
+            "items": {
+              "type": "string"
+            }
+          },
+          "where": {
+            "type": "object",
+            "description": "Filter conditions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "object_name",
+          "select"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_gainsight_timeline",
+      "title": "Log Gainsight Timeline entry",
+      "description": "Post a CSM call summary or executive business review to Customer Timeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/timeline/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company GSID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Activity subject"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Activity notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gainsightcloud.com",
+        "required": [
+          "company_id",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

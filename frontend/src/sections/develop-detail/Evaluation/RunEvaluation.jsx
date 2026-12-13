@@ -1,4 +1,5 @@
-import { Box, Button, Collapse, Drawer } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Button, Collapse } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState, useEffect } from "react";
 import EvaluationListPage from "./EvaluationListPage";
@@ -7,7 +8,6 @@ import ConfiguredEvaluationType from "../Common/ConfiguredEvaluationType/Configu
 import EvaluationConfigureForm from "../Common/EvaluationConfigure/EvaluationConfigureForm";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import { useGetJsonColumnSchema } from "src/api/develop/develop-detail";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 const RunEvaluationChild = ({
   onClose,
   allColumns,
@@ -210,12 +210,10 @@ const RunEvaluation = ({
     }
   };
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleClose}
       variant="persistent"
       PaperProps={{
@@ -223,8 +221,6 @@ const RunEvaluation = ({
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -252,7 +248,7 @@ const RunEvaluation = ({
         SetIsSelectedEval={SetIsSelectedEval}
         openDrawer={open}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

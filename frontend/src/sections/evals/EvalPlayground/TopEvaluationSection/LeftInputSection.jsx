@@ -26,6 +26,7 @@ import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { useExecuteCompositeEval } from "../../hooks/useCompositeEval";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { evalRunErrorMessage } from "src/sections/evals/utils/evalExecution";
 import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 
 const defaultValues = {
@@ -449,7 +450,7 @@ const LeftInputSection = ({
     onError: (error) => {
       if (!handleCreditError(error)) {
         enqueueSnackbar(
-          getSafeActionErrorMessage(error, "Failed to run evaluation"),
+          evalRunErrorMessage(error, "Failed to run evaluation"),
           { variant: "error" },
         );
       }

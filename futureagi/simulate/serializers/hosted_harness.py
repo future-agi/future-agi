@@ -187,7 +187,7 @@ class HarnessCallSerializer(serializers.Serializer):
     attempt_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
-    # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v1".
+    # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v2".
     reward_definition = serializers.CharField(max_length=128, required=False)
 
 

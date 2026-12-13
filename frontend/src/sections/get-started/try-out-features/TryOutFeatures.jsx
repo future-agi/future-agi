@@ -1,9 +1,29 @@
 import { Box, Typography } from "@mui/material";
-import React from "react";
+import React, { useMemo } from "react";
+import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
+import { PRODUCT_STATUS } from "src/sections/omega/shell/rollout";
+import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 import FeatureCard from "./FeatureCard";
 import { featureCardList } from "../constant";
 
 const TryOutFeatures = () => {
+  const { statusOf } = useOmegaProducts();
+  const consoleEnabled = isOmegaConsoleEnabled();
+
+  const visibleCards = useMemo(
+    () =>
+      featureCardList.filter((item) => {
+        if (!item.omegaProduct) {
+          return true;
+        }
+        return (
+          consoleEnabled &&
+          statusOf(item.omegaProduct) === PRODUCT_STATUS.ADMITTED
+        );
+      }),
+    [consoleEnabled, statusOf],
+  );
+
   return (
     <Box>
       <Typography
@@ -14,18 +34,24 @@ const TryOutFeatures = () => {
         Try out our features
       </Typography>
       <Box
-        display={"flex"}
-        flexDirection={"row"}
-        gap={"12px"}
-        sx={{ marginTop: "12px" }}
+        sx={{
+          display: "grid",
+          gridTemplateColumns: {
+            xs: "1fr",
+            md: "repeat(3, minmax(0, 1fr))",
+          },
+          gap: 1.5,
+          mt: 1.5,
+        }}
       >
-        {featureCardList.map((item, index) => (
+        {visibleCards.map((item) => (
           <FeatureCard
-            key={index}
+            key={item.title}
             title={item.title}
             description={item.description}
             imageUrl={item.image}
             imageUrlDark={item.imageDark}
+            icon={item.icon}
             buttonTitle={item.buttonTitle}
             learnMoreLink={item.learnMoreLink}
             actionLink={item.actionLink}

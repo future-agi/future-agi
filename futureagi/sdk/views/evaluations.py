@@ -366,7 +366,7 @@ def _standalone_error_response(gm, error):
     return response
 
 
-# What a settled poll reads; any other column would cost a query per poll.
+# Only composite polls need a separate read for the raw result data.
 _POLL_RESULT_FIELDS = (
     "id",
     "status",
@@ -381,6 +381,7 @@ _POLL_RESULT_FIELDS = (
     "error_localizer_enabled",
     "eval_template",
     "eval_template__name",
+    "eval_template__template_type",
     "error_localizer",
     "error_localizer__status",
     "error_localizer__error_analysis",
@@ -462,6 +463,10 @@ class StandaloneEvalView_v2(APIView):
                     "error_localizer_enabled": evaluation.error_localizer_enabled,
                 },
             }
+            if evaluation.eval_template.template_type == "composite":
+                data = rows.values_list("data", flat=True).get()
+                if isinstance(data, dict) and "children" in data:
+                    response_data["result"]["data"] = data
 
             if evaluation.error_localizer_enabled and evaluation.error_localizer:
                 response_data["result"]["error_localizer"] = {

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wistia"
+version: "1.0.0"
+name: "Wistia"
+description: "Manage Wistia video channels, media embeds, lead-capture turnstiles, and viewer heatmaps."
+vendor:
+  name: "Wistia"
+  domains:
+    - "wistia.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "marketing-video"
+  - "hosting"
+tags:
+  - "wistia"
+  - "channels"
+  - "heatmaps"
+  - "captions"
+docsUrl: "https://docs.wistia.com/docs/data-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wistia.com/docs/data-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

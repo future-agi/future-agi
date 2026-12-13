@@ -124,12 +124,12 @@ const DatasetOptions = ({
           aria-label={`${docsLabel ?? "Docs"} (opens in a new tab)`}
         >
           {docsLabel ?? "Docs"}
-          <Iconify icon="mdi:arrow-top-right" width={12} />
+          <Iconify icon="solar:arrow-right-up-linear" width={12} />
         </Link>
       )}
       <Iconify
         className="opt-chevron"
-        icon="mdi:chevron-right"
+        icon="solar:alt-arrow-right-linear"
         width={18}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />

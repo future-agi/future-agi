@@ -1,0 +1,15 @@
+{
+  "model": "google/gemini-2.5-flash",
+  "messages": [
+    {"role": "system", "content": "You are a weather assistant."},
+    {"role": "user", "content": "Weather in Paris?"},
+    {"role": "assistant", "content": null,
+     "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"}}],
+     "reasoning_details": [{"type": "reasoning.encrypted", "id": "tool_call_1", "format": "google-gemini-v1", "index": 0, "data": "c3ludGhldGljLXRob3VnaHQtc2ln"}]},
+    {"role": "tool", "tool_call_id": "call_1", "content": "{\"temp_c\":18}"},
+    {"role": "user", "content": "Say it in one sentence."}
+  ],
+  "temperature": 0.2,
+  "max_tokens": 256,
+  "tools": [{"type": "function", "function": {"name": "get_weather", "description": "Get weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+}

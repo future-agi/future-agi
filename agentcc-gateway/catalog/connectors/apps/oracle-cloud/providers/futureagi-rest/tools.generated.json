@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oracle.com/en-us/iaas/api/",
+    "sha256": "ab09f6d1bb555656d358e91e62c97d0139e943704eb4f2d619a00f66c110b105"
+  },
+  "tools": [
+    {
+      "name": "list_oci_instances",
+      "title": "List Oracle Cloud Infrastructure oci instances",
+      "description": "Retrieve a paginated list of oci instances from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oci instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oci_instance",
+      "title": "Get Oracle Cloud Infrastructure oci instance",
+      "description": "Fetch full details for one Oracle Cloud Infrastructure oci instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oci_instance",
+      "title": "Create Oracle Cloud Infrastructure oci instance",
+      "description": "Create a new oci instance record in Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compartmentId": {
+            "type": "string",
+            "description": "OCI compartment OCID"
+          },
+          "availabilityDomain": {
+            "type": "string",
+            "description": "Availability domain"
+          },
+          "shape": {
+            "type": "string",
+            "description": "Compute shape (e.g. VM.Standard.E4.Flex)"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "compartmentId",
+          "availabilityDomain",
+          "shape"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_oci_instance",
+      "title": "Update Oracle Cloud Infrastructure oci instance",
+      "description": "Update fields on an existing Oracle Cloud Infrastructure oci instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/20160918/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci instance identifier"
+          },
+          "compartmentId": {
+            "type": "string",
+            "description": "OCI compartment OCID"
+          },
+          "availabilityDomain": {
+            "type": "string",
+            "description": "Availability domain"
+          },
+          "shape": {
+            "type": "string",
+            "description": "Compute shape (e.g. VM.Standard.E4.Flex)"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oci_instance",
+      "title": "Delete Oracle Cloud Infrastructure oci instance",
+      "description": "Permanently delete a oci instance from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oci_vcns",
+      "title": "List Oracle Cloud Infrastructure oci vcns",
+      "description": "Retrieve a paginated list of oci vcns from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/vcns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oci vcns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oci_vcn",
+      "title": "Get Oracle Cloud Infrastructure oci vcn",
+      "description": "Fetch full details for one Oracle Cloud Infrastructure oci vcn by vcn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/vcns/{vcn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vcn_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci vcn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "vcn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oci_vcn",
+      "title": "Create Oracle Cloud Infrastructure oci vcn",
+      "description": "Create a new oci vcn record in Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/vcns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compartmentId": {
+            "type": "string",
+            "description": "Compartment OCID"
+          },
+          "cidrBlock": {
+            "type": "string",
+            "description": "VCN IPv4 CIDR block"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "VCN label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "compartmentId",
+          "cidrBlock"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oci_vcn",
+      "title": "Delete Oracle Cloud Infrastructure oci vcn",
+      "description": "Permanently delete a oci vcn from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/vcns/{vcn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vcn_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci vcn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "vcn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oci_subnets",
+      "title": "List Oracle Cloud Infrastructure oci subnets",
+      "description": "Retrieve a paginated list of oci subnets from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oci subnets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oci_subnet",
+      "title": "Get Oracle Cloud Infrastructure oci subnet",
+      "description": "Fetch full details for one Oracle Cloud Infrastructure oci subnet by subnet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci subnet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oci_subnet",
+      "title": "Create Oracle Cloud Infrastructure oci subnet",
+      "description": "Create a new oci subnet record in Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compartmentId": {
+            "type": "string",
+            "description": "Compartment OCID"
+          },
+          "vcnId": {
+            "type": "string",
+            "description": "Parent VCN OCID"
+          },
+          "cidrBlock": {
+            "type": "string",
+            "description": "Subnet CIDR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "compartmentId",
+          "vcnId",
+          "cidrBlock"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oci_subnet",
+      "title": "Delete Oracle Cloud Infrastructure oci subnet",
+      "description": "Permanently delete a oci subnet from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci subnet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oci_boot_volumes",
+      "title": "List Oracle Cloud Infrastructure oci boot volumes",
+      "description": "Retrieve a paginated list of oci boot volumes from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/bootVolumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oci boot volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oci_boot_volume",
+      "title": "Get Oracle Cloud Infrastructure oci boot volume",
+      "description": "Fetch full details for one Oracle Cloud Infrastructure oci boot volume by boot_volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/bootVolumes/{boot_volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boot_volume_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci boot volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "boot_volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_oci_boot_volume",
+      "title": "Update Oracle Cloud Infrastructure oci boot volume",
+      "description": "Update fields on an existing Oracle Cloud Infrastructure oci boot volume.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/20160918/bootVolumes/{boot_volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boot_volume_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci boot volume identifier"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Boot volume name"
+          },
+          "sizeInGBs": {
+            "type": "integer",
+            "description": "Target size in GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "boot_volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oci_boot_volume",
+      "title": "Delete Oracle Cloud Infrastructure oci boot volume",
+      "description": "Permanently delete a oci boot volume from Oracle Cloud Infrastructure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/20160918/bootVolumes/{boot_volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boot_volume_id": {
+            "type": "string",
+            "description": "Oracle Cloud Infrastructure oci boot volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "boot_volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_oci_instance_action",
+      "title": "Invoke OCI instance action",
+      "description": "Run START, STOP, SOFTSTOP, or RESET on an OCI compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/20160918/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "OCI instance OCID"
+          },
+          "action": {
+            "type": "string",
+            "description": "Lifecycle action"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "instance_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oci_vnic_attachments",
+      "title": "List OCI VNIC attachments",
+      "description": "Inspect virtual network interface attachments in a compartment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/20160918/vnicAttachments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compartmentId": {
+            "type": "string",
+            "description": "Compartment OCID"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Filter by instance OCID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://iaas.us-ashburn-1.oraclecloud.com",
+        "required": [
+          "compartmentId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

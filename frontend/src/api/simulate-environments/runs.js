@@ -14,6 +14,9 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
+import { automaticRunOutcome } from "./automaticRun";
+
+export { automaticRunOutcome } from "./automaticRun";
 
 // Grading finishes on its own, so an `Evaluating` run offers no Stop here.
 const STOPPABLE_RUN_STATUSES = STOPPABLE_STATUSES.filter(
@@ -403,4 +406,55 @@ export function runSimulationTarget(env) {
     return paths.dashboard.simulate.testCallDetails(runTestId, testExecutionId);
   }
   return paths.dashboard.simulate.test;
+}
+
+// The selected run already exists as a durable adaptation job. It has no execution
+// or scores until the worker finishes preparation and launches the scenarios.
+export function adaptationRun(item) {
+  const job = item?.job || {};
+  const status = item?.status || {};
+  const result = job.metadata?.adaptation_result || {};
+  const outcome = automaticRunOutcome(item);
+  const canceled = outcome === "cancelled";
+  const failure =
+    status.failure?.message ||
+    result.run_failure?.message ||
+    result.compose?.message;
+  const failed = outcome === "failed";
+  const stopping = Boolean(status.cancel_requested_at) && !canceled && !failed;
+  return {
+    id: job.job_id,
+    adaptationJobId: job.job_id,
+    compositionId: result.composition_id,
+    executionId: null,
+    label: "Selected scenarios",
+    runState: canceled
+      ? "cancelled"
+      : failed
+        ? "failed"
+        : stopping
+          ? "cancelling"
+          : "booting",
+    statusLabel: canceled
+      ? "Cancelled"
+      : failed
+        ? "Failed"
+        : stopping
+          ? "Cancelling"
+          : result.composition_id
+            ? "Starting"
+            : "Adapting",
+    statusReason:
+      failure ||
+      (canceled
+        ? "No scenarios were started."
+        : failed
+          ? "Adaptation failed. Open the adaptation to see what happened."
+          : "Your selected scenarios will start automatically after adaptation. You can close this page."),
+    canCancel:
+      !canceled && !failed && !stopping && status.state !== "completed",
+    startedAt: status.attempt_started_at || status.created_at,
+    scenarioCount: null,
+    passRate: null,
+  };
 }

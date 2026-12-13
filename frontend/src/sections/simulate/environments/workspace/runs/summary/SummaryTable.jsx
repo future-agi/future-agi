@@ -1,6 +1,9 @@
 import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import {
   Box,
+  Button,
   Stack,
   Typography,
   Checkbox,
@@ -16,6 +19,7 @@ import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor, waitingCapacityLabel } from "../runs.constants";
 import StatusChip from "../StatusChip";
+import CancelBuildControl from "../../../buildEnvironment/building/CancelBuildControl";
 import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
@@ -199,7 +203,7 @@ function SummaryRow({
   selectable,
   onToggleSelect,
 }) {
-  const clickable = !!row.executionId;
+  const clickable = !!(row.executionId || row.adaptationJobId);
   const open = () => clickable && onOpenRun?.(row);
   const againstLabel =
     against?.label ??
@@ -291,22 +295,24 @@ function SummaryRow({
           spacing={1.25}
           sx={{ minWidth: 0 }}
         >
-          <Box
-            sx={{
-              width: 22,
-              height: 22,
-              borderRadius: "4px",
-              flexShrink: 0,
-              display: "grid",
-              placeItems: "center",
-              bgcolor: "action.selected",
-              color: runColor(row.ordinal),
-              typography: "s3",
-              fontWeight: 500,
-            }}
-          >
-            {row.ordinal}
-          </Box>
+          {row.ordinal != null && (
+            <Box
+              sx={{
+                width: 22,
+                height: 22,
+                borderRadius: "4px",
+                flexShrink: 0,
+                display: "grid",
+                placeItems: "center",
+                bgcolor: "action.selected",
+                color: runColor(row.ordinal),
+                typography: "s3",
+                fontWeight: 500,
+              }}
+            >
+              {row.ordinal}
+            </Box>
+          )}
           <Box minWidth={0}>
             <Stack
               direction="row"
@@ -348,23 +354,72 @@ function SummaryRow({
           {row.runState ? (
             <StatusChip
               status={row.runState}
-              label={waitingCapacityLabel(row.runState, row.capacityQueue)}
-              tip={stopTipOf(row.stop)}
+              label={
+                waitingCapacityLabel(row.runState, row.capacityQueue) ??
+                row.statusLabel
+              }
+              tip={
+                row.adaptationJobId && row.runState === "failed"
+                  ? undefined
+                  : row.statusReason || stopTipOf(row.stop)
+              }
               attention={(row.unfinished?.count ?? 0) > 0}
             />
           ) : (
             DASH
           )}
+          {row.adaptationJobId && (
+            <Button
+              component={RouterLink}
+              size="small"
+              to={paths.dashboard.simulate.environments.adaptation(
+                row.adaptationJobId,
+              )}
+              onClick={(event) => event.stopPropagation()}
+            >
+              View adaptation
+            </Button>
+          )}
+          {row.adaptationJobId && row.runState === "failed" && (
+            <Typography sx={{ typography: "s2", color: "error.main" }}>
+              {row.statusReason}
+            </Typography>
+          )}
+          {row.adaptationJobId &&
+            row.compositionId &&
+            row.runState === "failed" && (
+              <Button
+                component={RouterLink}
+                size="small"
+                to={paths.dashboard.simulate.environments.workspaceTab(
+                  row.compositionId,
+                  "runs",
+                )}
+                onClick={(event) => event.stopPropagation()}
+              >
+                Open environment runs
+              </Button>
+            )}
           <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
-          <StopRunControl
-            executionId={row.executionId}
-            stoppable={row.stoppable}
-          />
+          {row.adaptationJobId ? (
+            <Box onClick={(event) => event.stopPropagation()}>
+              <CancelBuildControl
+                envId={row.adaptationJobId}
+                preparingRun
+                building={row.canCancel}
+              />
+            </Box>
+          ) : (
+            <StopRunControl
+              executionId={row.executionId}
+              stoppable={row.stoppable}
+            />
+          )}
         </Stack>
       </TableCell>
       <NumCell value={row.scenarioCount ?? DASH} />
-      <NumCell value={row.trials ?? 1} />
-      <NumCell value={row.tasks} />
+      <NumCell value={row.adaptationJobId ? DASH : row.trials ?? 1} />
+      <NumCell value={row.tasks ?? DASH} />
       {scenarioCols && (
         <NumCell
           value={

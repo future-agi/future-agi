@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "beautiful-ai-mcp"
+version: "1.0.0"
+name: "Beautiful.ai MCP"
+description: "Generate layout-locked corporate presentations and smart charts via Beautiful.ai MCP."
+vendor:
+  name: "Beautiful.ai"
+  domains:
+    - "beautiful.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "presentations"
+  - "branding"
+  - "mcp"
+tags:
+  - "beautiful-ai"
+  - "smart-slides"
+  - "decks"
+  - "mcp"
+docsUrl: "https://www.beautiful.ai/integrations"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.beautiful.ai/integrations"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

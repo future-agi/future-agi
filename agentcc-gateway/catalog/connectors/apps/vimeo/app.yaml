@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vimeo"
+version: "1.0.0"
+name: "Vimeo"
+description: "Upload, organize, stream, and analyze enterprise videos and live events on Vimeo."
+vendor:
+  name: "Vimeo"
+  domains:
+    - "vimeo.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "streaming"
+  - "hosting"
+tags:
+  - "vimeo"
+  - "ott"
+  - "showcase"
+  - "transcoding"
+docsUrl: "https://developer.vimeo.com/api/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.vimeo.com/api/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

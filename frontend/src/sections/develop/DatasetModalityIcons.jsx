@@ -12,23 +12,23 @@ export const MODALITY_ICONS = [
   {
     kind: "image",
     types: ["image", "images"],
-    icon: "mdi:image-outline",
+    icon: "solar:gallery-linear",
     label: "Images",
   },
-  { kind: "audio", types: ["audio"], icon: "mdi:waveform", label: "Audio" },
+  { kind: "audio", types: ["audio"], icon: "solar:soundwave-linear", label: "Audio" },
   {
     kind: "document",
     types: ["document", "file"],
-    icon: "mdi:file-document-outline",
+    icon: "solar:document-text-linear",
     label: "Documents",
   },
   {
     kind: "video",
     types: ["video"],
-    icon: "mdi:video-outline",
+    icon: "solar:videocamera-record-linear",
     label: "Video",
   },
-  { kind: "call", types: ["call"], icon: "mdi:phone-in-talk", label: "Calls" },
+  { kind: "call", types: ["call"], icon: "solar:phone-calling-linear", label: "Calls" },
 ];
 
 /** Which modalities a column list holds (`[{kind, icon, label, columns}]`). */

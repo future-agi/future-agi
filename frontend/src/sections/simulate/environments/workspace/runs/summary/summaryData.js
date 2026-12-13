@@ -24,7 +24,11 @@ export function buildSummaryRow(run, scores) {
   const total = run?.total ?? 0;
   return {
     id: run?.id,
-    executionId: run?.executionId ?? run?.id,
+    executionId: run?.adaptationJobId ? null : run?.executionId ?? run?.id,
+    adaptationJobId: run?.adaptationJobId,
+    compositionId: run?.compositionId,
+    statusLabel: run?.statusLabel,
+    canCancel: run?.canCancel,
     ordinal: run?.ordinal,
     label: run?.label,
     agentVersion: run?.agentVersion ?? null,
@@ -45,7 +49,7 @@ export function buildSummaryRow(run, scores) {
     startedFrom: run?.startedFrom ?? null,
     startedBy: run?.startedBy ?? null,
     at: run?.finishedAt || run?.startedAt || null,
-    tasks: total,
+    tasks: run?.adaptationJobId ? null : total,
     scenarioCount: run?.scenarioCount ?? null,
     scenarioIds: run?.scenarioIds ?? [],
     trials: run?.trials ?? 1,

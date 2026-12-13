@@ -42,7 +42,7 @@ const ExpressionFilterTab = ({ expr, onEdit, onRemove }) => (
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="mdi:code-parentheses" width={16} />}
+        startIcon={<Iconify icon="solar:code-linear" width={16} />}
         onClick={onEdit}
       >
         {expr ? "Edit expression" : "Write an expression"}

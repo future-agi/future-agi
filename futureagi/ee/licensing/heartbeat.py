@@ -112,7 +112,7 @@ def send_heartbeat() -> bool:
             return False
 
         from ee.licensing.state import get_snapshot
-        from ee.licensing.validator import hash_key
+        from ee.licensing.validator import derive_heartbeat_key
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
@@ -125,6 +125,11 @@ def send_heartbeat() -> bool:
         if not snapshot.license_id:
             return False
 
+        license_key = _configured_license_key()
+        if not license_key:
+            return False
+        heartbeat_secret = derive_heartbeat_key(license_key)
+
         payload = build_heartbeat_payload(
             instance_id=str(state.instance_id),
             license_id=snapshot.license_id,
@@ -134,11 +139,12 @@ def send_heartbeat() -> bool:
         )
 
         # The lookups and usage collection above can block; a key removed
-        # meanwhile must stop the check-in.
+        # meanwhile must stop the check-in. A blank key counts as removed, and
+        # the skip is logged as it is before any DB work.
         license_key = _configured_license_key()
         if not license_key:
             return False
-        heartbeat_secret = hash_key(license_key).encode()
+        heartbeat_secret = derive_heartbeat_key(license_key)
 
         import httpx
 
@@ -146,6 +152,7 @@ def send_heartbeat() -> bool:
         body = json.dumps(payload, separators=(",", ":")).encode()
         headers = {
             "Content-Type": "application/json",
+            "X-FutureAGI-Heartbeat-Key-Scheme": "hmac-v2",
             "X-FutureAGI-Heartbeat-Signature": hmac.new(
                 heartbeat_secret,
                 body,

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import { format } from "../../detail/analytics/DashboardCharts";
@@ -286,4 +287,45 @@ describe("SummaryTable unfinished calls flag", () => {
       within(row).getByText("Waiting for capacity · 2nd in line"),
     ).toBeInTheDocument();
   });
+});
+
+it("keeps a failed adaptation inspectable and links recovery to its composed environment", () => {
+  const onOpenRun = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SummaryTable
+        evals={[]}
+        onOpenRun={onOpenRun}
+        rows={[
+          buildSummaryRow({
+            id: "adapt",
+            adaptationJobId: "adapt",
+            compositionId: "env",
+            label: "Run",
+            runState: "failed",
+            statusLabel: "Failed",
+            statusReason: "No capacity",
+            passRate: null,
+          }),
+        ]}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("No capacity")).toBeVisible();
+  expect(screen.getByRole("link", { name: "View adaptation" })).toHaveAttribute(
+    "href",
+    "/dashboard/simulate/environments/adapt?view=adaptation",
+  );
+  expect(
+    screen.getByRole("link", { name: "Open environment runs" }),
+  ).toHaveAttribute("href", "/dashboard/simulate/environments/env?tab=runs");
+  fireEvent.click(screen.getAllByText("Run").at(-1));
+  expect(onOpenRun).toHaveBeenCalledWith(
+    expect.objectContaining({ adaptationJobId: "adapt", executionId: null }),
+  );
+  expect(
+    within(screen.getAllByText("Run").at(-1).closest("tr")).getAllByRole(
+      "cell",
+    )[5],
+  ).toHaveTextContent("-");
 });

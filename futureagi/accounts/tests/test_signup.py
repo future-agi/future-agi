@@ -24,6 +24,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import set_workspace_context
 
 
 def assert_unknown_field(response, field_name):
@@ -1231,6 +1232,8 @@ class TestUpdateUserFullName:
         client = APIClient()
         client.force_authenticate(user=user)
         user_id = user.id
+        # The fixture user is the deletion target, not the membership audit actor.
+        set_workspace_context(user=None)
         user.delete()
 
         response = client.post(

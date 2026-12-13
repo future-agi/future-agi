@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "logicmonitor"
+version: "1.0.0"
+name: "LogicMonitor"
+description: "Automate LogicMonitor hybrid infrastructure devices, DataSources, alerts, and scheduled downtimes."
+vendor:
+  name: "LogicMonitor"
+  domains:
+    - "logicmonitor.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "infrastructure-monitoring"
+  - "observability"
+  - "hybrid-cloud"
+tags:
+  - "logicmonitor"
+  - "devices"
+  - "datasources"
+  - "sdts"
+docsUrl: "https://www.logicmonitor.com/support/rest-api-developers-guide"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.logicmonitor.com/support/rest-api-developers-guide"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

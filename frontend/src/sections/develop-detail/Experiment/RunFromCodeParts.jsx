@@ -167,7 +167,7 @@ export const InfoTip = ({ title }) => (
       aria-label={title}
       sx={{ display: "inline-flex", color: "text.disabled", cursor: "help" }}
     >
-      <Iconify icon="mdi:information-outline" width={14} />
+      <Iconify icon="solar:info-circle-linear" width={14} />
     </Box>
   </CustomTooltip>
 );

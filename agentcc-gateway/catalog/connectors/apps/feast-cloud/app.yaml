@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "feast-cloud"
+version: "1.0.0"
+name: "Feast Feature Store"
+description: "Open-source feature store registry, online serving, and historical feature retrieval."
+vendor:
+  name: "Linux Foundation AI"
+  domains:
+    - "feast.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "feature-store"
+  - "ml-data"
+  - "data-engineering"
+tags:
+  - "feast"
+  - "features"
+  - "ml-data"
+  - "registry"
+docsUrl: "https://docs.feast.dev"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.feast.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

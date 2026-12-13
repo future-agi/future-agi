@@ -43,6 +43,7 @@ export default function BuildStrip({
   brief,
   capacityQueue = null,
   onOpenLogs,
+  heldFor,
 }) {
   const waitingForCapacity =
     !stopping && capacityQueue?.state === "waiting_for_capacity";
@@ -117,6 +118,7 @@ export default function BuildStrip({
   }
   const phase = phaseOfStep(step);
   const started = startedAt ? Date.parse(startedAt) : NaN;
+  const held = heldFor !== undefined && !stopping;
   const retry = attempt > 1;
   return (
     <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
@@ -148,12 +150,14 @@ export default function BuildStrip({
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            {(stopping ? BUILD_COPY.stoppingLine : BUILD_COPY.line)(
-              name,
-              phase?.label,
-              step?.label,
-            )}
-            {step && (
+            {held
+              ? BUILD_COPY.heldLine(heldFor)
+              : (stopping ? BUILD_COPY.stoppingLine : BUILD_COPY.line)(
+                  name,
+                  phase?.label,
+                  step?.label,
+                )}
+            {step && !held && (
               <Box
                 component="span"
                 sx={{
@@ -171,13 +175,18 @@ export default function BuildStrip({
           >
             {stopping
               ? BUILD_COPY.stoppingAfter
-              : !Number.isFinite(started)
-                ? retry
-                  ? BUILD_COPY.retrying(attempt)
-                  : BUILD_COPY.afterNoClock
-                : retry
-                  ? BUILD_COPY.retryAfter(attempt, elapsedWords(now - started))
-                  : BUILD_COPY.after(elapsedWords(now - started))}
+              : held
+                ? BUILD_COPY.heldAfter
+                : !Number.isFinite(started)
+                  ? retry
+                    ? BUILD_COPY.retrying(attempt)
+                    : BUILD_COPY.afterNoClock
+                  : retry
+                    ? BUILD_COPY.retryAfter(
+                        attempt,
+                        elapsedWords(now - started),
+                      )
+                    : BUILD_COPY.after(elapsedWords(now - started))}
           </Typography>
           {onOpenLogs && (
             <Button
@@ -190,7 +199,7 @@ export default function BuildStrip({
           )}
         </Stack>
         {brief && <Brief text={BUILD_COPY.brief(brief)} />}
-        {step && (
+        {step && !held && (
           <BuildPhaseTable rows={phaseRows(step, { stopping, readsAgent })} />
         )}
       </Box>
@@ -282,4 +291,5 @@ BuildStrip.propTypes = {
     wait_exceeded: PropTypes.bool,
   }),
   onOpenLogs: PropTypes.func,
+  heldFor: PropTypes.string,
 };

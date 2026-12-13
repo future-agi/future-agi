@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "craft-io"
+version: "1.0.0"
+name: "Craft.io"
+description: "End-to-end product management platform for roadmaps, specs, and prioritization."
+vendor:
+  name: "Craft.io"
+  domains:
+    - "craft.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "product-management"
+  - "roadmaps"
+  - "prioritization"
+tags:
+  - "craft-io"
+  - "roadmaps"
+  - "features"
+  - "prioritization"
+docsUrl: "https://help.craft.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.craft.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hoxhunt-mcp"
+version: "1.0.0"
+name: "Hoxhunt Awareness MCP"
+description: "Analyze employee phishing reporting rates and adaptive human-risk training via Hoxhunt MCP."
+vendor:
+  name: "Hoxhunt"
+  domains:
+    - "hoxhunt.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "security-awareness"
+  - "human-risk"
+  - "mcp"
+tags:
+  - "hoxhunt"
+  - "phishing"
+  - "soc-triage"
+  - "mcp"
+docsUrl: "https://docs.hoxhunt.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hoxhunt.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

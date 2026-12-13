@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.roboflow.com",
+    "sha256": "00c0a8bd9c623e2bb4f253c58a9bab73c110243241574441c9f8793e50a2bdab"
+  },
+  "tools": [
+    {
+      "name": "list_rf_projects",
+      "title": "List Roboflow rf projects",
+      "description": "Retrieve a paginated list of rf projects from Roboflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_project",
+      "title": "Get Roboflow rf project",
+      "description": "Fetch full details for one Roboflow rf project by rf_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/projects/{rf_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "rf_project_id": {
+            "type": "string",
+            "description": "Roboflow rf project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "rf_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_project",
+      "title": "Create Roboflow rf project",
+      "description": "Create a new rf project record in Roboflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{workspace}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vision project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "object-detection or instance-segmentation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_project",
+      "title": "Update Roboflow rf project",
+      "description": "Update fields on an existing Roboflow rf project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{workspace}/projects/{rf_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "rf_project_id": {
+            "type": "string",
+            "description": "Roboflow rf project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vision project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "object-detection or instance-segmentation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "rf_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rf_project",
+      "title": "Delete Roboflow rf project",
+      "description": "Permanently delete a rf project from Roboflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{workspace}/projects/{rf_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "rf_project_id": {
+            "type": "string",
+            "description": "Roboflow rf project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "rf_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_versions",
+      "title": "List Roboflow rf versions",
+      "description": "Retrieve a paginated list of rf versions from Roboflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/{project}/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf versions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_version",
+      "title": "Get Roboflow rf version",
+      "description": "Fetch full details for one Roboflow rf version by rf_version_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/{project}/versions/{rf_version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "rf_version_id": {
+            "type": "string",
+            "description": "Roboflow rf version identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "project",
+          "rf_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_version",
+      "title": "Create Roboflow rf version",
+      "description": "Create a new rf version record in Roboflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{workspace}/{project}/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "preprocessing": {
+            "type": "object",
+            "description": "Image preprocessing steps"
+          },
+          "augmentation": {
+            "type": "object",
+            "description": "Augmentation settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "project",
+          "preprocessing"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_workflows",
+      "title": "List Roboflow rf workflows",
+      "description": "Retrieve a paginated list of rf workflows from Roboflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_workflow",
+      "title": "Get Roboflow rf workflow",
+      "description": "Fetch full details for one Roboflow rf workflow by rf_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/workflows/{rf_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "rf_workflow_id": {
+            "type": "string",
+            "description": "Roboflow rf workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "rf_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_workflow",
+      "title": "Create Roboflow rf workflow",
+      "description": "Create a new rf workflow record in Roboflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{workspace}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vision workflow name"
+          },
+          "specification": {
+            "type": "object",
+            "description": "Workflow DAG JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "name",
+          "specification"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_workflow",
+      "title": "Update Roboflow rf workflow",
+      "description": "Update fields on an existing Roboflow rf workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{workspace}/workflows/{rf_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "rf_workflow_id": {
+            "type": "string",
+            "description": "Roboflow rf workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vision workflow name"
+          },
+          "specification": {
+            "type": "object",
+            "description": "Workflow DAG JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "rf_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_batches",
+      "title": "List Roboflow rf batches",
+      "description": "Retrieve a paginated list of rf batches from Roboflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/{project}/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_batch",
+      "title": "Get Roboflow rf batch",
+      "description": "Fetch full details for one Roboflow rf batch by rf_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{workspace}/{project}/batches/{rf_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "rf_batch_id": {
+            "type": "string",
+            "description": "Roboflow rf batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "project",
+          "rf_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_batch",
+      "title": "Create Roboflow rf batch",
+      "description": "Create a new rf batch record in Roboflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{workspace}/{project}/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Annotation batch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "project",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_roboflow_workflow",
+      "title": "Run Roboflow Vision workflow",
+      "description": "Execute a multi-step detection, OCR, and tracking vision workflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/infer/workflows/{workspace}/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow slug"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Image or video inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "workspace",
+          "workflow_id",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_dataset_image",
+      "title": "Upload image to Roboflow dataset",
+      "description": "Ingest a labeled or unlabeled image into a Roboflow project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dataset/{project}/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Image URL"
+          },
+          "split": {
+            "type": "string",
+            "description": "train, valid, or test"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.roboflow.com",
+        "required": [
+          "project",
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "idenfy"
+version: "1.0.0"
+name: "iDenfy"
+description: "European KYC, KYB, 3D facial liveness, and AML watchlist identity verification platform."
+vendor:
+  name: "iDenfy"
+  domains:
+    - "idenfy.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "kyb"
+  - "aml"
+tags:
+  - "idenfy"
+  - "biometrics"
+  - "europe-kyc"
+  - "liveness"
+docsUrl: "https://documentation.idenfy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.idenfy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

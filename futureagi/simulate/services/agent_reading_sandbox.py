@@ -4,13 +4,16 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote, quote_plus
 from uuid import UUID, uuid4
 
 import structlog
@@ -25,7 +28,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
-from simulate.serializers.harness_job import HarnessJobCreateSerializer
+from simulate.serializers.harness_job import HarnessJobCreateSerializer, source_entry
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
     READING_DIR,
@@ -65,6 +68,8 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
+from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
 logger = structlog.get_logger(__name__)
@@ -97,6 +102,7 @@ _COLLECT_SECONDS = 120
 CRASHED = "agent_reading_crashed"
 # The reading finished but not with the files agreed on; retried as well.
 INVALID = "agent_reading_invalid"
+READING_STOPPED = "reading_stopped"
 _READING_MATERIAL = frozenset(
     {
         "ALK_HARNESS",
@@ -140,10 +146,12 @@ def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
-def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
-    simulator_env = _platform_simulator_material()
-    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
-    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+def _launch_spec(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    *,
+    run_id: str | None = None,
+):
     if provider.name == "e2b":
         cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
     else:
@@ -152,11 +160,19 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
         int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
         READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
     )
+    ttl_seconds = max(600, timeout + 300)
+    effective_run_id = run_id or f"reading-{uuid4().hex[:16]}"
+    simulator_env = _platform_simulator_material(
+        run_id=effective_run_id,
+        ttl_seconds=ttl_seconds,
+    )
+    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,
         disk_gb=disk_gb,
-        ttl_seconds=max(600, timeout + 300),
+        ttl_seconds=ttl_seconds,
         os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
         labels=labels,
         allowed_domains=tuple(sorted(domains)),
@@ -218,6 +234,15 @@ def _heartbeat_if_in_activity() -> None:
         logger.debug("agent_reading_activity_heartbeat_skipped", exc_info=True)
 
 
+def _reading_stopped() -> HostedHarnessError:
+    return HostedHarnessError(
+        READING_STOPPED,
+        "The build was stopped, so reading the agent stopped too.",
+        status_code=409,
+        retryable=False,
+    )
+
+
 @contextmanager
 def _sandbox(
     source_archive: bytes,
@@ -225,8 +250,11 @@ def _sandbox(
     labels,
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ):
-    """A sandbox with the source and job document in place, deleted on the way out."""
+    """A sandbox with the source and job document in place, deleted on the way out.
+    With ``still_wanted``, it is deleted as soon as that answers False, and the
+    reading ends with ``reading_stopped``."""
     import random
     import time
     import uuid as uuid_mod
@@ -251,8 +279,12 @@ def _sandbox(
         upsert_waiting_slot,
     )
 
+    if still_wanted is not None and not still_wanted():
+        raise _reading_stopped()
+
     provider = _provider()
-    spec, env, material, timeout = _launch_spec(provider, labels)
+    key_run_id = f"reading-{uuid4().hex[:16]}"
+    spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
     yield_on_capacity, environment_id, deadline_monotonic = getattr(
         _capacity_wait_locals(), "config", None
     ) or (False, None, None)
@@ -266,174 +298,201 @@ def _sandbox(
     loop_started_at = timezone.now()
     attempt_wait = 0
     sandbox = None
+    slot = None
 
-    while True:
-        slot = acquire_platform_slot(
-            SandboxSlot.Kind.AGENT_READING,
-            owner_id,
-            organization_id=None,
-            lease_seconds=ACQUIRING_LEASE_SECONDS,
-            caller_enqueued_at=loop_started_at,
-        )
-        if slot is None:
-            if yield_on_capacity:
-                raise SandboxCapacityDeferred(
-                    "agent reading waiting for platform capacity",
-                    retry_after_seconds=10.0,
-                )
-            if deadline_monotonic is not None and (
-                deadline_monotonic - time.monotonic() < 300.0
-            ):
-                if environment_id:
-                    upsert_waiting_slot(
-                        SandboxSlot.Kind.AGENT_READING,
-                        owner_id,
-                        retry_after_seconds=15.0,
-                    )
-                raise AgentReadingCapacityDeferred(retry_after_seconds=15.0)
-            if environment_id:
-                upsert_waiting_slot(SandboxSlot.Kind.AGENT_READING, owner_id)
-            attempt_wait += 1
-            floor = min(5.0 * (2 ** min(attempt_wait - 1, 3)), 15.0)
-            _heartbeat_if_in_activity()
-            time.sleep(random.uniform(floor * 0.5, floor))
-            continue
-
-        if environment_id:
-            release_waiting_slots_by_prefix(
+    try:
+        while True:
+            if still_wanted is not None and not still_wanted():
+                raise _reading_stopped()
+            slot = acquire_platform_slot(
                 SandboxSlot.Kind.AGENT_READING,
-                f"design:{environment_id}:",
-                reason="admitted",
+                owner_id,
+                organization_id=None,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
+                caller_enqueued_at=loop_started_at,
             )
-        refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
-        try:
-            with slot_lease_heartbeat(
-                slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
-            ):
-                sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
-            break
-        except SandboxCapacityError as exc:
-            retry_after = float(exc.retry_after_seconds or 5.0)
-            if exc.unverified_sandbox_id:
-                activate_slot(
-                    slot.id,
-                    provider_ref=exc.unverified_sandbox_id,
-                    ttl_seconds=spec.ttl_seconds,
-                    kind=SandboxSlot.Kind.AGENT_READING,
-                    owner_id=owner_id,
+            if slot is None:
+                if yield_on_capacity:
+                    raise SandboxCapacityDeferred(
+                        "agent reading waiting for platform capacity",
+                        retry_after_seconds=10.0,
+                    )
+                if deadline_monotonic is not None and (
+                    deadline_monotonic - time.monotonic() < 300.0
+                ):
+                    if environment_id:
+                        upsert_waiting_slot(
+                            SandboxSlot.Kind.AGENT_READING,
+                            owner_id,
+                            retry_after_seconds=15.0,
+                        )
+                    raise AgentReadingCapacityDeferred(retry_after_seconds=15.0)
+                if environment_id:
+                    upsert_waiting_slot(SandboxSlot.Kind.AGENT_READING, owner_id)
+                attempt_wait += 1
+                floor = min(5.0 * (2 ** min(attempt_wait - 1, 3)), 15.0)
+                _heartbeat_if_in_activity()
+                time.sleep(random.uniform(floor * 0.5, floor))
+                continue
+
+            if environment_id:
+                release_waiting_slots_by_prefix(
+                    SandboxSlot.Kind.AGENT_READING,
+                    f"design:{environment_id}:",
+                    reason="admitted",
                 )
-            else:
-                release_slot(slot.id, reason="rate_limited")
-            set_provider_cooldown(retry_after)
-            if yield_on_capacity:
-                raise SandboxCapacityDeferred(
-                    str(exc), retry_after_seconds=retry_after
-                ) from exc
-            if deadline_monotonic is not None and (
-                deadline_monotonic - time.monotonic() < 300.0
-            ):
+            refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+            try:
+                with slot_lease_heartbeat(
+                    slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+                ):
+                    sandbox = provider.create(
+                        spec, timeout=provider.create_timeout_seconds
+                    )
+                break
+            except SandboxCapacityError as exc:
+                retry_after = float(exc.retry_after_seconds or 5.0)
+                if exc.unverified_sandbox_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=exc.unverified_sandbox_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.AGENT_READING,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="rate_limited")
+                set_provider_cooldown(retry_after)
+                if yield_on_capacity:
+                    raise SandboxCapacityDeferred(
+                        str(exc), retry_after_seconds=retry_after
+                    ) from exc
+                if deadline_monotonic is not None and (
+                    deadline_monotonic - time.monotonic() < 300.0
+                ):
+                    if environment_id:
+                        upsert_waiting_slot(
+                            SandboxSlot.Kind.AGENT_READING,
+                            owner_id,
+                            wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                            retry_after_seconds=retry_after,
+                        )
+                    raise AgentReadingCapacityDeferred(
+                        retry_after_seconds=retry_after
+                    ) from exc
                 if environment_id:
                     upsert_waiting_slot(
                         SandboxSlot.Kind.AGENT_READING,
                         owner_id,
                         wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
-                        retry_after_seconds=retry_after,
                     )
-                raise AgentReadingCapacityDeferred(
-                    retry_after_seconds=retry_after
-                ) from exc
-            if environment_id:
-                upsert_waiting_slot(
-                    SandboxSlot.Kind.AGENT_READING,
-                    owner_id,
-                    wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                attempt_wait += 1
+                floor = max(
+                    min(5.0 * (2 ** min(attempt_wait - 1, 3)), 60.0), retry_after
                 )
-            attempt_wait += 1
-            floor = max(min(5.0 * (2 ** min(attempt_wait - 1, 3)), 60.0), retry_after)
-            _heartbeat_if_in_activity()
-            time.sleep(random.uniform(floor * 0.5, floor))
-            continue
-        except Exception as exc:
-            unverified_id = getattr(exc, "unverified_sandbox_id", None)
-            if unverified_id:
-                activate_slot(
-                    slot.id,
-                    provider_ref=unverified_id,
-                    ttl_seconds=spec.ttl_seconds,
-                    kind=SandboxSlot.Kind.AGENT_READING,
-                    owner_id=owner_id,
-                )
-            else:
-                release_slot(slot.id, reason="create_failed")
-            raise
+                _heartbeat_if_in_activity()
+                time.sleep(random.uniform(floor * 0.5, floor))
+                continue
+            except Exception as exc:
+                unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                if unverified_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=unverified_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.AGENT_READING,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="create_failed")
+                raise
 
-    activate_slot(
-        slot.id,
-        provider_ref=str(sandbox.id),
-        ttl_seconds=spec.ttl_seconds,
-        kind=SandboxSlot.Kind.AGENT_READING,
-        owner_id=owner_id,
-    )
-    try:
-        if on_created is not None:
-            on_created(sandbox)
-        with slot_lease_heartbeat(slot.id, acquiring=False):
-            sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
-            sandbox.fs.upload_file(
-                json.dumps(
-                    job_document, sort_keys=True, separators=(",", ":")
-                ).encode(),
-                "/work/job.json",
-            )
-            sandbox.fs.upload_file(b"{}", SECRETS_PATH)
-            sandbox.fs.upload_file(
-                json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
-                SIMULATOR_SECRETS_PATH,
-            )
-            for path, body in (files or {}).items():
-                sandbox.fs.upload_file(body, path)
-            overlay = _alk_source_overlay()
-            if overlay is not None:
-                sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-                env = {**env, "PYTHONPATH": "/work/alk-src"}
-            prepared = sandbox.process.exec(
-                (
-                    "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
-                    " && rm /work/alk-src.tar.gz && "
-                    if overlay is not None
-                    else ""
-                )
-                + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
-                "chown -R svc-control:svc-control /work/source && "
-                "chmod -R a-w /work/source && "
-                f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
-                timeout=_PREPARE_TIMEOUT,
-            )
-            if prepared.exit_code:
-                logger.warning(
-                    "reading_source_prepare_failed",
-                    exit_code=prepared.exit_code,
-                    output_tail=str(prepared.result or "")[-500:],
-                )
-                raise HostedHarnessError(
-                    "reading_source_prepare_failed",
-                    "The source couldn't be prepared for reading. Try again.",
-                    status_code=502,
-                    retryable=True,
-                )
-            yield sandbox, env, timeout
+        assert sandbox is not None and slot is not None
+        activate_slot(
+            slot.id,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=spec.ttl_seconds,
+            kind=SandboxSlot.Kind.AGENT_READING,
+            owner_id=owner_id,
+        )
+        with stop_when_unwanted(provider, sandbox, still_wanted) as stopped:
+            try:
+                if on_created is not None:
+                    on_created(sandbox)
+                with slot_lease_heartbeat(slot.id, acquiring=False):
+                    ready, ready_env = _prepared(
+                        sandbox, source_archive, job_document, material, files, env
+                    )
+                    yield ready, ready_env, timeout
+                if stopped.is_set():
+                    raise _reading_stopped()
+            except Exception:
+                if stopped.is_set():
+                    raise _reading_stopped() from None
+                raise
+            finally:
+                absent = False
+                try:
+                    absent = (
+                        provider.delete(sandbox, timeout=120, wait=True) is not False
+                    )
+                except SandboxNotFoundError:
+                    absent = True
+                except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+                    logger.warning(
+                        "reading_sandbox_not_deleted",
+                        sandbox=str(sandbox.id),
+                        exc_info=True,
+                    )
+                if absent:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
-        absent = False
-        try:
-            absent = provider.delete(sandbox, timeout=120, wait=True) is not False
-        except SandboxNotFoundError:
-            absent = True
-        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
-            logger.warning(
-                "reading_sandbox_not_deleted", sandbox=str(sandbox.id), exc_info=True
-            )
-        if absent:
-            release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
+        revoke_ephemeral_sandbox_key(key_run_id)
+
+
+def _prepared(sandbox, source_archive, job_document, material, files, env):
+    sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+    sandbox.fs.upload_file(
+        json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
+        "/work/job.json",
+    )
+    sandbox.fs.upload_file(b"{}", SECRETS_PATH)
+    sandbox.fs.upload_file(
+        json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+        SIMULATOR_SECRETS_PATH,
+    )
+    for path, body in (files or {}).items():
+        sandbox.fs.upload_file(body, path)
+    overlay = _alk_source_overlay()
+    if overlay is not None:
+        sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+        env = {**env, "PYTHONPATH": "/work/alk-src"}
+    prepared = sandbox.process.exec(
+        (
+            "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
+            " && rm /work/alk-src.tar.gz && "
+            if overlay is not None
+            else ""
+        )
+        + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
+        "chown -R svc-control:svc-control /work/source && "
+        "chmod -R a-w /work/source && "
+        f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
+        timeout=_PREPARE_TIMEOUT,
+    )
+    if prepared.exit_code:
+        logger.warning(
+            "reading_source_prepare_failed",
+            exit_code=prepared.exit_code,
+            output_tail=str(prepared.result or "")[-500:],
+        )
+        raise HostedHarnessError(
+            "reading_source_prepare_failed",
+            "The source couldn't be prepared for reading. Try again.",
+            status_code=502,
+            retryable=True,
+        )
+    return sandbox, env
 
 
 def run_reading(
@@ -445,10 +504,18 @@ def run_reading(
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files, on_created) as (
+    with _sandbox(
+        source_archive,
+        job_document,
+        labels,
+        files,
+        on_created,
+        still_wanted=still_wanted,
+    ) as (
         sandbox,
         env,
         timeout,
@@ -584,24 +651,32 @@ def _job_defaults() -> dict[str, Any]:
     }
 
 
-def _source_document(kind: str, source: Mapping[str, Any], access: Mapping[str, Any]):
+def _source_document(
+    kind: str,
+    source: Mapping[str, Any],
+    access: Mapping[str, Any],
+    entry: str = "",
+):
     if kind in PROFILE_KINDS:
         return {"kind": "provider", "visibility": "public"}
     if kind == SourceKind.ARCHIVE:
-        return {
+        document = {
             "kind": "archive",
             "archive_artifact_id": source.get("archive_artifact_id"),
         }
-    document = {
-        "kind": "github",
-        "repository": source.get("repository"),
-        "visibility": access.get("visibility") or "public",
-    }
-    for name in ("ref", "commit_sha", "subfolder"):
-        if source.get(name):
-            document[name] = source[name]
-    if access.get("installation_id"):
-        document["installation_id"] = str(access["installation_id"])
+    else:
+        document = {
+            "kind": "github",
+            "repository": source.get("repository"),
+            "visibility": access.get("visibility") or "public",
+        }
+        for name in ("ref", "commit_sha", "subfolder"):
+            if source.get(name):
+                document[name] = source[name]
+        if access.get("installation_id"):
+            document["installation_id"] = str(access["installation_id"])
+    if entry:
+        document["entry"] = entry
     return document
 
 
@@ -645,6 +720,7 @@ def reading_job_document(
             runtime.source_kind,
             runtime.source or {},
             payload.get("source_access") or {},
+            source_entry(payload.get("entry")),
         ),
         "agent": agent,
         "scenario_count": 1,
@@ -802,19 +878,120 @@ def read_version(
     )
 
 
+def _secret_variants(secrets: Iterable[str]) -> list[str]:
+    """Expand raw secrets into raw, base64, URL-encoded, hex, and JSON-escaped variants."""
+    variants: set[str] = set()
+    for secret in secrets:
+        if not isinstance(secret, str) or len(secret) < 6:
+            continue
+        raw_bytes = secret.encode("utf-8")
+        std_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        url_b64 = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
+        hex_lower = raw_bytes.hex()
+        json_escaped = json.dumps(secret)[1:-1]
+        json_ascii = json.dumps(secret, ensure_ascii=True)[1:-1]
+        json_double = json.dumps(json_escaped)[1:-1]
+        candidates = (
+            secret,
+            std_b64,
+            std_b64.rstrip("="),
+            url_b64,
+            url_b64.rstrip("="),
+            quote(secret, safe=""),
+            quote_plus(secret),
+            hex_lower,
+            hex_lower.upper(),
+            json_escaped,
+            json_ascii,
+            json_double,
+        )
+        for candidate in candidates:
+            if len(candidate) >= 6:
+                variants.add(candidate)
+    # Longest first so encoded/escaped forms match cleanly before shorter substrings.
+    return sorted(variants, key=len, reverse=True)
+
+
+def _scrub_with_variants(value: Any, variants: list[str]) -> Any:
+    if isinstance(value, str):
+        scrubbed = value
+        for token in variants:
+            if token in scrubbed:
+                scrubbed = scrubbed.replace(token, "[REDACTED]")
+        return scrubbed
+    if isinstance(value, list):
+        return [_scrub_with_variants(item, variants) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_with_variants(item, variants) for item in value)
+    if isinstance(value, dict):
+        return {
+            (
+                _scrub_with_variants(k, variants) if isinstance(k, str) else k
+            ): _scrub_with_variants(v, variants)
+            for k, v in value.items()
+        }
+    return value
+
+
+def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
+    """Recursively redact raw and encoded sandbox/platform secrets from keys and values."""
+    variants = _secret_variants(secrets)
+    if not variants:
+        return value
+    return _scrub_with_variants(value, variants)
+
+
+def _process_reading_secrets() -> tuple[str, ...]:
+    vals: list[str] = []
+    for env_key in (
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_HARNESS_API_KEY",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+    ):
+        v = str(os.environ.get(env_key) or "").strip()
+        if v and v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
+def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
+    vals = list(run.secret_values or ())
+    for v in _process_reading_secrets():
+        if v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
 def _collected(
     run: SandboxRun,
 ) -> tuple[dict | None, dict | None, dict | None, dict | None]:
+    secrets = _all_reading_secrets(run)
     try:
         reading = collect_reading(run.sandbox)
     except ReadingResultInvalid as error:
         failure = _crashed(run) if run.exit_code else _invalid(error)
-        return failure, None, None, _spend(run.sandbox)
+        return _scrub_reading_value(failure, secrets), None, None, _spend(run.sandbox)
     if reading.failure is not None:
-        return reading.failure, None, None, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(reading.failure, secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     if run.exit_code:
-        return _crashed(run), None, None, _spend(run.sandbox)
-    return None, reading.agent, reading.contract, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(_crashed(run), secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
+    return (
+        None,
+        _scrub_reading_value(reading.agent, secrets),
+        _scrub_reading_value(reading.contract, secrets),
+        _spend(run.sandbox),
+    )
 
 
 def hosted_reading_agent(
@@ -903,9 +1080,11 @@ def read_version_contract(
     *,
     check_id: str | None = None,
     environment_id: UUID | str | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ) -> ReadOutcome:
     """Read a version's agent into its stored contract. With ``environment_id``, only
-    a version of that environment's organization and workspace is read."""
+    a version of that environment's organization and workspace is read; with
+    ``still_wanted``, the reading stops once that answers False."""
     from simulate.services.agent_contracts import (
         has_reading_record,
         read_contract,
@@ -990,6 +1169,7 @@ def read_version_contract(
         },
         collect=_collect_contract_with_diagnostics,
         files=files,
+        still_wanted=still_wanted,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1338,6 +1518,7 @@ def scan_source(scan_id: UUID | str) -> None:
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 
     def collect(run: SandboxRun):
+        secrets = _all_reading_secrets(run)
         captured_diagnostics[0] = _persist_reading_diagnostics(
             run,
             scope="scan",
@@ -1347,16 +1528,25 @@ def scan_source(scan_id: UUID | str) -> None:
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
+            failure = _crashed(run) if run.exit_code else _invalid(error)
             return (
-                (_crashed(run) if run.exit_code else _invalid(error)),
+                _scrub_reading_value(failure, secrets),
                 None,
                 _spend(run.sandbox),
             )
         if found.failure is not None:
-            return found.failure, None, _spend(run.sandbox)
+            return (
+                _scrub_reading_value(found.failure, secrets),
+                None,
+                _spend(run.sandbox),
+            )
         if run.exit_code:
-            return _crashed(run), None, _spend(run.sandbox)
-        return None, found.scan, _spend(run.sandbox)
+            return (
+                _scrub_reading_value(_crashed(run), secrets),
+                None,
+                _spend(run.sandbox),
+            )
+        return None, _scrub_reading_value(found.scan, secrets), _spend(run.sandbox)
 
     def keep_sandbox_id(sandbox) -> None:
         kept = AgentScan.no_workspace_objects.filter(
@@ -1541,6 +1731,12 @@ def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
 
 
 def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
+    process_secrets = _process_reading_secrets()
+    if process_secrets:
+        if report is not None:
+            report = _scrub_reading_value(report, process_secrets)
+        if failure is not None:
+            failure = _scrub_reading_value(failure, process_secrets)
     finished = AgentScan.no_workspace_objects.filter(
         id=scan.id,
         status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),

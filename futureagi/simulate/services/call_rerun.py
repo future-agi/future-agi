@@ -46,6 +46,9 @@ _ATTEMPT_LIVE_KEYS = (
     TRIAL_STATE_KEY,
     WORLD_ACTIONS_KEY,
     "hosted_harness_receipt",
+    "provider_end_reason",
+    "ttfw_ms",
+    "media_connected_offset_ms",
 )
 # A record past this is not kept (its attempt then reads `not_kept`): the call row is read on every list and detail.
 MAX_KEPT_ATTEMPT_BYTES = 64 * 1024
