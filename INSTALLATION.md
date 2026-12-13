@@ -456,14 +456,16 @@ cannot read `/data` (object storage, Temporal's database) or the mounted
 secrets (the gateway config and a Google credentials file), and the
 container's Redis requires a password.
 
-Eval code shares the app container's network namespace. Where the Docker
+Eval code runs in the app container's network namespace with network access
+off: Standalone never sets `CODE_EXECUTOR_ALLOW_NETWORK`. Where the Docker
 host runs Linux 6.7 or later with Landlock enabled, the sandbox lets it open
-TCP connections only to ports 80 and 443 (`CODE_EXECUTOR_EGRESS_PORTS`) and
-listen on no TCP port, which keeps the Temporal dev server on loopback (no
-authentication), Postgres, ClickHouse, Redis, object storage, the API and the
-gateway out of its reach; whatever your network serves on 80 or 443, and UDP,
-stay reachable. On older kernels, which the app's log names at start
-(`docker compose logs app`), an eval can connect to everything the app
+no TCP connection and listen on no TCP port, which keeps the Temporal dev
+server on loopback (no authentication), Postgres, ClickHouse, Redis, object
+storage, the API and the gateway out of its reach; Landlock does not cover
+UDP. (`CODE_EXECUTOR_EGRESS_PORTS`, 80 and 443 by default, are the ports it
+could connect to with network access on.) On older kernels, which the app's
+log names at start (`docker compose logs app`), an eval can connect to
+everything the app
 reaches: the Temporal dev server, Postgres and ClickHouse over the Docker
 network (their passwords are not in the eval's environment; ClickHouse has
 none on installs made before the installer generated `CH_PASSWORD`), and
@@ -478,11 +480,17 @@ eval is trusted with the data, such as a laptop or a single team. For installs
 shared by people who must not trust one another, set
 `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
 then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. nsjail still allows network
-access, and in Standalone the sandbox shares the Compose network with Postgres
-and ClickHouse, so keep code-eval authorship to people you trust with the
-databases on any install that holds sensitive data. (Distributed's
-`code-executor` is on a network of its own; see below.)
+the filesystem. It needs privileged containers. Each run also gets a network
+namespace of its own with no network at all, so it reaches none of the
+services on the Compose network. To let code evals reach the internet, set
+`CODE_EXECUTOR_ALLOW_NETWORK=true` on the `code-executor` service (for
+example in `docker-compose.override.yml`): each run then reaches public IPv4
+addresses on TCP 80 and 443 and DNS on one resolver, through a filter in the
+executor, and nothing on the Compose network, the executor itself or another
+run. A run's namespace cannot reach Docker's embedded DNS (127.0.0.11), so
+also set `CODE_EXECUTOR_DNS_IP` to a resolver that is not on loopback, such
+as `1.1.1.1`; the executor does not start with network on without one.
+(Distributed's `code-executor` is on a network of its own; see below.)
 
 ### Distributed (at scale)
 

@@ -1349,12 +1349,14 @@ def evaluate(ports, **kwargs):
     return {"result": 1.0, "reason": " ".join(outcomes)}
 """
 
-# Stands in for the eval script's in-process network guard, so a test sees
-# what the kernel's Landlock rules alone allow.
-NO_NETWORK_GUARD = """
-def _install_network_guard(allow_public_egress: bool = False):
-    pass
-"""
+
+def _landlock_alone(executor, monkeypatch) -> None:
+    """Network access on, as these Landlock checks need, and the run's
+    in-process guard left out, so the kernel alone decides what it reaches
+    (the guard would stop the probe's 127.0.0.1 first). Set after loading, so
+    no nftables table is loaded."""
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
 
 
 @pytest.mark.skipif(
@@ -1367,9 +1369,7 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
-        # The listed ports reach Landlock only when outbound access is on.
-        monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
-        monkeypatch.setattr(executor, "_PYTHON_NETWORK_AUDIT_GUARD", NO_NETWORK_GUARD)
+        _landlock_alone(executor, monkeypatch)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "connected EACCES EACCES"
@@ -1386,7 +1386,7 @@ def test_fallback_connects_to_no_port_with_outbound_access_off(monkeypatch) -> N
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
         monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", False)
-        monkeypatch.setattr(executor, "_PYTHON_NETWORK_AUDIT_GUARD", NO_NETWORK_GUARD)
+        monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "EACCES EACCES EACCES"
@@ -1396,11 +1396,7 @@ def test_fallback_connects_to_no_port_with_outbound_access_off(monkeypatch) -> N
     ("allow_network", "refusal"),
     [
         (False, "Outbound network access is disabled in code evaluation"),
-        (
-            True,
-            "Outbound network access to restricted host '127.0.0.1' is blocked"
-            " in code evaluation",
-        ),
+        (True, "EACCES"),
     ],
 )
 def test_fallback_refuses_loopback_where_the_kernel_cannot_restrict_it(

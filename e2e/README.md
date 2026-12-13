@@ -49,6 +49,16 @@ The listeners never make outbound requests. Their loopback-only journals are at
 (`E2E_LINK_CANARY_URL` and `E2E_LINK_WORKER_CANARY_URL` in attach mode).
 The browser's local-only request guard remains in place as an additional boundary.
 
+`harness/link-executor-egress.spec.ts` checks the executor's network-on mode. It starts
+the stack's executor image a second time, privileged, with `CODE_EXECUTOR_ALLOW_NETWORK=1`,
+on two spec-owned networks: a bridge with a route out and a DNS stub
+(`stack/egress-dns/server.mjs`), and an internal public-numbered /24 with an owned
+listener. Python, JavaScript, `ctypes` and child-interpreter evals must fail to reach
+metadata, loopback, IPv6, the listener (by address, by name and by a name whose answer
+changes) and non-DNS UDP. A public HTTPS GET must succeed; set `E2E_OFFLINE=1` on a
+runner with no internet to skip that one case. The spec removes its containers and
+networks when it ends.
+
 Error Feed Slack flows use the local mock Slack OAuth/API service and inspect its captured messages at
 `http://localhost:28081/messages`. They seed issue transitions through the authenticated
 `POST /tracer/e2e/feed-issue/` route, which exists only in the distributed E2E backend image.

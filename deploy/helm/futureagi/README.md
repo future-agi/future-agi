@@ -1354,8 +1354,11 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   inside the worker pods.
 - `networkPolicy.enabled` limits the datastores, gateway, serving and the
   sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
-  reach the UI, API and collector, and blocks the sandbox from every private,
-  link-local and metadata address. A component whose Service is a
+  reach the UI, API and collector, and lets the sandbox reach only the
+  cluster's DNS pods (`codeExecutor.dnsSelector`). With
+  `codeExecutor.allowNetwork` it may also reach public IPv4 addresses on TCP
+  80 and 443, never a private, link-local, metadata or cluster address
+  (`networkPolicy.clusterCIDRs`) or IPv6. A component whose Service is a
   `LoadBalancer` or `NodePort` accepts any source on its Service ports, since
   its clients arrive from outside the cluster.
 - With public URLs, `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited
@@ -1893,7 +1896,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `codeExecutor.replicas` | `1` | Replicas. |
 | `codeExecutor.resources` | see values.yaml | Resources of each sandbox pod. |
-| `codeExecutor.allowInternetEgress` | `true` | With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS. |
+| `codeExecutor.allowNetwork` | `false` | [CODE_EXECUTOR_ALLOW_NETWORK] let eval code connect to public IPv4 addresses on TCP ports 80 and 443. Off (default): eval code has no network, and the sandbox's NetworkPolicy allows only DNS to the cluster's DNS pods (`dnsSelector`). On needs `networkPolicy.clusterCIDRs`: private, loopback, link-local, reserved and cloud metadata addresses, the cluster's pod and service CIDRs and all of IPv6 stay out of reach, in the sandbox and in its NetworkPolicy. The sandbox's own filter applies on every cluster; the NetworkPolicy takes effect only where the cluster enforces NetworkPolicy (for example GKE Dataplane V2 or the network policy add-on). |
+| `codeExecutor.dnsSelector.namespace` | `"kube-system"` | Namespace of the cluster's DNS pods, the only DNS server the sandbox's NetworkPolicy lets it reach. |
+| `codeExecutor.dnsSelector.podLabels` | `{"k8s-app": "kube-dns"}` | Labels of the cluster's DNS pods in `dnsSelector.namespace`. The default matches kube-dns, and CoreDNS installs that keep the `k8s-app: kube-dns` label. |
+| `codeExecutor.allowInternetEgress` | `null` | Deprecated: use `allowNetwork`. Leave it empty (null). `true` without `allowNetwork: true` fails the render; otherwise it has no effect. |
 | `codeExecutor.extraEnv` | `{}` | Extra environment variables, as `NAME: value`. |
 | `codeExecutor.podAnnotations` | `{}` | Pod annotations. |
 | `codeExecutor.podLabels` | `{}` | Extra pod labels. |
@@ -1947,6 +1953,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
 | `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
 | `networkPolicy.ingressFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source. |
+| `networkPolicy.clusterCIDRs` | `[]` | [CODE_EXECUTOR_BLOCKED_CIDRS] the cluster's pod and service CIDRs, which eval code must never reach. Required with `codeExecutor.allowNetwork`: the code sandbox blocks every entry, and its NetworkPolicy adds each IPv4 entry to the ranges its internet rule leaves out. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the application pods. |
 | `serviceAccount.name` | `""` | Name. Empty: <fullname> when created, else the namespace default. |
 | `serviceAccount.annotations` | `{}` | Annotations of the application pods' ServiceAccount. Object storage does not use them: it always authenticates with `objectStorage` keys. |
