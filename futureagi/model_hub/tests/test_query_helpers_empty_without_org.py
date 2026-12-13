@@ -284,12 +284,14 @@ class TestSimulatorAgentAndPromptTemplateHelpersEmptyWithoutOrg:
 
         # Real DRF view dispatch reached with an authenticated orgless user
         # returns an empty list rather than cross-organization rows.
+        clear_workspace_context()
         orgless_user = User.objects.create_user(
             email=f"no-org-sim-{uuid.uuid4().hex[:8]}@futureagi.com",
             password="testpassword123",
             name="No Org User",
             organization=None,
         )
+        assert orgless_user.organization is None
         factory = APIRequestFactory()
         raw_req = factory.get("/simulate/simulator-agents/", {"limit": 50})
         force_authenticate(raw_req, user=orgless_user)
