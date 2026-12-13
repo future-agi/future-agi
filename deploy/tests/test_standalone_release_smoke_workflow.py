@@ -109,6 +109,18 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertEqual(teardown["if"], "always()")
         self.assertIn("docker compose down -v", teardown["run"])
 
+        # The signed update manifest waits for the smoke: a failed smoke stops
+        # it, and a run that does not publish Standalone skips the smoke.
+        manifest = jobs["update-manifest"]
+        self.assertIn("standalone-release-smoke", manifest["needs"])
+        manifest_if = " ".join(str(manifest["if"]).split())
+        self.assertIn("!cancelled() && !failure()", manifest_if)
+        self.assertIn(
+            "(needs.standalone-release-smoke.result == 'success' "
+            "|| needs.standalone-release-smoke.result == 'skipped')",
+            manifest_if,
+        )
+
     @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
     def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(self) -> None:
         wf = _load_workflow("standalone-ci.yml")
@@ -123,7 +135,20 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         job = jobs["standalone-compose-default-smoke"]
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_URL"], "http://127.0.0.1:9")
-        run_step = job["steps"][1]["run"]
+
+        # Nightly and manual runs boot the newest release tag's compose files,
+        # whose pinned image is published; release/** refs boot themselves.
+        steps = {step.get("name"): step for step in job["steps"]}
+        release = steps["Check out the newest release"]
+        release_if = " ".join(str(release["if"]).split())
+        self.assertIn("github.event_name == 'schedule'", release_if)
+        self.assertIn("github.event_name == 'workflow_dispatch'", release_if)
+        self.assertIn("!startsWith(github.ref, 'refs/heads/release/')", release_if)
+        self.assertIn("git ls-remote --tags --refs origin", release["run"])
+        self.assertIn("^v[0-9]+\\.[0-9]+\\.[0-9]+$", release["run"])
+        self.assertIn('git checkout --quiet "refs/tags/$tag"', release["run"])
+
+        run_step = steps["Boot default Standalone Compose stack and verify /health/"]["run"]
         self.assertIn("cp .env.example .env", run_step)
         self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
