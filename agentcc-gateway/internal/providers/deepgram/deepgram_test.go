@@ -2,10 +2,13 @@ package deepgram
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -669,5 +672,83 @@ func TestNewRequiresAnAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "api_key is required") {
 		t.Errorf("New() error = %q, want api_key is required", err.Error())
+	}
+}
+
+func TestNewDefaultsEmptyBaseURLToDeepgram(t *testing.T) {
+	var mu sync.Mutex
+	var gotHosts []string
+	var gotPaths []string
+
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotHosts = append(gotHosts, r.Host)
+		gotPaths = append(gotPaths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case listenPath:
+			w.Header().Set("Content-Type", contentTypeJSON)
+			_, _ = io.WriteString(w, `{"metadata":{"duration":1.0},"results":{"channels":[{"alternatives":[{"transcript":"default host"}]}]}}`)
+		case speakPath:
+			w.Header().Set("Content-Type", defaultSpeechContentType)
+			_, _ = w.Write([]byte("audio-bytes"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer tlsServer.Close()
+
+	var dialedAddrs []string
+	provider, err := New("deepgram", config.ProviderConfig{
+		APIKey: "k",
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			mu.Lock()
+			dialedAddrs = append(dialedAddrs, addr)
+			mu.Unlock()
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, network, tlsServer.Listener.Addr().String())
+		},
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer provider.Close()
+
+	if provider.BaseURL() != "https://api.deepgram.com" {
+		t.Fatalf("BaseURL() = %q, want https://api.deepgram.com", provider.BaseURL())
+	}
+	provider.httpClient.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+
+	transcription, err := provider.CreateTranscription(context.Background(), &models.TranscriptionRequest{
+		Model:    "deepgram/nova-3",
+		FileData: []byte("audio"),
+	})
+	if err != nil {
+		t.Fatalf("CreateTranscription() error = %v", err)
+	}
+	if transcription.Text != "default host" {
+		t.Errorf("Text = %q, want %q", transcription.Text, "default host")
+	}
+
+	stream, _, err := provider.CreateSpeech(context.Background(), &models.SpeechRequest{
+		Model: "deepgram/aura-2",
+		Voice: "thalia-en",
+		Input: "hello",
+	})
+	if err != nil {
+		t.Fatalf("CreateSpeech() error = %v", err)
+	}
+	_ = stream.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(dialedAddrs) == 0 || dialedAddrs[0] != "api.deepgram.com:443" {
+		t.Errorf("dialedAddrs = %v, want api.deepgram.com:443", dialedAddrs)
+	}
+	if strings.Join(gotHosts, ",") != "api.deepgram.com,api.deepgram.com" {
+		t.Errorf("hosts = %v, want [api.deepgram.com api.deepgram.com]", gotHosts)
+	}
+	if strings.Join(gotPaths, ",") != "/v1/listen,/v1/speak" {
+		t.Errorf("paths = %v, want [/v1/listen /v1/speak]", gotPaths)
 	}
 }

@@ -905,12 +905,16 @@ def _version_index(writer):
 
 
 def _logged(writer, prefix, since):
-    """(read_rows, projections) of finished statements with a query id prefix."""
+    """(read_rows, projections) of finished statements with a query id prefix.
+
+    Only this database's: under pytest-xdist the other workers' statements
+    share system.query_log.
+    """
     writer.store.client.execute("SYSTEM FLUSH LOGS")
     return writer.store.client.execute(
         "SELECT read_rows, projections FROM system.query_log "
         "WHERE type = 'QueryFinish' AND query_id LIKE %(prefix)s "
-        "AND event_time >= %(since)s",
+        "AND current_database = currentDatabase() AND event_time >= %(since)s",
         {"prefix": prefix + "%", "since": since.replace(tzinfo=None)},
     )
 
@@ -1118,6 +1122,7 @@ def test_span_capture_reads_the_dirty_window_not_the_project_history(
     writer.store.client.execute("SYSTEM FLUSH LOGS")
     captures = writer.store.client.execute(
         "SELECT read_rows FROM system.query_log WHERE type = 'QueryFinish' "
+        "AND current_database = currentDatabase() "
         "AND query LIKE 'INSERT INTO metric_span_capture_%%' AND event_time >= %(since)s",
         {"since": since.replace(tzinfo=None)},
     )
@@ -1395,7 +1400,7 @@ def test_dense_quarter_above_the_span_budget_is_paged_with_bounded_memory(
     writer.store.client.execute("SYSTEM FLUSH LOGS")
     pages = writer.store.client.execute(
         "SELECT written_rows, memory_usage FROM system.query_log "
-        "WHERE type = 'QueryFinish' "
+        "WHERE type = 'QueryFinish' AND current_database = currentDatabase() "
         "AND query LIKE 'INSERT INTO metric_span_capture_%%' AND event_time >= %(since)s",
         {"since": since.replace(tzinfo=None)},
     )
@@ -1488,6 +1493,7 @@ def test_capture_page_over_many_parts_stays_well_under_the_statement_cap(
     captures = writer.store.client.execute(
         "SELECT memory_usage, Settings['max_threads_for_indexes'] FROM "
         "system.query_log WHERE type = 'QueryFinish' "
+        "AND current_database = currentDatabase() "
         "AND query_id LIKE 'metric-source-capture-%%' AND event_time >= %(since)s",
         {"since": since.replace(tzinfo=None)},
     )

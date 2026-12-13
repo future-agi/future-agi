@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -228,7 +229,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			return budgetStoreUnavailable()
 		}
 		data, _ := json.Marshal(scopes)
-		rc.Metadata["video_global_scopes"] = string(data)
+		rc.Metadata[models.MetadataVideoGlobalScopes] = string(data)
 	}
 	// Per-org hierarchical budget check.
 	if p.tenantStore != nil {
@@ -255,6 +256,7 @@ func (p *Plugin) AdmitModel(_ context.Context, rc *models.RequestContext, model 
 	if rc.Flags.NoSpend || model == "" {
 		return nil
 	}
+	model = canonicalModel(model)
 	if p.enabled && p.tracker != nil {
 		team, user, keyName, _ := extractIdentity(rc)
 		if result := p.tracker.CheckBudget(team, user, keyName, model, extractTags(rc)); !result.Allowed {
@@ -430,7 +432,7 @@ func (p *Plugin) checkLevelBudget(hc *orgHierarchyCounters, orgID, level, key, m
 
 	// Check per-model limits.
 	if model != "" && lc.PerModel != nil {
-		if modelLimit, ok := lc.PerModel[model]; ok && modelLimit > 0 {
+		if modelLimit, ok := perModelLimit(lc.PerModel, model); ok && modelLimit > 0 {
 			ms := modelSpend[model]
 			mr := modelLimit - ms
 			if mr < 0 {
@@ -479,7 +481,11 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Durable video settlement reconciles both global and tenant reservations.
-	if rc.Metadata["video_settlement"] == "direct" {
+	if rc.Metadata[models.MetadataVideoSettlement] == models.VideoSettlementDirect {
+		return pipeline.ResultContinue()
+	}
+	// Cached usage belongs to the provider call that filled the cache.
+	if rc.Flags.CacheHit {
 		return pipeline.ResultContinue()
 	}
 	cost := p.calculateCost(rc)
@@ -681,8 +687,32 @@ func extractIdentity(rc *models.RequestContext) (team, user, keyName, model stri
 	}
 	user = rc.Metadata["auth_key_owner"]
 	keyName = rc.Metadata["auth_key_name"]
-	model = rc.Model
+	model = canonicalModel(rc.Model)
 	return
+}
+
+// canonicalModel is the model id the router resolves: a "provider/model"
+// spelling and the bare "model" share one per-model limit and one spend counter.
+func canonicalModel(model string) string {
+	return providers.ResolveModelName(model)
+}
+
+// perModelLimit is the per-model limit configured for the canonical model id.
+// Configured keys are matched by their canonical id, so "openai/gpt-4o" and
+// "gpt-4o" name one limit; if several keys collapse to one id the lower
+// positive limit applies.
+func perModelLimit(perModel map[string]float64, model string) (float64, bool) {
+	limit, found := 0.0, false
+	for k, v := range perModel {
+		if budgetpkg.CanonicalModel(k) != model {
+			continue
+		}
+		if !found || limit <= 0 || (v > 0 && v < limit) {
+			limit = v
+		}
+		found = true
+	}
+	return limit, found
 }
 
 // servedModel is the model a request's spend is charged to: the fallback model
@@ -691,9 +721,9 @@ func extractIdentity(rc *models.RequestContext) (team, user, keyName, model stri
 // that is called (AdmitModel), so they must count the spend of that model.
 func servedModel(rc *models.RequestContext) string {
 	if rc.FallbackModel != "" {
-		return rc.FallbackModel
+		return canonicalModel(rc.FallbackModel)
 	}
-	return rc.Model
+	return canonicalModel(rc.Model)
 }
 
 func extractTags(rc *models.RequestContext) map[string]string {

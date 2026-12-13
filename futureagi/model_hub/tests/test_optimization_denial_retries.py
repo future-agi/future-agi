@@ -413,3 +413,66 @@ def test_trial_denial_fails_run_for_every_optimizer(
     assert after_denial(observed["allowed_judge_calls"]) == []
     assert after_denial(observed["teacher_calls"]) == []
     assert after_denial(observed["candidate_generations"]) == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("algorithm", sorted(TRIAL_DENIAL_CONFIGS))
+def test_unusable_saved_credentials_fail_the_run_before_any_call(
+    monkeypatch, organization, workspace, algorithm
+):
+    """Every optimizer type checks the saved credentials before the baseline."""
+    from ee.agent_opt.generators.litellm_generator import LiteLLMGenerator
+    from ee.agent_opt.optimizers import random_search
+    from ee.agenthub.fix_your_agent.direct_evaluator import DirectEvaluator
+    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+    from model_hub.views.utils import evals
+    from tfc.temporal.dataset_optimization import activities
+
+    run, _allowed, _denied = make_run(
+        organization, workspace, algorithm, dict(TRIAL_DENIAL_CONFIGS[algorithm])
+    )
+    observed = {"attempts": [], "failures": [], "calls": []}
+
+    async def provider(self, prompt):
+        observed["calls"].append("provider")
+        return "synthetic output"
+
+    def judge(**kwargs):
+        observed["calls"].append("judge")
+        return {"output": 0.8, "reason": "Synthetic judge"}
+
+    def teacher(self, prompt_vars, **kwargs):
+        observed["calls"].append("teacher")
+        return json.dumps({"improved_prompt": "trial synthetic"})
+
+    def variations(*args, **kwargs):
+        observed["calls"].append("variations")
+        return ["trial synthetic"]
+
+    monkeypatch.setattr(DirectEvaluator, "_call_llm_async", provider)
+    monkeypatch.setattr(evals, "run_eval_func", judge)
+    monkeypatch.setattr(LiteLLMGenerator, "generate", teacher)
+    monkeypatch.setattr(random_search, "_generate_variations", variations)
+    # A saved JSON credential whose provider is not known.
+    monkeypatch.setattr(
+        activities,
+        "get_credentials_for_model",
+        lambda **kw: (
+            {
+                "api_key": "synthetic-not-a-real-key",
+                "api_base": "https://llm.example.test/v1",
+            },
+            None,
+        ),
+    )
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
+
+    result = execute_workflow(run, observed)
+    run.refresh_from_db()
+
+    assert result.status == run.status == "failed"
+    assert observed["attempts"] == [1]
+    assert observed["failures"], "The run activity did not refuse the credentials"
+    assert all(f["non_retryable"] for f in observed["failures"]), observed["failures"]
+    assert PROVIDER_UNKNOWN in observed["failures"][0]["message"]
+    assert observed["calls"] == []

@@ -60,6 +60,10 @@ func Split(
 	overflow map[string]any,
 ) {
 	attrs.Range(func(k string, v pcommon.Value) bool {
+		// This namespace is assigned by the collector, never by the sender.
+		if strings.HasPrefix(strings.ReplaceAll(k, "\x00", ""), SkillReadPrefix) {
+			return true
+		}
 		if hasOverflowPrefix(k) {
 			overflow[k] = otelValueToJSON(v)
 			return true
@@ -285,21 +289,21 @@ func ProviderIs(attrsString map[string]string, provider string) bool {
 	return false
 }
 
-// userCost applies the cost rule to one set of keys: the first total key
-// present wins; else input + output when either side is present. Each side is
-// finite (firstNumber), but their sum can still overflow to ±Inf (1e308 +
-// 1e308): a non-finite sum counts as absent too, so the caller falls through
-// to the next set of keys, then to token pricing.
+// userCost applies the cost rule to one set of keys: the first usable total
+// key wins; else input + output when either side is usable. Each side is
+// finite and nonnegative (firstCost), but their sum can still overflow to +Inf
+// (1e308 + 1e308): a non-finite sum counts as absent too, so the caller falls
+// through to the next set of keys, then to token pricing.
 func userCost(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
 	totalKeys, inputKeys, outputKeys []string,
 ) (float64, bool) {
-	if v, ok := firstNumber(attrsString, attrsNumber, totalKeys); ok {
+	if v, ok := firstCost(attrsString, attrsNumber, totalKeys); ok {
 		return v, true
 	}
-	in, okIn := firstNumber(attrsString, attrsNumber, inputKeys)
-	out, okOut := firstNumber(attrsString, attrsNumber, outputKeys)
+	in, okIn := firstCost(attrsString, attrsNumber, inputKeys)
+	out, okOut := firstCost(attrsString, attrsNumber, outputKeys)
 	if okIn || okOut {
 		if sum := in + out; isFinite(sum) {
 			return sum, true
@@ -401,6 +405,23 @@ func firstNumber(
 			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && isFinite(v) {
 				return v, true
 			}
+		}
+	}
+	return 0, false
+}
+
+// firstCost is firstNumber for a charge: a negative amount, like an
+// unparseable one, counts as absent, so the next alias is used, or the caller
+// falls through to the next set of keys, then to token pricing (as Django
+// does). An explicit 0 is a charge. Token counts keep firstNumber.
+func firstCost(
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	keys []string,
+) (float64, bool) {
+	for _, k := range keys {
+		if v, ok := firstNumber(attrsString, attrsNumber, []string{k}); ok && v >= 0 {
+			return v, true
 		}
 	}
 	return 0, false

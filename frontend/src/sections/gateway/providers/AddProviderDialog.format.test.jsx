@@ -169,6 +169,8 @@ describe("provider format transitions", () => {
           api_format: DEEPGRAM_API_FORMAT,
           api_key: "synthetic-provider-key",
           models: ["synthetic-model"],
+          // Adding never replaces a saved provider.
+          create_only: true,
         },
       }),
       expect.any(Object),

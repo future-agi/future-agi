@@ -694,6 +694,20 @@ describe("AgentGraph centers every node on its dagre position (#1379)", () => {
       expect(at.__end__.position[cross]).toBeCloseTo(
         at["agent:root"].position[cross],
       );
+      // Comparing positions with each other holds under any shift of the
+      // whole drawing, so it also passed on the old top-left placement, which
+      // moved every node back by half an AgentNode. This pins centres: the
+      // root's box is the widest across the flow (AGENT_NODE_WIDTH 140 over
+      // SENTINEL_WIDTH 50 in TB, AGENT_NODE_HEIGHT 44 over SENTINEL_HEIGHT 32
+      // in LR, agentGraphLayout.ts:6-9), and dagre's translateGraph puts the
+      // drawing's nearest box edge at the margin, 0 here (layoutGraph sets no
+      // marginx or marginy, AgentGraph.jsx:721-726). So the root's centre is
+      // half its box from 0: 70 px in TB, 22 px in LR, where the old
+      // placement gives 0. This rests on dagre's own behaviour, not on code in
+      // this repo; CI is the proof.
+      expect(at["agent:root"].position[cross]).toBeCloseTo(
+        layoutBox(at["agent:root"])[cross] / 2,
+      );
     },
   );
 

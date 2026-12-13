@@ -165,6 +165,10 @@ export function ConnectTracesDrawer({
             agentKind={agent.agentKind}
             source={agent.source}
             provider={agent.provider}
+            entry={agent.tracingSetup?.entry}
+            instrumentorPackages={agent.tracingSetup?.instrumentorPackages}
+            githubWriteAccess={agent.tracingSetup?.githubWriteAccess}
+            githubAppConfigured={agent.tracingSetup?.githubAppConfigured}
             canEdit={canEdit}
             hasLinkedProject={Boolean(linked)}
           />

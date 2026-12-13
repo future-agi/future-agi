@@ -3,6 +3,7 @@ package modeldb
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,6 +83,10 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		if !ok {
 			// New model from override.
 			existing = &ModelInfo{ID: id}
+			if rate := zero[id].readRate; ov.Pricing != nil && rate != nil {
+				existing.Pricing.CachedInputPerToken = *rate
+				existing.Pricing.cachedInputSet = true
+			}
 			models[id] = existing
 		}
 		mergeOverride(existing, ov)
@@ -153,7 +158,7 @@ func (db *ModelDB) StatedNonzero(model, provider, table string) bool {
 func (db *ModelDB) statedPrice(model, provider, table string) priceState {
 	// Do not look past an exact key already selected in the monetary table.
 	if key := db.PriceKey(model, provider, table); db.models[key] != nil {
-		if db.models[key].Pricing != (PricingInfo{}) {
+		if db.models[key].Pricing.HasRate() {
 			return priceNonzero
 		}
 		return db.declared[key]
@@ -216,13 +221,58 @@ func (db *ModelDB) listsExactly(id string) bool {
 	return ok && m.ID == id
 }
 
-// GetPricing returns pricing info for a model.
+var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+
+// bedrockInferenceProfile matches a Bedrock inference-profile ARN, whose final
+// path segment is the regional model ("…:inference-profile/us.anthropic.…").
+var bedrockInferenceProfile = regexp.MustCompile(`^(?:bedrock/)?arn:aws[a-z-]*:bedrock:[^/]*:(?:application-)?inference-profile/[^/]+$`)
+
+// GetPricing returns pricing info without making a price alias routable.
 func (db *ModelDB) GetPricing(id string) (*PricingInfo, bool) {
-	m, ok := db.Get(id)
-	if !ok {
+	return db.pricingForProvider(id, "", "")
+}
+
+func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingInfo, bool) {
+	if m, ok := db.Get(db.PriceKey(model, provider, table)); ok {
+		return &m.Pricing, true
+	}
+	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
 		return nil, false
 	}
-	return &m.Pricing, true
+	dashed := dottedClaudeVersion.ReplaceAllString(model, "${1}-${2}")
+	if dashed == model || db.StatedFree(model, provider, table) {
+		return nil, false
+	}
+	// The serving provider's own entry for the alternate spelling wins over a
+	// bare one, as an operator's provider price must.
+	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+		if name == "" {
+			continue
+		}
+		if m := db.models[name+"/"+dashed]; m != nil {
+			return &m.Pricing, true
+		}
+	}
+	// A Bedrock inference profile prices as its regional model, never as
+	// another provider path's final segment.
+	if bedrockInferenceProfile.MatchString(dashed) {
+		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
+		if m := db.models[regional]; m != nil && m.Provider == "bedrock" {
+			return &m.Pricing, true
+		}
+		return nil, false
+	}
+	key := db.PriceKey(dashed, provider, table)
+	if m := db.models[key]; m != nil {
+		return &m.Pricing, true
+	}
+	// Stripping a provider from an alternate spelling must not borrow a rate
+	// from an unrelated provider.
+	prefix, bare, ok := strings.Cut(key, "/")
+	if m := db.models[bare]; ok && m != nil && m.Provider == prefix {
+		return &m.Pricing, true
+	}
+	return nil, false
 }
 
 // GetCapabilities returns capability flags for a model.
@@ -278,11 +328,16 @@ func (db *ModelDB) Count() int {
 // CalculateCost returns the cost for a given model and token counts.
 // Returns 0, false if the model is not found or has no pricing.
 func (db *ModelDB) CalculateCost(modelID string, inputTokens, outputTokens int, opts CostOptions) (float64, bool) {
-	m, ok := db.Get(modelID)
-	if !ok || m.Pricing.InputPerToken == 0 {
+	return db.CalculateProviderCost(modelID, "", "", inputTokens, outputTokens, opts)
+}
+
+// CalculateProviderCost retains the provider's price table when retrying a Claude alias.
+func (db *ModelDB) CalculateProviderCost(model, provider, table string, inputTokens, outputTokens int, opts CostOptions) (float64, bool) {
+	price, ok := db.pricingForProvider(model, provider, table)
+	if !ok || price.InputPerToken == 0 {
 		return 0, false
 	}
-	return m.Pricing.Calculate(inputTokens, outputTokens, opts), true
+	return price.Calculate(inputTokens, outputTokens, opts), true
 }
 
 // AudioCost returns the cost of transcribing the given seconds of audio.
@@ -478,6 +533,22 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 	}
 
 	if p := ov.Pricing; p != nil {
+		if p.InputPerToken != nil || p.OutputPerToken != nil || p.CachedInputPerToken != nil {
+			// Overrides apply at every context length, without modifying the shared catalogue.
+			m.Pricing.tiers = append([]promptTier(nil), m.Pricing.tiers...)
+			for i := range m.Pricing.tiers {
+				t := &m.Pricing.tiers[i]
+				if p.InputPerToken != nil {
+					t.Input = nil
+				}
+				if p.OutputPerToken != nil {
+					t.Output = nil
+				}
+				if p.CachedInputPerToken != nil {
+					t.Read = nil
+				}
+			}
+		}
 		if p.InputPerToken != nil {
 			m.Pricing.InputPerToken = *p.InputPerToken
 		}
@@ -486,6 +557,7 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 		}
 		if p.CachedInputPerToken != nil {
 			m.Pricing.CachedInputPerToken = *p.CachedInputPerToken
+			m.Pricing.cachedInputSet = true
 		}
 		if p.BatchInputPerToken != nil {
 			m.Pricing.BatchInputPerToken = *p.BatchInputPerToken

@@ -21,27 +21,28 @@ type layerException struct {
 	reason string
 	key    string // top-level attribute name; empty for the values layer
 	extra  []layerExtraMask
+	// pythonOnly pins the reverse difference, Python masks and Go keeps: each
+	// token is a unique range of the Python output that the Go output holds as
+	// the literal. Everything else must still match as above.
+	pythonOnly []layerExtraMask
 }
 
 const (
-	layerMediaReason = "Only a complete base64 media URI keeps its payload; trailing text is scanned."
 	layerPhoneReason = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
+	// Python masks, Go keeps. Remove this exception once the collector scrubs
+	// the backend's column-source attributes (model, provider, operation name,
+	// request parameters, tags) whole for projects with redaction on.
+	layerColumnSourceReason = "The backend scrubs a model name attribute as a whole value."
 )
 
 var layerExceptions = map[string]layerException{
-	"attr-event-choice-01": {"The collector treats gen_ai.choice as content.", "gen_ai.choice", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"attr-media-01":        {layerMediaReason, "input.value", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"attr-messages-input-01": {layerPhoneReason, "gen_ai.input.messages", []layerExtraMask{
+	"attr-messages-input-01": {reason: layerPhoneReason, key: "gen_ai.input.messages", extra: []layerExtraMask{
 		{"123-45-6789", "<PHONE_NUMBER>"},
 	}},
-	"value-media-audio-01": {layerMediaReason, "", []layerExtraMask{
-		{"user@example.com", "<EMAIL_ADDRESS>"}, {"212-555-0123", "<PHONE_NUMBER>"},
+	"value-tool-args-01": {reason: layerPhoneReason, extra: []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
+	"attr-noncontent-01": {reason: layerColumnSourceReason, key: "llm.model_name", pythonOnly: []layerExtraMask{
+		{"user@example.com", "<EMAIL_ADDRESS>"},
 	}},
-	"value-media-image-01":   {layerMediaReason, "", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"value-media-in-json-01": {layerMediaReason, "", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"value-media-octet-01":   {"The media type must be exactly application/octet-stream.", "", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"value-media-video-01":   {layerMediaReason, "", []layerExtraMask{{"4111 1111 1111 1111", "<CREDIT_CARD>"}}},
-	"value-tool-args-01":     {layerPhoneReason, "", []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
 }
 
 // The reference file was written with sorted object keys. Recover Python's
@@ -144,7 +145,7 @@ func layerCheck(t *testing.T, id string, input, got, python pcommon.Value) {
 			t.Fatal("missing attribute for exception")
 		}
 	}
-	if target.Type() != pcommon.ValueTypeStr || len(e.extra) == 0 || e.reason == "" {
+	if target.Type() != pcommon.ValueTypeStr || len(e.extra)+len(e.pythonOnly) == 0 || e.reason == "" {
 		t.Fatal("invalid exception for this output")
 	}
 	text := target.Str()
@@ -154,10 +155,16 @@ func layerCheck(t *testing.T, id string, input, got, python pcommon.Value) {
 		}
 		text = strings.Replace(text, m.literal, m.token, 1)
 	}
+	for _, m := range e.pythonOnly {
+		if strings.Count(text, m.token) != 1 {
+			t.Fatal("Python-only replacement range is missing or ambiguous")
+		}
+		text = strings.Replace(text, m.token, m.literal, 1)
+	}
 	defer target.SetStr(target.Str()) // the two input forms share the Python result
 	target.SetStr(text)
 	if !layerEqual(input, got, python, layerRenamedKeys[id]) {
-		t.Fatal("output does not preserve Python's redactions plus the enumerated additional ranges")
+		t.Fatal("output does not match Python with the enumerated ranges applied")
 	}
 }
 

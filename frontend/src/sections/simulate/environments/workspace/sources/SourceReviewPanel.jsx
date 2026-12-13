@@ -12,7 +12,6 @@ import {
   FormControlLabel,
   MenuItem,
   Stack,
-  Switch,
   TextField,
   Typography,
 } from "@mui/material";
@@ -47,6 +46,8 @@ import {
 import { suggestedRepair } from "./sourceRepairs";
 import SourceScenarioGeneration from "./SourceScenarioGeneration";
 import useSessionState from "./useSessionState";
+import { SOURCE_VISIBILITY_COPY as VISIBILITY } from "./sources.constants";
+import { ToggleRow } from "../../buildDrawer/forms/formBits";
 
 const unfinished = ["reading", "needs_repair", "ready", "accepting"];
 // What each personal data choice sends: a records mode, or a text reprepare field.
@@ -735,6 +736,15 @@ function SourceReviewEditor({
             ))}
           </Collapse>
         )}
+        {state === "ready" && (
+          <ToggleRow
+            title={VISIBILITY.title}
+            body={VISIBILITY.value(testedAgent)}
+            checked={testedAgent}
+            onChange={setTestedAgent}
+            disabled={!editable}
+          />
+        )}
         {tables.length > 0 && (
           <TextField
             select
@@ -791,27 +801,6 @@ function SourceReviewEditor({
                 }
               />
             ))}
-            <Box
-              component="details"
-              sx={{
-                "& summary": {
-                  cursor: "pointer",
-                  typography: "s3",
-                  color: "text.secondary",
-                },
-              }}
-            >
-              <summary>Source visibility</summary>
-              <FormControlLabel
-                label="Make approved source facts visible to the tested agent"
-                control={
-                  <Switch
-                    checked={testedAgent}
-                    onChange={(event) => setTestedAgent(event.target.checked)}
-                  />
-                }
-              />
-            </Box>
           </>
         )}
       </Stack>

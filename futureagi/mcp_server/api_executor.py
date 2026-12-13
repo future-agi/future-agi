@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import inspect
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, cast
 from urllib.parse import quote, unquote, urlencode
 from uuid import UUID
@@ -17,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
-from mcp_server.generated_registry import GeneratedTool
+from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from mcp_server.usage_helpers import is_redacted_param, redact_params
@@ -26,11 +28,13 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
     restored_workspace_context,
     restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
+from tfc.routers import force_primary
 
 
 def ensure_urlconf_loaded() -> None:
@@ -41,8 +45,9 @@ def ensure_urlconf_loaded() -> None:
     during that import. Django's HTTP path clears the workspace context before
     resolving; the MCP path binds the caller's workspace first, so a cold worker
     whose first request is an MCP call would pin those querysets to one tenant.
+    A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None:
+    if get_current_workspace() is not None or no_workspace_access_bound():
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -54,15 +59,25 @@ def load_urlconf_outside_workspace() -> None:
     In-process callers such as Falcon bind the caller's workspace before each
     tool call, so they cannot use ``ensure_urlconf_loaded`` directly.
     """
-    saved = (get_current_workspace(), get_current_organization(), get_current_user())
-    if saved[0] is None:
+    saved = (
+        get_current_workspace(),
+        get_current_organization(),
+        get_current_user(),
+        no_workspace_access_bound(),
+    )
+    if saved[0] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
     try:
         ensure_urlconf_loaded()
     finally:
-        set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
+        set_workspace_context(
+            workspace=saved[0],
+            organization=saved[1],
+            user=saved[2],
+            no_workspace_access=saved[3],
+        )
 
 
 _NAME_ONLY_VALIDATORS = frozenset(
@@ -86,6 +101,107 @@ class APIExecutionError(RuntimeError):
         self.status_code = status_code
         self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
+
+
+def _verification_read(tool: GeneratedTool) -> str:
+    if tool.name == "amend_environment_scenarios":
+        return "list_harness_scenarios and review_environment_drafts"
+    # Prefer the most specific catalog read on the same resource or collection.
+    reads = (
+        read
+        for read in registry.list_by_groups([tool.group])
+        if read.annotations["readOnlyHint"]
+        and tool.request["path"].startswith(read.request["path"])
+    )
+    read = max(reads, key=lambda item: len(item.request["path"]), default=None)
+    if read and read.name == "list_environment_versions":
+        return f"the versions API (GET {read.request['path']})"
+    return read.name if read else "a matching read-only tool from tools/list"
+
+
+def _receipt_fields(data: dict, *keys: str) -> dict[str, Any]:
+    return {
+        key: value
+        for key in keys
+        if key in data
+        and ((value := data[key]) is None or isinstance(value, str | int | float))
+        and len(str(value)) <= 200
+    }
+
+
+def _receipt_counts(rows: Any) -> dict | None:
+    if not isinstance(rows, list) or not rows:
+        return None
+    counts: dict[str, Any] = {}
+    for row in rows:
+        outcome = row.get("outcome") if isinstance(row, dict) else None
+        if outcome not in ("applied", "queued", "refused"):
+            return None
+        group = counts.setdefault(outcome, {"count": 0, "codes": {}})
+        group["count"] += 1
+        code = row.get("code")
+        if code is not None:
+            codes = group["codes"]
+            if (
+                not isinstance(code, str)
+                or len(code) > 64
+                or (code not in codes and len(codes) >= 16)
+            ):
+                code = "other"
+            codes[code] = codes.get(code, 0) + 1
+    return counts
+
+
+def _oversized_write_receipt(tool: GeneratedTool, result: Any, status: int) -> dict:
+    data = result if isinstance(result, dict) else {}
+    ids = (k for k in data if isinstance(k, str) and len(k) <= 64 and k.endswith("_id"))
+    receipt = _receipt_fields(data, "id", "status", "state", *islice(ids, 8))
+    meta: dict[str, Any] = {"truncated": True, "http_status": status}
+    receipt["_mcp"] = meta
+    counts = _receipt_counts(data.get("receipts"))
+    if counts is not None:
+        receipt["receipt_counts"] = counts
+        if "draft" in data:
+            draft = data["draft"]
+            receipt["draft"] = (
+                _receipt_fields(draft, "id", "revision")
+                if isinstance(draft, dict)
+                else None
+            )
+            meta["target"] = "draft"
+        elif tool.name == "amend_environment_scenarios" and (
+            "applied" in counts or "queued" in counts
+        ):
+            meta["target"] = "environment"
+
+    if status == 202:
+        validation = data.get("validation")
+        if isinstance(validation, dict):
+            receipt["validation"] = _receipt_fields(validation, "state", "job_id")
+        message = "Request accepted; completion is not confirmed."
+    elif counts is not None:
+        message = "Per-change outcomes are summarized by reason code."
+    elif status == 201 and "receipts" not in data:
+        message = "Resource creation succeeded."
+    elif status == 200 and tool.name == "get_prompt_template" and receipt.get("id"):
+        message = "The prompt template was opened."
+    elif (
+        200 <= status < 300
+        and status != 207
+        and "receipts" not in data
+        and tool.name != "amend_environment_scenarios"
+    ):
+        message = "Response exceeded the MCP size limit. Use the API for full content."
+    else:
+        raise APIExecutionError(
+            "Response exceeded the MCP size limit. The write may or may not have "
+            f"applied. Check {_verification_read(tool)} before retrying; use the "
+            "API if the full resource exceeds the MCP limit.",
+            status_code=413,
+            data=receipt,
+        )
+    meta["message"] = message
+    return receipt
 
 
 @dataclass(frozen=True)
@@ -129,6 +245,7 @@ class DjangoAPIExecutor:
             workspace=get_current_workspace(),
             organization=get_current_organization(),
             user=get_current_user(),
+            no_workspace_access=no_workspace_access_bound(),
         ):
             return await sync_to_async(self.execute_sync, thread_sensitive=True)(
                 tool, arguments, context
@@ -148,6 +265,16 @@ class DjangoAPIExecutor:
                 f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
+        annotation_detail = tool.name == "get_annotation_item_detail"
+        if annotation_detail and (
+            context.organization is None or context.workspace is None
+        ):
+            raise APIExecutionError("Access denied to this workspace", status_code=403)
+        read_detail = (
+            annotation_detail
+            and method == "GET"
+            and arguments.get("reserve", False) is False
+        )
         parameter_map = tool.request["parameters"]
         path = self._render_path(
             tool.request["path"], parameter_map.get("path", []), arguments
@@ -168,10 +295,9 @@ class DjangoAPIExecutor:
 
         request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
-            "HTTP_X_WORKSPACE_ID": (
-                str(context.workspace.id) if context.workspace is not None else ""
-            ),
         }
+        if context.workspace is not None:
+            request_kwargs["HTTP_X_WORKSPACE_ID"] = str(context.workspace.id)
         for name, header in parameter_map.get("headers", {}).items():
             if arguments.get(name) is not None:
                 request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
@@ -219,26 +345,43 @@ class DjangoAPIExecutor:
         # a view reads less for a token that holds only a coding agent's tools.
         cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
+        # Tools that bind runs to an API key must fail closed when called without one
+        # (e.g. OAuth or browser-session bearer callers).
+        if tool.requires_api_key and context.api_key is None:
+            raise APIExecutionError(
+                "RL tools require API key authentication; OAuth and browser-session bearer tokens are not accepted.",
+                status_code=403,
+            )
+
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            self._require_tenant_access(context)
-            authentication = APIKeyAuthentication()
-            authentication._set_workspace_context(request, context.user)
-            self._require_authenticated_tenant(request, context)
-            # Some legacy GET APIs create a workbench draft. Their catalog
-            # write classification must not bypass Django's write-role check.
-            if (
-                method in {"GET", "HEAD", "OPTIONS"}
-                and not tool.annotations["readOnlyHint"]
-                and request.workspace
-                and not authentication._can_write_to_workspace(
-                    context.user, request.workspace
-                )
-            ):
-                raise workspace_write_denied(request)
+            with force_primary() if context.api_key is not None else nullcontext():
+                self._require_tenant_access(context)
+                authentication = APIKeyAuthentication()
+                authentication._set_workspace_context(request, context.user)
+                self._require_authenticated_tenant(request, context)
+                # Some legacy GET APIs create a workbench draft. Django's
+                # write-role check applies to them whatever their catalog
+                # write classification says.
+                if (
+                    method in {"GET", "HEAD", "OPTIONS"}
+                    and not tool.annotations["readOnlyHint"]
+                    # This view checks write access itself, only where it would
+                    # create the first draft, so viewers can open saved templates.
+                    and tool.name != "get_prompt_template"
+                    and request.workspace
+                    and not authentication._can_write_to_workspace(
+                        context.user, request.workspace
+                    )
+                    and not (
+                        read_detail
+                        and self._is_queue_member_for_item(context, arguments)
+                    )
+                ):
+                    raise workspace_write_denied(request)
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
@@ -262,31 +405,40 @@ class DjangoAPIExecutor:
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
-            if not tool.annotations["readOnlyHint"]:
-                # The API has already committed this write. Preserve its receipt
-                # so clients do not retry a successful mutation after a size error.
-                receipt: dict[str, Any] = {
-                    "_mcp": {
-                        "truncated": True,
-                        "message": (
-                            "The operation succeeded. Its response exceeded the MCP size limit; "
-                            "use the API to retrieve the full resource."
-                        ),
-                    }
-                }
-                if isinstance(result, dict):
-                    for key, value in result.items():
-                        if (
-                            (key == "id" or key.endswith("_id") or key == "status")
-                            and (
-                                value is None
-                                or isinstance(value, str | int | float | bool)
-                            )
-                            and len(str(value)) <= 200
-                        ):
-                            receipt[key] = value
-                return receipt
+            # Opening a prompt template writes only when this call created its
+            # first draft; opening any existing version is a read.
+            opened_without_insert = (
+                tool.name == "get_prompt_template"
+                and getattr(response, "created_first_draft", False) is not True
+            )
+            if (
+                not tool.annotations["readOnlyHint"]
+                and not read_detail
+                and not opened_without_insert
+            ):
+                return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
+
+    @staticmethod
+    def _is_queue_member_for_item(context, arguments) -> bool:
+        """Allow a queue member's read to proceed to the view's item checks."""
+        from model_hub.models.annotation_queues import QueueItem
+
+        try:
+            item_id = UUID(arguments["id"])
+        except ValueError:
+            return False
+        return QueueItem.objects.filter(
+            pk=item_id,
+            organization=context.organization,
+            workspace=context.workspace,
+            queue_id=arguments["queue_id"],
+            queue__organization=context.organization,
+            queue__workspace=context.workspace,
+            queue__deleted=False,
+            queue__queue_annotators__user=context.user,
+            queue__queue_annotators__deleted=False,
+        ).exists()
 
     @staticmethod
     def _require_tenant_access(context: MCPRequestContext) -> None:
@@ -311,14 +463,7 @@ class DjangoAPIExecutor:
 
     @staticmethod
     def _require_authenticated_tenant(request, context: MCPRequestContext) -> None:
-        """Refuse to execute anywhere other than the authenticated tenant.
-
-        ``APIKeyAuthentication._set_workspace_context`` is written for browser
-        sessions: when the requested organization or workspace is unavailable
-        it quietly falls back to whatever the user can still reach. For an MCP
-        credential that fallback would run the tool in a different tenant than
-        the one the caller was granted, so treat any drift as a denial.
-        """
+        """Require the resolved context to match the one granted to this tool."""
         organization = getattr(request, "organization", None)
         if organization is None or organization.id != context.organization.id:
             raise PermissionDenied("Access denied to this organization")
@@ -380,13 +525,22 @@ class DjangoAPIExecutor:
         if unwrap and isinstance(data, dict) and unwrap in data:
             data = data[unwrap]
         for dotted in tool.response.get("omit", []):
-            *parents, leaf = dotted.split(".")
-            target = data
-            for key in parents:
-                target = target.get(key) if isinstance(target, dict) else None
-            if isinstance(target, dict):
-                target.pop(leaf, None)
+            _omit_path(data, dotted.split("."))
         return data
+
+
+def _omit_path(target: Any, parts: list[str]) -> None:
+    if isinstance(target, list):
+        for item in target:
+            _omit_path(item, parts)
+        return
+    if not isinstance(target, dict) or not parts:
+        return
+    head, *rest = parts
+    if not rest:
+        target.pop(head, None)
+    elif head in target:
+        _omit_path(target[head], rest)
 
 
 executor = DjangoAPIExecutor()

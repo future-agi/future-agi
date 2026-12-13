@@ -1,6 +1,5 @@
 import json
 
-from django.db.models import Q
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
@@ -22,6 +21,7 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
     parse_filter_list_payload,
 )
+from tracer.serializers.project import validate_project_move
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
@@ -33,20 +33,19 @@ from tracer.services.simulation_visibility import (
 from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.request_authority import project_queryset_for_request
 
 
 class TraceSerializer(serializers.ModelSerializer):
-    project = serializers.PrimaryKeyRelatedField(
-        queryset=Project.objects.all(), many=False
-    )
+    project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.none())
     project_version = serializers.PrimaryKeyRelatedField(
-        queryset=ProjectVersion.objects.all(),
+        queryset=ProjectVersion.objects.none(),
         many=False,
         required=False,
         allow_null=True,
     )
     session = serializers.PrimaryKeyRelatedField(
-        queryset=TraceSession.objects.all(),
+        queryset=TraceSession.objects.none(),
         many=False,
         required=False,
         allow_null=True,
@@ -70,62 +69,14 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        request = self.context.get("request")
-        if not request:
-            return
-
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
-        if not organization:
-            return
-
-        project_scope = Q(organization=organization)
-        related_project_scope = Q(project__organization=organization)
-        workspace = getattr(request, "workspace", None)
-        if workspace:
-            if getattr(workspace, "is_default", False):
-                project_scope &= (
-                    Q(workspace=workspace)
-                    | Q(
-                        workspace__is_default=True, workspace__organization=organization
-                    )
-                    | Q(workspace__isnull=True)
-                )
-                related_project_scope &= (
-                    Q(project__workspace=workspace)
-                    | Q(
-                        project__workspace__is_default=True,
-                        project__workspace__organization=organization,
-                    )
-                    | Q(project__workspace__isnull=True)
-                )
-            else:
-                project_scope &= Q(workspace=workspace)
-                related_project_scope &= Q(project__workspace=workspace)
-
-        project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
-        )
-
-        project_version_manager = getattr(
-            ProjectVersion, "no_workspace_objects", ProjectVersion.objects
-        )
-        self.fields["project_version"].queryset = project_version_manager.filter(
-            related_project_scope,
-            project__deleted=False,
-            deleted=False,
-        )
-
-        trace_session_manager = getattr(
-            TraceSession, "no_workspace_objects", TraceSession.objects
-        )
-        self.fields["session"].queryset = trace_session_manager.filter(
-            related_project_scope,
-            project__deleted=False,
-            deleted=False,
-        )
+        # References resolve only within the projects the request can read now;
+        # without a request they resolve to nothing.
+        projects = project_queryset_for_request(self.context.get("request"))
+        self.fields["project"].queryset = projects.using("default")
+        versions = ProjectVersion.no_workspace_objects.using("default")
+        sessions = TraceSession.no_workspace_objects.using("default")
+        self.fields["project_version"].queryset = versions.filter(project__in=projects)
+        self.fields["session"].queryset = sessions.filter(project__in=projects)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -150,6 +101,7 @@ class TraceSerializer(serializers.ModelSerializer):
                 {"session": "Session must belong to the selected project."}
             )
 
+        validate_project_move(instance, attrs.get("project"))
         return attrs
 
 
@@ -442,7 +394,9 @@ class TraceObserveListResultSerializer(serializers.Serializer):
         child=serializers.DictField(child=JsonValueField(allow_null=True)),
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
-            "a detail eval_rollup separately selects the latest completed row per span."
+            "a detail eval_rollup separately selects the latest completed row per span. "
+            "Rows also include an `issues` list of linked Error Feed issue summaries "
+            "(cluster_id, title, severity, status, origin_span_id, symptom_span_id)."
         ),
     )
     config = TraceObserveColumnConfigSerializer(many=True)
@@ -725,6 +679,16 @@ class TraceDetailQuerySerializer(RunScopeQueryMixin):
 
     project_id = serializers.UUIDField(
         required=False, help_text=_DETAIL_PROJECT_ID_HELP
+    )
+    cluster_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        help_text=(
+            "Optional Error Feed issue cluster ID to focus causal key-path "
+            "annotations when a trace has multiple linked issues."
+        ),
     )
 
     def validate(self, attrs):
@@ -1283,6 +1247,17 @@ class TraceDetailSpanSerializer(serializers.Serializer):
     annotations = serializers.ListField(child=serializers.JSONField(), required=False)
 
 
+class TraceErrorFeedIssueSerializer(serializers.Serializer):
+    """Compact Error Feed issue linked to a trace."""
+
+    cluster_id = serializers.CharField()
+    title = serializers.CharField()
+    severity = serializers.CharField()
+    status = serializers.CharField()
+    origin_span_id = serializers.CharField(required=False, allow_null=True)
+    symptom_span_id = serializers.CharField(required=False, allow_null=True)
+
+
 class TraceDetailResultSerializer(serializers.Serializer):
     """Envelope payload for the trace-detail endpoint (CH-assembled)."""
 
@@ -1292,6 +1267,8 @@ class TraceDetailResultSerializer(serializers.Serializer):
     cost_coverage = CostCoverageSerializer(required=False)
     capture_coverage = CaptureCoverageSerializer(required=False)
     graph = serializers.JSONField()
+    issues = TraceErrorFeedIssueSerializer(many=True, required=False)
+    active_cluster_id = serializers.CharField(required=False)
 
 
 class TraceDetailResponseSerializer(serializers.Serializer):

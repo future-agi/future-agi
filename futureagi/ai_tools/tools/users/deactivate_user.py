@@ -35,8 +35,16 @@ class DeactivateUserTool(BaseTool):
             membership_level,
         )
         from accounts.views.workspace_management import clear_user_redis_cache
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -49,7 +57,9 @@ class DeactivateUserTool(BaseTool):
             )
 
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(
+                id=params.user_id, id__in=org_member_user_ids(org)
+            )
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 

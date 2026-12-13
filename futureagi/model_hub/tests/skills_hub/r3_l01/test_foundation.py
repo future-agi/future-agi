@@ -160,7 +160,7 @@ def test_issuance_replay_never_returns_or_stores_secret(human, published):
             }
         ],
         "binding_ids": [],
-        "expires_at": (timezone.now() + timedelta(days=1)).isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
     }
     response = human.post(
         BASE + "contexts/credentials/",
@@ -178,6 +178,8 @@ def test_issuance_replay_never_returns_or_stores_secret(human, published):
         HTTP_IDEMPOTENCY_KEY=operation,
     )
     assert replay.status_code == 200
+    assert HubSkillContextCredential.objects.count() == 1
+    assert replay.data["result"]["secret_available"] is False
     assert replay.data["result"]["secret"] is None
     assert replay.data["result"]["id"] == first["id"]
     assert first["secret"] not in json.dumps(

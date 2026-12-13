@@ -65,7 +65,9 @@ export const getHarnessJob = async (id, { eventsAfter } = {}) =>
   (
     await axios.get(
       jobPath(id),
-      eventsAfter ? { params: { events_after: eventsAfter } } : {},
+      eventsAfter !== undefined
+        ? { params: { events_after: eventsAfter } }
+        : {},
     )
   ).data;
 // The contract marks this endpoint runtimeRequestValidation: true against

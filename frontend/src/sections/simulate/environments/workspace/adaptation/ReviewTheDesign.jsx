@@ -512,27 +512,6 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
           ) : (
             <StatusBadge status={notMade ? "completed" : design.state} />
           ))}
-        <Stack
-          direction="row"
-          spacing={0.5}
-          alignItems="center"
-          sx={{
-            px: 0.75,
-            py: 0.25,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 0.5,
-          }}
-        >
-          <Iconify
-            icon="solar:copy-linear"
-            width={12}
-            sx={{ color: "text.secondary" }}
-          />
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Runs: Live
-          </Typography>
-        </Stack>
         <Box flex={1} />
         <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.cancel}>
           <Button

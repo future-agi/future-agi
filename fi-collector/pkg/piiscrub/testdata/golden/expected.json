@@ -63,7 +63,7 @@
     },
     "attr-event-choice-01": {
       "scrubbed": {
-        "gen_ai.choice": "{\"message\": {\"content\": \"reply to user@example.com\"}}"
+        "gen_ai.choice": "{\"message\": {\"content\": \"reply to <EMAIL_ADDRESS>\"}}"
       }
     },
     "attr-list-value-01": {
@@ -78,7 +78,7 @@
     },
     "attr-media-01": {
       "scrubbed": {
-        "input.value": "data:image/png;base64,AAAA user@example.com"
+        "input.value": "data:image/png;base64,AAAA <EMAIL_ADDRESS>"
       }
     },
     "attr-messages-input-01": {
@@ -104,7 +104,7 @@
     "attr-noncontent-01": {
       "scrubbed": {
         "input.mime_type": "user@example.com",
-        "llm.model_name": "user@example.com",
+        "llm.model_name": "<EMAIL_ADDRESS>",
         "openinference.span.kind": "LLM",
         "service.name": "user@example.com"
       }
@@ -2673,19 +2673,19 @@
       ]
     },
     "value-media-audio-01": {
-      "scrubbed": "data:audio/wav;base64,UklGR user@example.com 212-555-0123"
+      "scrubbed": "data:audio/wav;base64,UklGR <EMAIL_ADDRESS> <PHONE_NUMBER>"
     },
     "value-media-image-01": {
-      "scrubbed": "data:image/png;base64,AAAA user@example.com"
+      "scrubbed": "data:image/png;base64,AAAA <EMAIL_ADDRESS>"
     },
     "value-media-in-json-01": {
-      "scrubbed": "[\"data:image/png;base64,x user@example.com\", \"<EMAIL_ADDRESS>\"]"
+      "scrubbed": "[\"data:image/png;base64,x <EMAIL_ADDRESS>\", \"<EMAIL_ADDRESS>\"]"
     },
     "value-media-leading-space-01": {
       "scrubbed": " data:image/png;base64,AAAA <EMAIL_ADDRESS>"
     },
     "value-media-octet-01": {
-      "scrubbed": "data:application/octet-streamXYZ user@example.com"
+      "scrubbed": "data:application/octet-streamXYZ <EMAIL_ADDRESS>"
     },
     "value-media-text-01": {
       "scrubbed": "data:text/plain,<EMAIL_ADDRESS>"
@@ -2694,7 +2694,7 @@
       "scrubbed": "DATA:image/png;base64,AAAA <EMAIL_ADDRESS>"
     },
     "value-media-video-01": {
-      "scrubbed": "data:video/mp4;base64,AAAA 4111 1111 1111 1111"
+      "scrubbed": "data:video/mp4;base64,AAAA <CREDIT_CARD>"
     },
     "value-messages-blocks-01": {
       "scrubbed": "[{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"call <PHONE_NUMBER> or ip <IP_ADDRESS>\"}]}]"

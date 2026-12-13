@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 
-import { runOutcome } from "./trace/traceTable.constants";
+import { callRowOutcome, isCallNotStarted } from "./trace/traceTable.constants";
 
 /**
  * The drawer header's one-line summary of the open call: its outcome, then
@@ -9,8 +9,12 @@ import { runOutcome } from "./trace/traceTable.constants";
  * landed.
  */
 export default function CallHeadline({ task }) {
-  const outcome = runOutcome(task.status);
-  const rest = [task.sourceScenario, task.persona].filter(Boolean);
+  const outcome = callRowOutcome(task);
+  const rest = [
+    isCallNotStarted(task) && "Not charged",
+    task.sourceScenario,
+    task.persona,
+  ].filter(Boolean);
   const full = [outcome.label, ...rest].join(" · ");
   return (
     <Typography
@@ -35,6 +39,7 @@ export default function CallHeadline({ task }) {
 CallHeadline.propTypes = {
   task: PropTypes.shape({
     status: PropTypes.string,
+    failureCode: PropTypes.string,
     sourceScenario: PropTypes.string,
     persona: PropTypes.string,
   }).isRequired,
