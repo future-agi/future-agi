@@ -328,7 +328,8 @@ func ErrGuardrailUnavailable(message string) *APIError {
 // upstream error that quotes one reaches the caller without it on every
 // route, not only those that withhold such an error whole. The metadata's
 // strings, which repeat the provider's type and code as provider_type and
-// provider_code, have their URL credentials removed (RedactErrorMetadata).
+// provider_code, lose their URL credentials and every registered value the
+// same way (RedactErrorMetadata).
 func WriteError(w http.ResponseWriter, err *APIError) {
 	if guarded, ok := w.(interface{ GuardrailError(*APIError) *APIError }); ok {
 		err = guarded.GuardrailError(err)
@@ -403,10 +404,11 @@ type metadataRef struct {
 
 // RedactErrorMetadata is an error's metadata as a client may see it: every
 // string the client would read in it, however deep, with its URL credentials
-// removed (RedactCredentials). A provider's error type and code reach the
-// metadata (provider_type, provider_code) as the provider wrote them, a
-// provider's error detail can be relayed whole, and a provider can echo the
-// URL it was called with, key and all, in any of it.
+// and every value registered with AddConfigSecrets removed (RedactForCaller).
+// A provider's error type and code reach the metadata (provider_type,
+// provider_code) as the provider wrote them, a provider's error detail can be
+// relayed whole, and a provider can echo the URL it was called with, key and
+// all, or quote a configured credential, in any of it.
 //
 // What a client sees of the metadata is its JSON encoding, so that is what is
 // read. Metadata built of strings, numbers, booleans, map[string]any,
@@ -459,7 +461,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		uint, uint8, uint16, uint32, uint64, float32, float64:
 		return v, false, nil
 	case string:
-		if r := RedactCredentials(val); r != val {
+		if r := RedactForCaller(val); r != val {
 			return r, true, nil
 		}
 		return v, false, nil
@@ -467,7 +469,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		// JSON writes a byte slice as base64, which hides a credential from
 		// a walk of the encoding but not from a client that decodes it. Its
 		// text is redacted instead, and it is still written as base64.
-		if r := RedactCredentials(string(val)); r != string(val) {
+		if r := RedactForCaller(string(val)); r != string(val) {
 			return []byte(r), true, nil
 		}
 		return v, false, nil
@@ -476,7 +478,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		// depth.
 		var out map[string]string
 		for k, s := range val {
-			if r := RedactCredentials(s); r != s {
+			if r := RedactForCaller(s); r != s {
 				if out == nil {
 					out = make(map[string]string, len(val))
 					for k2, v2 := range val {
@@ -493,7 +495,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 	case []string:
 		var out []string
 		for i, s := range val {
-			if r := RedactCredentials(s); r != s {
+			if r := RedactForCaller(s); r != s {
 				if out == nil {
 					out = append([]string(nil), val...)
 				}
@@ -614,8 +616,8 @@ var (
 )
 
 // metadataBytesHoldCredential reports whether a byte slice that encoding/json
-// would write as base64 in rv holds a credential (RedactCredentials changes
-// its text). It goes where encoding/json goes: not into a value that writes
+// would write as base64 in rv holds a credential (RedactForCaller changes its
+// text). It goes where encoding/json goes: not into a value that writes
 // its own encoding with MarshalJSON or MarshalText (that encoding is walked
 // afterwards), nor into unexported or "-" struct fields. depth counts the
 // JSON levels rv sits at, and nesting deeper than maxErrorMetadataDepth is an
@@ -659,7 +661,7 @@ func metadataBytesHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 		}
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			text := string(rv.Bytes())
-			return RedactCredentials(text) != text, nil
+			return RedactForCaller(text) != text, nil
 		}
 		ref := metadataRef{ptr: rv.Pointer(), len: rv.Len(), kind: reflect.Slice}
 		if seen[ref] {
