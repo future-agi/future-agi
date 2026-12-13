@@ -84,6 +84,10 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # An agent step's detail carries its raw port payloads and error message,
     # and is polled while the step runs.
     "/agent-playground/executions/*/nodes/",
+    # A graph run's detail carries the run's input and output payloads and each
+    # step's error message, nested sub-graph runs included, and is polled while
+    # the run is in progress.
+    "/agent-playground/graphs/*/executions/*/",
     # Span and trace tag update routes carry user-defined tag payloads and responses.
     "/tracer/observation-span/update-tags/",
     "/tracer/trace/*/tags/",
