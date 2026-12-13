@@ -94,22 +94,27 @@ def _nested_value(value, prefix):
     return cleaned, cleaned is not value
 
 
-# A JSON value as the json module reads one: an object, a list, text, a number,
-# or one of the words true, false, null, NaN and Infinity.
+# The start of JSON text holding an object, a list or a quoted string: "{", a
+# double quote, or "[" and then, after optional whitespace, "{", "[", a double
+# quote, or a scalar followed by optional whitespace and then "," or "]". A
+# scalar is a number as the json module reads one, or one of the words true,
+# false, null, NaN, Infinity and -Infinity. So a number or a word that runs on
+# into other text, as in "[0x1f]", "[nullable]" or "[2026-12-13 05:16:00]",
+# does not count. The collector checks the same (looksLikeJSON and
+# opensJSONValue in fi-collector/pkg/adapter/file_read_holders.go).
 _JSON_VALUE_START = re.compile(
-    r'(?:[\[{"\-0-9]|(?:true|false|null|NaN|Infinity)(?![A-Za-z0-9_]))'
+    r'[{"]|\[\s*(?:[{\["]'
+    r"|(?:-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|NaN|-?Infinity)"
+    r"\s*[,\]])"
 )
 
 
 def _looks_like_json(text):
     """Whether *text* starts as JSON text holding an object, a list or a quoted
-    string does: text cut short, quoted, or encoded more than twice. A list
-    counts when it opens with a JSON value, so a log line such as
-    ``[INFO] ...`` does not. NUL characters are ignored."""
-    text = text.replace("\x00", "").lstrip()
-    if text[:1] in ("{", '"'):
-        return True
-    return text[:1] == "[" and bool(_JSON_VALUE_START.match(text[1:].lstrip()))
+    string does (``_JSON_VALUE_START``): text cut short, quoted, or encoded more
+    than twice. A log line such as ``[INFO] ...`` does not. NUL characters and
+    leading whitespace are ignored."""
+    return bool(_JSON_VALUE_START.match(text.replace("\x00", "").lstrip()))
 
 
 def _nested_text(text, prefix):

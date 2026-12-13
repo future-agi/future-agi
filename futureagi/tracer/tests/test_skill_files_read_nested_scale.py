@@ -594,6 +594,7 @@ def test_lists_opening_with_any_value_and_separators_are_checked_by_the_writers(
         "custom.nan_first": "[NaN, " + evidence + "]",
         "custom.cut_number_first": "[0, " + evidence[:-2],
         "custom.log": "[INFO] files_read: 3 files",
+        "custom.timestamp_log": "[2026-12-13 05:16:00] files_read: 3 files",
         "custom.label": "[note] files_read is listed",
         "kept": "yes",
     }
@@ -605,5 +606,6 @@ def test_lists_opening_with_any_value_and_separators_are_checked_by_the_writers(
         assert json.loads(stored["custom.number_first"]) == [0, {"load": "kept"}]
         assert "custom.cut_number_first" not in stored
         assert stored["custom.log"] == held["custom.log"]
+        assert stored["custom.timestamp_log"] == held["custom.timestamp_log"]
         assert stored["custom.label"] == held["custom.label"]
         assert stored["kept"] == "yes"

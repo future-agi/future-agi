@@ -179,8 +179,9 @@ func readJSONText(text string) (any, bool, bool) {
 // looksLikeJSON reports whether text starts as JSON text holding an object, a
 // list or a quoted string does, after leading whitespace and with NUL
 // characters ignored: text cut short, quoted, or encoded more than twice. A list
-// counts when it opens with a JSON value (opensJSONValue), so a log line such
-// as "[INFO] ..." does not. The Python checks (_looks_like_json) test the same.
+// counts when it opens as a list of JSON values does (opensJSONValue), so a log
+// line such as "[INFO] ..." or "[2026-12-13 05:16:00] ..." does not. The Python
+// checks (_looks_like_json) test the same.
 func looksLikeJSON(text string) bool {
 	text = strings.TrimLeftFunc(strings.ReplaceAll(text, "\x00", ""), pythonSpace)
 	if text == "" {
@@ -195,29 +196,74 @@ func looksLikeJSON(text string) bool {
 	return false
 }
 
-// opensJSONValue reports whether text starts with a JSON value as Python's json
-// module reads one: an object, a list, text, a number, or one of the words
-// true, false, null, NaN and Infinity.
+// opensJSONValue reports whether text, what follows the "[" of a list and any
+// whitespace after it, opens with a JSON value as Python's json module reads
+// one: with "{", "[" or a double quote, or with a scalar (jsonScalarLength)
+// followed by optional whitespace and then "," or "]". A number or a word that
+// runs on into other text, as in "[0x1f]" or "[nullable]", does not count.
 func opensJSONValue(text string) bool {
 	if text == "" {
 		return false
 	}
-	if c := text[0]; c == '{' || c == '[' || c == '"' || c == '-' || (c >= '0' && c <= '9') {
+	switch text[0] {
+	case '{', '[', '"':
 		return true
 	}
-	for _, word := range []string{"true", "false", "null", "NaN", "Infinity"} {
-		if strings.HasPrefix(text, word) {
-			rest := text[len(word):]
-			if rest == "" || !isWordByte(rest[0]) {
-				return true
-			}
-		}
+	n := jsonScalarLength(text)
+	if n == 0 {
+		return false
 	}
-	return false
+	rest := strings.TrimLeftFunc(text[n:], pythonSpace)
+	return rest != "" && (rest[0] == ',' || rest[0] == ']')
 }
 
-func isWordByte(c byte) bool {
-	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+// The words Python's json module reads as JSON values.
+var jsonWords = []string{"true", "false", "null", "NaN", "Infinity", "-Infinity"}
+
+// jsonScalarLength returns the length of the JSON scalar that text starts with,
+// or 0 when it starts with none: one of jsonWords, or a number made of an
+// optional "-", digits, an optional "." and digits, and an optional "e" or "E"
+// with an optional sign and digits. A "." or an exponent that is not followed
+// by a digit is not part of the number.
+func jsonScalarLength(text string) int {
+	for _, word := range jsonWords {
+		if strings.HasPrefix(text, word) {
+			return len(word)
+		}
+	}
+	i := 0
+	if text != "" && text[0] == '-' {
+		i = 1
+	}
+	digits := skipDigits(text, i)
+	if digits == i {
+		return 0
+	}
+	i = digits
+	if i < len(text) && text[i] == '.' {
+		if fraction := skipDigits(text, i+1); fraction > i+1 {
+			i = fraction
+		}
+	}
+	if i < len(text) && (text[i] == 'e' || text[i] == 'E') {
+		j := i + 1
+		if j < len(text) && (text[j] == '+' || text[j] == '-') {
+			j++
+		}
+		if exponent := skipDigits(text, j); exponent > j {
+			i = exponent
+		}
+	}
+	return i
+}
+
+// skipDigits returns the index of the first byte at or after i in text that is
+// not an ASCII digit.
+func skipDigits(text string, i int) int {
+	for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+		i++
+	}
+	return i
 }
 
 // pythonSpace reports whether r is whitespace to Python's str.lstrip:

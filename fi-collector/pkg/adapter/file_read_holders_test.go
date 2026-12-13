@@ -967,6 +967,7 @@ func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
 		"after a separator Python strips": "\x1c" + cut,
 		"after a NUL character":           "\x00" + cut,
 		"a list opening with a number":    "[0, " + cut,
+		"a list opening with 1":           "[1, " + cut,
 		"a list opening with a word":      "[ true, " + cut,
 		"a list opening with NaN":         "[NaN, " + evidence + "]",
 		"quoted prose":                    `"see files_read"`,
@@ -998,6 +999,8 @@ func TestSplitKeepsProseThatMentionsTheNamespace(t *testing.T) {
 		"[INFO] files_read: 3 files",
 		"[note] files_read is listed",
 		"[nullable] files_read",
+		"[2026-12-13 05:16:00] files_read: 3 files",
+		"[0x1f] files_read",
 	} {
 		t.Run(text, func(t *testing.T) {
 			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
