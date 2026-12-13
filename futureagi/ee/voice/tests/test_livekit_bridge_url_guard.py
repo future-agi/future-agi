@@ -105,6 +105,9 @@ def fake_livekit_runtime(monkeypatch):
 
     rtc = types.SimpleNamespace(
         Room=_FakeRoom,
+        Track=type("Track", (), {}),
+        RemoteTrackPublication=type("RemoteTrackPublication", (), {}),
+        RemoteParticipant=type("RemoteParticipant", (), {}),
         RemoteAudioTrack=type("RemoteAudioTrack", (), {}),
         TrackSource=types.SimpleNamespace(SOURCE_MICROPHONE="mic"),
         ParticipantKind=types.SimpleNamespace(PARTICIPANT_KIND_SIP="sip"),

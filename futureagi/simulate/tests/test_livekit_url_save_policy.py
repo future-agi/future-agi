@@ -113,7 +113,9 @@ def test_serializers_reject_disallowed_livekit_urls(monkeypatch, bad_url):
     assert not edit_s.is_valid(), bad_url
     assert "livekit_url" in edit_s.errors, bad_url
 
-    model_s = AgentDefinitionSerializer(data=_voice_payload(bad_url))
+    model_payload = _voice_payload(bad_url)
+    model_payload.pop("commit_message", None)
+    model_s = AgentDefinitionSerializer(data=model_payload)
     assert not model_s.is_valid(), bad_url
     assert "livekit_url" in model_s.errors, bad_url
 

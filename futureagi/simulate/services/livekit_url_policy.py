@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import ssl
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -362,10 +363,12 @@ def create_livekit_aiohttp_session(
 ) -> ClientSession:
     """Build an aiohttp session pinned to validated LiveKit addresses."""
     resolver = LiveKitAddressResolver(allow_private=allow_private, plain=plain)
-    connector = TCPConnector(resolver=resolver)
+    connector = TCPConnector(
+        resolver=resolver,
+        ssl=ssl.create_default_context(),
+    )
     return ClientSession(
         timeout=ClientTimeout(total=60),
         connector=connector,
         trace_configs=[refuse_livekit_redirects()],
-        trust_env=False,
     )
