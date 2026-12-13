@@ -458,6 +458,34 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
                 activity.logger.error(error_msg)
                 return PrepareCallOutput(is_outbound=is_outbound, error=error_msg)
 
+        # Enforce platform dial destination policy on phone/SIP calls before
+        # acquiring a phone slot or initiating a call (covers LiveKit SIP & Vapi).
+        if connection_type is None:
+            dial_target = to_number or client_phone_number
+            if dial_target:
+                from simulate.services.phone_telephony import dial_destination_error
+
+                cleaned = str(dial_target).strip()
+                digits = "".join(ch for ch in cleaned if ch.isdigit())
+                if not digits:
+                    normalized_target = cleaned
+                elif cleaned.startswith("+"):
+                    normalized_target = f"+{digits}"
+                elif len(digits) == 10:
+                    normalized_target = f"+1{digits}"
+                else:
+                    normalized_target = f"+{digits}"
+                if destination_error := dial_destination_error(normalized_target):
+                    activity.logger.error(
+                        "Refusing call %s to disallowed destination: %s",
+                        input.call_id,
+                        destination_error,
+                    )
+                    return PrepareCallOutput(
+                        is_outbound=is_outbound,
+                        error=destination_error,
+                    )
+
         activity.logger.info(
             f"Prepared call {input.call_id}: is_outbound={is_outbound}, "
             f"to_number={to_number}, client_provider={client_uses_own_provider}, "

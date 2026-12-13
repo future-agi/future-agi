@@ -4969,6 +4969,36 @@ class TestBuildVoiceRunnerJob:
         assert t["sip_number"] == "+15550009999"
         assert t["sip_call_to"] == "+15551230000"
 
+    @pytest.mark.parametrize(
+        "bad_phone",
+        ["not-e164", "+447911123456", "+18765551234", "+19005551234"],
+        ids=["invalid_e164", "unsupported_country", "blocked_1876", "blocked_1900"],
+    )
+    def test_sip_outbound_refuses_invalid_or_disallowed_contact_number(
+        self, organization, workspace, simulator_agent, bad_phone
+    ):
+        from django.test import override_settings
+
+        from simulate.services.hosted_runner import HostedRunnerBuildError
+
+        agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone=bad_phone,
+            inbound=True,
+        )
+        with (
+            override_settings(
+                LIVEKIT_OUTBOUND_TRUNK_ID="ST_trunk",
+                PSTN_CALLER_NUMBER="+15550009999",
+                PLATFORM_DIAL_ALLOWED_PREFIXES=["+1"],
+                PLATFORM_DIAL_BLOCKED_PREFIXES=["+1876", "+1900"],
+            ),
+            pytest.raises(HostedRunnerBuildError),
+        ):
+            self._build(organization, workspace, simulator_agent, agent)
+
     def test_builds_sip_inbound_job_no_did_at_build(
         self, organization, workspace, simulator_agent
     ):
