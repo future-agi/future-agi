@@ -45,6 +45,7 @@ def _platform_receipt(attempt, key: str, code: str) -> None:
 @pytest.mark.django_db
 def test_platform_receipt_settles_a_call_only_when_asked(organization):
     attempt = _delivered_run(organization, "settle-flag", receipts=1)
+    attempt.job.refresh_from_db()
     _platform_receipt(attempt, "scenario-2:0", "result_not_received")
 
     # A retry still reruns the interrupted call.
@@ -106,6 +107,8 @@ def test_stop_seal_wait_does_not_spin_on_a_result_not_received_receipt(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     monkeypatch.setattr(
         gateway, "_recover_offline_delivery", lambda _attempt, **_kwargs: False
     )
