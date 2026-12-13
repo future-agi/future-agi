@@ -5,7 +5,6 @@ import { LoadingButton } from "@mui/lab";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -14,6 +13,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import CustomModelDropdown from "src/components/custom-model-dropdown/CustomModelDropdown";
 import { HttpVariantEditor } from "src/sections/experiment-detail-classic/ClassicRerunAction";
 import { useExperimentDetail } from "src/api/develop/runs";
@@ -366,7 +366,7 @@ export default function PersistedRerunWithChangesDialog({
     }
   }, [experimentId, starts, onClose]);
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       // While the request is in flight Escape and the backdrop wait for its
       // answer, which is kept outside the dialog either way.
@@ -443,7 +443,7 @@ export default function PersistedRerunWithChangesDialog({
           </DialogActions>
         </>
       )}
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -192,7 +192,7 @@ const CustomHeader = (props) => {
         {sortable && (
           <Iconify
             className="sort-hint"
-            icon={sort === "asc" ? "mdi:arrow-up" : "mdi:arrow-down"}
+            icon={sort === "asc" ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
             width={14}
             sx={{
               color: sort ? "primary.main" : "text.disabled",

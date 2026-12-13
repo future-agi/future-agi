@@ -184,7 +184,7 @@ const ConfigDiffView = ({ runs, defaultA, defaultB }) => {
                 typography="s3"
                 color="text.secondary"
                 fontWeight={600}
-                sx={{ textTransform: "uppercase", letterSpacing: 0.4 }}
+                sx={{ letterSpacing: 0.4 }}
               >
                 {g.title}
               </Typography>

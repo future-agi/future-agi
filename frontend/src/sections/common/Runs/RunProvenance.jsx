@@ -343,8 +343,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
                 gap={0.5}
                 sx={{
                   px: 0.75,
-                  height: 22,
-                  borderRadius: 0.5,
+                    borderRadius: 0.5,
                   border: "1px solid",
                   borderColor: t.warning ? "warning.main" : "divider",
                 }}
@@ -444,7 +443,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
                     <Button
                       size="small"
                       disabled
-                      sx={{ minWidth: 0, px: 0.5, height: 22 }}
+                      sx={{ minWidth: 0, px: 0.5 }}
                     >
                       Open
                     </Button>
@@ -658,7 +657,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
               size="small"
               label={version.text}
               variant="outlined"
-              sx={{ height: 20, typography: "s3" }}
+              sx={{ typography: "s3" }}
             />
           ) : null}
         </Stack>
@@ -707,7 +706,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
                 startIcon={<Iconify icon="solar:restart-linear" width={16} />}
                 onClick={rerun}
                 disabled={!runId}
-                sx={{ whiteSpace: "nowrap", flexShrink: 0, height: 28 }}
+                sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
               >
                 {VOCAB.RERUN_WITH_CHANGES}
               </Button>
@@ -732,7 +731,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
             component={RouterLink}
             to={`/dashboard/observe/${traceProject}/llm-tracing`}
             endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
-            sx={{ height: 28, whiteSpace: "nowrap", flexShrink: 0 }}
+            sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
           >
             Trace project
           </Button>
@@ -851,7 +850,6 @@ export default function RunProvenance({
               }
               label={c.text}
               sx={{
-                height: 22,
                 typography: "s3",
                 maxWidth: 200,
                 flexShrink: i === 0 ? 0 : 1,
@@ -868,7 +866,7 @@ export default function RunProvenance({
             onClick={open}
             label={`+${rest}`}
             aria-label={`${rest} more: open what this run used`}
-            sx={{ height: 22, typography: "s3", flexShrink: 0 }}
+            sx={{ typography: "s3", flexShrink: 0 }}
           />
         ) : null}
         {popover}

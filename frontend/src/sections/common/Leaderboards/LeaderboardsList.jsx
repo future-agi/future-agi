@@ -299,7 +299,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           setAnchor(e.currentTarget);
         }}
       >
-        <Iconify icon="mdi:dots-vertical" width={18} />
+        <Iconify icon="solar:menu-dots-linear" width={18} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -360,7 +360,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
             close();
             onDelete(board);
           }}
-          sx={{ color: "error.main" }}
+          
         >
           <ListItemIcon sx={{ color: "inherit" }}>
             <Iconify icon="solar:trash-bin-trash-linear" width={16} />
@@ -526,7 +526,7 @@ function ListViewButton({ layout }) {
         aria-haspopup="dialog"
         aria-expanded={Boolean(anchor)}
         onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
+        startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
         View
@@ -811,7 +811,7 @@ export default function LeaderboardsList() {
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon="eva:search-fill"
+                      icon="solar:magnifer-bold"
                       sx={{ color: "text.secondary" }}
                     />
                   </InputAdornment>
@@ -828,7 +828,7 @@ export default function LeaderboardsList() {
                           searchRef.current?.focus();
                         }}
                       >
-                        <Iconify icon="mingcute:close-line" width={16} />
+                        <Iconify icon="solar:close-circle-linear" width={16} />
                       </IconButton>
                     ) : (
                       !phone && <KeyCap>/</KeyCap>
@@ -1066,7 +1066,6 @@ export default function LeaderboardsList() {
                   typography: "s3",
                   color: "text.secondary",
                   gap: 0.5,
-                  textTransform: "none",
                 }}
               >
                 Press <KeyCap>?</KeyCap> for shortcuts

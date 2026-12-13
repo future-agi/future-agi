@@ -295,7 +295,7 @@ export default function TaskExecutionFields({ control, disabled = false }) {
         }}
       >
         <Iconify
-          icon={open ? "eva:chevron-down-fill" : "eva:chevron-right-fill"}
+          icon={open ? "solar:alt-arrow-down-bold" : "solar:alt-arrow-right-bold"}
           width={16}
         />
         <Typography variant="m3">Run condition</Typography>
@@ -408,7 +408,7 @@ export default function TaskExecutionFields({ control, disabled = false }) {
                       <Tooltip title="A number, true or false, or text. To match a number as text, put it in quotes. For a Pass result, choose equal to with value true.">
                         <span style={{ display: "inline-flex" }}>
                           <Iconify
-                            icon="eva:info-outline"
+                            icon="solar:info-circle-linear"
                             width={16}
                             aria-label="More about this value"
                           />

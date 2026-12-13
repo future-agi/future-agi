@@ -4,7 +4,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -15,6 +14,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "src/components/snackbar";
 import {
   NAME_ERROR,
@@ -183,7 +183,7 @@ const CustomColumnDialog = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       PaperProps={{ sx: { width: 600, maxWidth: "calc(100vw - 32px)" } }}
@@ -380,7 +380,7 @@ const CustomColumnDialog = ({
           Save column
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

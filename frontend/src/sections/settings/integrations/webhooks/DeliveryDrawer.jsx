@@ -118,7 +118,7 @@ export default function DeliveryDrawer({ deliveryId, endpoint, onClose }) {
             {d ? `${d.event_type}${d.seq ? ` · #${d.seq}` : ""}` : "Delivery"}
           </Typography>
           <IconButton aria-label="Close" onClick={onClose}>
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-circle-linear" />
           </IconButton>
         </Stack>
         {isLoading && <Typography variant="body2">Loading…</Typography>}

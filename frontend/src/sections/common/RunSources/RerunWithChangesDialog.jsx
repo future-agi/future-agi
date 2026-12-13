@@ -9,7 +9,6 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -21,6 +20,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
@@ -373,7 +373,7 @@ function PrototypeRerunWithChangesDialog({
   const waitLabel = "Run";
   if (!run) return null;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth="sm"
@@ -397,7 +397,7 @@ function PrototypeRerunWithChangesDialog({
             {`Rerun ${run.label} with changes`}
           </Typography>
           <IconButton size="small" aria-label="Close" onClick={onClose}>
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-circle-linear" width={18} />
           </IconButton>
         </Stack>
         <Typography typography="s2" color="text.secondary" noWrap>
@@ -616,7 +616,7 @@ function PrototypeRerunWithChangesDialog({
           </span>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

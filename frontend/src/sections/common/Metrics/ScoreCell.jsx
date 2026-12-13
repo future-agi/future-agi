@@ -169,7 +169,7 @@ const ScoreCell = ({
                 flexShrink: 0,
               }}
             >
-              <Iconify icon="mdi:account-outline" width={14} />
+              <Iconify icon="solar:user-linear" width={14} />
             </Box>
           </CustomTooltip>
         )}

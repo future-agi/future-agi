@@ -137,7 +137,6 @@ function RailSelect({
                   size="small"
                   variant="outlined"
                   sx={{
-                    height: 18,
                     typography: "s3",
                     "& .MuiChip-label": { px: 0.75 },
                   }}
@@ -318,7 +317,6 @@ const WorkbenchRail = ({
                   mt: 0.75,
                   "& .MuiToggleButton-root": {
                     ...SEGMENTED_SX["& .MuiToggleButton-root"],
-                    px: 0.5,
                     whiteSpace: "nowrap",
                   },
                 }}
@@ -456,7 +454,6 @@ const WorkbenchRail = ({
                   flexWrap: "wrap",
                   "& .MuiToggleButton-root": {
                     ...SEGMENTED_SX["& .MuiToggleButton-root"],
-                    px: 1,
                   },
                 }}
               >

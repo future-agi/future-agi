@@ -50,8 +50,6 @@ const CustomSortChip = ({
       label={compact ? customSortShortLabel(parsed, def, runs) : label}
       onDelete={onClear}
       sx={{
-        height: 24,
-        borderRadius: 0.5,
         typography: "s2",
         flexShrink: 0,
         ...(tight

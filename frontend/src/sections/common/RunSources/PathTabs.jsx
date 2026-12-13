@@ -326,7 +326,7 @@ export function CopyLabelButton({
         <Iconify
           icon={copied ? "solar:check-linear" : "solar:copy-linear"}
           width={14}
-          sx={{ color: copied ? "green.600" : undefined }}
+          sx={{ color: copied ? "success.main" : undefined }}
         />
       }
       data-testid={testId}
@@ -459,11 +459,11 @@ export function RunWayChoice({ form, onForm, connected = false }) {
                 borderRadius: 0.75,
                 border: "1px solid",
                 borderColor: on ? "primary.main" : "divider",
-                bgcolor: on ? "purple.o5" : "transparent",
+                bgcolor: on ? "action.selected" : "transparent",
               }}
             >
               <Iconify
-                icon={on ? "mdi:radiobox-marked" : "mdi:radiobox-blank"}
+                icon={on ? "solar:record-circle-bold" : "solar:record-minimalistic-linear"}
                 width={18}
                 sx={{
                   color: on ? "primary.main" : "text.disabled",
@@ -1210,10 +1210,7 @@ export default function PathTabs({
           sx={{
             alignSelf: "flex-start",
             "& .MuiToggleButton-root": {
-              py: 0.25,
-              px: 1,
               typography: "s2",
-              textTransform: "none",
             },
           }}
         >
@@ -1321,10 +1318,7 @@ export default function PathTabs({
             aria-label="Language"
             sx={{
               "& .MuiToggleButton-root": {
-                py: 0.25,
-                px: 1,
                 typography: "s2",
-                textTransform: "none",
               },
             }}
           >

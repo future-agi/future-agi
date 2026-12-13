@@ -9,7 +9,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -21,6 +20,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import CustomTooltip from "src/components/tooltip";
 import { fmtCost } from "src/sections/common/format/fmt";
 import { useRunSourceCatalog } from "src/api/develop/r4";
@@ -57,7 +57,7 @@ function PromptField({ p, value, onChange, disabled }) {
       >
         {`Edit prompt · ${n} ${n === 1 ? "line" : "lines"}`}
       </Button>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={() => setOpen(false)}
         maxWidth="sm"
@@ -91,7 +91,7 @@ function PromptField({ p, value, onChange, disabled }) {
             Save prompt
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }

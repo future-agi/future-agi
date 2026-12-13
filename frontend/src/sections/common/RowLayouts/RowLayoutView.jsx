@@ -171,7 +171,7 @@ const RowLayoutView = ({ spec, columns, model, edit, renderer, controls }) => {
           >
             <Iconify
               icon={
-                showHidden ? "eva:chevron-down-fill" : "eva:chevron-right-fill"
+                showHidden ? "solar:alt-arrow-down-bold" : "solar:alt-arrow-right-bold"
               }
               width={16}
             />

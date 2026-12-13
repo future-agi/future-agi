@@ -126,9 +126,7 @@ const KindChip = ({ kind }) =>
       size="small"
       label={KIND_LABEL[kind]}
       sx={{
-        height: 20,
         typography: "s3",
-        fontWeight: 500,
         bgcolor: "action.hover",
         color: "text.secondary",
       }}
@@ -852,7 +850,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <Button
               size="small"
               color="inherit"
-              sx={{ fontWeight: 600 }}
+              
               onClick={() => {
                 closeSnackbar(key);
                 useVersionDialogs.getState().openSave(datasetId);
@@ -1227,7 +1225,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                     size="small"
                     label="expected_source = human_correction"
                     sx={{
-                      height: 20,
                       typography: "s3",
                       fontFamily: "monospace",
                       bgcolor: "action.hover",

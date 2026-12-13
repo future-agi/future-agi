@@ -25,10 +25,10 @@ import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
 // R3 G0 (B11): a 6 px verdict dot; the shape differs per tone so colour is
 // never the only signal (pass ● · fail ■ · flaky ◐ ring · error ○ red ring).
 export const VERDICT_DOT = Object.freeze({
-  pass: { color: "green.600", radius: "50%", ring: false, label: "Passed" },
-  fail: { color: "red.600", radius: "1px", ring: false, label: "Failed" },
-  flaky: { color: "amber.500", radius: "50%", ring: true, label: "Flaky" },
-  error: { color: "red.600", radius: "50%", ring: true, label: "Errored" },
+  pass: { color: "success.main", radius: "50%", ring: false, label: "Passed" },
+  fail: { color: "error.main", radius: "1px", ring: false, label: "Failed" },
+  flaky: { color: "warning.main", radius: "50%", ring: true, label: "Flaky" },
+  error: { color: "error.main", radius: "50%", ring: true, label: "Errored" },
   none: { color: "text.disabled", radius: "50%", ring: true, label: "Not run" },
 });
 
@@ -87,13 +87,13 @@ function CopyRunId({ runId, label, placement = "top" }) {
           border: "1px solid",
           borderColor: "divider",
           bgcolor: "background.paper",
-          color: copied ? "green.600" : "text.secondary",
+          color: copied ? "success.main" : "text.secondary",
           cursor: "pointer",
           opacity: copied ? 1 : 0,
           pointerEvents: copied ? "auto" : "none",
           transition: "opacity 120ms",
           zIndex: 1,
-          "&:hover": { color: copied ? "green.600" : "text.primary" },
+          "&:hover": { color: copied ? "success.main" : "text.primary" },
           "&:focus-visible": { opacity: 1, pointerEvents: "auto" },
         }}
       >
@@ -501,7 +501,6 @@ const RunChip = ({
               }}
               sx={{
                 typography: "s1",
-                color: item.danger ? "error.main" : undefined,
               }}
             >
               {item.icon && (

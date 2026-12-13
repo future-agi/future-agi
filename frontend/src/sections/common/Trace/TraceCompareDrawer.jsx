@@ -175,7 +175,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         }}
       >
         <Iconify
-          icon="mdi:compare-horizontal"
+          icon="solar:transfer-horizontal-linear"
           width={20}
           sx={{ color: "text.secondary" }}
         />
@@ -195,7 +195,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
           title="Close (Esc)"
         >
           <IconButton aria-label="Close" onClick={onClose} size="small">
-            <Iconify icon="mingcute:close-line" width={20} />
+            <Iconify icon="solar:close-circle-linear" width={20} />
           </IconButton>
         </CustomTooltip>
       </Stack>
@@ -230,7 +230,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         <Button
           variant="contained"
           size="small"
-          startIcon={<Iconify icon="mdi:folder-move-outline" width={16} />}
+          startIcon={<Iconify icon="solar:folder-path-connect-linear" width={16} />}
           onClick={() =>
             openAddData({
               source: {
@@ -247,7 +247,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         <Button
           variant="outlined"
           size="small"
-          startIcon={<Iconify icon="mdi:link-variant" width={16} />}
+          startIcon={<Iconify icon="solar:link-minimalistic-2-linear" width={16} />}
           onClick={() => {
             copyToClipboard(window.location.href);
             enqueueSnackbar("Link copied", { variant: "success" });

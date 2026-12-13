@@ -182,7 +182,7 @@ const ConfigDiffStrip = ({
           onClick={() => setPairOpen(true)}
           sx={{ p: 0.25 }}
         >
-          <Iconify icon="mdi:chevron-right" width={16} />
+          <Iconify icon="solar:alt-arrow-right-linear" width={16} />
         </IconButton>
       </Stack>
     );
@@ -548,7 +548,7 @@ const ConfigDiffStrip = ({
         <Button
           size="small"
           onClick={(e) => openChip(e, 0)}
-          endIcon={<Iconify icon="mdi:chevron-right" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           sx={{ ...linkButtonSx, "& .MuiButton-endIcon": { ml: 0.25 } }}
           data-testid="what-differs"
         >

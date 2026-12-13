@@ -31,7 +31,7 @@ function StubHeader({ title, onClose }) {
         {title}
       </Typography>
       <IconButton size="small" aria-label="Close" onClick={onClose}>
-        <Iconify icon="mdi:close" width={18} />
+        <Iconify icon="solar:close-circle-linear" width={18} />
       </IconButton>
     </Stack>
   );

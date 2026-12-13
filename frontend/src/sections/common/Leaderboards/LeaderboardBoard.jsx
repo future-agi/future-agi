@@ -500,8 +500,6 @@ export default function LeaderboardBoard({ id }) {
                 onClick={removeSources}
                 sx={{
                   maxWidth: "100%",
-                  height: "auto",
-                  minHeight: 28,
                   py: "4px",
                   whiteSpace: "normal",
                   overflowWrap: "anywhere",

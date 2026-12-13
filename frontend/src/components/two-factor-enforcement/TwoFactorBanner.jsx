@@ -103,7 +103,7 @@ export default function TwoFactorBanner() {
   if (blocked && !has2faEnabled) {
     if (isOn2faSetupRoute) {
       return (
-        <Alert severity="error" sx={{ borderRadius: 0 }}>
+        <Alert severity="error">
           <Typography variant="body2">
             Your organization requires two-factor authentication. Set up an
             authenticator app or passkey below to restore full access.

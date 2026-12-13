@@ -289,7 +289,7 @@ const MappingPane = ({
             unmapped ? "solar:danger-circle-linear" : "solar:check-circle-linear"
           }
           width={16}
-          sx={{ color: unmapped ? "warning.main" : "green.600", flexShrink: 0 }}
+          sx={{ color: unmapped ? "warning.main" : "success.main", flexShrink: 0 }}
         />
         <CustomTooltip show title={line} size="small" arrow>
           <Typography

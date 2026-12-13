@@ -398,7 +398,7 @@ export default function AudioLanes({
               icon={
                 phone
                   ? "solar:chat-round-line-linear"
-                  : "mdi:message-text-outline"
+                  : "solar:chat-square-linear"
               }
               text="Text only · not comparable on latency"
               tip="This run played the scenario as text, so there is no recording and no response gap to measure. Its transcript still lines up below."
@@ -407,7 +407,7 @@ export default function AudioLanes({
             <LaneNotice
               phone={phone}
               icon={
-                phone ? "solar:danger-triangle-linear" : "mdi:alert-outline"
+                phone ? "solar:danger-triangle-linear" : "solar:danger-triangle-linear"
               }
               color="warning"
               text={`Recording missing${call?.latency_source === "provider" ? " · latency reported by the provider" : ""}`}

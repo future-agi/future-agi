@@ -32,7 +32,7 @@ export default function TypedEvalPanel({
           </Typography>
           <Box sx={{ flex: 1 }} />
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="mingcute:close-line" width={18} />
+            <Iconify icon="solar:close-circle-linear" width={18} />
           </IconButton>
         </Stack>
         {open ? (

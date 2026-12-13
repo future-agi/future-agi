@@ -106,10 +106,8 @@ function ChoicesBlock({ choices, actions, onDone }) {
                   onClick={() => c.onChange?.(o.value)}
                   sx={{
                     typography: "s3",
-                    height: 24,
                     minWidth: 0,
                     px: 1,
-                    textTransform: "none",
                     ...(on ? {} : { borderColor: "divider" }),
                   }}
                 >
@@ -389,7 +387,7 @@ export default function ViewMenu({
         {button}
       </CustomTooltip>
       {inline ? (
-        <Paper variant="outlined" sx={{ width: 300, mt: 0.5, borderRadius: 1 }}>
+        <Paper variant="outlined" sx={{ width: 300, mt: 0.5 }}>
           <Box role="dialog" aria-label="View options" sx={{ pb: 0.5 }}>
             <ChoicesBlock choices={choices} actions={actions} />
             {density && (
@@ -412,9 +410,6 @@ export default function ViewMenu({
                         title={d.label}
                         sx={{
                           typography: "s3",
-                          py: 0.5,
-                          px: 0.5,
-                          textTransform: "none",
                         }}
                       >
                         {SHORT_DENSITY[d.value] ?? d.label}
@@ -669,9 +664,6 @@ export default function ViewMenu({
                         title={d.label}
                         sx={{
                           typography: "s3",
-                          py: 0.5,
-                          px: 0.5,
-                          textTransform: "none",
                         }}
                       >
                         {SHORT_DENSITY[d.value] ?? d.label}

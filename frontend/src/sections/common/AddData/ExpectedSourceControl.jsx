@@ -20,7 +20,7 @@ export const ProductionWarningChip = ({ text = PRODUCTION_WARNING }) => {
   return (
     <Chip
       size="small"
-      icon={<Iconify icon="mdi:alert-outline" width={14} />}
+      icon={<Iconify icon="solar:danger-triangle-linear" width={14} />}
       label={text}
       sx={{
                 py: 0.25,

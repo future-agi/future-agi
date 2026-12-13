@@ -75,7 +75,7 @@ const FieldRow = ({ field, two, views, onPatch }) => {
         {...sortable.listeners}
         sx={{ cursor: "grab", p: 0.5, color: "text.disabled" }}
       >
-        <Iconify icon="mdi:drag-vertical" width={18} />
+        <Iconify icon="solar:hamburger-menu-linear" width={18} />
       </IconButton>
       <IconButton
         size="small"
@@ -85,7 +85,7 @@ const FieldRow = ({ field, two, views, onPatch }) => {
         sx={{ p: 0.5 }}
       >
         <Iconify
-          icon={field.hidden ? "mdi:eye-off-outline" : "mdi:eye-outline"}
+          icon={field.hidden ? "solar:eye-closed-linear" : "solar:eye-linear"}
           width={16}
         />
       </IconButton>
@@ -227,7 +227,7 @@ const LayoutPanel = ({
           Customize layout
         </Typography>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
+          <Iconify icon="solar:close-circle-linear" width={18} />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, overflow: "auto" }}>

@@ -559,7 +559,7 @@ const Workbench = ({
       : [
           {
             label: "View rows",
-            icon: "mdi:table-eye",
+            icon: "solar:eye-linear",
             onClick: () =>
               openRows(
                 pivot.rowTotals[g].rowIds,
@@ -570,7 +570,7 @@ const Workbench = ({
             ? [
                 {
                   label: "Test a fix on this slice…",
-                  icon: "mdi:sync",
+                  icon: "solar:refresh-circle-linear",
                   disabled: canEdit ? null : EDITORS_ONLY,
                   onClick: () =>
                     iterateSlice(
@@ -680,7 +680,7 @@ const Workbench = ({
         onApply={applyView}
       />
       <Stack direction="row" justifyContent="space-between">
-        {iconBtn("Copy link to this pivot", "mdi:link-variant", copyLink)}
+        {iconBtn("Copy link to this pivot", "solar:link-minimalistic-2-linear", copyLink)}
         {iconBtn(
           "Copy the table as Markdown",
           "mdi:language-markdown-outline",
@@ -693,7 +693,7 @@ const Workbench = ({
           exportCsv,
           !table || across === "datasets",
         )}
-        {iconBtn("Reset to the default pivot", "mdi:restore", reset)}
+        {iconBtn("Reset to the default pivot", "solar:restart-linear", reset)}
       </Stack>
     </Stack>
   );
@@ -1192,7 +1192,7 @@ const Workbench = ({
                   size="small"
                   variant="outlined"
                   data-testid="by-dataset-focus"
-                  icon={<Iconify icon="mdi:swap-horizontal" width={16} />}
+                  icon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
                   label={`Showing ${focusRun.label}'s agent · switch to ${otherFocus.label}`}
                   onClick={() =>
                     patch({
@@ -1200,7 +1200,7 @@ const Workbench = ({
                       config: null,
                     })
                   }
-                  sx={{ typography: "s2", height: 28 }}
+                  sx={{ typography: "s2" }}
                 />
               </Stack>
             ) : null}

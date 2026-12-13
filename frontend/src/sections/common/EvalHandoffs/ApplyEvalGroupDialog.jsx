@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -20,6 +19,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
@@ -251,7 +251,7 @@ export default function ApplyEvalGroupButton({
   return (
     <>
       <AddEvalGroupButton existing={existing} onPick={setPick} />
-      <Dialog
+      <ClosableDialog
         open={Boolean(pick)}
         onClose={() => setPick(null)}
         maxWidth={false}
@@ -276,7 +276,7 @@ export default function ApplyEvalGroupButton({
             />
           </>
         ) : null}
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }

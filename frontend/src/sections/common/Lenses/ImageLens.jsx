@@ -798,7 +798,7 @@ export default function ImageLens({
                 disabled={zoom <= 1}
                 onClick={() => zoomBy(-1)}
               >
-                <Iconify icon="mdi:magnify-minus-outline" width={18} />
+                <Iconify icon="solar:magnifer-zoom-out-linear" width={18} />
               </IconButton>
             </span>
           </KeyHintTooltip>
@@ -821,7 +821,7 @@ export default function ImageLens({
                 disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
                 onClick={() => zoomBy(1)}
               >
-                <Iconify icon="mdi:magnify-plus-outline" width={18} />
+                <Iconify icon="solar:magnifer-zoom-in-linear" width={18} />
               </IconButton>
             </span>
           </KeyHintTooltip>
@@ -830,7 +830,7 @@ export default function ImageLens({
             aria-label="More image options"
             onClick={(e) => setMoreAnchor(e.currentTarget)}
           >
-            <Iconify icon="mdi:dots-horizontal" width={18} />
+            <Iconify icon="solar:menu-dots-linear" width={18} />
           </IconButton>
         </Stack>
         <Menu
@@ -904,7 +904,7 @@ export default function ImageLens({
             onClick={() => setInputOpen((v) => !v)}
             startIcon={
               <Iconify
-                icon={inputOpen ? "mdi:chevron-down" : "mdi:chevron-right"}
+                icon={inputOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
                 width={16}
               />
             }

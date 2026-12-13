@@ -382,7 +382,7 @@ const RunPickerPopover = ({
               onClick={begin}
               disabled={room === 0}
               startIcon={<Iconify icon="solar:add-linear" width={16} />}
-              sx={{ height: 32, px: 1.25, flexShrink: 0, whiteSpace: "nowrap" }}
+              sx={{ px: 1.25, flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <Typography typography="s1" fontWeight="fontWeightMedium">
                 {triggerLabel}
@@ -451,7 +451,6 @@ const RunPickerPopover = ({
                   />
                 }
                 sx={{
-                  height: 26,
                   typography: "s2",
                   borderColor: "divider",
                   boxShadow: "none",
@@ -478,7 +477,7 @@ const RunPickerPopover = ({
                     setKind("all");
                     setFramework("all");
                   }}
-                  sx={{ height: 26, typography: "s2", ml: "auto" }}
+                  sx={{ typography: "s2", ml: "auto" }}
                 >
                   Clear
                 </Button>
@@ -537,7 +536,7 @@ const RunPickerPopover = ({
                             )
                           }
                           data-testid={`picker-preset-${preset.id}`}
-                          sx={{ height: 24, typography: "s2" }}
+                          sx={{ typography: "s2" }}
                         />
                       </span>
                     </CustomTooltip>
@@ -584,7 +583,7 @@ const RunPickerPopover = ({
                               )
                             }
                             data-testid="picker-preset-latest"
-                            sx={{ height: 24, typography: "s2" }}
+                            sx={{ typography: "s2" }}
                           />
                         </span>
                       </CustomTooltip>
@@ -614,7 +613,6 @@ const RunPickerPopover = ({
                     onClick={() => setKind(k)}
                     aria-pressed={selected}
                     sx={{
-                      height: 24,
                       typography: "s2",
                       fontVariantNumeric: "tabular-nums",
                     }}
@@ -655,7 +653,6 @@ const RunPickerPopover = ({
                       onClick={() => setFramework(f.name)}
                       aria-pressed={selected}
                       sx={{
-                        height: 24,
                         typography: "s2",
                         fontVariantNumeric: "tabular-nums",
                       }}

@@ -96,7 +96,7 @@ export function ToolChip({ tool }) {
             maxWidth: "100%",
           }}
         >
-          <Iconify icon="mdi:tools" width={12} sx={{ flexShrink: 0 }} />
+          <Iconify icon="solar:sledgehammer-linear" width={12} sx={{ flexShrink: 0 }} />
           <Box
             component="span"
             sx={{

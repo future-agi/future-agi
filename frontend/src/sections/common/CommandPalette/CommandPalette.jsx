@@ -12,13 +12,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
-  Dialog,
   IconButton,
   InputAdornment,
   InputBase,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
@@ -575,7 +575,7 @@ export default function CommandPalette({ host = "app" }) {
 
   let index = -1;
   return (
-    <Dialog
+    <ClosableDialog
       data-dsx-command-palette=""
       open={open}
       onClose={close}
@@ -626,7 +626,7 @@ export default function CommandPalette({ host = "app" }) {
               <IconButton
                 aria-label="Close command palette"
                 onClick={close}
-                sx={{ mr: 1, width: 44, height: 44 }}
+                sx={{ mr: 1, width: 44 }}
               >
                 <Iconify icon="solar:close-linear" width={20} />
               </IconButton>
@@ -754,7 +754,7 @@ export default function CommandPalette({ host = "app" }) {
           {paletteScopeText(Boolean(datasetId))}
         </Typography>
       </Stack>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

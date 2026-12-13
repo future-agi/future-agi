@@ -2255,8 +2255,8 @@ const RowDetailTable = ({
               <Iconify
                 icon={
                   showDetails
-                    ? "eva:chevron-down-fill"
-                    : "eva:chevron-right-fill"
+                    ? "solar:alt-arrow-down-bold"
+                    : "solar:alt-arrow-right-bold"
                 }
                 width={14}
               />

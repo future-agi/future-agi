@@ -3835,7 +3835,6 @@ function ValuePicker({
             }}
             sx={{
               width: { xs: 280, sm: 320 },
-              borderRadius: "8px",
               mt: 0.5,
               overflow: "hidden",
             }}

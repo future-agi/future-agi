@@ -3,13 +3,13 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -146,7 +146,7 @@ export function RunControlDialog({ experimentId, onClose }) {
     }
   };
   return (
-    <Dialog
+    <ClosableDialog
       open
       onClose={busy ? undefined : onClose}
       fullWidth
@@ -221,7 +221,7 @@ export function RunControlDialog({ experimentId, onClose }) {
           Close
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -286,7 +286,7 @@ export default function DagNodeCard({
                   disabled={disabled}
                   onClick={() => onChange(removeOption(dag, node.id, i))}
                 >
-                  <Iconify icon="mingcute:close-line" width={14} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               ) : null}
             </Stack>

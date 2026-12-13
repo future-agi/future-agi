@@ -195,7 +195,7 @@ const ClampBox = ({ lines, fieldKey, children }) => {
           aria-expanded={open}
           endIcon={
             <Iconify
-              icon={open ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+              icon={open ? "solar:alt-arrow-up-bold" : "solar:alt-arrow-down-bold"}
               width={16}
             />
           }
@@ -469,7 +469,7 @@ const FieldCard = ({
               aria-label="Locked"
               sx={{ display: "inline-flex", p: 0.5, color: "text.disabled" }}
             >
-              <Iconify icon="mdi:lock-outline" width={16} />
+              <Iconify icon="solar:lock-keyhole-minimalistic-linear" width={16} />
             </Box>
           </CustomTooltip>
         )}
@@ -477,14 +477,14 @@ const FieldCard = ({
           <IconAction
             title={withKeyHint("Edit", "edit")}
             label={`Edit ${name}`}
-            icon="mdi:pencil-outline"
+            icon="solar:pen-linear"
             onClick={onEdit}
           />
         )}
         {onToggleExpanded && (
           <IconAction
             title={expanded ? "Collapse" : "Expand"}
-            icon={expanded ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+            icon={expanded ? "solar:alt-arrow-up-bold" : "solar:alt-arrow-down-bold"}
             onClick={onToggleExpanded}
           />
         )}
@@ -559,7 +559,7 @@ const FieldCard = ({
               aria-label="Close"
               onClick={() => setFull(false)}
             >
-              <Iconify icon="mdi:close" width={18} />
+              <Iconify icon="solar:close-circle-linear" width={18} />
             </IconButton>
           </Stack>
           <Box sx={{ p: 2, maxHeight: "80vh", overflow: "auto" }}>

@@ -44,8 +44,6 @@ export default function SearchCommandsButton({
           size="small"
           sx={{
             width: 36,
-            height: 32,
-            borderRadius: "6px",
             color: "text.secondary",
             "&:hover": { bgcolor: "action.hover" },
           }}
@@ -65,14 +63,9 @@ export default function SearchCommandsButton({
           fullWidth
           startIcon={<GatewayIcon name="search" size={16} />}
           sx={{
-            height: 32,
             px: 0.75,
             justifyContent: "flex-start",
-            borderRadius: "6px",
             color: "text.secondary",
-            fontSize: "12px",
-            fontWeight: 500,
-            textTransform: "none",
             "&:hover": { bgcolor: "action.hover" },
           }}
         >

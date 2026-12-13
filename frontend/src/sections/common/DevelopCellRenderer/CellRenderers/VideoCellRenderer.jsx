@@ -77,7 +77,7 @@ const VideoCellRenderer = ({
                 />
               )}
               <Iconify
-                icon={error ? "mdi:filmstrip-off" : "mdi:play"}
+                icon={error ? "solar:videocamera-record-linear" : "solar:play-bold"}
                 width={14}
                 sx={{
                   position: "absolute",

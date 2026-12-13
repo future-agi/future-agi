@@ -196,7 +196,7 @@ export function customGroupMenuItems(group, o = {}) {
   if (o.openColumn) {
     items.push({
       label: "Edit column…",
-      icon: "mdi:pencil-outline",
+      icon: "solar:pen-linear",
       divider: true,
       disabled: Boolean(o.readOnly),
       secondary: o.readOnly
@@ -219,7 +219,7 @@ export function addColumnItem(o = {}) {
     return [
       {
         label: "Add column…",
-        icon: "mdi:table-column-plus-after",
+        icon: "solar:widget-add-linear",
         divider: true,
         disabled: true,
         secondary: NOT_IN_RELEASE,
@@ -229,7 +229,7 @@ export function addColumnItem(o = {}) {
   return [
     {
       label: "Add column…",
-      icon: "mdi:table-column-plus-after",
+      icon: "solar:widget-add-linear",
       divider: true,
       disabled: Boolean(o.readOnly),
       secondary: o.readOnly

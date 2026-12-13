@@ -16,14 +16,14 @@ import { fmtCount } from "src/sections/common/format/fmt";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
 
 const TYPE_ICON = {
-  created: "mdi:plus",
+  created: "solar:add-circle-linear",
   deleted: "solar:trash-bin-trash-linear",
-  restored: "mdi:restore",
+  restored: "solar:restart-linear",
   run: "material-symbols:science-outline",
   queue: "mdi:tray-arrow-down",
-  splits: "mdi:tag-outline",
+  splits: "solar:tag-linear",
   runs: "material-symbols:science-outline",
-  comment: "mdi:comment-outline",
+  comment: "solar:chat-line-linear",
 };
 
 const initial = (name) =>
@@ -283,7 +283,7 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
             initial(ev.actor)
           ) : (
             <Iconify
-              icon={TYPE_ICON[ev.type] ?? "mdi:circle-small"}
+              icon={TYPE_ICON[ev.type] ?? "solar:record-linear"}
               width={12}
             />
           )}
@@ -352,7 +352,7 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
                     ? "Hide diff"
                     : "Show diff"}
               <Iconify
-                icon={open ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+                icon={open ? "solar:alt-arrow-up-bold" : "solar:alt-arrow-down-bold"}
                 width={14}
               />
             </ButtonBase>

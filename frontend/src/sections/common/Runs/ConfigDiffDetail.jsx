@@ -109,7 +109,7 @@ function Section({ title, children, right }) {
         <Typography
           typography="s3"
           color="text.secondary"
-          sx={{ flex: 1, textTransform: "uppercase", letterSpacing: 0.4 }}
+          sx={{ flex: 1, letterSpacing: 0.4 }}
         >
           {title}
         </Typography>
@@ -419,7 +419,7 @@ function CodeDiff({ a, b }) {
         size="small"
         onClick={() => setShow((s) => !s)}
         sx={{ alignSelf: "flex-start", px: 0 }}
-        endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
       >
         View commit
       </Button>

@@ -59,7 +59,7 @@ export default function CompositeAddCheck({
       <Button
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="mdi:clipboard-check-outline" width={16} />}
+        startIcon={<Iconify icon="solar:clipboard-check-linear" width={16} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         disabled={disabled}
         sx={{

@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -19,6 +18,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import {
@@ -59,7 +59,7 @@ function NameDialog({
   const submit = () =>
     !dup && trimmed && onSubmit({ name: trimmed, visibility });
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <ClosableDialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ typography: "m3", pb: 1 }}>{title}</DialogTitle>
       <DialogContent>
         <Stack gap={1.5} sx={{ pt: 0.5 }}>
@@ -102,7 +102,7 @@ function NameDialog({
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -168,7 +168,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
         <Button
           size="small"
           variant="outlined"
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{
             flex: 1,
@@ -230,8 +230,8 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
               <Iconify
                 icon={
                   v.visibility === "project"
-                    ? "mdi:account-group-outline"
-                    : "mdi:lock-outline"
+                    ? "solar:users-group-rounded-linear"
+                    : "solar:lock-keyhole-minimalistic-linear"
                 }
                 width={16}
               />
@@ -250,7 +250,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
               }}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="mdi:dots-horizontal" width={16} />
+              <Iconify icon="solar:menu-dots-linear" width={16} />
             </IconButton>
           </MenuItem>
         ))}
@@ -291,7 +291,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
             setDialog({ kind: "delete", view: itemMenu.view });
             setItemMenu(null);
           }}
-          sx={{ typography: "s1", color: "error.main" }}
+          sx={{ typography: "s1" }}
         >
           Delete
         </MenuItem>
@@ -328,7 +328,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
         />
       )}
       {dialog?.kind === "delete" && (
-        <Dialog open onClose={() => setDialog(null)} maxWidth="xs" fullWidth>
+        <ClosableDialog open onClose={() => setDialog(null)} maxWidth="xs" fullWidth>
           <DialogTitle sx={{ typography: "m3" }}>
             Delete “{dialog.view.name}”?
           </DialogTitle>
@@ -357,7 +357,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
               Delete
             </Button>
           </DialogActions>
-        </Dialog>
+        </ClosableDialog>
       )}
     </>
   );

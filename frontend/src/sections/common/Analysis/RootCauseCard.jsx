@@ -349,7 +349,7 @@ const RootCauseCard = ({
       >
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
-            icon="mdi:magnify-scan"
+            icon="solar:magnifer-linear"
             width={18}
             sx={{ color: "primary.main" }}
           />
@@ -362,7 +362,7 @@ const RootCauseCard = ({
           icon={
             <Iconify
               icon={
-                confirmed ? "mdi:check-circle-outline" : "mdi:creation-outline"
+                confirmed ? "solar:check-circle-linear" : "solar:stars-minimalistic-linear"
               }
               width={14}
             />
@@ -374,7 +374,7 @@ const RootCauseCard = ({
           }
           color={confirmed ? "success" : "default"}
           variant="outlined"
-          sx={{ height: 22, typography: "s3" }}
+          sx={{ typography: "s3" }}
         />
       </Stack>
       <Stack gap={0.5}>
@@ -415,7 +415,7 @@ const RootCauseCard = ({
               <Button
                 size="small"
                 variant="contained"
-                startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
                 color="primary"
                 onClick={() => navigate(seeWhyHref)}
                 data-testid="root-cause-see-why"
@@ -439,7 +439,7 @@ const RootCauseCard = ({
                   variant={traceHref ? "outlined" : "contained"}
                   color={traceHref ? "inherit" : "primary"}
                   disabled={!canEdit}
-                  endIcon={<Iconify icon="mdi:arrow-right" width={16} />}
+                  endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
                   onClick={testFix}
                 >
                   Test a fix
@@ -466,7 +466,7 @@ const RootCauseCard = ({
               onClick={() => setMore((m) => !m)}
               endIcon={
                 <Iconify
-                  icon={more ? "mdi:chevron-up" : "mdi:chevron-down"}
+                  icon={more ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
                   width={16}
                 />
               }
