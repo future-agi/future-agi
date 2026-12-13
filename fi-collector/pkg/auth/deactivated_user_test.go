@@ -103,3 +103,62 @@ func TestValidateKeyRefusesSystemKeyWhenFoundingUserDeactivated(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateKeyStrictFailClosedParity(t *testing.T) {
+	pool := routingDatabase(t)
+	f := routingFixture{t: t, pool: pool}
+	ctx := context.Background()
+
+	// 1. System key in org with no users at all -> refused.
+	emptyOrg := uuid.NewString()
+	emptyWS := f.workspace(emptyOrg, true, true, false)
+	noUserSysAPI, noUserSysSecret := f.userKey("system", emptyOrg, &emptyWS, nil)
+
+	// 2. System key whose founding user has no organization membership row -> refused.
+	noMemOrg := uuid.NewString()
+	noMemWS := f.workspace(noMemOrg, true, true, false)
+	noMemFounder := uuid.NewString()
+	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, $2, $3, true, $4, now() - interval '10 minutes')`,
+		noMemFounder, "u-"+noMemFounder[:8]+"@example.com", "User", noMemOrg)
+	noMemSysAPI, noMemSysSecret := f.userKey("system", noMemOrg, &noMemWS, nil)
+
+	// 3. System key with user_id pointing to an active later user while founder is inactive -> refused.
+	badFounderOrg := uuid.NewString()
+	badFounderWS := f.workspace(badFounderOrg, true, true, false)
+	deadFounder := uuid.NewString()
+	activeLater := uuid.NewString()
+	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, $2, $3, false, $4, now() - interval '10 minutes')`,
+		deadFounder, "u-"+deadFounder[:8]+"@example.com", "User", badFounderOrg)
+	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, $2, $3, true, $4, now())`,
+		activeLater, "u-"+activeLater[:8]+"@example.com", "User", badFounderOrg)
+	f.membership(activeLater, badFounderOrg, true, false)
+	spoofSysAPI, spoofSysSecret := f.userKey("system", badFounderOrg, &badFounderWS, &activeLater)
+
+	// 4. User key with NULL user_id -> refused.
+	org := uuid.NewString()
+	ws := f.workspace(org, true, true, false)
+	nullUserAPI, nullUserSecret := f.userKey("user", org, &ws, nil)
+
+	// 5. User key whose active user has no membership row in the key org -> refused.
+	orphanUser := f.user(&org, true)
+	orphanUserAPI, orphanUserSecret := f.userKey("user", org, &ws, &orphanUser)
+
+	for _, state := range []columnState{columnsPresent, columnsMissing} {
+		r := routingResolver(pool, state)
+		for _, tc := range []struct {
+			name   string
+			api    string
+			secret string
+		}{
+			{"system_no_users", noUserSysAPI, noUserSysSecret},
+			{"system_founder_no_membership", noMemSysAPI, noMemSysSecret},
+			{"system_with_active_user_id_but_inactive_founder", spoofSysAPI, spoofSysSecret},
+			{"user_null_user_id", nullUserAPI, nullUserSecret},
+			{"user_no_org_membership", orphanUserAPI, orphanUserSecret},
+		} {
+			if got, err := r.ValidateKey(ctx, tc.api, tc.secret); err != nil || got != nil {
+				t.Errorf("state %v %s: ValidateKey = (%+v, %v), want (nil, nil)", state, tc.name, got, err)
+			}
+		}
+	}
+}

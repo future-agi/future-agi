@@ -464,10 +464,6 @@ const validateKeyQuery = `
 		       EXISTS(
 		           SELECT 1 FROM accounts_organization_membership m
 		           WHERE m.user_id = k.user_id AND m.organization_id = k.organization_id
-		       ),
-		       EXISTS(
-		           SELECT 1 FROM accounts_organization_membership m
-		           WHERE m.user_id = k.user_id AND m.organization_id = k.organization_id
 		             AND m.is_active = true AND m.deleted = false
 		       )
 		FROM accounts_orgapikey k
@@ -486,10 +482,6 @@ const validateKeyWithAgentQuery = `
 		       EXISTS(
 		           SELECT 1 FROM accounts_organization_membership m
 		           WHERE m.user_id = k.user_id AND m.organization_id = k.organization_id
-		       ),
-		       EXISTS(
-		           SELECT 1 FROM accounts_organization_membership m
-		           WHERE m.user_id = k.user_id AND m.organization_id = k.organization_id
 		             AND m.is_active = true AND m.deleted = false
 		       ),
 		       k.simulation_agent_id, a.organization_id, a.deleted
@@ -504,10 +496,6 @@ const validateKeyWithAgentQuery = `
 
 const systemKeyFounderQuery = `
 		SELECT u.is_active,
-		       EXISTS(
-		           SELECT 1 FROM accounts_organization_membership m
-		           WHERE m.user_id = u.id AND m.organization_id = $1
-		       ),
 		       EXISTS(
 		           SELECT 1 FROM accounts_organization_membership m
 		           WHERE m.user_id = u.id AND m.organization_id = $1
@@ -544,7 +532,7 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	var agentID, agentOrgID *string
 	var agentDeleted *bool
 	var userActive *bool
-	var hasOrgMembership, hasActiveOrgMembership bool
+	var hasActiveOrgMembership bool
 	var enabled bool
 	var expiresAt *time.Time
 
@@ -552,12 +540,12 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	if withAgent {
 		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
-			&userActive, &hasOrgMembership, &hasActiveOrgMembership,
+			&userActive, &hasActiveOrgMembership,
 			&agentID, &agentOrgID, &agentDeleted)
 	} else {
 		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
-			&userActive, &hasOrgMembership, &hasActiveOrgMembership)
+			&userActive, &hasActiveOrgMembership)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -577,19 +565,20 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	if !enabled {
 		return nil, nil
 	}
-	if userID != nil && *userID != "" {
-		if userActive == nil || !*userActive {
-			return nil, nil
-		}
-		if hasOrgMembership && !hasActiveOrgMembership {
-			return nil, nil
-		}
-	} else if keyType == "system" {
+	if keyType == "system" {
 		ok, err := r.systemKeyFounderActive(ctx, orgID)
 		if err != nil {
 			return nil, fmt.Errorf("validate system key founder: %w", err)
 		}
 		if !ok {
+			return nil, nil
+		}
+	} else if keyType == "user" {
+		if userID == nil || *userID == "" || userActive == nil || !*userActive || !hasActiveOrgMembership {
+			return nil, nil
+		}
+	} else if userID != nil && *userID != "" {
+		if userActive == nil || !*userActive || !hasActiveOrgMembership {
 			return nil, nil
 		}
 	}
@@ -627,23 +616,17 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 }
 
 func (r *PGResolver) systemKeyFounderActive(ctx context.Context, orgID string) (bool, error) {
-	var isActive, hasMembership, hasActiveMembership bool
+	var isActive, hasActiveMembership bool
 	err := r.read.QueryRow(ctx, systemKeyFounderQuery, orgID).Scan(
-		&isActive, &hasMembership, &hasActiveMembership,
+		&isActive, &hasActiveMembership,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return true, nil
+			return false, nil
 		}
 		return false, err
 	}
-	if !isActive {
-		return false, nil
-	}
-	if hasMembership && !hasActiveMembership {
-		return false, nil
-	}
-	return true, nil
+	return isActive && hasActiveMembership, nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,
