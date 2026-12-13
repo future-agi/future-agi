@@ -971,9 +971,13 @@ _AUTH_MODES = frozenset({"gateway_service", "pair"})
 def _is_guardrail_credential(key: object, value: object) -> bool:
     if not _is_guardrail_secret_key(key):
         return False
-    if key in _NON_CREDENTIAL_FIELDS and not isinstance(value, str):
-        # The gateway reads these as numbers; a string there is treated as a
-        # credential like any other.
+    if (
+        key in _NON_CREDENTIAL_FIELDS
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    ):
+        # The gateway reads these as numeric limits; non-numeric values are
+        # treated as credentials.
         return False
     return not (key == "auth" and isinstance(value, str) and value in _AUTH_MODES)
 
@@ -996,43 +1000,66 @@ def _is_plaintext_secret_value(value: object) -> bool:
     return True
 
 
-# A dict under this key maps check names to check settings (guardrails.checks and
-# key_policies[].checks): its keys name checks, such as "secret-detection", and
-# are never field names, so they are never taken for credential fields.
+# Top-level guardrail map keys whose entries hold check names mapped to check
+# settings (guardrails.checks and guardrails.key_policies[].checks).
 _CHECKS_KEY = "checks"
+_KEY_POLICIES_KEYS = frozenset({"key_policies", "keyPolicies"})
+
+_SCOPE_ROOT = "root"
+_SCOPE_KEY_POLICIES = "key_policies"
+_SCOPE_KEY_POLICY = "key_policy"
+_SCOPE_CHECK_NAMES = "check_names"
+_SCOPE_VALUE = "value"
+
+
+def _child_guardrail_scope(scope: str, key: object, item: object) -> str:
+    if scope in (_SCOPE_ROOT, _SCOPE_KEY_POLICY):
+        if key == _CHECKS_KEY and isinstance(item, dict):
+            return _SCOPE_CHECK_NAMES
+        if (
+            scope == _SCOPE_ROOT
+            and key in _KEY_POLICIES_KEYS
+            and isinstance(item, list)
+        ):
+            return _SCOPE_KEY_POLICIES
+    return _SCOPE_VALUE
 
 
 def _is_plaintext_guardrail_credential(key: object, value: object) -> bool:
     return _is_guardrail_credential(key, value) and _is_plaintext_secret_value(value)
 
 
-def contains_plaintext_guardrail_secret(
-    node: object, *, check_names: bool = False
-) -> bool:
-    """Return True if ``node`` contains any non-sentinel plaintext secret value."""
+def _contains_plaintext_guardrail_secret(node: object, scope: str) -> bool:
     if isinstance(node, dict):
         for key, item in node.items():
-            # Under a checks map only a key naming a check (with its settings
-            # dict) is skipped; any other entry is still read as a field.
-            check_name = check_names and isinstance(item, dict)
+            # Under guardrails.checks and guardrails.key_policies[].checks,
+            # only a key naming a check (with its settings dict) is skipped.
+            check_name = scope == _SCOPE_CHECK_NAMES and isinstance(item, dict)
             if not check_name and _is_plaintext_guardrail_credential(key, item):
                 return True
-            names_below = (
-                not check_names and key == _CHECKS_KEY and isinstance(item, dict)
-            )
-            if contains_plaintext_guardrail_secret(item, check_names=names_below):
+            if _contains_plaintext_guardrail_secret(
+                item, _child_guardrail_scope(scope, key, item)
+            ):
                 return True
         return False
     if isinstance(node, list):
-        return any(contains_plaintext_guardrail_secret(item) for item in node)
+        item_scope = _SCOPE_KEY_POLICY if scope == _SCOPE_KEY_POLICIES else _SCOPE_VALUE
+        return any(
+            _contains_plaintext_guardrail_secret(item, item_scope) for item in node
+        )
     return False
 
 
-def _mask_guardrail_node(node: object, *, check_names: bool = False) -> object:
+def contains_plaintext_guardrail_secret(node: object) -> bool:
+    """Return True if ``node`` contains any non-sentinel plaintext secret value."""
+    return _contains_plaintext_guardrail_secret(node, _SCOPE_ROOT)
+
+
+def _mask_guardrail_node(node: object, scope: str = _SCOPE_ROOT) -> object:
     if isinstance(node, dict):
         masked: dict[object, object] = {}
         for key, item in node.items():
-            check_name = check_names and isinstance(item, dict)
+            check_name = scope == _SCOPE_CHECK_NAMES and isinstance(item, dict)
             if (
                 not check_name
                 and _is_guardrail_credential(key, item)
@@ -1047,13 +1074,13 @@ def _mask_guardrail_node(node: object, *, check_names: bool = False) -> object:
                 else:
                     masked[key] = ENCRYPTED_SENTINEL
             else:
-                names_below = (
-                    not check_names and key == _CHECKS_KEY and isinstance(item, dict)
+                masked[key] = _mask_guardrail_node(
+                    item, _child_guardrail_scope(scope, key, item)
                 )
-                masked[key] = _mask_guardrail_node(item, check_names=names_below)
         return masked
     if isinstance(node, list):
-        return [_mask_guardrail_node(item) for item in node]
+        item_scope = _SCOPE_KEY_POLICY if scope == _SCOPE_KEY_POLICIES else _SCOPE_VALUE
+        return [_mask_guardrail_node(item, item_scope) for item in node]
     return node
 
 
