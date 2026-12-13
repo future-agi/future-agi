@@ -946,7 +946,8 @@ Every request goes through a pluggable router stack. Mix and match — per virtu
 ### Provider locks and request metadata
 
 Provider locking is off by default. Enable `routing.provider_lock.enabled`
-globally or in an organization's routing configuration. For chat completions
+in the gateway configuration. Organization routing settings cannot enable
+provider locking when it is disabled globally. For chat completions
 and decisions routed through the registry or an organization's providers,
 select a provider ID with the `x-agentcc-provider-lock` header or the
 `provider_lock` metadata field. The dedicated header takes precedence.
@@ -954,8 +955,9 @@ When locking is disabled, a lock request returns HTTP 400 with code
 `provider_lock_disabled` before contacting a provider. Without a requested
 lock, normal routing applies.
 
-A nonempty organization `allowed_providers` list replaces the global
-provider-lock list for that organization. Otherwise the global list applies.
+A nonempty organization `allowed_providers` list narrows the global
+provider-lock allow list for that organization (targets must satisfy both the
+global allow list, when configured, and any nonempty organization allow list).
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 

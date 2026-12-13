@@ -66,17 +66,18 @@ func (r *ProviderLockResolver) Validate(lockTarget string) error {
 	return r.ValidateForOrg(lockTarget, nil, nil)
 }
 
-// ValidateForOrg uses a configured organization allow list in place of the
-// global one for this request. Explicit global and organization denials still take precedence.
+// ValidateForOrg enforces global and organization deny lists, then requires the
+// lock target to satisfy both the global allow list (when configured) and any
+// nonempty organization allow list. Organization settings can only narrow
+// operator policy.
 func (r *ProviderLockResolver) ValidateForOrg(lockTarget string, orgAllowed, orgDenied []string) error {
 	if r.denied[lockTarget] || slices.Contains(orgDenied, lockTarget) {
 		return fmt.Errorf("provider %q is in the deny list and cannot be locked to", lockTarget)
 	}
-	allowed := r.allowed == nil || r.allowed[lockTarget]
-	if len(orgAllowed) > 0 {
-		allowed = slices.Contains(orgAllowed, lockTarget)
+	if r.allowed != nil && !r.allowed[lockTarget] {
+		return fmt.Errorf("provider %q is not in the allowed providers list", lockTarget)
 	}
-	if !allowed {
+	if len(orgAllowed) > 0 && !slices.Contains(orgAllowed, lockTarget) {
 		return fmt.Errorf("provider %q is not in the allowed providers list", lockTarget)
 	}
 	return nil

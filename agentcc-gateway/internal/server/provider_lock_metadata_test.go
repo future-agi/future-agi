@@ -62,26 +62,30 @@ func TestDisabledProviderLockStopsChatBeforeRouting(t *testing.T) {
 
 func TestProviderLockRoutingPerOrganization(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		global     bool
-		orgEnabled bool
-		orgAllowed []string
-		target     string
-		wantStatus int
+		name          string
+		global        bool
+		globalAllowed []string
+		orgEnabled    bool
+		orgAllowed    []string
+		target        string
+		wantStatus    int
 	}{
-		{"org enables locking", false, true, nil, "a", http.StatusOK},
-		{"org admits its own target", false, true, []string{"b"}, "b", http.StatusOK},
-		{"org excludes global target", true, true, []string{"b"}, "a", http.StatusForbidden},
-		{"global enables lock with org list", true, false, []string{"b"}, "b", http.StatusOK},
-		{"empty org list inherits global", false, true, nil, "b", http.StatusForbidden},
-		{"global list with no org override", true, false, nil, "a", http.StatusOK},
+		{"org cannot enable globally disabled lock", false, []string{"a"}, true, nil, "a", http.StatusBadRequest},
+		{"org cannot enable disabled lock with org list", false, []string{"a"}, true, []string{"b"}, "b", http.StatusBadRequest},
+		{"org cannot widen global allowlist", true, []string{"a"}, true, []string{"b"}, "b", http.StatusForbidden},
+		{"org cannot widen global allowlist when org disabled", true, []string{"a"}, false, []string{"b"}, "b", http.StatusForbidden},
+		{"org excludes global target", true, []string{"a"}, true, []string{"b"}, "a", http.StatusForbidden},
+		{"org narrows multi-provider global allowlist", true, []string{"a", "b"}, true, []string{"b"}, "b", http.StatusOK},
+		{"org narrows open global allowlist", true, nil, false, []string{"b"}, "b", http.StatusOK},
+		{"empty org list inherits global allowlist", true, []string{"a"}, true, nil, "b", http.StatusForbidden},
+		{"global list with no org override", true, []string{"a"}, false, nil, "a", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var aCalls, bCalls atomic.Int64
 			a := adaptiveUpstream(t, false, 0, &aCalls)
 			b := adaptiveUpstream(t, false, 0, &bCalls)
 			cfg := lockedFallbackConfig(a.URL, b.URL, false)
-			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: tc.global, AllowedProviders: []string{"a"}}
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: tc.global, AllowedProviders: tc.globalAllowed}
 			bConfig := cfg.Providers["b"]
 			bConfig.Models = []string{"primary-model"}
 			cfg.Providers["b"] = bConfig
@@ -234,7 +238,7 @@ func TestProviderLockOrgDenyProvidersAndWhitespace(t *testing.T) {
 	a := adaptiveUpstream(t, false, 0, &aCalls)
 	b := adaptiveUpstream(t, false, 0, &bCalls)
 	cfg := lockedFallbackConfig(a.URL, b.URL, false)
-	cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: false}
+	cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"a", "b"}}
 	bConfig := cfg.Providers["b"]
 	bConfig.Models = []string{"primary-model"}
 	cfg.Providers["b"] = bConfig

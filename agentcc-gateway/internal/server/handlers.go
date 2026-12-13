@@ -1535,14 +1535,13 @@ func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.
 	if orgCfg != nil && orgCfg.Routing != nil {
 		orgLock = orgCfg.Routing.ProviderLock
 	}
-	orgEnabled := orgLock != nil && orgLock.Enabled
 	_, fromMetadata := rc.Metadata["provider_lock"]
 	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
 	if !requested {
 		return "", nil
 	}
 	resolver := h.providerLockResolver
-	if resolver == nil || (!resolver.IsEnabled() && !orgEnabled) {
+	if resolver == nil || !resolver.IsEnabled() {
 		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
 	}
 	target := strings.TrimSpace(resolver.ExtractLock(rc, header))

@@ -42,21 +42,37 @@ func TestNewProviderLockResolverRespectsEnabledFalse(t *testing.T) {
 	}
 }
 
-func TestProviderLockOrgListIsRequestScoped(t *testing.T) {
+func TestProviderLockOrgListIsRequestScopedAndNarrowsGlobal(t *testing.T) {
 	r := NewProviderLockResolver(config.ProviderLockConfig{
 		Enabled:          true,
-		AllowedProviders: []string{"a"},
+		AllowedProviders: []string{"a", "b"},
 		DenyProviders:    []string{"c"},
 	})
-	allowed := []string{"b", "c"}
+	// Org allowlist narrows global allowlist (b is in both; a is excluded by org; d cannot widen global).
+	allowed := []string{"b", "c", "d"}
 	if err := r.ValidateForOrg("b", allowed, nil); err != nil {
-		t.Fatalf("organization target: %v", err)
+		t.Fatalf("organization narrowed target b: %v", err)
 	}
-	if r.ValidateForOrg("a", allowed, nil) == nil || r.ValidateForOrg("c", allowed, nil) == nil {
-		t.Fatal("expected organization list and explicit global denials to apply")
+	if r.ValidateForOrg("a", allowed, nil) == nil {
+		t.Fatal("expected org allowlist to exclude a")
 	}
-	if r.Validate("a") != nil || r.Validate("b") == nil {
+	if r.ValidateForOrg("c", allowed, nil) == nil {
+		t.Fatal("expected global deny list to block c")
+	}
+	if r.ValidateForOrg("d", allowed, nil) == nil {
+		t.Fatal("expected org allowlist not to widen past global allowlist for d")
+	}
+	if r.Validate("a") != nil || r.Validate("d") == nil {
 		t.Fatal("organization selection changed the global resolver")
+	}
+
+	// When global allowlist is unset (all allowed), org allowlist restricts to its subset.
+	open := NewProviderLockResolver(config.ProviderLockConfig{Enabled: true})
+	if err := open.ValidateForOrg("b", []string{"b"}, nil); err != nil {
+		t.Fatalf("open global with org allowlist [b] rejected b: %v", err)
+	}
+	if open.ValidateForOrg("a", []string{"b"}, nil) == nil {
+		t.Fatal("open global with org allowlist [b] allowed a")
 	}
 }
 
