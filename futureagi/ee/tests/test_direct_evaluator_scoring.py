@@ -351,10 +351,10 @@ class TestRefusedEvalIsNotMeasured:
         )
 
         assert result.score == 0.5
-        assert result.reason == "good; fallback boom"
+        assert result.reason == "good; evaluation failed"
         assert result.metadata["individual_scores"] == [
             (1.0, "good"),
-            (0.0, "fallback boom"),
+            (0.0, "evaluation failed"),
         ]
         assert "not_measured" not in result.metadata
         assert runner.call_count == 2
