@@ -33,6 +33,7 @@ from simulate.selectors.run_resume import (
 )
 from simulate.services.harness_usage import (
     NATIVE_RUN_BUDGET_KEY,
+    SIMULATION_CREDITS_PER_USD,
     _is_run_job,
     credits_decimal,
     credits_of,
@@ -392,9 +393,13 @@ def _hosted_job_cost(
             if is_voice
             else quantities["text_sim_tokens"]
         )
+        job_org_id = (
+            str(job.organization_id) if getattr(job, "organization_id", None) else None
+        )
         try:
             rate_credits: float | None = float(
-                dimension_unit_usd(dimension) * Decimal("100")
+                dimension_unit_usd(dimension, org_id=job_org_id)
+                * SIMULATION_CREDITS_PER_USD
             )
         except Exception:
             logger.exception(
@@ -408,7 +413,7 @@ def _hosted_job_cost(
             sbx_credits_dec = credits_decimal(sbx_usd)
             sbx_vcpu_rate_credits: float | None = float(
                 dimension_unit_usd("sandbox_vcpu_hours", org_id=job_org_id)
-                * Decimal("100")
+                * SIMULATION_CREDITS_PER_USD
             )
         except Exception:
             logger.exception("run_cost_sandbox_rate_lookup_failed job_id=%s", job.id)

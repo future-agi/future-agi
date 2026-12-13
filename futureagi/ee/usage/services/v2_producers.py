@@ -10,9 +10,7 @@ from ee.usage.services.emitter import emit
 
 
 def _deterministic_event_id(prefix: str, org_id: str, dedup_key: str) -> str:
-    digest = hashlib.sha256(
-        f"{prefix}:{org_id}:{dedup_key}".encode("utf-8")
-    ).hexdigest()[:24]
+    digest = hashlib.sha256(f"{prefix}:{org_id}:{dedup_key}".encode()).hexdigest()[:24]
     return f"{prefix}:{digest}"
 
 
