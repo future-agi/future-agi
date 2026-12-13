@@ -858,6 +858,146 @@ def test_e2b_init_failure_with_failed_kill_attaches_unverified_sandbox_id(
     assert exc_info.value.unverified_sandbox_id == "e2b-leaked-99"
 
 
+def test_e2b_sandbox_delete_releases_platform_slot_and_init_kill_failure_retains_slot(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import e2b as e2b_mod
+
+    fake_e2b = None
+    created_ids: list[str] = []
+    mode = {"init": "ok", "kill": "ok"}
+
+    class _Commands:
+        def run(self, *_args, **_kwargs):
+            if mode["init"] == "fail":
+                raise fake_e2b.SandboxException("500: init failed")
+            return SimpleNamespace(exit_code=0)
+
+    class _FakeSandbox:
+        def __init__(self, sandbox_id: str) -> None:
+            self.sandbox_id = sandbox_id
+            self.traffic_access_token = "tok"
+            self.commands = _Commands()
+
+        def kill(self) -> bool:
+            if mode["kill"] == "fail":
+                raise fake_e2b.SandboxException("503: kill failed")
+            if mode["kill"] == "not_found":
+                raise fake_e2b.SandboxNotFoundException("404: already gone")
+            return True
+
+    class _SandboxCls:
+        @classmethod
+        def create(cls, **_kwargs):
+            sbx_id = f"sbx-slot-{len(created_ids) + 1}"
+            created_ids.append(sbx_id)
+            return _FakeSandbox(sbx_id)
+
+    fake_e2b = _rich_e2b_module(_SandboxCls)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_MAX_CONCURRENT = 1
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
+
+    e2b_mod._ACTIVE_SANDBOX_SLOTS.clear()
+    try:
+        provider = E2BSandboxRuntimeProvider()
+
+        # Direct E2BSandbox.delete() must release its slot so the next create succeeds.
+        sbx1 = provider.create(_spec(), timeout=60)
+        assert sbx1.id in e2b_mod._ACTIVE_SANDBOX_SLOTS
+        sbx1.delete()
+        assert sbx1.id not in e2b_mod._ACTIVE_SANDBOX_SLOTS
+        sbx2 = provider.create(_spec(), timeout=60)
+        sbx2.delete()
+        assert len(e2b_mod._ACTIVE_SANDBOX_SLOTS) == 0
+
+        # Init failure with failed kill attaches unverified_sandbox_id and keeps slot reserved.
+        mode["init"] = "fail"
+        mode["kill"] = "fail"
+        with pytest.raises(SandboxProviderError) as orphan_exc:
+            provider.create(_spec(), timeout=60)
+        orphan_id = orphan_exc.value.unverified_sandbox_id
+        assert orphan_id == created_ids[-1]
+        assert orphan_id in e2b_mod._ACTIVE_SANDBOX_SLOTS
+        e2b_mod._ACTIVE_SANDBOX_SLOTS.clear()
+
+        # Init failure with confirmed kill releases the slot.
+        mode["kill"] = "ok"
+        with pytest.raises(SandboxProviderError) as killed_exc:
+            provider.create(_spec(), timeout=60)
+        assert killed_exc.value.unverified_sandbox_id is None
+        assert len(e2b_mod._ACTIVE_SANDBOX_SLOTS) == 0
+
+        # Init failure when sandbox is already absent (404) also releases the slot.
+        mode["kill"] = "not_found"
+        with pytest.raises(SandboxProviderError) as gone_exc:
+            provider.create(_spec(), timeout=60)
+        assert gone_exc.value.unverified_sandbox_id is None
+        assert len(e2b_mod._ACTIVE_SANDBOX_SLOTS) == 0
+    finally:
+        e2b_mod._ACTIVE_SANDBOX_SLOTS.clear()
+
+
+def test_e2b_create_and_get_fail_fast_on_rate_limit_without_retrying(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+    from simulate.services.hosted_sandbox import e2b as e2b_mod
+
+    fake_e2b = None
+    calls = {"create": 0, "connect": 0}
+
+    class _RateLimitedSandbox:
+        @classmethod
+        def create(cls, **_kwargs):
+            calls["create"] += 1
+            raise fake_e2b.RateLimitException("429: too many sandboxes")
+
+        @classmethod
+        def connect(cls, _sandbox_id, **_kwargs):
+            calls["connect"] += 1
+            raise fake_e2b.RateLimitException("429: probe rate limited")
+
+    fake_e2b = _rich_e2b_module(_RateLimitedSandbox)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    monkeypatch.setattr(
+        e2b_mod.time,
+        "sleep",
+        lambda _delay: (_ for _ in ()).throw(
+            AssertionError("create/get must not sleep or retry on provider 429")
+        ),
+    )
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS = 4
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.5
+    settings.ALK_HOSTED_SANDBOX_MAX_CONCURRENT = 0
+
+    provider = E2BSandboxRuntimeProvider()
+
+    with pytest.raises(SandboxCapacityError) as create_exc:
+        provider.create(_spec(), timeout=60)
+    assert create_exc.value.status_code == 429
+    assert calls["create"] == 1
+
+    with pytest.raises(SandboxCapacityError) as get_exc:
+        provider.get("sbx-probe-1", request_timeout=5)
+    assert get_exc.value.status_code == 429
+    assert calls["connect"] == 1
+
+
 def test_daytona_rate_limit_maps_to_sandbox_capacity_error_with_retry_after(
     settings, monkeypatch
 ):
