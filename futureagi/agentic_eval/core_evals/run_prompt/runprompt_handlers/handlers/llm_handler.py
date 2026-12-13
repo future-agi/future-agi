@@ -171,7 +171,16 @@ class LLMHandler(BaseModelHandler):
             from ee.usage.services.gateway_llm_client import get_gateway_client
         except ImportError:
             return None
-        client = get_gateway_client()
+        try:
+            client = get_gateway_client()
+        except Exception as client_err:
+            logger.debug(
+                "run_prompt_gateway_client_unavailable",
+                error=str(client_err),
+                model=payload.get("model"),
+                organization_id=str(self.context.organization_id),
+            )
+            return None
         if client is None:
             return None
         try:
@@ -194,7 +203,16 @@ class LLMHandler(BaseModelHandler):
             from ee.usage.services.gateway_llm_client import get_async_gateway_client
         except ImportError:
             return None
-        client = get_async_gateway_client()
+        try:
+            client = get_async_gateway_client()
+        except Exception as client_err:
+            logger.debug(
+                "run_prompt_async_gateway_client_unavailable",
+                error=str(client_err),
+                model=payload.get("model"),
+                organization_id=str(self.context.organization_id),
+            )
+            return None
         if client is None:
             return None
         try:
