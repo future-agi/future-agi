@@ -100,6 +100,7 @@ class TestStopWhenUnwanted:
         assert provider.deletes == 1
 
 
+@pytest.mark.django_db
 class TestReadingSandbox:
     def test_a_reading_stopped_while_it_runs_ends_with_reading_stopped(
         self,

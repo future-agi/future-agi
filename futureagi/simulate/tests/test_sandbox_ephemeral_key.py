@@ -116,6 +116,7 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
     assert exc_info.value.status_code == 503
 
 
+@pytest.mark.django_db
 def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
     from simulate.services import agent_reading_sandbox
 
@@ -169,6 +170,7 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
     fake_client.revoke_key.assert_called_once_with("key-reading-ephemeral-1")
 
 
+@pytest.mark.django_db
 def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     from simulate.services import harness_source_writer
 
@@ -185,6 +187,7 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     }
 
     fake_sandbox = MagicMock()
+    fake_sandbox.id = "sbx-writer-1"
     fake_sandbox.process.exec.return_value = MagicMock(exit_code=0, result="")
     fake_sandbox.fs.download_file.return_value = b"archive-bytes"
 
@@ -194,7 +197,11 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     fake_provider.create_timeout_seconds = 30
     fake_provider.create.return_value = fake_sandbox
 
-    owner = MagicMock(pk="job-writer-99", payload={"runtime": {}})
+    owner = MagicMock(
+        pk="job-writer-99",
+        payload={"runtime": {}},
+        organization_id=None,
+    )
 
     with (
         patch(
