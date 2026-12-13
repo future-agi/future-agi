@@ -467,6 +467,8 @@ def test_gateway_collector_refuses_http_or_hostless_public_base_url(
 ):
     monkeypatch.delenv("ALK_HOSTED_FI_BASE_URL", raising=False)
     monkeypatch.delenv("FI_BASE_URL", raising=False)
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "test-harness-key")
     monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", configured)
 
     with pytest.raises(HostedHarnessError) as collector_err:
