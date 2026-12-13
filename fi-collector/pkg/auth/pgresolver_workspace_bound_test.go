@@ -55,24 +55,50 @@ func TestValidateKey_BoundWorkspaceMustBeUsableAndOwnedByOrg(t *testing.T) {
 				}
 			})
 
+			t.Run("usable_own_workspace_accepted_for_user_key", func(t *testing.T) {
+				api, sec := f.key("user", org, &usableWS, nil)
+				res, err := r.ValidateKey(ctx, api, sec)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if res == nil || res.WorkspaceID != usableWS {
+					t.Fatalf("got res=%+v, want WorkspaceID=%s", res, usableWS)
+				}
+			})
+
 			for _, tc := range []struct {
 				name string
 				ws   string
 			}{
-				{name: "deleted_workspace_rejected", ws: deletedWS},
-				{name: "inactive_workspace_rejected", ws: inactiveWS},
-				{name: "other_org_workspace_rejected", ws: otherOrgWS},
-				{name: "missing_workspace_rejected", ws: missingWS},
+				{name: "deleted_workspace", ws: deletedWS},
+				{name: "inactive_workspace", ws: inactiveWS},
+				{name: "other_org_workspace", ws: otherOrgWS},
+				{name: "missing_workspace", ws: missingWS},
 			} {
-				t.Run(tc.name, func(t *testing.T) {
+				// A key limited to a workspace is invalid once that
+				// workspace is unusable.
+				t.Run(tc.name+"_rejected_for_user_key", func(t *testing.T) {
 					ws := tc.ws
-					api, sec := f.key("system", org, &ws, nil)
+					api, sec := f.key("user", org, &ws, nil)
 					res, err := r.ValidateKey(ctx, api, sec)
 					if err != nil {
 						t.Fatalf("unexpected error: %v", err)
 					}
 					if res != nil {
 						t.Fatalf("expected nil result for unusable bound workspace, got %+v", res)
+					}
+				})
+				// The system key's workspace is only a default: it falls
+				// back to the organization's default workspace.
+				t.Run(tc.name+"_falls_back_to_default_for_system_key", func(t *testing.T) {
+					ws := tc.ws
+					api, sec := f.key("system", org, &ws, nil)
+					res, err := r.ValidateKey(ctx, api, sec)
+					if err != nil {
+						t.Fatalf("unexpected error: %v", err)
+					}
+					if res == nil || res.OrgID != org || res.WorkspaceID != defaultWS {
+						t.Fatalf("got res=%+v, want org %s default WorkspaceID=%s", res, org, defaultWS)
 					}
 				})
 			}

@@ -469,9 +469,9 @@ const validateKeyQuery = `
 		LIMIT 1`
 
 // validateKeyWithAgentQuery also reads the agent of a sandbox key. The joins are
-// left joins so that unbound keys resolve the default workspace, expired keys
-// retain ErrKeyExpired, and a key whose agent row was deleted is told apart from
-// an invalid key.
+// left joins so that unbound keys and system keys whose workspace is unusable
+// resolve the default workspace, expired keys retain ErrKeyExpired, and a key
+// whose agent row was deleted is told apart from an invalid key.
 const validateKeyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       w.id, w.organization_id, w.is_active, w.deleted,
@@ -545,12 +545,16 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		return nil, nil
 	}
 
+	// A key bound to a workspace that is missing, inactive, soft-deleted or in
+	// another organization is invalid. The system key is the exception: its
+	// workspace is only a default, so it falls back to the organization's
+	// default workspace, as the API does.
 	effectiveWorkspace := ""
-	if workspaceID != nil && *workspaceID != "" {
-		if !boundWorkspaceUsable(orgID, wsRowID, wsOrgID, wsActive, wsDeleted) {
-			return nil, nil
-		}
+	bound := workspaceID != nil && *workspaceID != ""
+	if bound && boundWorkspaceUsable(orgID, wsRowID, wsOrgID, wsActive, wsDeleted) {
 		effectiveWorkspace = *workspaceID
+	} else if bound && keyType != keyTypeSystem {
+		return nil, nil
 	} else {
 		effectiveWorkspace, err = r.resolveDefaultWorkspace(ctx, orgID)
 		if err != nil {
