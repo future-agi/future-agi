@@ -1551,7 +1551,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.external.host` | `""` | [PG_HOST] PostgreSQL 16 server (11 or newer works), reached directly: the outbox CDC holds a session advisory lock and migrations set session options. Put a pooler in `postgres.pooler`, not here. |
 | `postgres.external.port` | `5432` | [PG_PORT] |
 | `postgres.external.sslMode` | `"prefer"` | [PGSSLMODE] disable, allow, prefer, require, verify-ca or verify-full. verify-ca and verify-full need the server's CA: mount it with `backend`, `worker`, `bootstrap` and `fiCollector` `extraVolumes`/`extraVolumeMounts`, and point PGSSLROOTCERT at it in `config.extraEnv` and `fiCollector.extraEnv`. |
-| `postgres.pooler.enabled` | `false` | Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`. |
+| `postgres.pooler.enabled` | `false` | Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`, `idle_transaction_timeout = 60`. |
 | `postgres.pooler.host` | `""` | [PGBOUNCER_HOST] host of the pooler. |
 | `postgres.pooler.port` | `6432` | [PGBOUNCER_PORT] port of the pooler. |
 | `postgres.readReplica.enabled` | `false` | Register a read replica (or a pooler in front of one) for the backend and workers [PGBOUNCER_READ_HOST, PGBOUNCER_READ_PORT, PG_READ_DB]. Only the models and features in `optIn` read from it; everything else stays on the primary. |
@@ -1563,7 +1563,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
 | `postgres.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
-| `postgres.bundled.parameters` | `{"max_connections": "300", "shared_buffers": "256MB"}` | Server settings passed as `-c name=value`. |
+| `postgres.bundled.parameters` | see values.yaml | Server settings passed as `-c name=value`. |
 | `postgres.bundled.persistence.size` | `"20Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `postgres.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
 | `postgres.bundled.resources` | see values.yaml | Resources of the bundled PostgreSQL. |
@@ -1694,6 +1694,15 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.tolerations` | `[]` | Tolerations of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `tolerations`. |
 | `backend.affinity` | `{}` | Affinity of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `affinity`. |
 | `backend.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `backend.logsWebhook.enabled` | `true` | Dedicated Deployment + Service for /agentcc/webhook/logs/ so gateway |
+| `backend.logsWebhook.replicas` | `2` | Replicas of the dedicated logs-webhook Deployment. |
+| `backend.logsWebhook.service.type` | `"ClusterIP"` | Service type of the logs-webhook Service. |
+| `backend.logsWebhook.service.port` | `8000` | Service port of the logs-webhook Service. |
+| `backend.logsWebhook.service.annotations` | `{}` | Service annotations. |
+| `backend.logsWebhook.resources` | see values.yaml | Resources of each logs-webhook pod. |
+| `backend.logsWebhook.podLabels` | `{}` | Extra pod labels. |
+| `backend.logsWebhook.podAnnotations` | `{}` | Extra pod annotations. |
+| `backend.logsWebhook.extraEnv` | `{}` | Extra environment variables (name: value). |
 | `worker.image.registry` | `""` | Registry. Empty: `backend.image.registry`, else `image.registry`. |
 | `worker.image.repository` | `""` | Repository. Empty: `backend.image.repository` (workers run the backend image). |
 | `worker.image.tag` | `""` | Tag. Empty: `backend.image.tag`, else `image.tag`, else the chart's appVersion. |
@@ -1810,6 +1819,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
 | `fiCollector.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `agentccGateway.prometheusRule.enabled` | `false` | Create a PrometheusRule alerting on any log-flusher or log-spool drops. |
+| `agentccGateway.prometheusRule.labels` | `{}` | Extra labels on the PrometheusRule (e.g. release: kube-prometheus-stack). |
 | `agentccGateway.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `agentccGateway.image.repository` | `"futureagi/agentcc-gateway"` | Repository of the LLM gateway image. |
 | `agentccGateway.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |

@@ -647,7 +647,7 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`."
+              "description": "Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`, `idle_transaction_timeout = 60`."
             },
             "host": {
               "type": "string",
@@ -1539,6 +1539,78 @@
         "topologySpreadConstraints": {
           "type": "array",
           "description": "Topology spread constraints. Empty: the top-level `topologySpreadConstraints`."
+        },
+        "logsWebhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Dedicated Deployment + Service for /agentcc/webhook/logs/ so gateway"
+            },
+            "replicas": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Replicas of the dedicated logs-webhook Deployment."
+            },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "ClusterIP",
+                    "NodePort",
+                    "LoadBalancer"
+                  ],
+                  "description": "Service type of the logs-webhook Service."
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "Service port of the logs-webhook Service."
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Service annotations."
+                }
+              }
+            },
+            "resources": {
+              "type": "object",
+              "description": "Resources of each logs-webhook pod."
+            },
+            "podLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra pod labels."
+            },
+            "podAnnotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra pod annotations."
+            },
+            "extraEnv": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "Extra environment variables (name: value)."
+            }
+          }
         }
       }
     },
@@ -2481,6 +2553,20 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "prometheusRule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Create a PrometheusRule alerting on any log-flusher or log-spool drops."
+            },
+            "labels": {
+              "type": "object",
+              "description": "Extra labels on the PrometheusRule (e.g. release: kube-prometheus-stack)."
+            }
+          }
+        },
         "image": {
           "type": "object",
           "additionalProperties": false,
