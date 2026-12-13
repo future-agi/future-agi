@@ -12,6 +12,9 @@ const { discover, hydrate, save, inventory } = vi.hoisted(() => ({
   save: vi.fn(),
   inventory: { config: {}, orgConfig: {} },
 }));
+vi.mock("./providerDiscovery", () => ({
+  PROVIDER_MODEL_DISCOVERY_ENABLED: false,
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => false,

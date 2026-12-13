@@ -1251,6 +1251,7 @@ type CreateKeyRequest struct {
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
 	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type UpdateKeyRequest struct {
@@ -1260,6 +1261,7 @@ type UpdateKeyRequest struct {
 	Models              []string          `json:"models,omitempty"`
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type KeyResponse struct {
@@ -1280,6 +1282,7 @@ type KeyResponse struct {
 	LastUsedAt       *string           `json:"last_used_at,omitempty"`
 	CreditBalance    *float64          `json:"credit_balance,omitempty"`
 	ExpiresAt        *string           `json:"expires_at,omitempty"`
+	AllowedIps       []string          `json:"allowed_ips,omitempty"`
 }
 
 type KeyListResponse struct {
@@ -1299,6 +1302,7 @@ type SyncedKey struct {
 	Metadata            map[string]string `json:"metadata,omitempty"`
 	CreatedAt           *string           `json:"created_at,omitempty"`
 	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type ImportKeysRequest struct {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -283,5 +284,82 @@ func TestHandleStreamMidStreamClientCancelMarksOutcome(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("post-plugin did not run on mid-stream cancel")
+	}
+}
+
+func TestCallerMetadataKeyLengthAndValueSizeCaps(t *testing.T) {
+	handler := enforceCallerMetadataLimits(10 << 20)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// 128-char key and 8192-byte value accepted.
+	okKey := strings.Repeat("k", MaxCallerMetadataKeyLength)
+	okVal := strings.Repeat("v", MaxCallerMetadataValueBytes)
+	okBody, _ := json.Marshal(map[string]any{
+		"model":    "gpt-4o-mini",
+		"metadata": map[string]string{okKey: okVal},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(okBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exact max key/value bounds: status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// 200-char body key rejected with 400 invalid_metadata.
+	longKeyBody, _ := json.Marshal(map[string]any{
+		"model":    "gpt-4o-mini",
+		"metadata": map[string]string{strings.Repeat("k", 200): "ok"},
+	})
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(longKeyBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("200-char body key: status = %d, want 400", rec.Code)
+	}
+	var errResp models.ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp.Error.Code != "invalid_metadata" {
+		t.Fatalf("200-char body key: got %s, want invalid_metadata", rec.Body.String())
+	}
+
+	// 200 KB body value rejected with 400 invalid_metadata.
+	bigValBody, _ := json.Marshal(map[string]any{
+		"model":    "gpt-4o-mini",
+		"metadata": map[string]string{"big": strings.Repeat("x", 200*1024)},
+	})
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(bigValBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("200KB body value: status = %d, want 400", rec.Code)
+	}
+	errResp = models.ErrorResponse{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp.Error.Code != "invalid_metadata" {
+		t.Fatalf("200KB body value: got %s, want invalid_metadata", rec.Body.String())
+	}
+
+	// 200-char header key rejected with 400 invalid_metadata.
+	longHeaderMeta, _ := json.Marshal(map[string]string{strings.Repeat("h", 200): "ok"})
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(`{"model":"gpt-4o-mini"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-agentcc-metadata", string(longHeaderMeta))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("200-char header key: status = %d, want 400", rec.Code)
+	}
+
+	// 9000-byte header value rejected with 400 invalid_metadata.
+	bigHeaderMeta, _ := json.Marshal(map[string]string{"big": strings.Repeat("y", 9000)})
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(`{"model":"gpt-4o-mini"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-agentcc-metadata", string(bigHeaderMeta))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("9000B header value: status = %d, want 400", rec.Code)
 	}
 }
