@@ -372,6 +372,114 @@ class TestGitHubBuildWithReadingOnCarriesSettledConnector:
         assert org_agents.count() == 1
         build_gates.probe.assert_not_called()
 
+    @pytest.mark.usefixtures("connect_gates")
+    @pytest.mark.parametrize(("connector", "alias", "secret_value"), VOICE_PROVIDERS)
+    def test_explicit_voice_connector_does_not_reuse_existing_text_auto_repo_agent(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        build_gates,
+        connector,
+        alias,
+        secret_value,
+    ):
+        text_def, text_version = _connect_github(
+            auth_client, env_values={"OPENAI_API_KEY": "val-openai-1"}, name="Text Repo"
+        )
+        _run_version_preflight(text_version, detected=[])
+        _confirm_found_check(auth_client, text_def, text_version, agent_type="text")
+
+        body = _repo(values={alias: secret_value, "OPENAI_API_KEY": "val-openai-2"})
+        body["agent"]["connector"] = connector
+        job = _job(_post(auth_client, workspace, body))
+
+        assert job.payload["agent"]["connector"] == connector
+        assert job.agent_version_id != text_version.id
+        assert job.agent_version.agent_definition_id != text_def.id
+
+        own_def = job.agent_version.agent_definition
+        own_def.refresh_from_db()
+        assert own_def.agent_type == Types.VOICE
+        assert own_def.provider == connector
+        creds = ProviderCredentials.objects.get(agent_version=job.agent_version)
+        assert creds.provider_type == connector
+        assert creds.get_api_key() == secret_value
+
+        text_def.refresh_from_db()
+        assert text_def.agent_type == Types.TEXT
+        assert text_def.provider is None
+        assert _side(text_version.id).agent_payload["connector"] == "auto"
+
+    @pytest.mark.usefixtures("connect_gates")
+    def test_explicit_voice_connector_does_not_reuse_voice_repo_agent_missing_provider_key(
+        self,
+        auth_client,
+        workspace,
+        build_gates,
+    ):
+        repo_def, repo_version = _connect_github(
+            auth_client,
+            env_values={"VAPI_API_KEY": "val-vapi-old"},
+            name="Keyless Voice",
+        )
+        _run_version_preflight(repo_version, detected=["vapi"])
+        _confirm_found_check(auth_client, repo_def, repo_version, agent_type="voice")
+        ProviderCredentials.objects.filter(agent_version=repo_version).delete()
+
+        body = _repo(values={"VAPI_API_KEY": "val-vapi-fresh"})
+        body["agent"]["connector"] = "vapi"
+        job = _job(_post(auth_client, workspace, body))
+
+        assert job.payload["agent"]["connector"] == "vapi"
+        assert job.agent_version_id != repo_version.id
+        assert job.agent_version.agent_definition_id != repo_def.id
+        creds = ProviderCredentials.objects.get(agent_version=job.agent_version)
+        assert creds.provider_type == "vapi"
+        assert creds.get_api_key() == "val-vapi-fresh"
+
+    @pytest.mark.usefixtures("connect_gates")
+    def test_bind_source_agent_skips_incompatible_text_auto_repo_agent(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        build_gates,
+    ):
+        from simulate.models import HostedHarnessJob
+        from simulate.services.harness_agent_versions import (
+            CreationCheck,
+            CredentialSet,
+            SubmittedCredentials,
+            _bind_source_agent,
+        )
+
+        text_def, text_version = _connect_github(
+            auth_client, env_values={"OPENAI_API_KEY": "val-openai-1"}, name="Text Repo"
+        )
+        _run_version_preflight(text_version, detected=[])
+
+        payload = _repo(values={"VAPI_API_KEY": "val-vapi-bind"})
+        payload["agent"]["connector"] = "vapi"
+        job = HostedHarnessJob(
+            organization=organization,
+            workspace=workspace,
+            payload=payload,
+        )
+        submitted = SubmittedCredentials(
+            secret_set=CredentialSet(env={}, files={}),
+            provider_secrets={"VAPI_API_KEY": "val-vapi-bind"},
+        )
+        bound = _bind_source_agent(
+            job,
+            submitted=submitted,
+            check=CreationCheck(required_variable_names=(), report={}),
+            user=user,
+            repository_id=7,
+        )
+        assert bound is None
+
 
 class TestPreflightSettlingGuardsAndEdgeCases:
     @pytest.mark.usefixtures("connect_gates")

@@ -5058,6 +5058,54 @@ def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
     )
 
 
+def _repository_agent_compatible(
+    definition: AgentDefinition,
+    connector: str,
+) -> bool:
+    """Whether an existing repository connected agent is compatible with a build's
+    connector.
+
+    For ``auto``, any repository connected agent is compatible. For a settled or
+    explicit voice provider connector (``vapi`` or ``retell``), the agent's
+    production version must already carry that connector — or the agent must be
+    ``VOICE`` with matching or unset provider — and that version must hold the
+    connector's required provider key. Otherwise reuse and source binding fall
+    back to the own-agent path so an incompatible repository agent does not
+    overwrite the submitted connector or drop its credentials.
+    """
+    normalized = str(connector or "auto").strip().lower()
+    if normalized not in SETTLED_PROVIDER_CONNECTORS:
+        return True
+    version = _production_version(definition.id)
+    if version is None:
+        return False
+    runtime = _side_row(version.id)
+    if runtime is None:
+        return False
+    runtime_connector = (
+        str((runtime.agent_payload or {}).get("connector") or "auto").strip().lower()
+    )
+    provider = connector_provider(normalized)
+    connector_matches = runtime_connector == normalized or (
+        definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        and (not definition.provider or definition.provider == provider)
+    )
+    if not connector_matches:
+        return False
+    required_aliases = CONNECTOR_ALIASES.get(normalized, ())
+    if not required_aliases:
+        return True
+    present = set(_row_values(_own_provider_row(version.id)))
+    if runtime.credential_blob:
+        try:
+            present.update(
+                alias for alias, value in _decoded_set(runtime).env.items() if value
+            )
+        except Exception:  # noqa: BLE001 - unreadable credentials fail closed
+            pass
+    return all(alias in present for alias in required_aliases)
+
+
 def agent_type_fixed(definition_id: Any, agent_type: str) -> bool:
     """Whether an agent keeps its type against ``agent_type``: a document of another
     type is stored for it, or it has run calls."""
@@ -5243,6 +5291,11 @@ def reuse_candidate(
     if found_pair is None:
         return None
     definition = found_pair[0]
+    connector = (
+        str((payload.get("agent") or {}).get("connector") or "auto").strip().lower()
+    )
+    if not _repository_agent_compatible(definition, connector):
+        return None
     return definition, AdmittedMatch(
         kind=MATCH_REPOSITORY,
         definition_id=definition.id,
@@ -5368,6 +5421,25 @@ def _bind_source_agent(
     connector = (
         str((payload.get("agent") or {}).get("connector") or "auto").strip().lower()
     )
+    if connector in SETTLED_PROVIDER_CONNECTORS:
+        from simulate.services.agent_connect import (
+            _warm_default_branch,
+            existing_connected_agent,
+        )
+
+        default_branch = _warm_default_branch(
+            job.organization_id, job.workspace_id, source
+        )
+        existing = existing_connected_agent(
+            job.organization_id,
+            job.workspace_id,
+            source,
+            default_branch=default_branch,
+        )
+        if existing is not None and not _repository_agent_compatible(
+            existing[0], connector
+        ):
+            return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")
     connected = connect_checked_source(
@@ -5393,6 +5465,8 @@ def _bind_source_agent(
                 status_code=409,
             )
         _pass_from_creation(connected.version, check)
+    elif not _repository_agent_compatible(connected.definition, connector):
+        return None
     # A found agent's entry row may have been claimed in this transaction just now:
     # holding that row, the bind never waits on a second one. With no claim, the
     # bound version's row is locked, as every other bind locks it.
