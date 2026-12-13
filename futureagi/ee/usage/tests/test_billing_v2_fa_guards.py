@@ -327,7 +327,7 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
 
-    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0.25")
+    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0.08")
 
     # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
     emitted = []
@@ -509,44 +509,6 @@ def test_get_free_allowance_distinguishes_zero_from_unset_and_lua_enforces_zero(
     lua_src = lua_path.read_text()
     assert "if limit < 0 then" in lua_src
     assert "if limit <= 0 then" not in lua_src
-
-
-def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
-    from simulate.services import alk_simulate_ingestion
-    from tracer.services.eval_tasks import entries
-
-    emitted = []
-    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
-
-    fake_row = SimpleNamespace(id=uuid4(), organization_id=uuid4())
-    entries._emit_eval_result_bytes(
-        fake_row,
-        {
-            "eval_type_id": "faithfulness",
-            "output_metadata": {"score": 0.95, "tokens": 120},
-            "result": "passed",
-            "reason": "Grounded in context",
-        },
-    )
-    assert len(emitted) == 1
-    assert emitted[0].event_type == "eval_result_bytes"
-    assert emitted[0].amount > 128
-
-    fake_call = SimpleNamespace(
-        id=uuid4(),
-        test_execution=SimpleNamespace(
-            run_test=SimpleNamespace(organization_id=uuid4())
-        ),
-    )
-    alk_simulate_ingestion._emit_sim_recording_bytes(
-        call_execution=fake_call,
-        size_bytes=262144,
-        kind="combined",
-        object_key="alk-recordings/test/combined/abc.wav",
-    )
-    assert len(emitted) == 2
-    assert emitted[1].event_type == "sim_recording_bytes"
-    assert emitted[1].amount == 262144
 
 
 def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee_sha():

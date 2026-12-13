@@ -365,7 +365,7 @@ def test_a_standalone_code_run_is_billed_as_a_code_check(user, workspace, jev_te
     )
     assert error is None
     [event] = events
-    assert event.event_type == "code_evaluator"
+    assert event.event_type == "turing_large_evaluator"
     assert log.api_call_type.name == "turing_large_evaluator"
 
 

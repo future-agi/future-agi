@@ -5765,13 +5765,6 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             "errors": errors,
             "queue_status": new_status,
         }
-        if added == 0 and duplicates == 0 and errors:
-            error_body = self._gm._error_response_body(
-                errors[0], status_code=status.HTTP_400_BAD_REQUEST
-            )
-            error_body["result"] = payload
-            return Response(error_body, status=status.HTTP_400_BAD_REQUEST)
-
         return self._gm.success_response(payload)
 
     def _add_items_filter_mode(self, request, queue, selection, *, deadline=None):

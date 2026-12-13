@@ -1378,6 +1378,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="tracer_eval_logger",
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": (
+            "caller-scoped",
+            "builds system metric filter predicates inside caller-scoped queries",
+        ),
+    },
     "tracer.services.clickhouse.query_builders.filters": {
         "ClickHouseFilterBuilder.__init__": _FILTER_LEAF,
         "ClickHouseFilterBuilder._build_enduser_string_subquery": _FILTER_LEAF,

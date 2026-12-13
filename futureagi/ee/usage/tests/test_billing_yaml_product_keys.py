@@ -90,11 +90,31 @@ def _testing_main():
     return "main" in (os.environ.get("EE_REPO_BRANCH"), os.environ.get("EE_BASE_REF"))
 
 
+def _overlay_has_any_omega_key(billing):
+    omega_features = [f for f in CLOUD_GATED if f.startswith("omega_")]
+    return any(
+        billing.get_entitlement_default(f"has_{feature_id}", plan) is not None
+        for feature_id in omega_features
+        for plan in billing.get_all_plans()
+    )
+
+
 def _skip_if_overlay_predates_new_keys(billing, key_is_new):
     if key_is_new and not _testing_main() and not _overlay_has_any_new_key(billing):
         pytest.skip(
             "the cloud overlay checked out predates the Jev / Instant eval / "
             "Insights billing keys"
+        )
+
+
+def _skip_if_overlay_predates_omega_keys(billing, feature_id):
+    if (
+        feature_id.startswith("omega_")
+        and not _testing_main()
+        and not _overlay_has_any_omega_key(billing)
+    ):
+        pytest.skip(
+            "the cloud overlay checked out predates the Omega capability billing keys"
         )
 
 
@@ -129,6 +149,7 @@ def test_every_cloud_gated_capability_is_a_boolean_entitlement_on_every_plan(
     billing, feature_id
 ):
     _skip_if_overlay_predates_new_keys(billing, feature_id in NEW_ENTITLEMENT_FEATURES)
+    _skip_if_overlay_predates_omega_keys(billing, feature_id)
     # Entitlements.has_feature treats anything but a bool as not included.
     values = {
         plan: billing.get_entitlement_default(f"has_{feature_id}", plan)

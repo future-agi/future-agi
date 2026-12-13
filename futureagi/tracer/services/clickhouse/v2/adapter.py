@@ -676,8 +676,6 @@ CH_INSERT_COLUMNS: tuple[str, ...] = (
     "created_at",
     "updated_at",
     "is_deleted",
-    "environment",
-    "release",
 )
 
 
@@ -729,6 +727,4 @@ def row_to_tuple(r: CHSpanRow) -> tuple:
         r.created_at,
         r.updated_at,
         r.is_deleted,
-        r.environment,
-        r.release,
     )

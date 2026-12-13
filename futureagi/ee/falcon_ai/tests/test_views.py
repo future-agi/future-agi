@@ -1072,6 +1072,7 @@ def test_message_serializer_mints_fresh_signed_download_url_for_history_files(
     fake_file = SimpleNamespace(id="file-uuid-1", organization_id="org-uuid-1")
     fake_msg = SimpleNamespace(
         id="msg-1",
+        conversation="conv-1",
         conversation_id="conv-1",
         role="user",
         content="See attached",

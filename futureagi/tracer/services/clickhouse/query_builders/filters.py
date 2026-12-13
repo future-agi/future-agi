@@ -929,7 +929,7 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = thumbs_vote_sql_expr("s.value")
+        expression = "JSONExtractString(s.value, 'value')"
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
         domain = f"{expression} IN ('up', 'down')"
         if kind == "boolean":
@@ -991,7 +991,7 @@ def build_annotation_value_predicate(
                 else None
             )
             if thumb is not None:
-                condition = f"({condition} OR {thumbs_vote_sql_expr('s.value')} = {parameter(thumb)})"
+                condition = f"({condition} OR JSONExtractString(s.value, 'value') = {parameter(thumb)})"
             conditions.append(condition)
         combined = "(" + " OR ".join(conditions) + ")"
         return f"NOT {combined}" if negative else combined
@@ -1147,8 +1147,8 @@ class ClickHouseFilterBuilder:
         "model": "model",
         "provider": "provider",
         "status": "status",
-        "environment": "environment",
-        "release": "release",
+        "environment": "if(notEmpty(resource_attrs['deployment.environment']), resource_attrs['deployment.environment'], resource_attrs['environment'])",
+        "release": "resource_attrs['service.version']",
         "observation_type": "observation_type",
         "span_kind": "observation_type",
         "node_type": "observation_type",

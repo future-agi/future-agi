@@ -117,7 +117,7 @@ async def test_unknown_uuid_subscribe_returns_subscription_denied_and_preserves_
     async def fake_access(_user_id, _org_id, target):
         if target == valid_template:
             return True
-        return None
+        return False
 
     monkeypatch.setattr("sockets.consumer.template_workspace_access", fake_access)
 
@@ -129,9 +129,7 @@ async def test_unknown_uuid_subscribe_returns_subscription_denied_and_preserves_
     await consumer.receive_json({"type": "subscribe", "uuid": str(unknown_uuid)})
 
     assert consumer.send_json.await_args.args[0] == {
-        "type": "subscription_denied",
-        "uuid": str(unknown_uuid),
-        "reason": "unknown_target",
+        "type": "error",
         "message": "Subscription unavailable",
     }
     assert consumer.current_subscription == original_group

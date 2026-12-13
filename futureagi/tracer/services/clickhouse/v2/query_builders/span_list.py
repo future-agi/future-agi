@@ -96,8 +96,6 @@ _PHYSICAL_SPAN_COLUMNS = (
     "updated_at",
     "is_deleted",
     "_version",
-    "environment",
-    "release",
 )
 
 # Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
