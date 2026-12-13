@@ -41,7 +41,11 @@ from tracer.utils.property_registry import (
     parse_property_registry_id,
     validate_property_source_binding,
 )
-from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 from .codec import like_contains_pattern, stable_property_id
 from .cursor import validate_page_size, validate_scope
@@ -284,6 +288,14 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             has_more = has_more or capped
             served, complete = self._served_values(
                 values, candidates, scope, source_kind, decoded["metric_name"]
+            )
+            # A value stored with skill file-read evidence (text under an
+            # ordinary key that names the namespace, kept from before writers
+            # cleaned it) is not served, so neither a listing nor a search can
+            # show it. The catalog holds values exactly as stored, so a cleaned
+            # copy would not select the rows it names; the value is left out.
+            served = tuple(
+                value for value in served if not _holds_file_evidence(value.value)
             )
             next_cursor = None
             if has_more:
@@ -611,6 +623,14 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             raise PropertyCatalogValueUnavailable("value_payload_invalid") from exc
 
     _validate_scope = staticmethod(validate_scope)
+
+
+def _holds_file_evidence(value: Any) -> bool:
+    """Whether reads serve *value* differently from how it is stored
+    (``stored_attribute_value``), because it holds skill file-read evidence."""
+    if isinstance(value, tuple):
+        value = list(value)
+    return stored_attribute_value(value) is not value
 
 
 def _holds_a_url(value: Any) -> bool:
