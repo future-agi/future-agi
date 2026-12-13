@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "upsun"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/upsun/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Upsun API key"
+      help: "API credential from your Upsun developer settings."
+      helpUrl: "https://docs.upsun.com/api.html"
+  verify:
+    tool: "list_upsun_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.upsun.com/api.html"
+    format: "openapi-3"
+    sha256: "979c7aa0bbb74c138ba2a828e0a9a99bccd360cb9ead7eb02c6a883703a587e8"
+    licence: "Vendor API specification at upsun.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.upsun.com/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

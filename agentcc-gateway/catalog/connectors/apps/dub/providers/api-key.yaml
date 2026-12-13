@@ -1,0 +1,75 @@
+# Vendor evidence, fetched 2026-11-16: https://dub.co/docs/mcp-server.md
+# "Dub's MCP server is hosted at:" followed by "https://mcp.dub.sh/mcp/dub-partners".
+# "Connect any MCP client that supports remote servers (Streamable HTTP)."
+# "If your client runs somewhere a browser login isn't possible (a server, CI, or a headless agent), pass a [Dub API key](https://dub.co/docs/api-reference/authentication.md#api-keys) in the `Mcp-Dub-Token` header instead of using OAuth."
+# "The Connections card only lists OAuth connections."
+# "Your API key is stored in plain text in your client's config file. Don't"
+# "commit that file to a repository or share it."
+# Pricing evidence: https://dub.co/help/article/free-trial.md
+# "Dub offers a free trial so you can explore additional features before committing to a paid plan."
+# "Once your trial ends, your card will be automatically charged for the first month of your paid plan."
+# No explicit vendor release label is stated; unknown is not a GA assertion.
+# Version, agent mode, ask posture, untrusted/listed quality, and lifecycle are catalog policy.
+schema: "connector-manifest/v1#provider"
+app: dub
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.dub.sh/mcp/dub-partners
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Mcp-Dub-Token
+      secret: true
+      label: Dub API key
+      help: "Use a Dub API key for headless clients; do not share or commit it. Header-authenticated connections are not listed in the Connections card; revoke access by deleting the API key."
+      helpUrl: https://dub.co/docs/mcp-server.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  notes: "Paid-plan features have a limited free trial; the card is automatically charged when the trial ends."
+  source: https://dub.co/help/article/free-trial.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: kind
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: publisher
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: transport.kind
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: transport.url
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: hosted
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: accountModes
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: auth.kind
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: tools.source
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.model
+    url: https://dub.co/help/article/free-trial.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.notes
+    url: https://dub.co/help/article/free-trial.md
+    fetchedAt: 2026-11-16

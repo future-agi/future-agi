@@ -1,0 +1,145 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.fastly.com/documentation/reference/api/",
+    "sha256": "16a2e2a9f15227189194303ee2527c325014e01f0bb8eb94e0f1d0ae69fbf678"
+  },
+  "tools": [
+    {
+      "name": "list_services",
+      "title": "List Fastly CDN services",
+      "description": "List CDN and Compute services configured in Fastly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_details",
+      "title": "Get Fastly service details",
+      "description": "Retrieve active version, domains, and backends of a Fastly service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/{service_id}/details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Fastly service ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "service_id"
+        ],
+        "x-origin": "https://api.fastly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_surrogate_key",
+      "title": "Purge Fastly surrogate key",
+      "description": "Instantly invalidate cached edge content tagged with a surrogate key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/service/{service_id}/purge/{surrogate_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Fastly service ID"
+          },
+          "surrogate_key": {
+            "type": "string",
+            "description": "Surrogate key"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "service_id",
+          "surrogate_key"
+        ],
+        "x-origin": "https://api.fastly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_all",
+      "title": "Purge entire Fastly service cache",
+      "description": "Invalidate all cached content for a Fastly service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/service/{service_id}/purge_all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Fastly service ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "service_id"
+        ],
+        "x-origin": "https://api.fastly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

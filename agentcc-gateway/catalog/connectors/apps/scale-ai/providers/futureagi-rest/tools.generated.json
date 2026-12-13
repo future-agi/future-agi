@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.scale.com",
+    "sha256": "bec61a49ee55dd7128f605c11521aa353b5b8b4767e72ddedd518c18bb04e80a"
+  },
+  "tools": [
+    {
+      "name": "list_annotation_tasks",
+      "title": "List Scale AI annotation tasks",
+      "description": "Retrieve a paginated list of annotation tasks from Scale AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum annotation tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_annotation_task",
+      "title": "Get Scale AI annotation task",
+      "description": "Fetch full details for one Scale AI annotation task by annotation_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{annotation_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "annotation_task_id": {
+            "type": "string",
+            "description": "Scale AI annotation task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "annotation_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_annotation_task",
+      "title": "Create Scale AI annotation task",
+      "description": "Create a new annotation task record in Scale AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Scale project name"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "categorization, imageannotation, or textcollection"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "Labeler instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "project",
+          "task_type",
+          "instruction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_annotation_task",
+      "title": "Update Scale AI annotation task",
+      "description": "Update fields on an existing Scale AI annotation task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tasks/{annotation_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "annotation_task_id": {
+            "type": "string",
+            "description": "Scale AI annotation task identifier"
+          },
+          "project": {
+            "type": "string",
+            "description": "Scale project name"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "categorization, imageannotation, or textcollection"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "Labeler instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "annotation_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_annotation_task",
+      "title": "Delete Scale AI annotation task",
+      "description": "Permanently delete a annotation task from Scale AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{annotation_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "annotation_task_id": {
+            "type": "string",
+            "description": "Scale AI annotation task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "annotation_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scale_batches",
+      "title": "List Scale AI scale batches",
+      "description": "Retrieve a paginated list of scale batches from Scale AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scale batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scale_batch",
+      "title": "Get Scale AI scale batch",
+      "description": "Fetch full details for one Scale AI scale batch by scale_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{scale_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale_batch_id": {
+            "type": "string",
+            "description": "Scale AI scale batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "scale_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scale_batch",
+      "title": "Create Scale AI scale batch",
+      "description": "Create a new scale batch record in Scale AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Batch name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "callback": {
+            "type": "string",
+            "description": "Completion webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "name",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scale_batch",
+      "title": "Update Scale AI scale batch",
+      "description": "Update fields on an existing Scale AI scale batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/batches/{scale_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale_batch_id": {
+            "type": "string",
+            "description": "Scale AI scale batch identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Batch name"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "callback": {
+            "type": "string",
+            "description": "Completion webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "scale_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scale_projects",
+      "title": "List Scale AI scale projects",
+      "description": "Retrieve a paginated list of scale projects from Scale AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scale projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scale_project",
+      "title": "Get Scale AI scale project",
+      "description": "Fetch full details for one Scale AI scale project by scale_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{scale_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale_project_id": {
+            "type": "string",
+            "description": "Scale AI scale project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "scale_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scale_project",
+      "title": "Create Scale AI scale project",
+      "description": "Create a new scale project record in Scale AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Annotation pipeline type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scale_project",
+      "title": "Update Scale AI scale project",
+      "description": "Update fields on an existing Scale AI scale project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{scale_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale_project_id": {
+            "type": "string",
+            "description": "Scale AI scale project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Annotation pipeline type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "scale_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_evaluation_rubrics",
+      "title": "List Scale AI evaluation rubrics",
+      "description": "Retrieve a paginated list of evaluation rubrics from Scale AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rubrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum evaluation rubrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_evaluation_rubric",
+      "title": "Get Scale AI evaluation rubric",
+      "description": "Fetch full details for one Scale AI evaluation rubric by evaluation_rubric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rubrics/{evaluation_rubric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "evaluation_rubric_id": {
+            "type": "string",
+            "description": "Scale AI evaluation rubric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "evaluation_rubric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_evaluation_rubric",
+      "title": "Create Scale AI evaluation rubric",
+      "description": "Create a new evaluation rubric record in Scale AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rubrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "RLHF rubric name"
+          },
+          "criteria": {
+            "type": "array",
+            "description": "Scoring criteria definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_scale_batch",
+      "title": "Finalize Scale AI batch",
+      "description": "Lock a task batch and dispatch tasks to annotation pipelines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches/{batch_name}/finalize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_name": {
+            "type": "string",
+            "description": "Batch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "batch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "audit_annotation_task",
+      "title": "Audit Scale annotation task",
+      "description": "Submit customer acceptance or rejection feedback on a completed task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks/{task_id}/audit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "Accept annotation"
+          },
+          "comments": {
+            "type": "string",
+            "description": "Reviewer notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scale.com",
+        "required": [
+          "task_id",
+          "accepted"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

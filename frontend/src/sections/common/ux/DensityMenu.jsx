@@ -16,25 +16,25 @@ export const DENSITIES = Object.freeze([
     value: "compact",
     label: "Compact (1 line)",
     lines: 1,
-    icon: "mdi:view-headline",
+    icon: "solar:list-linear",
   },
   {
     value: "comfortable",
     label: "Comfortable (3 lines)",
     lines: 3,
-    icon: "mdi:view-sequential-outline",
+    icon: "solar:list-linear",
   },
   {
     value: "tall",
     label: "Tall (6 lines)",
     lines: 6,
-    icon: "mdi:view-agenda-outline",
+    icon: "solar:widget-linear",
   },
   {
     value: "full",
     label: "Full text (up to 20 lines)",
     lines: 20,
-    icon: "mdi:text-long",
+    icon: "solar:document-text-linear",
   },
 ]);
 
@@ -70,7 +70,7 @@ export default function DensityMenu({ value, onChange, iconOnly = false }) {
           onClick={(e) => setAnchor(e.currentTarget)}
           startIcon={<Iconify icon={current.icon} width={16} />}
           endIcon={
-            iconOnly ? null : <Iconify icon="mdi:chevron-down" width={16} />
+            iconOnly ? null : <Iconify icon="solar:alt-arrow-down-linear" width={16} />
           }
           sx={{ typography: "s2", minWidth: 0, color: "text.secondary" }}
         >
@@ -98,7 +98,7 @@ export default function DensityMenu({ value, onChange, iconOnly = false }) {
               {d.label}
             </ListItemText>
             {d.value === current.value && (
-              <Iconify icon="mdi:check" width={16} sx={{ ml: 1 }} />
+              <Iconify icon="solar:check-linear" width={16} sx={{ ml: 1 }} />
             )}
           </MenuItem>
         ))}

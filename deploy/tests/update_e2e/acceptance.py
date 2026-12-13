@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
 
 from deploy.tests.update_e2e.real_automatic import (
-    CONTEXT, failed_command_tail, home_path, native_ci, redacted_tail, tail_operation)
+    CONTEXT, failed_command_class, home_path, native_ci, redacted_tail, tail_operation)
 from deploy.tests.update_e2e.oci_registry import DockerHubMirror, MIRROR_HOST, OCIRegistry, REGISTRY_IMAGE
 from deploy.update.manifest import (COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, PRODUCT,
                                     canonical_json, deployment_hashes, hash_path, parse_version,
@@ -358,14 +358,8 @@ class NativeAcceptance:
             progress('command index=%d tool=%s outcome=%s seconds=%.1f' % (index,
                 tool if re.fullmatch(r'[a-z0-9_.-]{1,32}', tool) else 'other',
                 'passed' if entry['outcome'] == 'passed' else 'failed', entry['seconds']))
-            # This file is uploaded publicly, so it follows the real harness's rules
-            # (tail_operation): a tail only for a docker tool with a fixed operation
-            # other than exec or run, filtered, at most 20 lines and 4 KiB. Other
-            # failures, including env-wrapped commands, keep outcome and exit code.
             if entry['outcome'] != 'passed' and tail_operation(args) is not None:
-                tail = failed_command_tail(stderr, self._secret_values)
-                if tail is not None:
-                    entry['stderr_tail'] = tail
+                entry['stderr_class'] = failed_command_class(stderr, self._secret_values)
             self.diagnostics.append(entry)
             (self.out/'command-diagnostics.json').write_bytes(canonical_json(dict(
                 schema_version=1, qualification_evidence=False, commands=self.diagnostics)))
@@ -565,8 +559,9 @@ class NativeAcceptance:
             try:
                 self.registry_digest('docker.io/'+repository+':'+version+COMPONENT_TAG_SUFFIX.get(name,''))
             except RuntimeError:
-                tail = self.diagnostics[-1].get('stderr_tail','') if self.diagnostics else ''
-                if re.search(r'manifest unknown|no such manifest',tail,re.I):
+                if self.diagnostics and (
+                    self.diagnostics[-1].get('stderr_class') == 'manifest_unknown'
+                ):
                     return False
                 raise
         return True
@@ -810,25 +805,46 @@ class NativeAcceptance:
         started=time.monotonic()
         # -1: the child raised (for example its timeout) before returning a code.
         returncode=-1
+        transcript = self.out / 'test-output.log'
+        test_result = dict(
+            outcome='failed', exit_code=None, tests_run=None, tests_skipped=None
+        )
         heartbeat=Heartbeat(self.out,started)
         try:
-            with (self.out/'test-output.log').open('wb') as output:
-                result=subprocess.run([sys.executable,'-m','unittest','discover','-s','deploy/tests',
-                    '-p','test_update_e2e_automatic.py','-v'],cwd=ROOT,env=env,stdout=output,stderr=subprocess.STDOUT,timeout=max(1,self.deadline-time.monotonic()))
+            with transcript.open('wb') as output:
+                result = subprocess.run(
+                    [sys.executable, '-m', 'unittest', 'discover', '-s', 'deploy/tests',
+                     '-p', 'test_update_e2e_automatic.py', '-v'],
+                    cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
+                    timeout=max(1, self.deadline - time.monotonic()),
+                )
             if type(result.returncode) is int:
-                returncode=result.returncode
+                returncode = test_result['exit_code'] = result.returncode
+            if transcript.stat().st_size <= 8 * 1024 * 1024:
+                log = transcript.read_text(errors='replace')
+                footer = re.search(
+                    r'^Ran ([0-9]{1,9}) tests? in [0-9.]+s\n\n'
+                    r'(?:OK|FAILED|NO TESTS RAN)(?: \(([^()\n]*)\))?$', log, re.M
+                )
+                if footer:
+                    test_result['tests_run'] = int(footer[1])
+                    skipped = re.search(r'\bskipped=([0-9]{1,9})\b', footer[2] or '')
+                    test_result['tests_skipped'] = int(skipped[1]) if skipped else 0
+            elif returncode == 0:
+                raise RuntimeError('acceptance result output exceeds verification bound')
+            if returncode == 0:
+                if not test_result['tests_run'] or re.search(r'skipped=[1-9]', log):
+                    raise RuntimeError(
+                        'automatic acceptance did not execute its opted-in tests '
+                        'without skips'
+                    )
+                test_result['outcome'] = 'passed'
         finally:
             heartbeat.stop()
             progress('acceptance end rc=%d seconds=%d' % (returncode,int(time.monotonic()-started)))
             self.report_collector_identity()
-        if result.returncode == 0:
-            if (self.out/'test-output.log').stat().st_size > 8*1024*1024:
-                raise RuntimeError('acceptance result output exceeds verification bound')
-            log=(self.out/'test-output.log').read_text(errors='replace')
-            count=re.search(r'Ran ([0-9]+) tests? in ',log)
-            if count is None or int(count[1]) < 1 or re.search(r'skipped=[1-9]',log):
-                raise RuntimeError('automatic acceptance did not execute its opted-in tests without skips')
-        else:
+            (self.out / 'test-result.json').write_bytes(canonical_json(test_result))
+        if result.returncode != 0:
             # Surface the producer's fixed refusal, not arbitrary stderr or
             # secret command output. A nonzero test/qualification stays RED.
             for path in self.out.glob('acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json'):

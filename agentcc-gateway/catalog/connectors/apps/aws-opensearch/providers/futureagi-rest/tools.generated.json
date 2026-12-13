@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/opensearch-service/latest/APIReference/",
+    "sha256": "f66f20242598726b27e2878de8f20d7e70bc51c8c0354fc96e42b30136625612"
+  },
+  "tools": [
+    {
+      "name": "list_os_domains",
+      "title": "List Amazon OpenSearch Service os domains",
+      "description": "Retrieve a paginated list of os domains from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_domain",
+      "title": "Get Amazon OpenSearch Service os domain",
+      "description": "Fetch full details for one Amazon OpenSearch Service os domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_domain",
+      "title": "Create Amazon OpenSearch Service os domain",
+      "description": "Create a new os domain record in Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/domain"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DomainName": {
+            "type": "string",
+            "description": "OpenSearch domain name"
+          },
+          "EngineVersion": {
+            "type": "string",
+            "description": "OpenSearch_2.15"
+          },
+          "ClusterConfig": {
+            "type": "object",
+            "description": "Instance type and count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "DomainName",
+          "EngineVersion"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_os_domain",
+      "title": "Update Amazon OpenSearch Service os domain",
+      "description": "Update fields on an existing Amazon OpenSearch Service os domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2021-01-01/opensearch/domain/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os domain identifier"
+          },
+          "DomainName": {
+            "type": "string",
+            "description": "OpenSearch domain name"
+          },
+          "EngineVersion": {
+            "type": "string",
+            "description": "OpenSearch_2.15"
+          },
+          "ClusterConfig": {
+            "type": "object",
+            "description": "Instance type and count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_domain",
+      "title": "Delete Amazon OpenSearch Service os domain",
+      "description": "Permanently delete a os domain from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2021-01-01/opensearch/domain/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_packages",
+      "title": "List Amazon OpenSearch Service os packages",
+      "description": "Retrieve a paginated list of os packages from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_package",
+      "title": "Get Amazon OpenSearch Service os package",
+      "description": "Fetch full details for one Amazon OpenSearch Service os package by package_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/packages/{package_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_id": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "package_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_package",
+      "title": "Create Amazon OpenSearch Service os package",
+      "description": "Create a new os package record in Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2021-01-01/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "PackageName": {
+            "type": "string",
+            "description": "Dictionary/plugin package name"
+          },
+          "PackageType": {
+            "type": "string",
+            "description": "TXT-DICTIONARY or ZIP-PLUGIN"
+          },
+          "PackageSource": {
+            "type": "object",
+            "description": "S3 location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "PackageName",
+          "PackageType",
+          "PackageSource"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_package",
+      "title": "Delete Amazon OpenSearch Service os package",
+      "description": "Permanently delete a os package from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2021-01-01/packages/{package_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_id": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os package identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "package_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_vpc_endpoints",
+      "title": "List Amazon OpenSearch Service os vpc endpoints",
+      "description": "Retrieve a paginated list of os vpc endpoints from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/vpcEndpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os vpc endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_vpc_endpoint",
+      "title": "Get Amazon OpenSearch Service os vpc endpoint",
+      "description": "Fetch full details for one Amazon OpenSearch Service os vpc endpoint by vpc_endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/vpcEndpoints/{vpc_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_endpoint_id": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os vpc endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "vpc_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_vpc_endpoint",
+      "title": "Create Amazon OpenSearch Service os vpc endpoint",
+      "description": "Create a new os vpc endpoint record in Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/vpcEndpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DomainArn": {
+            "type": "string",
+            "description": "Target OpenSearch domain ARN"
+          },
+          "VpcOptions": {
+            "type": "object",
+            "description": "Subnets and security groups"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "DomainArn",
+          "VpcOptions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_vpc_endpoint",
+      "title": "Delete Amazon OpenSearch Service os vpc endpoint",
+      "description": "Permanently delete a os vpc endpoint from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2021-01-01/opensearch/vpcEndpoints/{vpc_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_endpoint_id": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os vpc endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "vpc_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_outbound_conns",
+      "title": "List Amazon OpenSearch Service os outbound conns",
+      "description": "Retrieve a paginated list of os outbound conns from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/cc/outboundConnection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os outbound conns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_outbound_conn",
+      "title": "Get Amazon OpenSearch Service os outbound conn",
+      "description": "Fetch full details for one Amazon OpenSearch Service os outbound conn by connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/cc/outboundConnection/{connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os outbound conn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_outbound_conn",
+      "title": "Create Amazon OpenSearch Service os outbound conn",
+      "description": "Create a new os outbound conn record in Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/cc/outboundConnection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ConnectionAlias": {
+            "type": "string",
+            "description": "Cross-cluster alias"
+          },
+          "LocalDomainInfo": {
+            "type": "object",
+            "description": "Local domain ref"
+          },
+          "RemoteDomainInfo": {
+            "type": "object",
+            "description": "Remote domain ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "ConnectionAlias",
+          "LocalDomainInfo",
+          "RemoteDomainInfo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_outbound_conn",
+      "title": "Delete Amazon OpenSearch Service os outbound conn",
+      "description": "Permanently delete a os outbound conn from Amazon OpenSearch Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2021-01-01/opensearch/cc/outboundConnection/{connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "Amazon OpenSearch Service os outbound conn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upgrade_os_domain",
+      "title": "Upgrade OpenSearch domain version",
+      "description": "Initiate an in-place OpenSearch engine upgrade for a managed domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/upgradeDomain"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DomainName": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "TargetVersion": {
+            "type": "string",
+            "description": "Target OpenSearch version"
+          },
+          "PerformCheckOnly": {
+            "type": "boolean",
+            "description": "Dry-run compatibility check"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "DomainName",
+          "TargetVersion"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_os_dry_run",
+      "title": "Check OpenSearch dry-run progress",
+      "description": "Retrieve validation results for a pending OpenSearch config change.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{domain_name}/dryRun"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://es.us-east-1.amazonaws.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

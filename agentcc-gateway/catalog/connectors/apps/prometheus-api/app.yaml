@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prometheus-api"
+version: "1.0.1"
+name: "Prometheus"
+description: "Query Prometheus PromQL time-series metrics, active scrape targets, alerting rules, and TSDB status."
+vendor:
+  name: "Cloud Native Computing Foundation"
+  domains:
+    - "prometheus.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "metrics"
+  - "observability"
+  - "cncf"
+tags:
+  - "prometheus"
+  - "promql"
+  - "scrape-targets"
+  - "alertmanager"
+docsUrl: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://prometheus.io/docs/prometheus/latest/querying/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

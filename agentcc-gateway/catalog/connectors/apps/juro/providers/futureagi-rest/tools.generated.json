@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.juro.com/reference/introduction",
+    "sha256": "f509484e03bdc9fa576e4f8ae1bdcfc28a4a97b36c37a75483ff01248e5bddb3"
+  },
+  "tools": [
+    {
+      "name": "list_juro_contracts",
+      "title": "List Juro juro contracts",
+      "description": "Retrieve a paginated list of juro contracts from Juro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/INTERNAL_REVIEW/WAITING_FOR_SIGNATURES/FULLY_SIGNED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum juro contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_juro_contract",
+      "title": "Get Juro juro contract",
+      "description": "Fetch full details for one Juro juro contract by juro_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contracts/{juro_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/INTERNAL_REVIEW/WAITING_FOR_SIGNATURES/FULLY_SIGNED"
+          },
+          "juro_contract_id": {
+            "type": "string",
+            "description": "Juro juro contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "juro_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_juro_contracts",
+      "title": "Search Juro juro contracts",
+      "description": "Search and filter Juro juro contracts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contracts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/INTERNAL_REVIEW/WAITING_FOR_SIGNATURES/FULLY_SIGNED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for juro contracts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_juro_contract",
+      "title": "Create Juro juro contract",
+      "description": "Create a new juro contract record in Juro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/INTERNAL_REVIEW/WAITING_FOR_SIGNATURES/FULLY_SIGNED"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Juro template UUID"
+          },
+          "answers": {
+            "type": "array",
+            "description": "Smartfield Q&A answers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "template_id",
+          "answers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_juro_contract",
+      "title": "Update Juro juro contract",
+      "description": "Update fields on an existing Juro juro contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/contracts/{juro_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/INTERNAL_REVIEW/WAITING_FOR_SIGNATURES/FULLY_SIGNED"
+          },
+          "juro_contract_id": {
+            "type": "string",
+            "description": "Juro juro contract identifier"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Juro template UUID"
+          },
+          "answers": {
+            "type": "array",
+            "description": "Smartfield Q&A answers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "juro_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_juro_templates",
+      "title": "List Juro juro templates",
+      "description": "Retrieve a paginated list of juro templates from Juro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published templates"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum juro templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_juro_template",
+      "title": "Get Juro juro template",
+      "description": "Fetch full details for one Juro juro template by juro_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/templates/{juro_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published templates"
+          },
+          "juro_template_id": {
+            "type": "string",
+            "description": "Juro juro template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "juro_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_juro_templates",
+      "title": "Search Juro juro templates",
+      "description": "Search and filter Juro juro templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published templates"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for juro templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_juro_approval_seqs",
+      "title": "List Juro juro approval seqs",
+      "description": "Retrieve a paginated list of juro approval seqs from Juro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/approval-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "pending/approved/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum juro approval seqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_juro_approval_seq",
+      "title": "Get Juro juro approval seq",
+      "description": "Fetch full details for one Juro juro approval seq by juro_approval_seq_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/approval-requests/{juro_approval_seq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "pending/approved/rejected"
+          },
+          "juro_approval_seq_id": {
+            "type": "string",
+            "description": "Juro juro approval seq identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "juro_approval_seq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_juro_approval_seqs",
+      "title": "Search Juro juro approval seqs",
+      "description": "Search and filter Juro juro approval seqs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/approval-requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "pending/approved/rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for juro approval seqs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_juro_webhooks",
+      "title": "List Juro juro webhooks",
+      "description": "Retrieve a paginated list of juro webhooks from Juro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active hooks"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum juro webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_juro_webhook",
+      "title": "Get Juro juro webhook",
+      "description": "Fetch full details for one Juro juro webhook by juro_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/webhooks/{juro_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active hooks"
+          },
+          "juro_webhook_id": {
+            "type": "string",
+            "description": "Juro juro webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "juro_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_juro_webhook",
+      "title": "Create Juro juro webhook",
+      "description": "Create a new juro webhook record in Juro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active hooks"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook callback URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Contract lifecycle events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_juro_webhook",
+      "title": "Delete Juro juro webhook",
+      "description": "Permanently delete a juro webhook from Juro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/webhooks/{juro_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active hooks"
+          },
+          "juro_webhook_id": {
+            "type": "string",
+            "description": "Juro juro webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "juro_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_juro_for_sign",
+      "title": "Send Juro Contract for Signing",
+      "description": "Transition a finalized Juro contract to counterparty signature stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contracts/{contract_id}/signing-request"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Juro contract UUID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Signing cover note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_juro_contract_pdf",
+      "title": "Download Juro Signed Contract PDF",
+      "description": "Retrieve finalized PDF export of a fully executed Juro agreement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contracts/{contract_id}/pdf"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Juro contract UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_juro_contract",
+      "title": "Archive Juro Draft Contract",
+      "description": "Archive an abandoned or superseded draft contract in Juro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contracts/{contract_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Juro contract UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.juro.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

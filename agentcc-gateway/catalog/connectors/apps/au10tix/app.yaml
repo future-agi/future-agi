@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "au10tix"
+version: "1.0.0"
+name: "AU10TIX"
+description: "Automated forensic ID authentication, serial fraud network detection, and global KYC onboarding."
+vendor:
+  name: "AU10TIX"
+  domains:
+    - "au10tix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "fraud-prevention"
+  - "identity-verification"
+tags:
+  - "au10tix"
+  - "forensic-id"
+  - "serial-fraud"
+  - "kyb"
+docsUrl: "https://docs.au10tix.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.au10tix.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

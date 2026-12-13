@@ -8,7 +8,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // docker-compose.distributed.yml + stack/gateway.e2e.yaml: backend-side validation of this
 // model uses the isolated gateway and mock, never a host URL or paid provider.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o'; // Distinct from EVAL-E2E-001's gpt-4o-mini.
 // EvalCreatePage: draft POST followed by publish PUT; EvalDetailPage: update
 // PUT then versions/create POST. Neither step executes an evaluation.

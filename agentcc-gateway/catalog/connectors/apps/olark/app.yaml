@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "olark"
+version: "1.0.0"
+name: "Olark"
+description: "Accessible live chat platform offering real-time visitor messaging, groups, and transcripts."
+vendor:
+  name: "Olark"
+  domains:
+    - "olark.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "live-chat"
+  - "customer-support"
+  - "transcripts"
+tags:
+  - "live-chat"
+  - "transcripts"
+  - "accessibility"
+  - "widgets"
+docsUrl: "https://www.olark.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.olark.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bazaarvoice"
+version: "1.0.0"
+name: "Bazaarvoice"
+description: "Enterprise retail ratings, reviews, and UGC syndication network across global retail chains."
+vendor:
+  name: "Bazaarvoice"
+  domains:
+    - "bazaarvoice.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retail-reviews"
+  - "ugc-syndication"
+  - "enterprise-retail"
+tags:
+  - "ratings"
+  - "syndication"
+  - "questions"
+  - "enterprise-retail"
+docsUrl: "https://developer.bazaarvoice.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.bazaarvoice.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

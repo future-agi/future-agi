@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dyte"
+version: "1.0.0"
+name: "Dyte"
+description: "Real-time audio, video, and livestreaming SDK API with configurable role presets and transcripts."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "dyte.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video-sdk"
+  - "realtime-rtc"
+  - "livestream"
+tags:
+  - "cloudflare-rtc"
+  - "meetings"
+  - "presets"
+  - "recordings"
+docsUrl: "https://docs.dyte.io/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dyte.io/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

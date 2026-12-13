@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "usgs-hazards-mcp"
+version: "1.0.0"
+name: "USGS Earthquakes & Water MCP"
+description: "Monitor real-time global seismic earthquake feeds, river gauges, and elevation via USGS MCP."
+vendor:
+  name: "U.S. Geological Survey"
+  domains:
+    - "usgs.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "geospatial"
+  - "hazards"
+  - "public-data"
+tags:
+  - "usgs"
+  - "seismic"
+  - "streamflow"
+  - "mcp"
+docsUrl: "https://earthquake.usgs.gov/fdsnws/event/1/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://earthquake.usgs.gov/fdsnws/event/1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

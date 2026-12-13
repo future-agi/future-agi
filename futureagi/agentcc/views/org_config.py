@@ -20,6 +20,7 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
+from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -167,6 +168,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     # already serves it to every member of the organization.
     allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
+
+    _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff"})
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.action not in self._READ_ONLY_ACTIONS:
+            permission_classes.append(IsOrgGatewayAdmin)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
@@ -340,11 +349,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 # Deactivate any currently active config for this org
                 versions.filter(is_active=True).update(is_active=False)
 
+                # Defense-in-depth: mask any remaining misplaced secret outside checks/rules
+                final_guardrails = mask_guardrail_secrets(data.get("guardrails", {}))
+
                 # Create the new version
                 config = AgentccOrgConfig.no_workspace_objects.create(
                     organization=org,
                     version=next_version,
-                    guardrails=data.get("guardrails", {}),
+                    guardrails=final_guardrails,
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),

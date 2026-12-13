@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "local-otel-mcp"
+version: "1.0.0"
+name: "OpenTelemetry Local MCP"
+description: "Local stdio MCP server for inspecting OpenTelemetry Collector telemetry pipelines and spans."
+vendor:
+  name: "OpenTelemetry"
+  domains:
+    - "opentelemetry.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "opentelemetry"
+  - "observability"
+  - "mcp"
+tags:
+  - "otel"
+  - "collector"
+  - "traces"
+  - "stdio"
+docsUrl: "https://opentelemetry.io/docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://opentelemetry.io/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

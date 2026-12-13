@@ -501,6 +501,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     source_scenario_key = serializers.SerializerMethodField()
     harness_outcome_status = serializers.SerializerMethodField()
     trial_index = serializers.SerializerMethodField()
+    persona_attribution = serializers.SerializerMethodField()
 
     # New fields for simulator and agent definition used in this execution
     simulator_agent_name = serializers.CharField(
@@ -548,6 +549,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     csat_score = serializers.SerializerMethodField()
     processing_skipped = serializers.SerializerMethodField()
     processing_skip_reason = serializers.SerializerMethodField()
+    ttfw_ms = serializers.SerializerMethodField()
+    media_connected_offset_ms = serializers.SerializerMethodField()
+    provider_end_reason = serializers.SerializerMethodField()
 
     # Rerun snapshots field - only show call_and_eval reruns
     rerun_snapshots = serializers.SerializerMethodField()
@@ -592,6 +596,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "source_scenario_key",
             "trial_index",
             "harness_outcome_status",
+            "persona_attribution",
             "scenario_graph",
             "scenario_graph_id",
             # Conversation metrics fields
@@ -615,6 +620,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "csat_score",
             "processing_skipped",
             "processing_skip_reason",
+            "ttfw_ms",
+            "media_connected_offset_ms",
+            "provider_end_reason",
             # Rerun snapshots
             "rerun_snapshots",
             # Snapshot metadata fields
@@ -656,6 +664,10 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")
+
+    def get_persona_attribution(self, obj):
+        metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
+        return metadata.get("persona_attribution")
 
     def get_session_id(self, obj):
         """
@@ -1219,6 +1231,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         if isinstance(obj, dict) and "count" in obj:
             return {}
 
+        # Reconciled external calls must never leak unrelated template row cells.
+        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+            row_data = call_metadata.get("row_data")
+            return dict(row_data) if isinstance(row_data, dict) else {}
+
         # Prefer the authoritative FK column over call_metadata: a rerun wipes
         # call_metadata (to drop the ALK batch claim), which used to blank these
         # columns for the reran row. obj.row_id survives the reset.
@@ -1609,6 +1626,40 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     def get_processing_skip_reason(self, obj):
         _, reason = self._get_processing_skip(obj)
         return reason
+
+    def _call_metadata_dict(self, obj) -> dict:
+        if isinstance(obj, dict):
+            meta = obj.get("call_metadata")
+        else:
+            meta = getattr(obj, "call_metadata", None)
+        return meta if isinstance(meta, dict) else {}
+
+    def _metadata_ms(self, obj, key: str) -> int | None:
+        value = self._call_metadata_dict(obj).get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(round(value))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_ttfw_ms(self, obj):
+        return self._metadata_ms(obj, "ttfw_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_media_connected_offset_ms(self, obj):
+        return self._metadata_ms(obj, "media_connected_offset_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_provider_end_reason(self, obj):
+        value = self._call_metadata_dict(obj).get("provider_end_reason")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
 
 
 class TestExecutionDetailResponseSerializer(serializers.Serializer):

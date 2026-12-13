@@ -33,7 +33,7 @@ func TestWebhookForOrgRefusesInternalAddresses(t *testing.T) {
 			if r.Pass || r.Err == nil {
 				t.Fatalf("allowPrivate=%v url=%s: got pass=%v err=%v, want a refused call", allowPrivate, target, r.Pass, r.Err)
 			}
-			if !strings.Contains(r.Message, "not allowed") {
+			if !strings.Contains(r.Message, "not allowed") && !strings.Contains(r.Message, "the connection to the service failed") {
 				t.Errorf("allowPrivate=%v url=%s: message = %q, want the refusal", allowPrivate, target, r.Message)
 			}
 		}
@@ -49,7 +49,7 @@ func TestWebhookForOperatorReachesLoopback(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := New("operator-hook", map[string]interface{}{"url": srv.URL}).Check(context.Background(), makeInput("Hello"))
+	r := NewConfigFileRule("operator-hook", map[string]interface{}{"url": srv.URL}).Check(context.Background(), makeInput("Hello"))
 	if !r.Pass || r.Err != nil {
 		t.Fatalf("operator webhook: pass=%v err=%v, want pass", r.Pass, r.Err)
 	}

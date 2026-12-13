@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://calibreapp.com/docs/api/overview",
+    "sha256": "beb4a75ee2aedce9a36b767376e448d8473da298e2e0c016b97eb4951e7d6dec"
+  },
+  "tools": [
+    {
+      "name": "list_calibre_sites",
+      "title": "List Calibre calibre sites",
+      "description": "Retrieve a paginated list of calibre sites from Calibre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calibre sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calibre_site",
+      "title": "Get Calibre calibre site",
+      "description": "Fetch full details for one Calibre calibre site by site_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Calibre calibre site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_calibre_site",
+      "title": "Create Calibre calibre site",
+      "description": "Create a new calibre site record in Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitored site name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Test datacenter location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "name",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_calibre_site",
+      "title": "Delete Calibre calibre site",
+      "description": "Permanently delete a calibre site from Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Calibre calibre site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calibre_pages",
+      "title": "List Calibre calibre pages",
+      "description": "Retrieve a paginated list of calibre pages from Calibre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calibre pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calibre_page",
+      "title": "Get Calibre calibre page",
+      "description": "Fetch full details for one Calibre calibre page by page_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/pages/{page_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "page_uuid": {
+            "type": "string",
+            "description": "Calibre calibre page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "page_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_calibre_page",
+      "title": "Create Calibre calibre page",
+      "description": "Create a new calibre page record in Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites/{site_slug}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Page name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_calibre_page",
+      "title": "Update Calibre calibre page",
+      "description": "Update fields on an existing Calibre calibre page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sites/{site_slug}/pages/{page_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "page_uuid": {
+            "type": "string",
+            "description": "Calibre calibre page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Page name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "page_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_calibre_page",
+      "title": "Delete Calibre calibre page",
+      "description": "Permanently delete a calibre page from Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_slug}/pages/{page_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "page_uuid": {
+            "type": "string",
+            "description": "Calibre calibre page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "page_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calibre_budgets",
+      "title": "List Calibre calibre budgets",
+      "description": "Retrieve a paginated list of calibre budgets from Calibre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calibre budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calibre_budget",
+      "title": "Get Calibre calibre budget",
+      "description": "Fetch full details for one Calibre calibre budget by budget_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/budgets/{budget_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "budget_uuid": {
+            "type": "string",
+            "description": "Calibre calibre budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "budget_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_calibre_budget",
+      "title": "Create Calibre calibre budget",
+      "description": "Create a new calibre budget record in Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites/{site_slug}/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "metric": {
+            "type": "string",
+            "description": "largest_contentful_paint or total_blocking_time"
+          },
+          "value": {
+            "type": "integer",
+            "description": "Threshold value ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "metric",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_calibre_budget",
+      "title": "Delete Calibre calibre budget",
+      "description": "Permanently delete a calibre budget from Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_slug}/budgets/{budget_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "budget_uuid": {
+            "type": "string",
+            "description": "Calibre calibre budget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "budget_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calibre_snapshots",
+      "title": "List Calibre calibre snapshots",
+      "description": "Retrieve a paginated list of calibre snapshots from Calibre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calibre snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calibre_snapshot",
+      "title": "Get Calibre calibre snapshot",
+      "description": "Fetch full details for one Calibre calibre snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Calibre calibre snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_calibre_snapshot",
+      "title": "Create Calibre calibre snapshot",
+      "description": "Create a new calibre snapshot record in Calibre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites/{site_slug}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "ref": {
+            "type": "string",
+            "description": "Release or commit label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_calibre_single_test",
+      "title": "Run Calibre one-off page test",
+      "description": "Trigger a standalone synthetic test against any staging or preview URL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          },
+          "location": {
+            "type": "string",
+            "description": "Test region slug"
+          },
+          "device": {
+            "type": "string",
+            "description": "Desktop or MotoG4"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "url",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_calibre_pulse",
+      "title": "Fetch Calibre site metric pulse",
+      "description": "Retrieve historical Core Web Vitals trends for a Calibre monitored site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_slug}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_slug": {
+            "type": "string",
+            "description": "Site slug"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Lookback days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.calibreapp.com",
+        "required": [
+          "site_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

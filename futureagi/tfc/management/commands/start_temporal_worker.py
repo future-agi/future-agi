@@ -505,6 +505,19 @@ class Command(BaseCommand):
 
             await start_dispatchers_if_polled(client, queues_to_poll)
 
+            if "default" in queues_to_poll:
+                try:
+                    from ee.usage.services.consumer_startup import (
+                        ensure_usage_consumer_started_async,
+                    )
+
+                    await ensure_usage_consumer_started_async(client)
+                except Exception as exc:  # noqa: BLE001 - optional billing consumer startup must not fail worker boot
+                    log.warning(
+                        "billing_consumer_worker_auto_start_failed",
+                        error=str(exc),
+                    )
+
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""
                 kwargs = {
@@ -553,6 +566,14 @@ class Command(BaseCommand):
                 worker_kwargs = create_worker_kwargs(queue_name)
                 workers.append(Worker(**worker_kwargs))
                 log.info("worker_created", queue=queue_name)
+
+            # Freeze long-lived Django/activity-registry objects out of cyclic GC
+            # so worker generation-2 collections do not stall the GIL.
+            import gc as _gc
+
+            if hasattr(_gc, "freeze"):
+                _gc.collect()
+                _gc.freeze()
 
             log.info(
                 "starting_workers",

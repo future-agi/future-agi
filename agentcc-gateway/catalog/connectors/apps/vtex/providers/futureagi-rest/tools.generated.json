@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.vtex.com/docs/api-reference",
+    "sha256": "06617419c1a869cd44b922c44f1e52ec6676e4abed9de80ea6092e983885a313"
+  },
+  "tools": [
+    {
+      "name": "list_vtex_skus",
+      "title": "List VTEX vtex skus",
+      "description": "Retrieve a paginated list of vtex skus from VTEX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/pvt/stockkeepingunit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vtex skus per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vtex_sku",
+      "title": "Get VTEX vtex sku",
+      "description": "Fetch full details for one VTEX vtex sku by sku_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/pvt/stockkeepingunit/{sku_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "description": "VTEX vtex sku identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "sku_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vtex_sku",
+      "title": "Create VTEX vtex sku",
+      "description": "Create a new vtex sku record in VTEX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/catalog/pvt/stockkeepingunit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Parent product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "SKU title"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Active storefront status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "product_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vtex_sku",
+      "title": "Update VTEX vtex sku",
+      "description": "Update fields on an existing VTEX vtex sku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/catalog/pvt/stockkeepingunit/{sku_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "description": "VTEX vtex sku identifier"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Parent product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "SKU title"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Active storefront status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "sku_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vtex_orders",
+      "title": "List VTEX vtex orders",
+      "description": "Retrieve a paginated list of vtex orders from VTEX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/oms/pvt/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vtex orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vtex_order",
+      "title": "Get VTEX vtex order",
+      "description": "Fetch full details for one VTEX vtex order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/oms/pvt/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "VTEX vtex order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vtex_orders",
+      "title": "Search VTEX vtex orders",
+      "description": "Search and filter VTEX vtex orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/oms/pvt/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for vtex orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vtex_order",
+      "title": "Update VTEX vtex order",
+      "description": "Update fields on an existing VTEX vtex order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/oms/pvt/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "VTEX vtex order identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "OMS order workflow status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vtex_prices",
+      "title": "List VTEX vtex prices",
+      "description": "Retrieve a paginated list of vtex prices from VTEX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pricing/prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vtex prices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vtex_price",
+      "title": "Get VTEX vtex price",
+      "description": "Fetch full details for one VTEX vtex price by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pricing/prices/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "VTEX vtex price identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vtex_price",
+      "title": "Create VTEX vtex price",
+      "description": "Create a new vtex price record in VTEX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pricing/prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cost_price": {
+            "type": "number",
+            "description": "Cost price"
+          },
+          "base_price": {
+            "type": "number",
+            "description": "Base retail price"
+          },
+          "list_price": {
+            "type": "number",
+            "description": "Strikethrough list price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "base_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vtex_price",
+      "title": "Update VTEX vtex price",
+      "description": "Update fields on an existing VTEX vtex price.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/pricing/prices/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "VTEX vtex price identifier"
+          },
+          "cost_price": {
+            "type": "number",
+            "description": "Cost price"
+          },
+          "base_price": {
+            "type": "number",
+            "description": "Base retail price"
+          },
+          "list_price": {
+            "type": "number",
+            "description": "Strikethrough list price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vtex_price",
+      "title": "Delete VTEX vtex price",
+      "description": "Permanently delete a vtex price from VTEX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/pricing/prices/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "VTEX vtex price identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vtex_warehouses",
+      "title": "List VTEX vtex warehouses",
+      "description": "Retrieve a paginated list of vtex warehouses from VTEX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/logistics/pvt/configuration/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vtex warehouses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vtex_warehouse",
+      "title": "Get VTEX vtex warehouse",
+      "description": "Fetch full details for one VTEX vtex warehouse by warehouse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/logistics/pvt/configuration/warehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "VTEX vtex warehouse identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vtex_warehouse",
+      "title": "Create VTEX vtex warehouse",
+      "description": "Create a new vtex warehouse record in VTEX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/logistics/pvt/configuration/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Warehouse code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Warehouse name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vtex_warehouse",
+      "title": "Delete VTEX vtex warehouse",
+      "description": "Permanently delete a vtex warehouse from VTEX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/logistics/pvt/configuration/warehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "VTEX vtex warehouse identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_vtex_order_handling",
+      "title": "Start VTEX order handling",
+      "description": "Advance a paid VTEX OMS order into handling status for warehouse picking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/oms/pvt/orders/{order_id}/start-handling"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vtex_sku_inventory",
+      "title": "Update VTEX warehouse SKU stock",
+      "description": "Set available inventory quantity for a SKU at a designated VTEX warehouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/logistics/pvt/inventory/skus/{sku_id}/warehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku_id": {
+            "type": "integer",
+            "description": "SKU ID"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse ID"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "On-hand stock count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vtex.com",
+        "required": [
+          "sku_id",
+          "warehouse_id",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tetrascience"
+version: "1.0.0"
+name: "TetraScience"
+description: "Harmonize scientific instrument raw files (HPLC, Mass Spec, Flow) into IDS JSON via TetraScience."
+vendor:
+  name: "TetraScience"
+  domains:
+    - "tetrascience.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "biotech"
+  - "lab-automation"
+  - "scientific-data"
+tags:
+  - "tetrascience"
+  - "ids"
+  - "hplc"
+  - "chrom"
+docsUrl: "https://developers.tetrascience.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.tetrascience.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

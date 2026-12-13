@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "coreweave"
+version: "1.0.0"
+name: "CoreWeave"
+description: "Orchestrate CoreWeave GPU Kubernetes clusters, Slurm partitions, InfiniBand, and NVMe volumes."
+vendor:
+  name: "CoreWeave"
+  domains:
+    - "coreweave.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "gpu-cloud"
+  - "kubernetes"
+  - "hpc"
+tags:
+  - "coreweave"
+  - "gpu"
+  - "h100"
+  - "slurm"
+docsUrl: "https://docs.coreweave.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.coreweave.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

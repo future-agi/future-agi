@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "rutter"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rutter/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Rutter API key"
+      help: "API credential from your Rutter developer settings."
+      helpUrl: "https://docs.rutterapi.com/reference"
+  verify:
+    tool: "list_rutter_conns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.rutterapi.com/reference"
+    format: "openapi-3"
+    sha256: "74943de40274e875849d8d78e4e34321d60fd1250eae4fc5cb8a9ec7ff13a82c"
+    licence: "Vendor API specification at rutter.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.rutterapi.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

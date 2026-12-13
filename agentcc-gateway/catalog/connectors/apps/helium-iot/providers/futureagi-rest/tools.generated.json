@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.helium.com/",
+    "sha256": "a65f8f00dfe71c323d42fc2cf62964699b24041dfa6f28eeed5ca7b2d7914e39"
+  },
+  "tools": [
+    {
+      "name": "list_helium_devices",
+      "title": "List Helium Console helium devices",
+      "description": "Retrieve a paginated list of helium devices from Helium Console.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum helium devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helium_device",
+      "title": "Get Helium Console helium device",
+      "description": "Fetch full details for one Helium Console helium device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Helium Console helium device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_helium_device",
+      "title": "Create Helium Console helium device",
+      "description": "Create a new helium device record in Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "LoRaWAN sensor name"
+          },
+          "dev_eui": {
+            "type": "string",
+            "description": "16-hex DevEUI"
+          },
+          "app_eui": {
+            "type": "string",
+            "description": "16-hex AppEUI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "name",
+          "dev_eui",
+          "app_eui"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_helium_device",
+      "title": "Update Helium Console helium device",
+      "description": "Update fields on an existing Helium Console helium device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Helium Console helium device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "LoRaWAN sensor name"
+          },
+          "dev_eui": {
+            "type": "string",
+            "description": "16-hex DevEUI"
+          },
+          "app_eui": {
+            "type": "string",
+            "description": "16-hex AppEUI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_helium_device",
+      "title": "Delete Helium Console helium device",
+      "description": "Permanently delete a helium device from Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Helium Console helium device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_helium_labels",
+      "title": "List Helium Console helium labels",
+      "description": "Retrieve a paginated list of helium labels from Helium Console.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum helium labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helium_label",
+      "title": "Get Helium Console helium label",
+      "description": "Fetch full details for one Helium Console helium label by label_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Helium Console helium label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_helium_label",
+      "title": "Create Helium Console helium label",
+      "description": "Create a new helium label record in Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Routing label name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_helium_label",
+      "title": "Delete Helium Console helium label",
+      "description": "Permanently delete a helium label from Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Helium Console helium label identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_decoder_flows",
+      "title": "List Helium Console decoder flows",
+      "description": "Retrieve a paginated list of decoder flows from Helium Console.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum decoder flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_decoder_flow",
+      "title": "Get Helium Console decoder flow",
+      "description": "Fetch full details for one Helium Console decoder flow by flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Helium Console decoder flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_decoder_flow",
+      "title": "Create Helium Console decoder flow",
+      "description": "Create a new decoder flow record in Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Source label UUID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Destination HTTP/MQTT integration UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "label_id",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_decoder_flow",
+      "title": "Delete Helium Console decoder flow",
+      "description": "Permanently delete a decoder flow from Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Helium Console decoder flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dc_integrations",
+      "title": "List Helium Console dc integrations",
+      "description": "Retrieve a paginated list of dc integrations from Helium Console.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dc integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dc_integration",
+      "title": "Get Helium Console dc integration",
+      "description": "Fetch full details for one Helium Console dc integration by integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Helium Console dc integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dc_integration",
+      "title": "Create Helium Console dc integration",
+      "description": "Create a new dc integration record in Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "HTTP or MQTT endpoint name"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "Webhook destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "name",
+          "endpoint"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dc_integration",
+      "title": "Delete Helium Console dc integration",
+      "description": "Permanently delete a dc integration from Helium Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Helium Console dc integration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dc_balance",
+      "title": "Check Helium Data Credit balance",
+      "description": "Inspect remaining Data Credits (DC) available for sensor packet uplinks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/organization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_helium_downlink",
+      "title": "Schedule Helium sensor downlink",
+      "description": "Enqueue a LoRaWAN downlink payload to a Helium-connected sensor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/devices/{device_id}/downlink"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Helium device UUID"
+          },
+          "payload_raw": {
+            "type": "string",
+            "description": "Base64 downlink payload"
+          },
+          "port": {
+            "type": "integer",
+            "description": "LoRaWAN port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.helium.com",
+        "required": [
+          "device_id",
+          "payload_raw",
+          "port"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "together-ai"
+version: "1.0.0"
+name: "Together AI"
+description: "Run open-weight LLM inference, embeddings, reranking, and fine-tuning job inspection via."
+vendor:
+  name: "Together AI"
+  domains:
+    - "together.xyz"
+    - "together.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-models"
+tags:
+  - "ai-models"
+  - "ai-search"
+docsUrl: "https://docs.together.ai/reference/complete"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.together.ai/reference/complete"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.together.ai/reference/complete"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

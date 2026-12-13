@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kastle-access"
+version: "1.0.0"
+name: "Kastle Systems"
+description: "Automate commercial office keycards, KastlePresence mobile badges, and turnstile access."
+vendor:
+  name: "Kastle Systems"
+  domains:
+    - "kastle.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "access-control"
+  - "commercial-office"
+tags:
+  - "kastle"
+  - "kastlepresence"
+  - "badges"
+  - "turnstiles"
+docsUrl: "https://www.kastle.com/technology/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.kastle.com/technology/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

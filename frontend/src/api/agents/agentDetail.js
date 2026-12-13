@@ -93,6 +93,9 @@ export const toVersion = (v) => ({
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
+  readingEnvironment: v.reading_environment
+    ? { id: v.reading_environment.id, name: v.reading_environment.name }
+    : null,
   source: v.source ?? null,
   librarySkills: (v.library_skills ?? []).map(toLibrarySkill),
 });
@@ -101,7 +104,9 @@ export const CHECK_POLL_MS = 5000;
 
 export const pollWhileChecking = (query) =>
   (query?.state?.data?.pages ?? []).some((page) =>
-    (page?.results ?? []).some((v) => v.preflight_status === "pending"),
+    (page?.results ?? []).some(
+      (v) => v.preflight_status === "pending" || v.reading_environment,
+    ),
   )
     ? CHECK_POLL_MS
     : false;
@@ -289,7 +294,9 @@ export function useAgentVersion(
     enabled: !!agentId && !!versionId,
     refetchInterval: pollCheck
       ? (query) =>
-          !query.state.data || query.state.data.preflight_status === "pending"
+          !query.state.data ||
+          query.state.data.preflight_status === "pending" ||
+          query.state.data.reading_environment
             ? CHECK_POLL_MS
             : false
       : false,

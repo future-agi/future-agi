@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
@@ -38,6 +38,7 @@ Audience = Literal["customer", "staff"]
 MAX_FAILURE_CAUSE_BYTES = 8192
 MAX_CANDIDATES = 12
 MAX_EVIDENCE = 8
+MAX_TOOLS = 12
 MAX_PATH_LENGTH = 128
 MAX_LINE_NUMBER = 1_000_000
 
@@ -72,7 +73,42 @@ _TRACEBACK_BLOCK_RE = re.compile(
 _TRACEBACK_WORD_RE = re.compile(r"\bTraceback\b", re.IGNORECASE)
 
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
-_CLOSED_FIELD_KEYS = frozenset({"name", "path", "line", "options"})
+_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_CLOSED_FIELD_KEYS = frozenset({"name", "path", "line", "options", "tools"})
+
+# Closed vocabulary for static/runtime tool binding verdicts (shared across ALK, Platform, Docs).
+TOOL_BINDING_CODES: frozenset[str] = frozenset(
+    {
+        "bound",
+        "factory_created",
+        "not_module_level",
+        "no_entrypoint",
+        "started_as_script",
+        "import_failed",
+        "call_failed",
+    }
+)
+
+BINDING_WORDS: Mapping[str, str] = {
+    "bound": "bindable",
+    "factory_created": "built inside a function per conversation, not at module level",
+    "not_module_level": "not defined at module level in its module",
+    "no_entrypoint": "no implementation was found",
+    "started_as_script": (
+        "agent started as a script, so the test world can't intercept its tools"
+    ),
+    "import_failed": "its module failed to import in the test world",
+    "call_failed": "every call failed before reaching the test world",
+}
+
+EXPECTED_SHAPE: Mapping[str, str] = {
+    "python": (
+        "Define each Python tool as a module-level function, class method, "
+        "or serve it over HTTP."
+    ),
+    "node": "Export each Node/TypeScript tool at module level or serve it over HTTP.",
+    "default": "Define each tool at module level or serve it over HTTP.",
+}
 
 # ALK diagnostics.RepairOwner values (src/fi/alk/harness/diagnostics.py:36-44).
 VALID_REPAIR_OWNERS: frozenset[str] = frozenset(
@@ -133,6 +169,7 @@ REASON_ATTRIBUTION: Mapping[str, Attribution] = {
     "runtime_env_var_missing": Attribution.USER_ACTIONABLE,
     "runtime_language_unsupported": Attribution.OUTSIDE_SCOPE,
     "source_schema_unsupported": Attribution.OUTSIDE_SCOPE,
+    "tool_not_bound": Attribution.USER_ACTIONABLE,
     "unsupported_chat_ingress": Attribution.OUTSIDE_SCOPE,
     "voice_transport_unsupported": Attribution.OUTSIDE_SCOPE,
 }
@@ -152,6 +189,7 @@ PUBLIC_CODE_FOR_REASON: Mapping[str, str] = {
     "runtime_env_var_missing": "env_var_missing",
     "runtime_language_unsupported": "language_unsupported",
     "source_schema_unsupported": "source_schema_unsupported",
+    "tool_not_bound": "tool_not_bound",
     "unsupported_chat_ingress": "chat_ingress_unsupported",
     "voice_transport_unsupported": "voice_transport_unsupported",
 }
@@ -176,6 +214,7 @@ COPY: Mapping[str, str] = {
     "source_unreachable": "We couldn't read the repository. Check the URL and access.",
     "source_folder_unusable": "The folder you picked doesn't contain an agent we can build.",
     "question_unanswered": "The build waited 7 days for your answer and stopped. Start it again any time.",
+    "tool_not_bound": "The test world couldn't bind {count} of your agent's tools: {items}.",
     "internal_error": "",
 }
 
@@ -257,6 +296,7 @@ _PREFLIGHT_REASON_MAP: Mapping[str, tuple[Attribution, str]] = {
     ),
     "python_extra_missing": (Attribution.USER_ACTIONABLE, "python_extra_missing"),
     "question_unanswered": (Attribution.USER_ACTIONABLE, "question_unanswered"),
+    "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
 }
 
 # Platform FailureCause / platform-set code with a fixed mapping (Precedence 3).
@@ -303,6 +343,7 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -327,8 +368,17 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
+
+
+@dataclass(frozen=True)
+class GuestToolBinding:
+    name: str
+    binding: str
+    path: str | None = None
+    line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -341,6 +391,7 @@ class GuestFailureRecord:
     kit_sha: str | None = None
     name: str | None = None
     language: str | None = None
+    tools: tuple[GuestToolBinding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -394,6 +445,79 @@ def _is_valid_env_name(value: Any) -> bool:
     return isinstance(value, str) and bool(_ENV_NAME_RE.fullmatch(value))
 
 
+def _contains_secret_pattern(value: str) -> bool:
+    return any(pat.search(value) for pat in _TEXT_SECRET_PATTERNS) or bool(
+        _PEM_HEADER_RE.search(value)
+    )
+
+
+def _is_valid_tool_name(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(_TOOL_NAME_RE.fullmatch(value))
+        and not _contains_secret_pattern(value)
+    )
+
+
+def _validate_tool_entry(item: Any) -> GuestToolBinding | None:
+    if not isinstance(item, Mapping):
+        return None
+    name = item.get("name")
+    binding = item.get("binding")
+    if not isinstance(name, str) or not _is_valid_tool_name(name):
+        return None
+    if not isinstance(binding, str) or binding not in TOOL_BINDING_CODES:
+        return None
+    raw_line = item.get("line")
+    line: int | None = None
+    if raw_line is not None:
+        if not isinstance(raw_line, int) or not _is_valid_line(raw_line):
+            return None
+        line = raw_line
+    raw_path = item.get("path")
+    path: str | None = None
+    if raw_path is not None:
+        if not isinstance(raw_path, str):
+            return None
+        if _is_valid_relative_path(raw_path) and not _contains_secret_pattern(raw_path):
+            path = raw_path
+        else:
+            # Strip paths that fail _SAFE_PATH_RE (e.g. scoped npm packages, route
+            # groups, or >128-char paths) without dropping the tool name or binding.
+            line = None
+    return GuestToolBinding(
+        name=name,
+        binding=binding,
+        path=path,
+        line=line,
+    )
+
+
+def _tool_entry_to_dict(entry: GuestToolBinding) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": entry.name, "binding": entry.binding}
+    if entry.path is not None:
+        out["path"] = entry.path
+    if entry.line is not None:
+        out["line"] = entry.line
+    return out
+
+
+def _parse_v2_tools(data: Mapping[str, Any]) -> tuple[GuestToolBinding, ...]:
+    """Validate optional C1 v2 ``tools`` list; drop the whole list on any bad element."""
+    raw_tools = data.get("tools")
+    if raw_tools is None:
+        return ()
+    if not isinstance(raw_tools, list) or len(raw_tools) > MAX_TOOLS:
+        return ()
+    parsed: list[GuestToolBinding] = []
+    for item in raw_tools:
+        entry = _validate_tool_entry(item)
+        if entry is None:
+            return ()
+        parsed.append(entry)
+    return tuple(parsed)
+
+
 def _canonical_safe_language(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -435,6 +559,17 @@ def validate_public_fields(raw: Mapping[str, Any] | None) -> dict[str, Any]:
                 valid_options.append(item)
         if valid_options:
             cleaned["options"] = valid_options
+    tools = raw.get("tools")
+    if isinstance(tools, (list, tuple)):
+        valid_tools: list[dict[str, Any]] = []
+        for item in tools:
+            if len(valid_tools) >= MAX_TOOLS:
+                break
+            entry = _validate_tool_entry(item)
+            if entry is not None:
+                valid_tools.append(_tool_entry_to_dict(entry))
+        if valid_tools:
+            cleaned["tools"] = valid_tools
     return cleaned
 
 
@@ -471,6 +606,9 @@ def _parse_v2_reason(
                     candidates.append(canonical_lang)
             elif code == "runtime_env_var_missing":
                 if _is_valid_env_name(item):
+                    candidates.append(item)
+            elif code == "tool_not_bound":
+                if _is_valid_relative_path(item):
                     candidates.append(item)
             else:
                 if not _is_valid_relative_path(item):
@@ -559,6 +697,7 @@ def parse_guest_failure_record(raw: bytes) -> GuestFailureRecord | None:
     schema_version = data.get("schema_version")
     if schema_version == 2:
         reason_code, candidates, evidence, name, language = _parse_v2_reason(data)
+        tools = _parse_v2_tools(data)
         if not cause and reason_code is None:
             return None
         return GuestFailureRecord(
@@ -570,6 +709,7 @@ def parse_guest_failure_record(raw: bytes) -> GuestFailureRecord | None:
             kit_sha=kit_sha,
             name=name,
             language=language,
+            tools=tools,
         )
 
     # v1 (or future unknown schema_version): ignore extra keys; cause alone counts.
@@ -627,6 +767,8 @@ def _fields_from_guest(
         first_path, first_line = guest.evidence[0]
         raw.setdefault("path", first_path)
         raw.setdefault("line", first_line)
+    if guest.tools and "tools" not in raw:
+        raw["tools"] = [_tool_entry_to_dict(entry) for entry in guest.tools]
     return validate_public_fields(raw)
 
 
@@ -751,6 +893,32 @@ def attribute(
     )
 
 
+def _expected_shape_for(
+    tools: Sequence[Mapping[str, Any]],
+    *,
+    path: str | None = None,
+) -> str:
+    paths = [
+        item["path"]
+        for item in tools
+        if isinstance(item.get("path"), str) and item["path"]
+    ]
+    if path:
+        paths.append(path)
+    for item_path in paths:
+        lower = item_path.lower()
+        if lower.endswith(
+            (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+        ):
+            return EXPECTED_SHAPE["node"]
+        if lower.endswith(".py"):
+            return EXPECTED_SHAPE["python"]
+    for item in tools:
+        if item.get("binding") in ("started_as_script", "import_failed"):
+            return EXPECTED_SHAPE["python"]
+    return EXPECTED_SHAPE["default"]
+
+
 def render_code_sentence(
     code: str,
     fields: Mapping[str, Any] | None = None,
@@ -768,6 +936,30 @@ def render_code_sentence(
         if options:
             return COPY[code].format(options=", ".join(options))
         return "We found more than one way to start your agent."
+    if code == "tool_not_bound":
+        tools = safe_fields.get("tools")
+        shape = _expected_shape_for(
+            tools if isinstance(tools, list) else (),
+            path=safe_fields.get("path"),
+        )
+        if isinstance(tools, list) and tools:
+            rendered_items: list[str] = []
+            for entry in tools:
+                words = BINDING_WORDS[entry["binding"]]
+                tpath = entry.get("path")
+                tline = entry.get("line")
+                if tpath and tline is not None:
+                    detail = f"{words}; {tpath}:{tline}"
+                elif tpath:
+                    detail = f"{words}; {tpath}"
+                else:
+                    detail = words
+                rendered_items.append(f"{entry['name']} ({detail})")
+            return (
+                f"{COPY[code].format(count=len(rendered_items), items='; '.join(rendered_items))} "
+                f"{shape}"
+            )
+        return f"The test world couldn't bind your agent's tools. {shape}"
     if code == "env_var_missing":
         name = safe_fields.get("name")
         path = safe_fields.get("path")

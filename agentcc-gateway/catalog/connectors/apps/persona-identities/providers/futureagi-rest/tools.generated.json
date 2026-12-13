@@ -1,0 +1,739 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.withpersona.com/reference/introduction",
+    "sha256": "da53e5e9283c6b9b093fc627efa63845b7d61fc3403501c0da22f9171f664e7e"
+  },
+  "tools": [
+    {
+      "name": "list_persona_inquiries",
+      "title": "List Persona persona inquiries",
+      "description": "Retrieve a paginated list of persona inquiries from Persona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inquiries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "created/pending/completed/approved/declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum persona inquiries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_persona_inquiry",
+      "title": "Get Persona persona inquiry",
+      "description": "Fetch full details for one Persona persona inquiry by persona_inquiry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inquiries/{persona_inquiry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "created/pending/completed/approved/declined"
+          },
+          "persona_inquiry_id": {
+            "type": "string",
+            "description": "Persona persona inquiry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_inquiry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_persona_inquiries",
+      "title": "Search Persona persona inquiries",
+      "description": "Search and filter Persona persona inquiries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inquiries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "created/pending/completed/approved/declined"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for persona inquiries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_persona_inquiry",
+      "title": "Create Persona persona inquiry",
+      "description": "Create a new persona inquiry record in Persona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/inquiries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "created/pending/completed/approved/declined"
+          },
+          "inquiry_template_id": {
+            "type": "string",
+            "description": "Verification template ID"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Application user key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "inquiry_template_id",
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_persona_inquiry",
+      "title": "Update Persona persona inquiry",
+      "description": "Update fields on an existing Persona persona inquiry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/inquiries/{persona_inquiry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "created/pending/completed/approved/declined"
+          },
+          "persona_inquiry_id": {
+            "type": "string",
+            "description": "Persona persona inquiry identifier"
+          },
+          "inquiry_template_id": {
+            "type": "string",
+            "description": "Verification template ID"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Application user key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_inquiry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_persona_accounts",
+      "title": "List Persona persona accounts",
+      "description": "Retrieve a paginated list of persona accounts from Persona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum persona accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_persona_account",
+      "title": "Get Persona persona account",
+      "description": "Fetch full details for one Persona persona account by persona_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/accounts/{persona_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "persona_account_id": {
+            "type": "string",
+            "description": "Persona persona account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_persona_account",
+      "title": "Create Persona persona account",
+      "description": "Create a new persona account record in Persona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "User or business key"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Verified attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_persona_account",
+      "title": "Update Persona persona account",
+      "description": "Update fields on an existing Persona persona account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/accounts/{persona_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "persona_account_id": {
+            "type": "string",
+            "description": "Persona persona account identifier"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "User or business key"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Verified attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_persona_cases",
+      "title": "List Persona persona cases",
+      "description": "Retrieve a paginated list of persona cases from Persona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum persona cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_persona_case",
+      "title": "Get Persona persona case",
+      "description": "Fetch full details for one Persona persona case by persona_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cases/{persona_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "persona_case_id": {
+            "type": "string",
+            "description": "Persona persona case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_persona_case",
+      "title": "Create Persona persona case",
+      "description": "Create a new persona case record in Persona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "case_template_id": {
+            "type": "string",
+            "description": "Compliance queue template"
+          },
+          "inquiry_id": {
+            "type": "string",
+            "description": "Linked inquiry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "case_template_id",
+          "inquiry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_persona_case",
+      "title": "Update Persona persona case",
+      "description": "Update fields on an existing Persona persona case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cases/{persona_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "persona_case_id": {
+            "type": "string",
+            "description": "Persona persona case identifier"
+          },
+          "case_template_id": {
+            "type": "string",
+            "description": "Compliance queue template"
+          },
+          "inquiry_id": {
+            "type": "string",
+            "description": "Linked inquiry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_persona_reports",
+      "title": "List Persona persona reports",
+      "description": "Retrieve a paginated list of persona reports from Persona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/ready/matched"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum persona reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_persona_report",
+      "title": "Get Persona persona report",
+      "description": "Fetch full details for one Persona persona report by persona_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/{persona_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/ready/matched"
+          },
+          "persona_report_id": {
+            "type": "string",
+            "description": "Persona persona report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_persona_report",
+      "title": "Create Persona persona report",
+      "description": "Create a new persona report record in Persona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/ready/matched"
+          },
+          "report_template_id": {
+            "type": "string",
+            "description": "Watchlist/PEP/AdverseMedia template"
+          },
+          "inquiry_id": {
+            "type": "string",
+            "description": "Source inquiry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "report_template_id",
+          "inquiry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_persona_report",
+      "title": "Update Persona persona report",
+      "description": "Update fields on an existing Persona persona report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/reports/{persona_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/ready/matched"
+          },
+          "persona_report_id": {
+            "type": "string",
+            "description": "Persona persona report identifier"
+          },
+          "report_template_id": {
+            "type": "string",
+            "description": "Watchlist/PEP/AdverseMedia template"
+          },
+          "inquiry_id": {
+            "type": "string",
+            "description": "Source inquiry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "persona_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_persona_inquiry",
+      "title": "Approve Persona KYC Inquiry",
+      "description": "Manually approve a pending KYC/KYB inquiry after compliance review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/inquiries/{inquiry_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inquiry_id": {
+            "type": "string",
+            "description": "Persona inquiry ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Analyst decision note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "inquiry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redact_persona_inquiry",
+      "title": "Redact Persona Inquiry PII",
+      "description": "Permanently redact government ID photos and PII for GDPR compliance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/inquiries/{inquiry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inquiry_id": {
+            "type": "string",
+            "description": "Persona inquiry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://withpersona.com",
+        "required": [
+          "inquiry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

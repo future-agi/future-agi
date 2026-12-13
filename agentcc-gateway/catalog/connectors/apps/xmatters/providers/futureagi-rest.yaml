@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "xmatters"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/xmatters/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Everbridge xMatters API key"
+      help: "API credential from your Everbridge xMatters developer settings."
+      helpUrl: "https://help.xmatters.com/xmapi/"
+  verify:
+    tool: "list_xm_events"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.xmatters.com/xmapi/"
+    format: "openapi-3"
+    sha256: "b4b80916ce29e7c6661e0be8b23676f4eaba9bcedaef223e1f81117927fbcffc"
+    licence: "Vendor API specification at xmatters.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.xmatters.com/xmapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

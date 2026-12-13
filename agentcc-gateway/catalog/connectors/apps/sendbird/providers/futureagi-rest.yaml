@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "sendbird"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sendbird/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Api-Token"
+      secret: true
+      label: "Sendbird API key"
+      help: "API credential from your Sendbird developer settings."
+      helpUrl: "https://sendbird.com/docs/chat/platform-api/v3/overview"
+  verify:
+    tool: "list_sb_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://sendbird.com/docs/chat/platform-api/v3/overview"
+    format: "openapi-3"
+    sha256: "29218328000aba0a920e3546e8ec4e04f30bd8ee88e7065a9438aff3da536e7d"
+    licence: "Vendor API specification at sendbird.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://sendbird.com/docs/chat/platform-api/v3/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

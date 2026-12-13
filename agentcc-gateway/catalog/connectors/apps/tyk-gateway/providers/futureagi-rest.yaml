@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "tyk-gateway"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tyk-gateway/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-tyk-authorization"
+      secret: true
+      label: "Tyk API Gateway API key"
+      help: "API credential from your Tyk API Gateway developer settings."
+      helpUrl: "https://tyk.io/docs/tyk-apis/"
+  verify:
+    tool: "list_tyk_apis"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://tyk.io/docs/tyk-apis/"
+    format: "openapi-3"
+    sha256: "74548dff9a52683a34b46e110d1a04a8973abc4907d954bbc7f16eed393d062b"
+    licence: "Vendor API specification at tyk.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://tyk.io/docs/tyk-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

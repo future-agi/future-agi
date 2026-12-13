@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "runway-team"
+version: "1.0.0"
+name: "Runway Mobile Release"
+description: "Automate Runway Mobile Release trains, App Store and Play rollouts, approvals, and halts."
+vendor:
+  name: "Runway"
+  domains:
+    - "runway.team"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-devops"
+  - "release-management"
+  - "devtools"
+tags:
+  - "runway"
+  - "app-store"
+  - "play-store"
+  - "rollouts"
+docsUrl: "https://docs.runway.team/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.runway.team/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

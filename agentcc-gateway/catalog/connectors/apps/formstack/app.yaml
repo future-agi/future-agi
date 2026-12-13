@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "formstack"
+version: "1.0.0"
+name: "Formstack"
+description: "Workplace forms, conditional approval chains, and document generation."
+vendor:
+  name: "Formstack"
+  domains:
+    - "formstack.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "forms"
+  - "document-generation"
+  - "approvals"
+tags:
+  - "formstack"
+  - "forms"
+  - "submissions"
+  - "approvals"
+docsUrl: "https://developers.formstack.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.formstack.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,91 @@
+# Text (formerly LiveChat) hosted MCP server at https://mcp.text.com/v2/.
+# Its authorization server (issuer https://mcp.text.com/v2/) advertises
+# dynamic client registration and S256 PKCE, and no client id metadata
+# documents. A connection acts as the Text user who signs in, within that
+# user's roles. The scopes are the ones the server advertises; each tool
+# needs a subset (ticket tools list none and rely on roles). EE reads a
+# pre-registered client from its environment and cannot register one, and
+# OSS cannot register a client itself, so both get none.
+schema: "connector-manifest/v1#provider"
+app: livechat-text
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.text.com/v2/
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "Access follows the signing-in user's Text roles and the granted scopes. Ticket tools need an agent or administrator role."
+  oauth2:
+    authorizeUrl: https://accounts.text.com/
+    tokenUrl: https://accounts.text.com/v2/token
+    scopes:
+      - accounts--all:ro
+      - agents--all:ro
+      - agents-bot--all:ro
+      - chats--access:ro
+      - chats--access:rw
+      - chats--all:ro
+      - customers.ban:rw
+      - customers:ro
+      - customers:rw
+      - groups--all:ro
+      - reports_read
+      - routing_read
+      - tags--all:ro
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: publisher
+    url: https://www.text.com/docs/getting-started/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://www.text.com/docs/getting-started/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.text.com/v2/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://www.text.com/docs/getting-started/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.help
+    url: https://www.text.com/docs/getting-started/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.text.com/v2/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.text.com/v2/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.text.com/v2/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://www.text.com/docs/getting-started/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.text.com/v2/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.text.com/v2/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.text.com/v2/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: tools.source
+    url: https://www.text.com/docs/getting-started/mcp
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

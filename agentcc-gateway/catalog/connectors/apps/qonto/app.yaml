@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "qonto"
+version: "1.0.0"
+name: "Qonto"
+description: "European business finance API offering multi-IBAN accounts, SEPA wires, and receipts."
+vendor:
+  name: "Qonto"
+  domains:
+    - "qonto.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "banking"
+  - "europe"
+  - "finance"
+tags:
+  - "qonto"
+  - "sepa"
+  - "iban"
+  - "france"
+  - "sme-banking"
+docsUrl: "https://api-doc.qonto.com/docs/business-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-doc.qonto.com/docs/business-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: cartesia
+version: 1.0.0
+name: Cartesia
+description: "Generate speech, transcribe audio and manage voices and pronunciation dictionaries in Cartesia."
+vendor:
+  name: Cartesia
+  domains: [cartesia.ai]
+eeCategory: developer
+group: other
+categories: [developer, voice-ai]
+tags: [voice, text-to-speech, transcription]
+docsUrl: https://docs.cartesia.ai/tools/ai/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.cartesia.ai/tools/ai/mcp
+    fetchedAt: 2026-11-21

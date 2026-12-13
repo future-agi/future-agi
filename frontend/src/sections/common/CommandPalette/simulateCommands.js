@@ -88,7 +88,7 @@ function roleCommands(role, reload) {
         "permission",
         "prototype",
       ],
-      icon: "mdi:account-switch-outline",
+      icon: "solar:users-group-two-rounded-linear",
       hint: "Reloads the page as that role",
       run: () => {
         write(PROTO_ROLE_KEY, next);
@@ -147,7 +147,7 @@ function stageCommands(stages, stage, reload) {
     group: "Demo stage",
     label,
     keywords: ["stage", "demo", "round", id],
-    icon: id === stage ? "mdi:check-circle-outline" : "mdi:map-marker-path",
+    icon: id === stage ? "solar:check-circle-linear" : "solar:route-linear",
     hint:
       id === stage
         ? "Current stage · choose it to start it again"

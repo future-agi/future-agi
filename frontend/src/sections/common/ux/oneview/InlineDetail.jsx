@@ -69,7 +69,7 @@ export default function InlineDetail({
       >
         {chevron && (
           <Iconify
-            icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+            icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
             width={16}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />

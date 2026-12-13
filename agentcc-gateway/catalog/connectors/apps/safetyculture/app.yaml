@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "safetyculture"
+version: "1.0.0"
+name: "SafetyCulture"
+description: "Run OSHA workplace safety audits, corrective actions, and incident reports in SafetyCulture."
+vendor:
+  name: "SafetyCulture"
+  domains:
+    - "safetyculture.com"
+    - "safetyculture.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ehs"
+  - "workplace-safety"
+  - "inspections"
+tags:
+  - "iauditor"
+  - "osha"
+  - "audits"
+  - "incidents"
+docsUrl: "https://developer.safetyculture.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.safetyculture.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -92,7 +92,7 @@ export default function PortsPanel({ sandbox, caps }) {
         </Typography>
       ) : !autoQuery && !checked ? (
         <Typography typography="s2" color="text.secondary" data-testid="ports-idle">
-          Start an HTTP service in the Terminal tab or click Check ports to
+          Start an HTTP service inside Terminal tab or click Check ports to
           inspect published container ports and mint isolated preview URLs.
         </Typography>
       ) : unavailable ? (
@@ -108,7 +108,7 @@ export default function PortsPanel({ sandbox, caps }) {
       ) : list.length === 0 ? (
         <Typography typography="s2" color="text.secondary" data-testid="ports-empty">
           No services running on published container ports. Start a server from
-          the Terminal tab or via the Sandboxes services API.
+          Terminal tab or via the Sandboxes services API.
         </Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "singlestore"
+version: "1.0.0"
+name: "SingleStore Helios"
+description: "Provision SingleStore Helios workspace groups, elastic SQL workspaces, private links, and stages."
+vendor:
+  name: "SingleStore"
+  domains:
+    - "singlestore.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "htap"
+  - "sql"
+  - "databases"
+tags:
+  - "singlestore"
+  - "workspaces"
+  - "sql"
+  - "analytics"
+docsUrl: "https://docs.singlestore.com/cloud/reference/management-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.singlestore.com/cloud/reference/management-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

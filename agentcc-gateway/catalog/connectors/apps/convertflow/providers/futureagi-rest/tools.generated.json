@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.convertflow.com/",
+    "sha256": "829970115ef05993be93bb67693a9036285ffebdecf46274ad9492c48e032e28"
+  },
+  "tools": [
+    {
+      "name": "list_cf_contacts",
+      "title": "List ConvertFlow cf contacts",
+      "description": "Retrieve a paginated list of cf contacts from ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_contact",
+      "title": "Get ConvertFlow cf contact",
+      "description": "Fetch full details for one ConvertFlow cf contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "ConvertFlow cf contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_contact",
+      "title": "Create ConvertFlow cf contact",
+      "description": "Create a new cf contact record in ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Visitor email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Visitor full name"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Quiz answer fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_contact",
+      "title": "Update ConvertFlow cf contact",
+      "description": "Update fields on an existing ConvertFlow cf contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "ConvertFlow cf contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Visitor email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Visitor full name"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Quiz answer fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_contact",
+      "title": "Delete ConvertFlow cf contact",
+      "description": "Permanently delete a cf contact from ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "ConvertFlow cf contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_ctas",
+      "title": "List ConvertFlow cf ctas",
+      "description": "Retrieve a paginated list of cf ctas from ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ctas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf ctas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_cta",
+      "title": "Get ConvertFlow cf cta",
+      "description": "Fetch full details for one ConvertFlow cf cta by cta_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ctas/{cta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cta_id": {
+            "type": "string",
+            "description": "ConvertFlow cf cta identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_cta",
+      "title": "Create ConvertFlow cf cta",
+      "description": "Create a new cf cta record in ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ctas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Funnel or popup CTA title"
+          },
+          "type": {
+            "type": "string",
+            "description": "quiz, popup, or landing_page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_cta",
+      "title": "Update ConvertFlow cf cta",
+      "description": "Update fields on an existing ConvertFlow cf cta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ctas/{cta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cta_id": {
+            "type": "string",
+            "description": "ConvertFlow cf cta identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Funnel or popup CTA title"
+          },
+          "type": {
+            "type": "string",
+            "description": "quiz, popup, or landing_page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_tags",
+      "title": "List ConvertFlow cf tags",
+      "description": "Retrieve a paginated list of cf tags from ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_tag",
+      "title": "Get ConvertFlow cf tag",
+      "description": "Fetch full details for one ConvertFlow cf tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "ConvertFlow cf tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_tag",
+      "title": "Create ConvertFlow cf tag",
+      "description": "Create a new cf tag record in ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Segmentation tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_tag",
+      "title": "Delete ConvertFlow cf tag",
+      "description": "Permanently delete a cf tag from ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "ConvertFlow cf tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_broadcasts",
+      "title": "List ConvertFlow cf broadcasts",
+      "description": "Retrieve a paginated list of cf broadcasts from ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf broadcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_broadcast",
+      "title": "Get ConvertFlow cf broadcast",
+      "description": "Fetch full details for one ConvertFlow cf broadcast by broadcast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcast_id": {
+            "type": "string",
+            "description": "ConvertFlow cf broadcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_broadcast",
+      "title": "Create ConvertFlow cf broadcast",
+      "description": "Create a new cf broadcast record in ConvertFlow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Onsite banner campaign"
+          },
+          "cta_id": {
+            "type": "integer",
+            "description": "Attached CTA ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "name",
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_broadcast",
+      "title": "Update ConvertFlow cf broadcast",
+      "description": "Update fields on an existing ConvertFlow cf broadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcast_id": {
+            "type": "string",
+            "description": "ConvertFlow cf broadcast identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Onsite banner campaign"
+          },
+          "cta_id": {
+            "type": "integer",
+            "description": "Attached CTA ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "tag_convertflow_contact",
+      "title": "Apply tag to ConvertFlow contact",
+      "description": "Assign a behavioral quiz or funnel tag to a ConvertFlow contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts/{contact_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "contact_id",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convertflow_cta_stats",
+      "title": "Get ConvertFlow funnel conversion stats",
+      "description": "Retrieve views, step completions, and lead capture rate for a CTA funnel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ctas/{cta_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cta_id": {
+            "type": "integer",
+            "description": "CTA ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convertflow.com",
+        "required": [
+          "cta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

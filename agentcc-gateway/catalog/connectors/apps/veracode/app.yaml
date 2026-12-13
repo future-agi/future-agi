@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "veracode"
+version: "1.0.0"
+name: "Veracode"
+description: "Enterprise application security platform covering SAST, DAST, SCA, and security policy gates."
+vendor:
+  name: "Veracode"
+  domains:
+    - "veracode.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "appsec"
+  - "sast"
+  - "security"
+tags:
+  - "veracode"
+  - "dast"
+  - "sca"
+  - "devsecops"
+docsUrl: "https://docs.veracode.com/r/c_rest_apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.veracode.com/r/c_rest_apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

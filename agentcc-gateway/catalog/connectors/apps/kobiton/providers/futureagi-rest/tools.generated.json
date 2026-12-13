@@ -1,0 +1,558 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.kobiton.com/docs/",
+    "sha256": "0ad9f10ff958ca4630db136fa2cfe9cb6c065f6ddd31d9e04be30406475bc2be"
+  },
+  "tools": [
+    {
+      "name": "list_kobi_devices",
+      "title": "List Kobiton kobi devices",
+      "description": "Retrieve a paginated list of kobi devices from Kobiton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "isOnline": {
+            "type": "boolean",
+            "description": "Filter online devices"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kobi devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kobi_device",
+      "title": "Get Kobiton kobi device",
+      "description": "Fetch full details for one Kobiton kobi device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "isOnline": {
+            "type": "boolean",
+            "description": "Filter online devices"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Kobiton kobi device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kobi_sessions",
+      "title": "List Kobiton kobi sessions",
+      "description": "Retrieve a paginated list of kobi sessions from Kobiton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kobi sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kobi_session",
+      "title": "Get Kobiton kobi session",
+      "description": "Fetch full details for one Kobiton kobi session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Kobiton kobi session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kobi_session",
+      "title": "Update Kobiton kobi session",
+      "description": "Update fields on an existing Kobiton kobi session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Kobiton kobi session identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Session title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Test run notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kobi_session",
+      "title": "Delete Kobiton kobi session",
+      "description": "Permanently delete a kobi session from Kobiton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Kobiton kobi session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kobi_apps",
+      "title": "List Kobiton kobi apps",
+      "description": "Retrieve a paginated list of kobi apps from Kobiton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kobi apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kobi_app",
+      "title": "Get Kobiton kobi app",
+      "description": "Fetch full details for one Kobiton kobi app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Kobiton kobi app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kobi_app",
+      "title": "Delete Kobiton kobi app",
+      "description": "Permanently delete a kobi app from Kobiton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Kobiton kobi app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kobi_app_versions",
+      "title": "List Kobiton kobi app versions",
+      "description": "Retrieve a paginated list of kobi app versions from Kobiton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/app/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kobi app versions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kobi_app_version",
+      "title": "Get Kobiton kobi app version",
+      "description": "Fetch full details for one Kobiton kobi app version by version_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/app/versions/{version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "description": "Kobiton kobi app version identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kobi_app_version",
+      "title": "Delete Kobiton kobi app version",
+      "description": "Permanently delete a kobi app version from Kobiton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/app/versions/{version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "description": "Kobiton kobi app version identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kobi_session_cmds",
+      "title": "Fetch Kobiton session commands",
+      "description": "Retrieve executed Appium commands, screenshots, and timings for a session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/commands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "integer",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_kobi_upload_url",
+      "title": "Generate Kobiton app upload URL",
+      "description": "Create a pre-signed S3 upload URL for a new iOS or Android binary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/uploadUrl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Binary filename (.ipa or .apk)"
+          },
+          "appId": {
+            "type": "integer",
+            "description": "Existing app ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_kobi_session",
+      "title": "Terminate Kobiton device session",
+      "description": "Release a locked real mobile device by ending its active session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}/terminate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "integer",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "install_kobi_app",
+      "title": "Install app on Kobiton device",
+      "description": "Install an uploaded app version onto an active Kobiton device session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}/install-app"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "integer",
+            "description": "Session ID"
+          },
+          "appVersionId": {
+            "type": "integer",
+            "description": "App version ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kobiton.com",
+        "required": [
+          "session_id",
+          "appVersionId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

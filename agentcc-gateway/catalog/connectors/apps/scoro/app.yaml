@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "scoro"
+version: "1.0.0"
+name: "Scoro"
+description: "End-to-end professional services workspace for quotes, projects, and utilization."
+vendor:
+  name: "Scoro"
+  domains:
+    - "scoro.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "psa"
+  - "project-management"
+  - "time-tracking"
+tags:
+  - "scoro"
+  - "psa"
+  - "quotes"
+  - "projects"
+docsUrl: "https://api.scoro.com/api/v2"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.scoro.com/api/v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

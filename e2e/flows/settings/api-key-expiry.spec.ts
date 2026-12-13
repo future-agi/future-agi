@@ -94,14 +94,14 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
 
   await test.step('UI: optional expiry remains optional and is saved without a reload', async () => {
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('button', { name: 'Add API Key', exact: true }))
+    await expect(page.getByRole('button', { name: 'Create API key', exact: true }))
       .toBeVisible({ timeout: UI_READY });
     await page.getByPlaceholder('Search', { exact: true }).fill(prefix);
   }, { timeout: UI_READY });
 
   for (const kind of ['never', 'future']) {
     await test.step(`UI: create ${kind} key and read its exact expiry`, async () => {
-      await page.getByRole('button', { name: 'Add API Key', exact: true }).click();
+      await page.getByRole('button', { name: 'Create API key', exact: true }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('textbox', { name: 'Key name', exact: true }).fill(names[kind]);
       if (kind === 'future') {

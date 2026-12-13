@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "marqeta"
+version: "1.0.0"
+name: "Marqeta"
+description: "Modern card issuing platform powering virtual/physical cards, JIT funding, and velocity controls."
+vendor:
+  name: "Marqeta"
+  domains:
+    - "marqeta.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "card-issuing"
+  - "fintech"
+  - "payments"
+tags:
+  - "marqeta"
+  - "jit-funding"
+  - "virtual-cards"
+  - "gpa"
+docsUrl: "https://www.marqeta.com/docs/core-api/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.marqeta.com/docs/core-api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

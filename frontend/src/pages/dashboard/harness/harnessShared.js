@@ -334,16 +334,39 @@ const FRIENDLY_HARNESS_ERROR_MESSAGES = {
     "Hosted Simulate environments require a public HTTPS callback URL configured by your workspace administrator. Set a public HTTPS API URL in your deployment configuration to enable hosted runs and environment design.",
   public_base_url_invalid:
     "The configured Simulate callback URL must use HTTPS with a valid hostname. Ask your workspace administrator to update the deployment configuration.",
+  sandbox_sdk_missing:
+    "Hosted Simulate environments require the optional sandbox runtime package to be installed on this server. Ask your workspace administrator to install the sandbox extra or rebuild with sandbox support.",
+  sandbox_provider_not_configured:
+    "Hosted Simulate environments require a configured sandbox provider (Daytona or E2B) and runtime template. Ask your workspace administrator to configure the sandbox provider in deployment settings.",
+  simulator_model_not_configured:
+    "Hosted Simulate environments require a configured simulator model provider. Ask your workspace administrator to configure simulator model credentials or an AI Gateway model.",
+};
+
+const scrubRawHarnessEnvText = (text) => {
+  if (typeof text !== "string") return text;
+  if (text.includes("HARNESS_PUBLIC_BASE_URL")) {
+    return text.toLowerCase().includes("https")
+      ? FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_invalid
+      : FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_missing;
+  }
+  if (
+    text.includes("DAYTONA_API_KEY") ||
+    text.includes("ALK_DAYTONA_") ||
+    text.includes("E2B_API_KEY") ||
+    text.includes("ALK_E2B_") ||
+    text.includes("HOSTED_SANDBOX_PROVIDER")
+  ) {
+    return FRIENDLY_HARNESS_ERROR_MESSAGES.sandbox_provider_not_configured;
+  }
+  if (text.includes("EXTRAS=sandbox") || text.includes("Dockerfile.oss")) {
+    return FRIENDLY_HARNESS_ERROR_MESSAGES.sandbox_sdk_missing;
+  }
+  return text;
 };
 
 export const errorMessage = (error, fallback = "Something went wrong") => {
   if (typeof error === "string" && error.trim()) {
-    if (error.includes("HARNESS_PUBLIC_BASE_URL")) {
-      return error.toLowerCase().includes("https")
-        ? FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_invalid
-        : FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_missing;
-    }
-    return error;
+    return scrubRawHarnessEnvText(error);
   }
   // Axios keeps the actionable API payload under response.data. Contract
   // validation errors instead expose their explanation directly on the Error.
@@ -355,24 +378,21 @@ export const errorMessage = (error, fallback = "Something went wrong") => {
     return FRIENDLY_HARNESS_ERROR_MESSAGES[payload.error];
   }
   const detail = payload?.detail;
-  if (typeof detail === "string" && detail.trim()) return detail;
+  if (typeof detail === "string" && detail.trim()) {
+    return scrubRawHarnessEnvText(detail);
+  }
   // DRF field errors arrive as {field: ["message"]} rather than a string.
   if (detail && typeof detail === "object") {
     const first = Object.values(detail).flat().find(Boolean);
-    if (typeof first === "string") return first;
+    if (typeof first === "string") return scrubRawHarnessEnvText(first);
   }
   // A harness error body carries a code in `error` and the sentence in `message`.
   if (typeof payload?.message === "string" && payload.message.trim()) {
-    if (payload.message.includes("HARNESS_PUBLIC_BASE_URL")) {
-      return payload.message.toLowerCase().includes("https")
-        ? FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_invalid
-        : FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_missing;
-    }
-    return payload.message;
+    return scrubRawHarnessEnvText(payload.message);
   }
   if (typeof payload?.error === "string" && payload.error.trim())
-    return payload.error;
+    return scrubRawHarnessEnvText(payload.error);
   if (typeof error?.message === "string" && error.message.trim())
-    return error.message;
+    return scrubRawHarnessEnvText(error.message);
   return fallback;
 };

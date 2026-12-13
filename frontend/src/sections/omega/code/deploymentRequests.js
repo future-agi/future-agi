@@ -93,8 +93,8 @@ export const deploymentRequest = {
   updateScaling: (id, scaling) => ({
     id: "deployments.updateScaling",
     title: "Update scaling and concurrency limits",
-    route: `PATCH ${DEPLOYMENT}/scaling`,
-    method: "PATCH",
+    route: `PUT ${DEPLOYMENT}/scaling`,
+    method: "PUT",
     path: deploymentRoutes.scaling(id),
     json: scaling,
   }),

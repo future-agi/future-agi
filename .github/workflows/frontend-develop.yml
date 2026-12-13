@@ -344,7 +344,7 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           COVERAGE: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
           CI_VITEST_INVENTORY: ci-vitest/inventory.json
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           mkdir -p ci-vitest

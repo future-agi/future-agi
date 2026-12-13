@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "devcycle"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/devcycle/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "DevCycle API key"
+      help: "API credential from your DevCycle developer settings."
+      helpUrl: "https://docs.devcycle.com/management-api/"
+  verify:
+    tool: "list_dcyc_features"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.devcycle.com/management-api/"
+    format: "openapi-3"
+    sha256: "120c8d15fb14d7476f5259c2d6967f261e4491b293081112b0bbdb34e31177ca"
+    licence: "Vendor API specification at devcycle.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.devcycle.com/management-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

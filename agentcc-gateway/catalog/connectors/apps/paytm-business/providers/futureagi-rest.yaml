@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "paytm-business"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/paytm-business/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Paytm for Business API key"
+      help: "API credential from your Paytm for Business developer settings."
+      helpUrl: "https://business.paytm.com/docs/api/"
+  verify:
+    tool: "list_paytm_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://business.paytm.com/docs/api/"
+    format: "openapi-3"
+    sha256: "3f2df457fb964e65cedcbe9134a7e42793d74d45100e96b038cdc038ada60672"
+    licence: "Vendor API specification at paytm.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://business.paytm.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
