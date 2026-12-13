@@ -44,6 +44,7 @@ def _make_principal(*, kind: str):
         workspace=workspace,
         user=member,
         role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        level=Level.WORKSPACE_MEMBER,
     )
     scope = SkillScope(organization_id=org.pk, workspace_id=workspace.pk)
     if kind == "human":

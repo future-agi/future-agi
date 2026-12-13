@@ -48,7 +48,10 @@ def _header_auth(key, *, workspace_id=None, method="GET", path="/api/test/"):
         request.headers["X-Workspace-Id"] = str(workspace_id)
     request.GET = {}
     request.META = {}
-    return APIKeyAuthentication().authenticate(request)
+    try:
+        return APIKeyAuthentication().authenticate(request)
+    finally:
+        clear_workspace_context()
 
 
 def test_system_key_auth_pins_membership_and_workspace_to_primary(
@@ -62,6 +65,7 @@ def test_system_key_auth_pins_membership_and_workspace_to_primary(
         workspace=key.workspace,
         user=member,
         role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        level=Level.WORKSPACE_MEMBER,
     )
     target_ws = Workspace.no_workspace_objects.create(
         name="System Target Workspace",
@@ -73,6 +77,7 @@ def test_system_key_auth_pins_membership_and_workspace_to_primary(
         workspace=target_ws,
         user=member,
         role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        level=Level.WORKSPACE_MEMBER,
     )
     settings.READ_REPLICA_OPT_IN = list(_REPLICA_AUTH_MODELS)
     lagging_replica.freeze()
@@ -137,6 +142,7 @@ def test_unbound_key_workspace_lookup_pins_to_primary(
         workspace=target_ws,
         user=member,
         role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        level=Level.WORKSPACE_MEMBER,
     )
     settings.READ_REPLICA_OPT_IN = list(_REPLICA_AUTH_MODELS)
     lagging_replica.freeze()
@@ -188,6 +194,7 @@ def test_mcp_executor_pins_workspace_and_write_checks_to_primary(
         workspace=workspace,
         user=member,
         role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        level=Level.WORKSPACE_MEMBER,
     )
     api_key = key if with_api_key else None
     context = MCPRequestContext(member, org, workspace, api_key=api_key)
