@@ -1,0 +1,64 @@
+# Webflow's hosted MCP server (Streamable HTTP at /mcp) with OAuth from
+# Webflow's own authorization server, which registers clients dynamically
+# (registration_endpoint present; client_id_metadata_document_supported is
+# false). Workspaces hosted in the EU use https://mcp.eu.webflow.com/mcp and
+# an EU account; this record covers the default host only. The metadata
+# advertises no scopes, and the revocation endpoint is the token URL, so no
+# revocation is declared. Webflow states no rate limit on this page.
+schema: "connector-manifest/v1#provider"
+app: webflow
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.webflow.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.webflow.com/oauth/authorize
+    tokenUrl: https://mcp.webflow.com/oauth/token
+    scopes: []
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.webflow.com/mcp/reference/getting-started
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.webflow.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://developers.webflow.com/mcp/reference/getting-started
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.webflow.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.webflow.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://mcp.webflow.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://mcp.webflow.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.webflow.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://mcp.webflow.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

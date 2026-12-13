@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wati"
+version: "1.0.0"
+name: "WATI"
+description: "WhatsApp Business team inbox and broadcast messaging API for SMB sales and customer alerts."
+vendor:
+  name: "Clare.AI"
+  domains:
+    - "wati.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "whatsapp-inbox"
+  - "business-messaging"
+  - "communications"
+tags:
+  - "whatsapp"
+  - "team-inbox"
+  - "broadcasts"
+  - "templates"
+docsUrl: "https://docs.wati.io/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wati.io/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

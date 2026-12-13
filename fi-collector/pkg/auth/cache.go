@@ -13,6 +13,23 @@ func CacheKey(apiKey, secretKey string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// keyFingerprintLen is the number of hex characters KeyFingerprint keeps.
+const keyFingerprintLen = 12
+
+// KeyFingerprint is a short, non-reversible name for an API key that log
+// lines may carry: the first 12 hex characters of sha256(apiKey). Only the API
+// key is hashed, never the secret, so one key has one fingerprint whatever
+// secret is sent with it. An empty key has no fingerprint (""). An operator
+// finds the key with
+// left(encode(sha256(convert_to(api_key, 'UTF8')), 'hex'), 12) = '<key_fp>'.
+func KeyFingerprint(apiKey string) string {
+	if apiKey == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(apiKey))
+	return hex.EncodeToString(h[:])[:keyFingerprintLen]
+}
+
 type cacheEntry struct {
 	result    *ResolveResult
 	fetchedAt time.Time

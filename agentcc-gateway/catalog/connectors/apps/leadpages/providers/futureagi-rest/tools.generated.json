@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.leadpages.com/",
+    "sha256": "3a75668c44df80e74e3a2db65f3ce76bb766a54647dfe230ae30220de1d67211"
+  },
+  "tools": [
+    {
+      "name": "list_lp_pages",
+      "title": "List Leadpages lp pages",
+      "description": "Retrieve a paginated list of lp pages from Leadpages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_page",
+      "title": "Get Leadpages lp page",
+      "description": "Fetch full details for one Leadpages lp page by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages lp page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_page",
+      "title": "Create Leadpages lp page",
+      "description": "Create a new lp page record in Leadpages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Landing page title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Published slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_page",
+      "title": "Update Leadpages lp page",
+      "description": "Update fields on an existing Leadpages lp page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages lp page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Landing page title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Published slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lp_page",
+      "title": "Delete Leadpages lp page",
+      "description": "Permanently delete a lp page from Leadpages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages lp page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_leadboxes",
+      "title": "List Leadpages leadboxes",
+      "description": "Retrieve a paginated list of leadboxes from Leadpages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leadboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum leadboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_leadbox",
+      "title": "Get Leadpages leadbox",
+      "description": "Fetch full details for one Leadpages leadbox by leadbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leadboxes/{leadbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadbox_id": {
+            "type": "string",
+            "description": "Leadpages leadbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "leadbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_leadbox",
+      "title": "Create Leadpages leadbox",
+      "description": "Create a new leadbox record in Leadpages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leadboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Popup Leadbox title"
+          },
+          "trigger_type": {
+            "type": "string",
+            "description": "exit_intent, timer, or click"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_leadbox",
+      "title": "Update Leadpages leadbox",
+      "description": "Update fields on an existing Leadpages leadbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leadboxes/{leadbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadbox_id": {
+            "type": "string",
+            "description": "Leadpages leadbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Popup Leadbox title"
+          },
+          "trigger_type": {
+            "type": "string",
+            "description": "exit_intent, timer, or click"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "leadbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_submissions",
+      "title": "List Leadpages lp submissions",
+      "description": "Retrieve a paginated list of lp submissions from Leadpages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages page id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_submission",
+      "title": "Get Leadpages lp submission",
+      "description": "Fetch full details for one Leadpages lp submission by submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}/leads/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages page id parameter"
+          },
+          "submission_id": {
+            "type": "string",
+            "description": "Leadpages lp submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id",
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lp_submissions",
+      "title": "Search Leadpages lp submissions",
+      "description": "Search and filter Leadpages lp submissions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}/leads/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages page id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lp submissions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lp_submission",
+      "title": "Delete Leadpages lp submission",
+      "description": "Permanently delete a lp submission from Leadpages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pages/{page_id}/leads/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Leadpages page id parameter"
+          },
+          "submission_id": {
+            "type": "string",
+            "description": "Leadpages lp submission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id",
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alert_bars",
+      "title": "List Leadpages alert bars",
+      "description": "Retrieve a paginated list of alert bars from Leadpages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alert-bars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alert bars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alert_bar",
+      "title": "Get Leadpages alert bar",
+      "description": "Fetch full details for one Leadpages alert bar by bar_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alert-bars/{bar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bar_id": {
+            "type": "string",
+            "description": "Leadpages alert bar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "bar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alert_bar",
+      "title": "Create Leadpages alert bar",
+      "description": "Create a new alert bar record in Leadpages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/alert-bars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Top announcement bar name"
+          },
+          "cta_url": {
+            "type": "string",
+            "description": "CTA link URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "name",
+          "cta_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alert_bar",
+      "title": "Delete Leadpages alert bar",
+      "description": "Permanently delete a alert bar from Leadpages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/alert-bars/{bar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bar_id": {
+            "type": "string",
+            "description": "Leadpages alert bar identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "bar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_leadpages_split_results",
+      "title": "Get Leadpages split-test results",
+      "description": "Fetch traffic allocation and conversion rates for an active landing page split test.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}/split-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_leadpages_publish",
+      "title": "Publish or unpublish Leadpage",
+      "description": "Toggle live publication status for a Leadpages conversion page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pages/{page_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Live flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leadpages.io",
+        "required": [
+          "page_id",
+          "published"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

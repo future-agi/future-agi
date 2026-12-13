@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "great-expectations"
+version: "1.0.0"
+name: "Great Expectations"
+description: "Data validation cloud for expectation suites, checkpoints, and data docs."
+vendor:
+  name: "Great Expectations"
+  domains:
+    - "greatexpectations.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-quality"
+  - "data-validation"
+  - "testing"
+tags:
+  - "gx"
+  - "expectations"
+  - "validation"
+  - "quality"
+docsUrl: "https://docs.greatexpectations.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.greatexpectations.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

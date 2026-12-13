@@ -626,6 +626,7 @@ class RunCallSerializer(serializers.Serializer):
     ideal_outcome = serializers.CharField(allow_null=True)
     conversation_branch = serializers.CharField(allow_null=True)
     persona = serializers.CharField(allow_null=True)
+    persona_attribution = serializers.CharField(allow_null=True, required=False)
     persona_details = PersonaDetailsSerializer(allow_null=True)
     sub_goals = serializers.ListField(child=serializers.CharField())
     sub_goal_results = SubGoalResultSerializer(many=True)
@@ -1303,6 +1304,7 @@ class RunTracesV3View(APIView):
             result = list_run_traces(
                 execution,
                 call_execution_id=request.validated_query_data["call_execution_id"],
+                resolve_missing_roots=True,
             )
         except CallNotInRun:
             return GeneralMethods(request=request).bad_request(
@@ -1872,6 +1874,7 @@ def _csv_rows(
         "trials_passed",
         "trials_scored",
         "trials_total",
+        "started_at",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -1909,6 +1912,7 @@ def _csv_rows(
             )
             sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
         rollup = rollups.get(str(row["id"]))
+        started_at = row.get("started_at")
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -1920,6 +1924,8 @@ def _csv_rows(
                     rollup["trials_passed"] if rollup else None,
                     rollup["trials_scored"] if rollup else None,
                     rollup["trials_total"] if rollup else None,
+                    # Explicit ISO text; str(datetime) uses a space separator.
+                    started_at.isoformat() if started_at else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],

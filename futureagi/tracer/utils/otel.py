@@ -2059,8 +2059,13 @@ def calculate_cost_with_availability(
     # estimate that is not a finite amount is no price.
     if value is not None and not math.isfinite(value):
         value = None
+    has_unpriced_tokens = value is None and (
+        (prompt_tokens or 0) > 0 or (completion_tokens or 0) > 0
+    )
     if track_cost:
         attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
+    elif has_unpriced_tokens:
+        attributes["fi.cost.kind"] = "unknown"
     return (0, False) if value is None else (value, True)
 
 

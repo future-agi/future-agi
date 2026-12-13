@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.loom.com/docs",
+    "sha256": "d1846203634c049986dd763d59466e45f746ff51401a086a04ac67a5b4d28f3c"
+  },
+  "tools": [
+    {
+      "name": "list_loom_recordings",
+      "title": "List Loom loom recordings",
+      "description": "Retrieve a paginated list of loom recordings from Loom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loom recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loom_recording",
+      "title": "Get Loom loom recording",
+      "description": "Fetch full details for one Loom loom recording by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom loom recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_loom_recordings",
+      "title": "Search Loom loom recordings",
+      "description": "Search and filter Loom loom recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for loom recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_loom_recording",
+      "title": "Update Loom loom recording",
+      "description": "Update fields on an existing Loom loom recording.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom loom recording identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Loom recording title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Recording summary notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_loom_recording",
+      "title": "Delete Loom loom recording",
+      "description": "Permanently delete a loom recording from Loom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom loom recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_loom_spaces",
+      "title": "List Loom loom spaces",
+      "description": "Retrieve a paginated list of loom spaces from Loom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loom spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loom_space",
+      "title": "Get Loom loom space",
+      "description": "Fetch full details for one Loom loom space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Loom loom space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_loom_space",
+      "title": "Create Loom loom space",
+      "description": "Create a new loom space record in Loom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Team video space name"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "workspace or invite_only"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_loom_space",
+      "title": "Update Loom loom space",
+      "description": "Update fields on an existing Loom loom space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Loom loom space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Team video space name"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "workspace or invite_only"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_loom_space",
+      "title": "Delete Loom loom space",
+      "description": "Permanently delete a loom space from Loom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Loom loom space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_transcripts",
+      "title": "List Loom video transcripts",
+      "description": "Retrieve a paginated list of video transcripts from Loom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos/{video_id}/transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video transcripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_transcript",
+      "title": "Get Loom video transcript",
+      "description": "Fetch full details for one Loom video transcript by transcript_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos/{video_id}/transcript/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "transcript_id": {
+            "type": "string",
+            "description": "Loom video transcript identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id",
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_video_transcript",
+      "title": "Update Loom video transcript",
+      "description": "Update fields on an existing Loom video transcript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/videos/{video_id}/transcript/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "transcript_id": {
+            "type": "string",
+            "description": "Loom video transcript identifier"
+          },
+          "language": {
+            "type": "string",
+            "description": "Transcript language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id",
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_loom_reactions",
+      "title": "List Loom loom reactions",
+      "description": "Retrieve a paginated list of loom reactions from Loom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos/{video_id}/reactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loom reactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loom_reaction",
+      "title": "Get Loom loom reaction",
+      "description": "Fetch full details for one Loom loom reaction by reaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/videos/{video_id}/reactions/{reaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "reaction_id": {
+            "type": "string",
+            "description": "Loom loom reaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id",
+          "reaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_loom_reaction",
+      "title": "Create Loom loom reaction",
+      "description": "Create a new loom reaction record in Loom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/videos/{video_id}/reactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "emoji": {
+            "type": "string",
+            "description": "Emoji reaction shortcode"
+          },
+          "timestamp_ms": {
+            "type": "integer",
+            "description": "Video timestamp in ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id",
+          "emoji",
+          "timestamp_ms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_loom_reaction",
+      "title": "Delete Loom loom reaction",
+      "description": "Permanently delete a loom reaction from Loom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/videos/{video_id}/reactions/{reaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          },
+          "reaction_id": {
+            "type": "string",
+            "description": "Loom loom reaction identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id",
+          "reaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_loom_embed",
+      "title": "Generate Loom oEmbed snippet",
+      "description": "Fetch responsive oEmbed HTML and thumbnail metadata for a Loom URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/oembed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Public Loom share URL"
+          },
+          "maxwidth": {
+            "type": "integer",
+            "description": "Maximum embed width"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_loom_recording",
+      "title": "Archive Loom video",
+      "description": "Move an outdated Loom recording into the workspace archive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/videos/{video_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Loom video ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loom.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

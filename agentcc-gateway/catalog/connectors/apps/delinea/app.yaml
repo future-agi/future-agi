@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "delinea"
+version: "1.0.0"
+name: "Delinea Secret Server"
+description: "Enterprise PAM secret vaulting, automated password rotation, and privileged session proxies."
+vendor:
+  name: "Delinea"
+  domains:
+    - "delinea.com"
+    - "delinea.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "pam"
+  - "secrets"
+  - "security"
+tags:
+  - "delinea"
+  - "secret-server"
+  - "privileged-access"
+docsUrl: "https://docs.delinea.com/online-help/secret-server/api-scripting/rest-api-power-shell/index.htm"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.delinea.com/online-help/secret-server/api-scripting/rest-api-power-shell/index.htm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-cc"
+version: "1.0.0"
+name: "Adobe Creative Cloud"
+description: "Manage Adobe Creative Cloud libraries, brand swatches, graphic elements, and renditions."
+vendor:
+  name: "Adobe"
+  domains:
+    - "adobe.com"
+    - "adobe.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "design"
+  - "creative"
+  - "assets"
+tags:
+  - "adobe"
+  - "libraries"
+  - "brand"
+  - "swatches"
+docsUrl: "https://developer.adobe.com/creative-cloud-libraries/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.adobe.com/creative-cloud-libraries/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

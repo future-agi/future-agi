@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "deepseek"
+version: "1.0.0"
+name: "DeepSeek"
+description: "Run DeepSeek chat/reasoning completions, inspect available models, and query account balance."
+vendor:
+  name: "DeepSeek"
+  domains:
+    - "deepseek.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-models"
+tags:
+  - "ai-models"
+  - "ai-search"
+docsUrl: "https://api-docs.deepseek.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.deepseek.com/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://api-docs.deepseek.com/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,13 +1,17 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
   ButtonBase,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
+  MenuItem,
+  Switch,
+  TextField,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -15,7 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { useGetProjectDetails } from "src/api/project/project-detail";
@@ -25,6 +29,8 @@ import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 
 import { projectSchema } from "./common";
 import DeleteProject from "./DeleteProject";
+import CustomPiiRulesField from "./CustomPiiRulesField";
+import OtlpForwardingSettings from "./OtlpForwardingSettings";
 import useObserveProjectPermissions from "../project/useObserveProjectPermissions";
 import { RHFSlider } from "src/components/hook-form";
 import { ShowComponent } from "src/components/show/ShowComponent";
@@ -38,6 +44,16 @@ const samplingRateMarks = [
     value: 100,
     label: "",
   },
+];
+
+// Caches that list Observe projects by name: the Tracing list
+// (ObserveListView), the bulk-delete list (ProjectWrapperView) and the header
+// project switcher (useProjectList). Invalidating marks inactive entries
+// stale, so they refetch on their next mount whatever their staleTime.
+const OBSERVE_PROJECT_LIST_KEYS = [
+  ["observe-projects"],
+  ["project-observe-list"],
+  ["project-list"],
 ];
 
 const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
@@ -63,15 +79,39 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       projectName: projectDetail?.name || "",
       samplingRate: getSamplingRatePercent(projectDetail, module),
       samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
+      piiRedactionEnabled: projectDetail?.pii_redaction_enabled ?? false,
+      piiRedactionMode: projectDetail?.pii_redaction_mode ?? "mask_pii",
+      piiCustomRules: projectDetail?.pii_custom_rules ?? [],
     },
     resolver: zodResolver(projectSchema),
     mode: "onChange",
   });
   const watchSamplingRate = watch("samplingRate");
+  const newProjectName = (watch("projectName") ?? "").trim();
+  // Ingestion finds a project by name and creates one when the name is
+  // missing, so a rename splits the traces unless the SDK name changes too.
+  const renameWarning =
+    module === "observe" &&
+    projectDetail?.name &&
+    newProjectName &&
+    newProjectName !== projectDetail.name
+      ? `Traces are matched by project name. Change the project name in your register() call to "${newProjectName}" too, or new traces will create a new project named "${projectDetail.name}".`
+      : undefined;
+  const watchPiiRedactionEnabled = watch("piiRedactionEnabled");
+  const watchPiiRedactionMode = watch("piiRedactionMode");
 
   const handleClose = () => {
     reset();
     onClose();
+  };
+
+  const invalidateProjectLists = () => {
+    if (module !== "observe") {
+      return;
+    }
+    OBSERVE_PROJECT_LIST_KEYS.forEach((queryKey) =>
+      queryClient.invalidateQueries({ queryKey }),
+    );
   };
 
   const { mutate: updateProject, isPending: isUpdating } = useMutation({
@@ -88,6 +128,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       queryClient.invalidateQueries({
         queryKey: ["project-detail", id],
       });
+      invalidateProjectLists();
       handleClose();
       refreshGrid();
     },
@@ -104,6 +145,15 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
     if (module === "observe") {
       payload["sampling_rate"] = data.samplingRate / 100;
       payload.sampling_contact_attribute = data.samplingContactAttribute || "";
+      payload.pii_redaction_enabled = data.piiRedactionEnabled;
+      payload.pii_redaction_mode = data.piiRedactionMode;
+      const customRules = data.piiCustomRules ?? [];
+      // Send an empty list only when clearing rules the project already had.
+      if (customRules.length || projectDetail.pii_custom_rules?.length) {
+        payload.pii_custom_rules = customRules.map(
+          ({ name, regex, replacement }) => ({ name, regex, replacement }),
+        );
+      }
     }
     updateProject(payload);
   };
@@ -113,7 +163,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       reset({
         projectName: projectDetail.name || "",
         samplingRate: getSamplingRatePercent(projectDetail, module),
-      samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
+        samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
+        piiRedactionEnabled: projectDetail.pii_redaction_enabled ?? false,
+        piiRedactionMode: projectDetail.pii_redaction_mode ?? "mask_pii",
+        piiCustomRules: projectDetail.pii_custom_rules ?? [],
       });
     }
   }, [module, projectDetail, reset]);
@@ -124,6 +177,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   };
 
   const handleDeleteSuccess = () => {
+    invalidateProjectLists();
     navigate(
       module === "observe" ? "/dashboard/observe" : "/dashboard/prototype",
     );
@@ -131,7 +185,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={handleClose}
         fullWidth
@@ -140,7 +194,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
           sx: {
             width: 560,
             maxWidth: 720,
-            maxHeight: 450,
+            maxHeight: "calc(100% - 32px)",
             display: "flex",
             flexDirection: "column",
           },
@@ -172,10 +226,13 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
           </Box>
         </DialogTitle>
 
-        <form onSubmit={handleSubmit(onSubmit)}>
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          style={{ display: "flex", flexDirection: "column", minHeight: 0 }}
+        >
           <DialogContent
             sx={{
-              overflow: "hidden",
+              overflowY: "auto",
               flexGrow: 1,
               paddingX: theme.spacing(1.5),
               mb: theme.spacing(1),
@@ -193,11 +250,77 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               disabled={!canEdit}
               margin="normal"
               fullWidth
-              helperText={errors.projectName?.message}
+              helperText={errors.projectName?.message || renameWarning}
               isSpinnerField={false}
               fieldType="text"
             />
             <ShowComponent condition={module === "observe"}>
+              <Box
+                component="section"
+                aria-labelledby="project-privacy-title"
+                sx={{
+                  width: "100%",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 1,
+                  mb: 2,
+                }}
+              >
+                <Typography
+                  id="project-privacy-title"
+                  typography="s1"
+                  fontWeight="fontWeightMedium"
+                >
+                  Privacy
+                </Typography>
+                <Controller
+                  name="piiRedactionEnabled"
+                  control={control}
+                  render={({ field: { value, onChange, ref, ...field } }) => (
+                    <FormControlLabel
+                      label="Redact PII in new traces"
+                      control={
+                        <Switch
+                          {...field}
+                          inputRef={ref}
+                          checked={value}
+                          disabled={!canEdit}
+                          onChange={(_, checked) => onChange(checked)}
+                          size="small"
+                        />
+                      }
+                    />
+                  )}
+                />
+                <Controller
+                  name="piiRedactionMode"
+                  control={control}
+                  render={({ field: { ref, ...field } }) => (
+                    <TextField
+                      {...field}
+                      inputRef={ref}
+                      select
+                      fullWidth
+                      size="small"
+                      label="Redaction mode"
+                      disabled={!canEdit || !watchPiiRedactionEnabled}
+                      error={!!errors.piiRedactionMode}
+                      helperText={errors.piiRedactionMode?.message}
+                    >
+                      <MenuItem value="mask_pii">Mask PII</MenuItem>
+                      <MenuItem value="hide_io">Hide inputs and outputs</MenuItem>
+                    </TextField>
+                  )}
+                />
+                <Typography typography="s2_1" color="text.secondary">
+                  Applies to newly ingested traces only. Existing traces are
+                  unchanged. Mask PII replaces detected personal information;
+                  hide inputs and outputs replaces their content with [hidden].
+                </Typography>
+                <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
+                  <CustomPiiRulesField control={control} errors={errors} />
+                </ShowComponent>
+              </Box>
               <FormTextFieldV2
                 control={control}
                 fieldName="samplingContactAttribute"
@@ -356,6 +479,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                 </Box>
               </Box>
             </ShowComponent>
+            <ShowComponent condition={module === "observe" && !!id}>
+              <OtlpForwardingSettings projectId={id} />
+            </ShowComponent>
           </DialogContent>
 
           <DialogActions
@@ -415,7 +541,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
             </LoadingButton>
           </DialogActions>
         </form>
-      </Dialog>
+      </ClosableDialog>
       {canDelete && (
         <DeleteProject
           open={deleteDialogOpen}

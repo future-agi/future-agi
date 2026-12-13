@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Wrapper for [program:bootstrap] in deploy/standalone/supervisord.conf.
+#
+# 1. Scopes STARTUP_DB_MUTATION_MODE=operator strictly to the bootstrap process
+#    (never service-wide on the app container, API, workers, or `docker compose exec`).
+# 2. Bounds consecutive bootstrap failures (FI_BOOTSTRAP_MAX_RETRIES, default 5)
+#    so a persistent configuration or database error does not crash-loop forever
+#    under supervisord (`autorestart=unexpected`, `exitcodes=0`).
+set -euo pipefail
+
+export STARTUP_DB_MUTATION_MODE="${STARTUP_DB_MUTATION_MODE:-operator}"
+
+attempt_file="${FI_BOOTSTRAP_ATTEMPT_FILE:-/run/futureagi/bootstrap-failures}"
+status_file="${FI_BOOTSTRAP_STATUS_FILE:-/run/futureagi/status.json}"
+max_retries="${FI_BOOTSTRAP_MAX_RETRIES:-5}"
+case "$max_retries" in
+  ''|*[!0-9]*|0) max_retries=5 ;;
+esac
+
+python_bin="${FI_BOOTSTRAP_PYTHON:-python}"
+bootstrap_script="${FI_BOOTSTRAP_SCRIPT:-/opt/futureagi/bin/bootstrap.py}"
+
+set +e
+"$python_bin" "$bootstrap_script" "$@"
+rc=$?
+set -e
+
+if [ "$rc" -eq 0 ]; then
+  rm -f "$attempt_file" 2>/dev/null || true
+  exit 0
+fi
+
+count=0
+if [ -f "$attempt_file" ]; then
+  prev=$(cat "$attempt_file" 2>/dev/null || true)
+  case "$prev" in
+    ''|*[!0-9]*) count=0 ;;
+    *) count="$prev" ;;
+  esac
+fi
+count=$(( count + 1 ))
+mkdir -p "$(dirname "$attempt_file")" 2>/dev/null || true
+printf '%s\n' "$count" > "$attempt_file" 2>/dev/null || true
+
+if [ "$count" -ge "$max_retries" ]; then
+  echo "[bootstrap] FAILED: bootstrap failed ${count} consecutive times (limit ${max_retries}); stopping retries" >&2
+  mkdir -p "$(dirname "$status_file")" 2>/dev/null || true
+  printf '{"status": "failed", "phase": "failed", "message": "Bootstrap failed after %s attempts; inspect app logs"}\n' "$count" \
+    > "$status_file" 2>/dev/null || true
+  # Exit 0 so supervisord (autorestart=unexpected, exitcodes=0) stops looping.
+  exit 0
+fi
+
+exit "$rc"

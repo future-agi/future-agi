@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.mindee.com",
+    "sha256": "ca33fb94fdffbb9e7dc221354c0fd5f3125d7114cb04aa55915217f8d26e2600"
+  },
+  "tools": [
+    {
+      "name": "list_custom_apis",
+      "title": "List Mindee custom apis",
+      "description": "Retrieve a paginated list of custom apis from Mindee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom_apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom apis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_api",
+      "title": "Get Mindee custom api",
+      "description": "Fetch full details for one Mindee custom api by custom_api_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom_apis/{custom_api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_api_id": {
+            "type": "string",
+            "description": "Mindee custom api identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "custom_api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_api",
+      "title": "Create Mindee custom api",
+      "description": "Create a new custom api record in Mindee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custom_apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom OCR model name"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Extraction field schema",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "name",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_api",
+      "title": "Update Mindee custom api",
+      "description": "Update fields on an existing Mindee custom api.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/custom_apis/{custom_api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_api_id": {
+            "type": "string",
+            "description": "Mindee custom api identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom OCR model name"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Extraction field schema",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "custom_api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_api",
+      "title": "Delete Mindee custom api",
+      "description": "Permanently delete a custom api from Mindee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/custom_apis/{custom_api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_api_id": {
+            "type": "string",
+            "description": "Mindee custom api identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "custom_api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_async_doc_jobs",
+      "title": "List Mindee async doc jobs",
+      "description": "Retrieve a paginated list of async doc jobs from Mindee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/mindee/invoices/v4/documents/queue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum async doc jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_async_doc_job",
+      "title": "Get Mindee async doc job",
+      "description": "Fetch full details for one Mindee async doc job by async_doc_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/mindee/invoices/v4/documents/queue/{async_doc_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "async_doc_job_id": {
+            "type": "string",
+            "description": "Mindee async doc job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "async_doc_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_async_doc_jobs",
+      "title": "Search Mindee async doc jobs",
+      "description": "Search and filter Mindee async doc jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/mindee/invoices/v4/documents/queue/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for async doc jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ocr_webhooks",
+      "title": "List Mindee ocr webhooks",
+      "description": "Retrieve a paginated list of ocr webhooks from Mindee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ocr webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ocr_webhook",
+      "title": "Get Mindee ocr webhook",
+      "description": "Fetch full details for one Mindee ocr webhook by ocr_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{ocr_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ocr_webhook_id": {
+            "type": "string",
+            "description": "Mindee ocr webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "ocr_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ocr_webhook",
+      "title": "Create Mindee ocr webhook",
+      "description": "Create a new ocr webhook record in Mindee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Webhook callback URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Subscribed OCR events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ocr_webhook",
+      "title": "Update Mindee ocr webhook",
+      "description": "Update fields on an existing Mindee ocr webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/webhooks/{ocr_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ocr_webhook_id": {
+            "type": "string",
+            "description": "Mindee ocr webhook identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook callback URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Subscribed OCR events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "ocr_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_training_samples",
+      "title": "List Mindee training samples",
+      "description": "Retrieve a paginated list of training samples from Mindee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom_apis/{api_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Custom API ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum training samples per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_training_sample",
+      "title": "Get Mindee training sample",
+      "description": "Fetch full details for one Mindee training sample by training_sample_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom_apis/{api_id}/documents/{training_sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Custom API ID"
+          },
+          "training_sample_id": {
+            "type": "string",
+            "description": "Mindee training sample identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "api_id",
+          "training_sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_training_sample",
+      "title": "Create Mindee training sample",
+      "description": "Create a new training sample record in Mindee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custom_apis/{api_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Custom API ID"
+          },
+          "document_url": {
+            "type": "string",
+            "description": "Sample document URL"
+          },
+          "annotations": {
+            "type": "object",
+            "description": "Ground-truth labels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "api_id",
+          "document_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_training_sample",
+      "title": "Delete Mindee training sample",
+      "description": "Permanently delete a training sample from Mindee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/custom_apis/{api_id}/documents/{training_sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Custom API ID"
+          },
+          "training_sample_id": {
+            "type": "string",
+            "description": "Mindee training sample identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "api_id",
+          "training_sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "parse_invoice_ocr",
+      "title": "Parse invoice via Mindee OCR",
+      "description": "Extract line items, taxes, and vendor totals from an invoice PDF.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/mindee/invoices/v4/predict"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "description": "Invoice URL or base64 payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "document"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "parse_receipt_ocr",
+      "title": "Parse receipt via Mindee OCR",
+      "description": "Extract merchant, date, tip, and line items from a receipt image.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/mindee/expense_receipts/v5/predict"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "description": "Receipt URL or base64"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "document"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "parse_passport_ocr",
+      "title": "Parse passport via Mindee OCR",
+      "description": "Extract MRZ fields and identity attributes from a passport scan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/mindee/passport/v1/predict"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "description": "Passport scan URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mindee.net",
+        "required": [
+          "document"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

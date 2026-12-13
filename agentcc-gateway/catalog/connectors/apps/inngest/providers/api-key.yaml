@@ -1,0 +1,75 @@
+# Vendor evidence, fetched 2026-11-16: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+# The Cloud configuration contains "url": "https://api.inngest.com/mcp"
+# and "Authorization": "Bearer ${env:INNGEST_API_KEY}".
+# "For key-based authentication, Cloud MCP accepts API keys, not signing keys. Keep the key out of source control and use the narrowest access that your work needs."
+# "Some Cloud MCP tools change data, including tools that send events, invoke functions, rerun or cancel runs, sync apps, and manage environments or webhooks. Review a tool call before you approve it, especially in production."
+# "Cloud tools accept an `env` argument. Your agent sends it when it calls a tool; it is not part of the MCP server setup."
+# Pricing evidence: https://www.inngest.com/docs-markdown/durable-execution/limits
+# "These limits and included monthly allowances apply to Inngest Cloud."
+# "An **execution** is one function run or one step execution."
+# No explicit vendor release label is stated; unknown is not a GA assertion.
+# Version, agent mode, ask posture, untrusted/listed quality, and lifecycle are catalog policy.
+schema: "connector-manifest/v1#provider"
+app: inngest
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.inngest.com/mcp
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Inngest API key
+      help: "Use an Inngest API key, not a signing key; keep it out of source control and use the narrowest access needed. Some Cloud MCP tools change data; review tool calls before approval, especially in production."
+      helpUrl: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  notes: "Inngest Cloud plan allowances apply to executions and other resources."
+  source: https://www.inngest.com/docs-markdown/durable-execution/limits
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: kind
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: publisher
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: transport.kind
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: transport.url
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: hosted
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: accountModes
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: auth.kind
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: tools.source
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: pricing.model
+    url: https://www.inngest.com/docs-markdown/durable-execution/limits
+    fetchedAt: 2026-11-16
+  - fact: pricing.notes
+    url: https://www.inngest.com/docs-markdown/durable-execution/limits
+    fetchedAt: 2026-11-16

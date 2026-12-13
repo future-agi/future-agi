@@ -228,7 +228,7 @@ def test_chat_after_workspace_access_ends_closes_socket(user, organization, work
         }
     )
 
-    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    consumer.close.assert_called_once_with(code=4003)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=conversation).exists()
 
@@ -256,15 +256,20 @@ def test_chat_in_a_conversation_of_a_lost_workspace_is_refused(
         {
             "type": "error",
             "data": {
-                "error": "Conversation not found",
+                "code": "workspace_unavailable",
+                "error": (
+                    "The selected workspace is unavailable. "
+                    "Select an accessible workspace and retry."
+                ),
                 "conversation_id": str(earlier.id),
+                "client_message_id": None,
             },
         }
     )
     consumer._save_user_message.assert_not_awaited()
     consumer._run_agent.assert_not_called()
     consumer._start_agent_run.assert_not_called()
-    consumer.close.assert_not_called()
+    consumer.close.assert_called_once_with(code=4003)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=earlier).exists()
 
@@ -315,11 +320,11 @@ def test_conversation_lookups_are_scoped_to_the_socket_workspace(
     assert earlier.total_tokens == 0
     assert not Message.no_workspace_objects.filter(conversation=earlier).exists()
 
-    # The conversation's own workspace finds it, and so does a socket with no
-    # workspace (organization-wide roles only).
-    for socket_workspace in (workspace, None):
-        consumer.workspace = socket_workspace
-        assert async_to_sync(consumer._owns_conversation)(cid) is True
+    # The conversation's own workspace finds it; an empty landing does not.
+    consumer.workspace = workspace
+    assert async_to_sync(consumer._owns_conversation)(cid) is True
+    consumer.workspace = None
+    assert async_to_sync(consumer._owns_conversation)(cid) is False
 
 
 def _reply(conversation):
@@ -362,14 +367,22 @@ def test_feedback_is_scoped_to_the_socket_workspace(user, organization, workspac
     current.refresh_from_db()
     assert current.feedback == "thumbs_up"
 
-    # The message's own workspace finds it, and so does a socket with no
-    # workspace (organization-wide roles only).
-    for socket_workspace, value in ((workspace, "thumbs_up"), (None, "thumbs_down")):
-        consumer.workspace = socket_workspace
-        updated = async_to_sync(consumer._update_message_feedback)(earlier.id, value)
-        assert updated is True
-        earlier.refresh_from_db()
-        assert earlier.feedback == value
+    # The message's own workspace finds it; an empty landing refuses feedback.
+    consumer.workspace = workspace
+    assert (
+        async_to_sync(consumer._update_message_feedback)(earlier.id, "thumbs_up")
+        is True
+    )
+    earlier.refresh_from_db()
+    assert earlier.feedback == "thumbs_up"
+
+    consumer.workspace = None
+    assert (
+        async_to_sync(consumer._update_message_feedback)(earlier.id, "thumbs_down")
+        is False
+    )
+    earlier.refresh_from_db()
+    assert earlier.feedback == "thumbs_up"
 
 
 @pytest.mark.parametrize("skill_home", ["current", "other"])

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mastodon"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mastodon/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mastodon API key"
+      help: "API credential from your Mastodon developer settings."
+      helpUrl: "https://docs.joinmastodon.org/api/"
+  verify:
+    tool: "list_masto_statuses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.joinmastodon.org/api/"
+    format: "openapi-3"
+    sha256: "5e54110af16239fc044e1dcb0b97f375ea130e8a1b9ed5a08079066828ae717e"
+    licence: "Vendor API specification at joinmastodon.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.joinmastodon.org/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,34 @@
+# Bitly's hosted MCP server with MCP OAuth: the client discovers the
+# authorization server (api-ssl.bitly.com well-known metadata) and registers
+# itself dynamically (DCR). Bitly also accepts an API token as a bearer
+# header, but OAuth is its recommended path and the one declared here. EE
+# takes only a declared oauth2 spec with a pre-registered client, so it gets
+# none. OSS is left out until omega mcp login can register a client itself.
+schema: "connector-manifest/v1#provider"
+app: bitly
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api-ssl.bitly.com/v4/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://dev.bitly.com/bitly-mcp/
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://dev.bitly.com/bitly-mcp/
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

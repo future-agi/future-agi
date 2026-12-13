@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "descript"
+version: "1.0.0"
+name: "Descript"
+description: "Automate text-based audio and video editing, compositions, and Studio Sound mastering in Descript."
+vendor:
+  name: "Descript"
+  domains:
+    - "descript.com"
+    - "descriptapi.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "video"
+  - "audio"
+  - "podcast-editing"
+tags:
+  - "descript"
+  - "overdub"
+  - "transcription"
+  - "studio-sound"
+docsUrl: "https://docs.descriptapi.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.descriptapi.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

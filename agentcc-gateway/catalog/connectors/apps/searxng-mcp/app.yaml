@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "searxng-mcp"
+version: "1.0.0"
+name: "SearXNG Metasearch MCP"
+description: "Stdio MCP server querying self-hosted privacy-respecting SearXNG metasearch instances."
+vendor:
+  name: "SearXNG"
+  domains:
+    - "docs.searxng.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "metasearch"
+  - "privacy-search"
+  - "web-search"
+tags:
+  - "searxng"
+  - "metasearch"
+  - "self-hosted"
+  - "search"
+docsUrl: "https://docs.searxng.org"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.searxng.org"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

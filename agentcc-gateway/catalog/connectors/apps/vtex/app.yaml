@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vtex"
+version: "1.0.0"
+name: "VTEX"
+description: "Enterprise composable commerce and OMS platform managing catalogs, SKUs, pricing, and orders."
+vendor:
+  name: "VTEX"
+  domains:
+    - "vtex.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-commerce"
+  - "marketplace"
+  - "omnichannel-retail"
+tags:
+  - "vtex"
+  - "oms"
+  - "skus"
+  - "pricing"
+docsUrl: "https://developers.vtex.com/docs/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.vtex.com/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

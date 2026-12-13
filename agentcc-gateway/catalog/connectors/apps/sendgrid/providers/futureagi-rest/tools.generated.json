@@ -1,0 +1,394 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/twilio/sendgrid-oai/51a0dee5a218634f0775cdc589e3d728136674de/spec/json/tsg_stats_v3.json",
+    "sha256": "d5076d2c898c89e92b9f92ca5c154ff3b7472dd184c7d6ea307ed2551892f7d6"
+  },
+  "tools": [
+    {
+      "name": "get_global_stats",
+      "title": "Read global email statistics",
+      "description": "Read global email statistics for the API key's account over a date range. Use start_date=2026-11-01 and end_date=2026-11-07, for example; dates are YYYY-MM-DD. aggregated_by groups results by day, week or month. This tool does not delegate to another account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "list_categories",
+      "title": "List email categories",
+      "description": "List email categories for the API key's account. Use category=news to search by prefix, limit=50 to choose a page size and offset=50 for the next page of that size.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "minimum": 1,
+            "description": "`limit` sets the page size, i.e. maximum number of items from the list to be returned for a single API request. If omitted, the default page size is used."
+          },
+          "category": {
+            "type": "string",
+            "description": "Allows you to perform a prefix search on this particular category."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "description": "The number of items in the list to skip over before starting to retrieve the items for the requested page. The default `offset` of `0` represents the beginning of the list, i.e. the start of the first page. To request the second page of the list, set the `offset` to the page size as determined by `limit`. Use multiples of the page size as your `offset` to request further consecutive pages. E.g. assume your page size is set to `10`. An `offset` of `10` requests the second page, an `offset` of `20` requests the third page and so on, provided there are sufficiently many items in your list."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_category_stats",
+      "title": "Read category email statistics",
+      "description": "Read email statistics for one category from list_categories. For example, set categories=newsletter, start_date=2026-11-01 and end_date=2026-11-07. Dates are YYYY-MM-DD; aggregated_by accepts day, week or month. This tool accepts one category per call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/categories/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          },
+          "categories": {
+            "type": "string",
+            "description": "One category name from list_categories; this tool sends a single categories query parameter."
+          },
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          }
+        },
+        "required": [
+          "start_date",
+          "categories"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_browser_stats",
+      "title": "Read email statistics by browser",
+      "description": "Read email statistics segmented by browser. For example, set start_date=2026-11-01 and end_date=2026-11-07; dates are YYYY-MM-DD. Optionally filter to one browser with browsers, or group by day, week or month with aggregated_by.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/browsers/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "browsers": {
+            "type": "string",
+            "description": "One browser name to filter by; omit to retrieve statistics across browsers."
+          },
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_client_stats",
+      "title": "Read email statistics by client type",
+      "description": "Read email statistics segmented by client type. Use start_date=2026-11-01 and end_date=2026-11-07, for example; dates are YYYY-MM-DD. Set aggregated_by to day, week or month to choose the grouping interval.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/clients/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          },
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_device_stats",
+      "title": "Read email statistics by device type",
+      "description": "Read email statistics segmented by device type. Use start_date=2026-11-01 and end_date=2026-11-07, for example; dates are YYYY-MM-DD. Set aggregated_by to day, week or month to choose the grouping interval.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/devices/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_geographic_stats",
+      "title": "Read geographic email statistics",
+      "description": "Read email statistics segmented by country and state or province. Use start_date=2026-11-01 and end_date=2026-11-07, for example; dates are YYYY-MM-DD. The optional country filter accepts US or CA. Geographic statistics are not available to EU regional subusers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/geo/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "enum": [
+              "US",
+              "CA"
+            ],
+            "description": "The country you would like to see statistics for. Currently only supported for US and CA."
+          },
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_mailbox_provider_stats",
+      "title": "Read email statistics by mailbox provider",
+      "description": "Read email statistics segmented by recipient mailbox provider. Use start_date=2026-11-01 and end_date=2026-11-07, for example; dates are YYYY-MM-DD. Optionally filter to one mailbox provider with mailbox_providers, or group by day, week or month with aggregated_by.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/mailbox_providers/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_providers": {
+            "type": "string",
+            "description": "One mailbox provider name to filter by; omit to retrieve statistics across providers."
+          },
+          "aggregated_by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "How to group the statistics. Must be either \"day\", \"week\", or \"month\"."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "The starting date of the statistics to retrieve. Must follow format YYYY-MM-DD."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "The end date of the statistics to retrieve. Defaults to today. Must follow format YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.sendgrid.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    }
+  ]
+}

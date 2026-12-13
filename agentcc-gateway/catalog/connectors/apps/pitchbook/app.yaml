@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pitchbook"
+version: "1.0.0"
+name: "PitchBook"
+description: "Private and public capital markets intelligence covering VC/PE deals, investors, funds, and comps."
+vendor:
+  name: "Morningstar"
+  domains:
+    - "pitchbook.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "private-markets"
+  - "vc-pe"
+  - "market-data"
+tags:
+  - "pitchbook"
+  - "morningstar"
+  - "deals"
+  - "valuations"
+docsUrl: "https://pitchbook.com/products/direct-data/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://pitchbook.com/products/direct-data/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

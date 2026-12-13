@@ -34,6 +34,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         self.user = None
         self.organization_id = None
         self.user_group_name = None
+        self.room_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         self._pending_subscription_frames: list[dict] = []
@@ -348,7 +349,15 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 )
                 return
             if access is None:
-                template_id = None
+                await self.send_json(
+                    {
+                        "type": "subscription_denied",
+                        "uuid": str(template_id),
+                        "reason": "unknown_target",
+                        "message": "Subscription unavailable",
+                    }
+                )
+                return
 
         previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)

@@ -123,6 +123,15 @@ function TriggersCellRenderer({ data }) {
   );
 }
 
+function RoutedCountCellRenderer({ data }) {
+  if (!data) return null;
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+      <Typography variant="body2">{data.routed_count ?? 0}</Typography>
+    </Box>
+  );
+}
+
 function LastTriggeredCellRenderer({ data }) {
   if (!data) return null;
   const date = data.last_triggered_at;
@@ -162,7 +171,15 @@ function ActionsCellRenderer({ data, context }) {
             onClick={(e) => {
               if (isRunning) return;
               e.stopPropagation();
-              evaluateRule({ queueId: context?.queueId, ruleId: data?.id });
+              evaluateRule({
+                queueId: context?.queueId,
+                ruleId: data?.id,
+                rule: {
+                  destination: data?.destination,
+                  dataset: data?.dataset,
+                  queue: data?.queue ?? context?.queueId,
+                },
+              });
             }}
             disabled={runDisabled}
             sx={{
@@ -248,6 +265,14 @@ export default function AutomationRulesTab({ queueId, queue }) {
         flex: 1,
         minWidth: 130,
         cellRenderer: isLoading ? SkeletonCell : TriggerFrequencyCellRenderer,
+      },
+      {
+        field: "routed_count",
+        headerName: "Items routed",
+        cellStyle: { fontVariantNumeric: "tabular-nums" },
+        flex: 0.8,
+        minWidth: 120,
+        cellRenderer: isLoading ? SkeletonCell : RoutedCountCellRenderer,
       },
       {
         field: "trigger_count",

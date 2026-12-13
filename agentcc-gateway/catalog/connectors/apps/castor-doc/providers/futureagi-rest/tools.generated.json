@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.castordoc.com",
+    "sha256": "1ce8c407b6f10637346653b2fc5c918808ecc2b0895876139c802f32986bdcf1"
+  },
+  "tools": [
+    {
+      "name": "list_castor_tables",
+      "title": "List CastorDoc castor tables",
+      "description": "Retrieve a paginated list of castor tables from CastorDoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum castor tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_castor_table",
+      "title": "Get CastorDoc castor table",
+      "description": "Fetch full details for one CastorDoc castor table by castor_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables/{castor_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "castor_table_id": {
+            "type": "string",
+            "description": "CastorDoc castor table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "castor_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_castor_table",
+      "title": "Create CastorDoc castor table",
+      "description": "Create a new castor table record in CastorDoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Warehouse source ID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Curated documentation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "source_id",
+          "table_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_castor_table",
+      "title": "Update CastorDoc castor table",
+      "description": "Update fields on an existing CastorDoc castor table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tables/{castor_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "castor_table_id": {
+            "type": "string",
+            "description": "CastorDoc castor table identifier"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Warehouse source ID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Curated documentation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "castor_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_castor_columns",
+      "title": "List CastorDoc castor columns",
+      "description": "Retrieve a paginated list of castor columns from CastorDoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum castor columns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_castor_column",
+      "title": "Get CastorDoc castor column",
+      "description": "Fetch full details for one CastorDoc castor column by castor_column_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/columns/{castor_column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "castor_column_id": {
+            "type": "string",
+            "description": "CastorDoc castor column identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "castor_column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_castor_column",
+      "title": "Create CastorDoc castor column",
+      "description": "Create a new castor column record in CastorDoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Parent table ID"
+          },
+          "column_name": {
+            "type": "string",
+            "description": "Column name"
+          },
+          "pii_flag": {
+            "type": "boolean",
+            "description": "Contains PII flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "table_id",
+          "column_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_castor_column",
+      "title": "Update CastorDoc castor column",
+      "description": "Update fields on an existing CastorDoc castor column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/columns/{castor_column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "castor_column_id": {
+            "type": "string",
+            "description": "CastorDoc castor column identifier"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Parent table ID"
+          },
+          "column_name": {
+            "type": "string",
+            "description": "Column name"
+          },
+          "pii_flag": {
+            "type": "boolean",
+            "description": "Contains PII flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "castor_column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_knowledge_pages",
+      "title": "List CastorDoc knowledge pages",
+      "description": "Retrieve a paginated list of knowledge pages from CastorDoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/knowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum knowledge pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_knowledge_page",
+      "title": "Get CastorDoc knowledge page",
+      "description": "Fetch full details for one CastorDoc knowledge page by knowledge_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/knowledge/{knowledge_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_page_id": {
+            "type": "string",
+            "description": "CastorDoc knowledge page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "knowledge_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_knowledge_page",
+      "title": "Create CastorDoc knowledge page",
+      "description": "Create a new knowledge page record in CastorDoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/knowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Knowledge page title"
+          },
+          "markdown_body": {
+            "type": "string",
+            "description": "Page content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "title",
+          "markdown_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_knowledge_page",
+      "title": "Update CastorDoc knowledge page",
+      "description": "Update fields on an existing CastorDoc knowledge page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/knowledge/{knowledge_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_page_id": {
+            "type": "string",
+            "description": "CastorDoc knowledge page identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Knowledge page title"
+          },
+          "markdown_body": {
+            "type": "string",
+            "description": "Page content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "knowledge_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_knowledge_page",
+      "title": "Delete CastorDoc knowledge page",
+      "description": "Permanently delete a knowledge page from CastorDoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/knowledge/{knowledge_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_page_id": {
+            "type": "string",
+            "description": "CastorDoc knowledge page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "knowledge_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metric_definitions",
+      "title": "List CastorDoc metric definitions",
+      "description": "Retrieve a paginated list of metric definitions from CastorDoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metric definitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metric_definition",
+      "title": "Get CastorDoc metric definition",
+      "description": "Fetch full details for one CastorDoc metric definition by metric_definition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics/{metric_definition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric_definition_id": {
+            "type": "string",
+            "description": "CastorDoc metric definition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "metric_definition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metric_definition",
+      "title": "Create CastorDoc metric definition",
+      "description": "Create a new metric definition record in CastorDoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Business metric name"
+          },
+          "sql_formula": {
+            "type": "string",
+            "description": "Canonical SQL formula"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "name",
+          "sql_formula"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_castor_lineage",
+      "title": "Sync CastorDoc lineage",
+      "description": "Push custom transformation lineage mappings into CastorDoc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lineage/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edges": {
+            "type": "array",
+            "description": "Source-target table edge array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "edges"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ask_castor_assistant",
+      "title": "Ask CastorDoc AI assistant",
+      "description": "Ask a natural-language question over documented catalog metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assistant/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "Natural language data question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.castordoc.com",
+        "required": [
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

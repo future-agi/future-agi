@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "omni-bi"
+version: "1.0.0"
+name: "Omni"
+description: "Governed semantic data modeling paired with ad-hoc SQL and spreadsheet BI."
+vendor:
+  name: "Omni Analytics"
+  domains:
+    - "omni.co"
+    - "omniapp.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "semantic-layer"
+  - "analytics"
+tags:
+  - "omni"
+  - "bi"
+  - "workbooks"
+  - "modeling"
+docsUrl: "https://docs.omni.co"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.omni.co"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

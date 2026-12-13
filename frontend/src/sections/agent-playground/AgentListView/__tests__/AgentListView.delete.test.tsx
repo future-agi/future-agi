@@ -30,13 +30,14 @@ type DeleteBody = {
 
 type PostResponse = { data: { status: boolean } };
 
-// The table's selection: row position on the current page -> selected.
+// The table's selection: row id -> selected.
 type RowSelection = Record<string, boolean>;
 
 type DataTableStubProps = {
   data: ServerGraph[];
   rowSelection: RowSelection;
   onRowSelectionChange: (selection: RowSelection) => void;
+  getRowId?: (row: ServerGraph) => string;
 };
 
 type DeleteDialogStubProps = {
@@ -68,45 +69,50 @@ vi.mock("src/components/iconify", () => ({
   default: () => null,
 }));
 
-// Like the real table, the stub reports the selection by row position, and
+// Like the real table, the stub keys selection by getRowId (record ID), and
 // its select-all box selects every row on the current page.
 vi.mock("src/components/data-table", () => ({
   DataTable: ({
     data,
     rowSelection,
     onRowSelectionChange,
-  }: DataTableStubProps) => (
-    <div>
-      <label>
-        <input
-          type="checkbox"
-          onChange={() =>
-            onRowSelectionChange(
-              Object.fromEntries(
-                data.map((_, index) => [index, true] as const),
-              ),
-            )
-          }
-        />
-        Select all
-      </label>
-      {data.map((row, index) => (
-        <label key={row.id}>
+    getRowId,
+  }: DataTableStubProps) => {
+    const idOf = (row: ServerGraph) => (getRowId ? getRowId(row) : row.id);
+    return (
+      <div>
+        <label>
           <input
             type="checkbox"
-            checked={Boolean(rowSelection[index])}
-            onChange={(event) =>
-              onRowSelectionChange({
-                ...rowSelection,
-                [index]: event.target.checked,
-              })
+            onChange={() =>
+              onRowSelectionChange(
+                Object.fromEntries(data.map((row) => [idOf(row), true] as const)),
+              )
             }
           />
-          {row.name}
+          Select all
         </label>
-      ))}
-    </div>
-  ),
+        {data.map((row) => {
+          const rowId = idOf(row);
+          return (
+            <label key={row.id}>
+              <input
+                type="checkbox"
+                checked={Boolean(rowSelection[rowId])}
+                onChange={(event) =>
+                  onRowSelectionChange({
+                    ...rowSelection,
+                    [rowId]: event.target.checked,
+                  })
+                }
+              />
+              {row.name}
+            </label>
+          );
+        })}
+      </div>
+    );
+  },
   DataTablePagination: () => null,
 }));
 

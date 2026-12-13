@@ -1,0 +1,51 @@
+# Krisp's hosted MCP server with MCP OAuth (Streamable HTTP only, no SSE).
+# An unauthenticated request answers 401 with a resource_metadata pointer to
+# https://mcp.krisp.ai/.well-known/oauth-protected-resource. Its authorization
+# server metadata advertises a registration_endpoint
+# (https://mcp.krisp.ai/.well-known/oauth-registration), so clients register
+# dynamically (DCR); there is no pre-registered client. PKCE S256 only;
+# token endpoint auth methods client_secret_basic and client_secret_post;
+# grants authorization_code and refresh_token. Scopes are user::* style
+# (the protected resource lists eight, e.g. meetings notes/transcripts read).
+# Evidence (fetched 2026-11-21):
+#   doc page https://help.krisp.ai/hc/en-us/articles/25396920405148-Krisp-MCP
+#   page sha256 b704013a4e1313974de7600cb28ef849a97954701b63eec7b11cba1acb34a320
+#   states "Connect through OAuth 2.0 with PKCE" and the hosted server URL.
+#   AS metadata https://mcp.krisp.ai/.well-known/oauth-authorization-server
+#   response body sha256 bdd1cbf84bdb5fd462a1ebfa6ef93f9072a8efb6c1e7f8c66d54faa9161d6050
+#   PRM https://mcp.krisp.ai/.well-known/oauth-protected-resource
+#   response body sha256 60698ce6422276a03ac4f745f0f93f5301b7fbd4024c01582c294efd32271d83
+schema: "connector-manifest/v1#provider"
+app: krisp
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.krisp.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://help.krisp.ai/hc/en-us/articles/25396920405148-Krisp-MCP
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.krisp.ai/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://help.krisp.ai/hc/en-us/articles/25396920405148-Krisp-MCP
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.krisp.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

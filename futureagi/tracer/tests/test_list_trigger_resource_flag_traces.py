@@ -299,3 +299,80 @@ def test_voice_list_view_hands_the_flag_of_a_row_to_the_evidence_read(
     assert evidence_refused.reads == [[(PROJECT_ID, page_rows[0]["trace_id"])]]
     assert response[0] == "error"
     assert response[1][0] == 503
+
+
+# --- a failed recording lookup leaves the voice page unavailable ---
+
+
+@pytest.fixture
+def lookup_refused(gate_env, monkeypatch):
+    """``gate_env`` with the organization's call lookup failing.
+
+    That lookup is a Postgres read, asked when no span of the page names a
+    call or a simulation mark. A database error from it is raised as
+    ``RecordingLookupUnavailable`` (``recording_lookups``), so no recording
+    verdict is reached.
+    """
+    from django.db import OperationalError
+
+    from simulate.utils import recording_visibility
+
+    asked: list = []
+
+    def refuse(organization, memo=None):
+        asked.append(organization)
+        raise OperationalError("stand-in")
+
+    monkeypatch.setattr(recording_visibility, "organization_has_calls", refuse)
+    return SimpleNamespace(asked=asked, reads=gate_env.reads)
+
+
+@pytest.mark.unit
+def test_voice_list_view_answers_unavailable_when_a_recording_lookup_fails(
+    lookup_refused,
+):
+    """A call with no link and no resource flag asks whether the organization
+    has any call; when that lookup fails, the voice list serves no row and
+    answers that the data is temporarily unavailable, as when the evidence
+    read fails."""
+    page_rows = list_views._voice_hydration_rows(1)
+    by_span_id = {row["span_id"]: row for row in page_rows}
+
+    def hydrate(_query, params, **_kwargs):
+        rows = [
+            list_views._voice_root_row(
+                {
+                    "project_id": PROJECT_ID,
+                    "trace_id": by_span_id[identity[2]]["trace_id"],
+                    "span_id": identity[2],
+                    "start_time": by_span_id[identity[2]]["start_time"],
+                    "span_attributes": "{}",
+                    "attrs_string": {},
+                    "attrs_number": {},
+                    "attrs_bool": {},
+                    "provider": "vapi",
+                    "has_resource_mark": 0,
+                }
+            )
+            for identity in params["content_root_identities"]
+        ]
+        return QueryResult(
+            data=rows,
+            row_count=len(rows),
+            backend_used="clickhouse",
+            query_time_ms=1.0,
+        )
+
+    response, _analytics, _process_raw_logs = list_views._run_voice_hydration_case(
+        page_rows, hydrate
+    )
+
+    # The lookup was asked, and failed before any evidence read started.
+    assert len(lookup_refused.asked) == 1
+    assert lookup_refused.reads == []
+    assert response[0] == "error"
+    assert response[1] == (
+        503,
+        "Voice call data is temporarily unavailable. Please retry.",
+    )
+    assert response[2] == {"code": "service_unavailable"}

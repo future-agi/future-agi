@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.klausapp.com/en/articles/2281915-klaus-api",
+    "sha256": "851ee8078dac9b7288fbe813c17251b62058b1e14bf13d981ef167536509fb0e"
+  },
+  "tools": [
+    {
+      "name": "list_qa_reviews",
+      "title": "List Klaus qa reviews",
+      "description": "Retrieve a paginated list of qa reviews from Klaus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qa reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qa_review",
+      "title": "Get Klaus qa review",
+      "description": "Fetch full details for one Klaus qa review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Klaus qa review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qa_review",
+      "title": "Create Klaus qa review",
+      "description": "Create a new qa review record in Klaus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Helpdesk ticket ID"
+          },
+          "scorecard_id": {
+            "type": "integer",
+            "description": "Scorecard ID"
+          },
+          "ratings": {
+            "type": "array",
+            "description": "Category score ratings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "ticket_id",
+          "scorecard_id",
+          "ratings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qa_review",
+      "title": "Update Klaus qa review",
+      "description": "Update fields on an existing Klaus qa review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Klaus qa review identifier"
+          },
+          "ticket_id": {
+            "type": "string",
+            "description": "Helpdesk ticket ID"
+          },
+          "scorecard_id": {
+            "type": "integer",
+            "description": "Scorecard ID"
+          },
+          "ratings": {
+            "type": "array",
+            "description": "Category score ratings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qa_review",
+      "title": "Delete Klaus qa review",
+      "description": "Permanently delete a qa review from Klaus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Klaus qa review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qa_scorecards",
+      "title": "List Klaus qa scorecards",
+      "description": "Retrieve a paginated list of qa scorecards from Klaus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qa scorecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qa_scorecard",
+      "title": "Get Klaus qa scorecard",
+      "description": "Fetch full details for one Klaus qa scorecard by scorecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_id": {
+            "type": "string",
+            "description": "Klaus qa scorecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qa_scorecard",
+      "title": "Create Klaus qa scorecard",
+      "description": "Create a new qa scorecard record in Klaus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "QA rubric name"
+          },
+          "categories": {
+            "type": "array",
+            "description": "Weighted criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "name",
+          "categories"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qa_scorecard",
+      "title": "Update Klaus qa scorecard",
+      "description": "Update fields on an existing Klaus qa scorecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_id": {
+            "type": "string",
+            "description": "Klaus qa scorecard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "QA rubric name"
+          },
+          "categories": {
+            "type": "array",
+            "description": "Weighted criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_review_assignments",
+      "title": "List Klaus review assignments",
+      "description": "Retrieve a paginated list of review assignments from Klaus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review assignments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_assignment",
+      "title": "Get Klaus review assignment",
+      "description": "Fetch full details for one Klaus review assignment by assignment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assignments/{assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "description": "Klaus review assignment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_review_assignment",
+      "title": "Create Klaus review assignment",
+      "description": "Create a new review assignment record in Klaus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Weekly QA assignment title"
+          },
+          "goal_count": {
+            "type": "integer",
+            "description": "Tickets per reviewer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "name",
+          "goal_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_review_assignment",
+      "title": "Delete Klaus review assignment",
+      "description": "Permanently delete a review assignment from Klaus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/assignments/{assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "description": "Klaus review assignment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qa_tickets",
+      "title": "List Klaus qa tickets",
+      "description": "Retrieve a paginated list of qa tickets from Klaus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qa tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qa_ticket",
+      "title": "Get Klaus qa ticket",
+      "description": "Fetch full details for one Klaus qa ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Klaus qa ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qa_ticket",
+      "title": "Create Klaus qa ticket",
+      "description": "Create a new qa ticket record in Klaus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Source helpdesk ID"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Support agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "external_id",
+          "assignee_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qa_ticket",
+      "title": "Update Klaus qa ticket",
+      "description": "Update fields on an existing Klaus qa ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Klaus qa ticket identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Source helpdesk ID"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Support agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klaus_iqa_score",
+      "title": "Get Klaus IQS quality report",
+      "description": "Retrieve Internal Quality Score trends grouped by team, channel, or rubric.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/analytics/iqs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "End ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flag_klaus_calibration",
+      "title": "Flag review for QA calibration",
+      "description": "Submit a support conversation into a team QA calibration session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/calibrations/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "session_id": {
+            "type": "integer",
+            "description": "Calibration session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://kibbles.klausapp.com",
+        "required": [
+          "ticket_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

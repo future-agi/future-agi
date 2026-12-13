@@ -1,0 +1,232 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.opsgenie.com/docs/api-overview",
+    "sha256": "62de2d6450b4c60d80289f98879f525d469b5dffc7b3ad7c49bdf52858e8c6d5"
+  },
+  "tools": [
+    {
+      "name": "list_alerts",
+      "title": "List Opsgenie alerts",
+      "description": "Search and list Opsgenie alerts with optional query syntax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Opsgenie alert search query"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max alerts",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opsgenie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alert",
+      "title": "Get Opsgenie alert",
+      "description": "Fetch full metadata and responders for a single Opsgenie alert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/{identifier}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Alert ID or alias"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "identifier"
+        ],
+        "x-origin": "https://api.opsgenie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alert",
+      "title": "Create Opsgenie alert",
+      "description": "Trigger a new alert in Opsgenie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Alert headline (max 130 chars)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Detailed alert body"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority",
+            "enum": [
+              "P1",
+              "P2",
+              "P3",
+              "P4",
+              "P5"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "description": "Alert tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "message"
+        ],
+        "x-origin": "https://api.opsgenie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acknowledge_alert",
+      "title": "Acknowledge Opsgenie alert",
+      "description": "Acknowledge an open Opsgenie alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts/{identifier}/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Alert ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Acknowledgement note"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "identifier"
+        ],
+        "x-origin": "https://api.opsgenie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_alert",
+      "title": "Close Opsgenie alert",
+      "description": "Resolve and close an Opsgenie alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts/{identifier}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Alert ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Resolution note"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "identifier"
+        ],
+        "x-origin": "https://api.opsgenie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_schedules",
+      "title": "List Opsgenie schedules",
+      "description": "List on-call schedules configured in Opsgenie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.opsgenie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "imagekit"
+version: "1.0.0"
+name: "ImageKit"
+description: "Store, transform, tag, and optimize images and videos at the edge using ImageKit."
+vendor:
+  name: "ImageKit.io"
+  domains:
+    - "imagekit.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "imaging"
+  - "dam"
+  - "cdn"
+tags:
+  - "imagekit"
+  - "transforms"
+  - "media-library"
+  - "optimization"
+docsUrl: "https://imagekit.io/docs/api-reference/api-introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://imagekit.io/docs/api-reference/api-introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

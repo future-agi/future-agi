@@ -35,6 +35,11 @@ func defaultInspectionAuth(pattern string) string {
 	if strings.HasPrefix(pattern, "/-/") {
 		return inspectionAuthAdmin
 	}
+	if pattern == "/v1/files" || strings.HasPrefix(pattern, "/v1/files/") ||
+		pattern == "/v1/videos" || strings.HasPrefix(pattern, "/v1/videos/") ||
+		pattern == "/v1/scheduled" || strings.HasPrefix(pattern, "/v1/scheduled/") {
+		return inspectionAuthStored
+	}
 	return inspectionAuthStandard
 }
 
@@ -102,6 +107,11 @@ func inspectionAuthorization(r *http.Request, mode string) string {
 		if len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
 			return "Bearer " + strings.TrimSpace(header[7:])
 		}
+		if header == "" {
+			if key := r.Header.Get("x-api-key"); key != "" {
+				return "Bearer " + key
+			}
+		}
 		return ""
 	case inspectionAuthStored:
 		if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
@@ -165,20 +175,31 @@ func (registration RouteInspection) contractFor(r *http.Request) models.Inspecti
 	return contract
 }
 
-// configureInspection installs a declaration-only preflight. It does not run
+// configureInspection installs metadata validation and declaration preflight. It does not run
 // billing, cache or org/static checks; the handler retains its normal access
 // checks. Identity comes only from the actual authenticated credential, never
 // caller headers describing org/key IDs or stored creator metadata.
-func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeyStore, ipcfg config.IPACLConfig, tenants *tenant.Store) {
+func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeyStore, ipcfg config.IPACLConfig, tenants *tenant.Store, maxBodySize int64) {
 	rt.dispatch = func(w http.ResponseWriter, r *http.Request, registration RouteInspection, handler http.HandlerFunc) {
 		state := models.NewInspectionState(registration.contractFor(r))
 		r = r.WithContext(models.WithInspection(r.Context(), state))
 
 		// These are the existing public/separately authenticated surfaces, not
 		// content-capability exemptions. No API-key principal exists on them.
-		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) {
+		_, _, isBatchKey := auth.BatchKeyPrincipal(r.Context())
+		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && !isBatchKey {
 			key, authorization := inspectionCredential(r, registration.Auth, keys)
 			if key == nil {
+				// MCP OAuth access tokens pass KeyAuth without an API key; let the
+				// MCP resource server verify the OAuth JWT itself.
+				if registration.Auth == inspectionAuthMCP {
+					if _, hasKey := middleware.KeyIdentity(r.Context()); !hasKey {
+						guard, guarded := newInspectionWriter(w, state)
+						handler(guarded, r)
+						guard.finish()
+						return
+					}
+				}
 				models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 				return
 			}
@@ -189,19 +210,35 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 			rc.Metadata["inspection_operation"] = state.Contract().Operation
 			rc.Metadata["authorization"] = authorization
 			rc.Metadata["client_ip"] = trustedClientIP(r, ipcfg.TrustedProxies)
-			orgID := key.Metadata["org_id"]
+			orgID := keys.Identity(key).OrgID
 			rc.Metadata["org_id"], rc.Metadata[tenant.MetadataKeyOrgID], rc.Metadata["auth_key_id"] = orgID, orgID, key.ID
 			if orgID != "" {
 				state.BindPrincipal(orgID, key.ID)
 			}
+			// Check network access before disclosing metadata schema names.
 			var err *models.APIError
-			if engine != nil {
+			reason := ""
+			if metadataInferenceRequest(r, registration) && (key.MetadataEnforcement == "reject" || key.MetadataEnforcement == "log_only") {
+				access := authplugin.New(keys, true).ProcessRequest(r.Context(), rc)
+				if access.Error == nil {
+					access = ipaclplugin.New(ipcfg, tenants).ProcessRequest(r.Context(), rc)
+				}
+				err = access.Error
+			}
+			if err == nil {
+				reason, err = enforceCallerMetadata(r, registration, key, tenants, rc, maxBodySize)
+			}
+			if reason != "" {
+				w.Header().Set("x-agentcc-metadata-error", reason)
+				r = r.WithContext(models.WithMetadataValidationError(r.Context(), reason))
+			}
+			if err == nil && engine != nil {
 				err = engine.AdmitSelectedOperation(r.Context(), rc)
 			}
 			// Preflight computes only declarations. Apply access gates before
 			// returning its refusal, but do not move unselected/Monitor access
 			// failures out of the handler's existing native/RPC error envelope.
-			if state.Required(models.InspectionInput) || state.Required(models.InspectionOutput) {
+			if (err == nil || err.Code != "metadata_required") && (state.Required(models.InspectionInput) || state.Required(models.InspectionOutput)) {
 				access := authplugin.New(keys, true).ProcessRequest(r.Context(), rc)
 				if access.Error == nil {
 					access = ipaclplugin.New(ipcfg, tenants).ProcessRequest(r.Context(), rc)

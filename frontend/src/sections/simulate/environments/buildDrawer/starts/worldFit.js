@@ -3,6 +3,7 @@ export function fitVerdict(fit) {
   const measurable = fit.total - fit.unmeasured.length;
   const none = measurable <= 0;
   return {
+    requiresMappingReview: Boolean(fit.requires_mapping_review),
     measurable,
     none,
     verdict: none ? "none" : fit.unmeasured.length ? "partial" : "ready",

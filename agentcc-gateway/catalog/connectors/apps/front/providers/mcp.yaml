@@ -1,0 +1,91 @@
+# Front's hosted MCP server uses OAuth with a pre-registered client id and
+# secret from a Front developer app (Settings > Company > Developer, with the
+# Front MCP feature added). Front does not support DCR and the authorization
+# server metadata lists no registration endpoint. The client is confidential:
+# the secret is sent in the token request. The scope is left empty: Front
+# accepts a blank scope or feature:mcp, and grants the resource permissions
+# set on the developer app. Tokens are per user. No authenticated smoke or
+# tools snapshot was performed. OSS is not listed: no secretless public
+# client is proven.
+schema: "connector-manifest/v1#provider"
+app: front
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.frontapp.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "A Front admin must create a developer app with the Front MCP feature, add this redirect URI and choose its resource permissions. Access follows the signing-in teammate's permissions."
+  oauth2:
+    authorizeUrl: https://app.frontapp.com/oauth/authorize
+    tokenUrl: https://app.frontapp.com/oauth/token
+    scopes: []
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    refresh: { supported: true, rotates: false }
+    registration: [preregistered]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: free
+  notes: "No separate MCP charge is stated; tools remain subject to the Front plan."
+  source: https://dev.frontapp.com/docs/mcp-server
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: publisher
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.frontapp.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: accountModes
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.help
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://app.frontapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://app.frontapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://app.frontapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenBody
+    url: https://app.frontapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://app.frontapp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.refresh
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: tools.source
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: pricing.model
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19

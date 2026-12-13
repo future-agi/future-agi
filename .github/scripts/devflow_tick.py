@@ -778,6 +778,10 @@ class Api:
             "User-Agent": "devflow-tick",
         }
         self.permissions: dict[str, bool] = {}  # login -> has write, for one tick
+        self.request_count = 0
+        # Immutable completed-run job/GCE caches across loop ticks; pruned by window.
+        self.completed_jobs: dict[tuple, tuple[datetime, list[dict]]] = {}
+        self.completed_gce_shards: dict[tuple, tuple[datetime, list[dict]]] = {}
 
     def request(self, method: str, url: str, body: dict | None = None):
         """(json, Link header)."""
@@ -790,6 +794,7 @@ class Api:
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         for attempt in range(3):
             try:
+                self.request_count += 1
                 with urllib.request.urlopen(req, timeout=60) as res:
                     raw = res.read()
                     return (json.loads(raw) if raw else None), res.headers.get("Link", "")
@@ -809,7 +814,8 @@ class Api:
 
     def get_all(self, path: str, key: str | None = None) -> list:
         """Every page of a list endpoint, following Link rel="next"."""
-        items, url = [], f"/repos/{self.repo}{path}"
+        items = []
+        url = path if path.startswith("https://") else f"/repos/{self.repo}{path}"
         for _ in range(MAX_PAGES):
             page, link = self.request("GET", url)
             items.extend(page[key] if key else page)
@@ -845,11 +851,15 @@ def list_runs(api: Api, workflow: str, since: datetime, until: datetime, event: 
     # (26 Nov, read-only run): smaller pages for that listing.
     size = 100 if event else 30
     path = f"/actions/workflows/{workflow}/runs?{f'event={event}&' if event else ''}per_page={size}&created={created}"
-    first = api.get(path)
+    first, link = api.request("GET", f"/repos/{api.repo}{path}")
     if first.get("total_count", 0) >= LISTING_CAP and until - since > timedelta(minutes=2):
         mid = since + (until - since) / 2
         return list_runs(api, workflow, since, mid, event) + list_runs(api, workflow, mid + timedelta(seconds=1), until, event)
-    return api.get_all(path, "workflow_runs")
+    items = list(first.get("workflow_runs") or [])
+    match = re.search(r'<([^>]+)>;\s*rel="next"', link or "")
+    if not match:
+        return items
+    return items + api.get_all(match.group(1), "workflow_runs")
 
 
 def collect_flaky(api: Api, now: datetime, runs: list[dict], failures: list[dict], jobs_by_run, commits: list[dict]) -> list[dict]:
@@ -893,7 +903,46 @@ def routed_to_gce(jobs: list[dict]) -> bool:
     return len(markers) == 1 and markers[0].get("conclusion") == "success"
 
 
-def gce_shard_jobs(api: Api, run: dict) -> list[dict] | None:
+def _run_cache_key(run: dict) -> tuple | None:
+    """Cache key for an immutable completed workflow run; None while running."""
+    if run.get("status") != "completed" or run.get("id") is None:
+        return None
+    return (run["id"], run.get("run_attempt") or 1, run.get("updated_at") or "")
+
+
+def _run_timestamp(run: dict, fallback: datetime | None) -> datetime | None:
+    created = run.get("created_at")
+    if created:
+        try:
+            return parse_ts(created)
+        except ValueError:
+            pass
+    return fallback
+
+
+def prune_run_caches(api: Api, cutoff: datetime) -> None:
+    """Drop completed-run job and GCE cache entries older than `cutoff`."""
+    for attr in ("completed_jobs", "completed_gce_shards"):
+        cache = getattr(api, attr, None)
+        if isinstance(cache, dict):
+            for key in [k for k, (ts, _) in cache.items() if ts < cutoff]:
+                del cache[key]
+
+
+def run_jobs(api: Api, run: dict, now: datetime | None = None) -> list[dict]:
+    """A run's latest-attempt jobs, cached on `api` once the run completed."""
+    key = _run_cache_key(run)
+    cache = getattr(api, "completed_jobs", None)
+    if key is not None and isinstance(cache, dict) and key in cache:
+        return list(cache[key][1])
+    jobs = api.get_all(f"/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", "jobs")
+    ts = _run_timestamp(run, now) if key is not None else None
+    if key is not None and isinstance(cache, dict) and ts is not None:
+        cache[key] = (ts, list(jobs))
+    return list(jobs)
+
+
+def gce_shard_jobs(api: Api, run: dict, now: datetime | None = None) -> list[dict] | None:
     """The shard jobs of the GCE shard run for this queue run's attempt, or
     None when there is not exactly one such run (the caller warns). A shard
     job whose pool runner was lost (gce_route.runner_lost) is left out: spot
@@ -906,6 +955,10 @@ def gce_shard_jobs(api: Api, run: dict) -> list[dict] | None:
     the repository's GITHUB_TOKEN quota, outside a routed group's budget
     (gce_route.routed_group_call_budget, at most gce_route.GROUP_CALL_LIMIT)
     and not counted in it."""
+    key = _run_cache_key(run)
+    cache = getattr(api, "completed_gce_shards", None)
+    if key is not None and isinstance(cache, dict) and key in cache:
+        return list(cache[key][1])
     title = GCE_TITLE.format(run=run["id"], attempt=run.get("run_attempt") or 1)
     listing = api.get(
         f"/actions/workflows/{GCE_WORKFLOW}/runs?event=workflow_dispatch&head_sha={run['head_sha']}&per_page=100"
@@ -921,16 +974,28 @@ def gce_shard_jobs(api: Api, run: dict) -> list[dict] | None:
     if preempted:
         print(f"queue run {run['id']}: {len(preempted)} GCE shard job(s) preempted (pool runner lost): counted as"
               " preempted (infra), not as failures")
-    return [j for j in shards if not gce_route.runner_lost(j)]
+    kept = [j for j in shards if not gce_route.runner_lost(j)]
+    gce_status = found[0].get("status")
+    gce_done = (
+        gce_status == "completed"
+        if gce_status is not None
+        else bool(jobs) and all(j.get("status") == "completed" for j in jobs)
+    )
+    ts = _run_timestamp(run, now) if key is not None else None
+    if key is not None and isinstance(cache, dict) and gce_done and ts is not None:
+        cache[key] = (ts, list(kept))
+    return kept
 
 
-def fold_gce_jobs(api: Api, runs: list[dict], jobs_by_run: dict[int, list[dict]]) -> None:
+def fold_gce_jobs(
+    api: Api, runs: list[dict], jobs_by_run: dict[int, list[dict]], now: datetime | None = None
+) -> None:
     """Add each routed queue run's GCE shard jobs to that run's jobs, in place."""
     for r in runs:
         jobs = jobs_by_run.get(r["id"])
         if not jobs or not routed_to_gce(jobs):
             continue
-        shards = gce_shard_jobs(api, r) if r.get("head_sha") else None
+        shards = gce_shard_jobs(api, r, now) if r.get("head_sha") else None
         if shards is None:
             print(f"::warning::queue run {r['id']} was routed to the GCE pool, but its GCE shard run was not"
                   " found exactly once: shard failures there (if any) are not counted")
@@ -940,14 +1005,15 @@ def fold_gce_jobs(api: Api, runs: list[dict], jobs_by_run: dict[int, list[dict]]
 
 def collect_queue(api: Api, now: datetime, breaker_only: bool):
     window = BREAKER_WINDOW if breaker_only else STATS_WINDOW
+    prune_run_caches(api, now - window)
     runs, jobs_by_run = [], {}
     for wf in QUEUE_WORKFLOWS:
         runs.extend(list_runs(api, wf, now - window, now))
     runs.sort(key=lambda r: r["created_at"], reverse=True)
     for r in runs:
         if wants_jobs(r, now, breaker_only):
-            jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
-    fold_gce_jobs(api, runs, jobs_by_run)
+            jobs_by_run[r["id"]] = run_jobs(api, r, now)
+    fold_gce_jobs(api, runs, jobs_by_run, now)
     return runs, queue_failures(runs, jobs_by_run), jobs_by_run
 
 
@@ -994,6 +1060,7 @@ def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], di
     within a tick. A failed read is logged and counts nothing, so the queue's
     own trips are still filed."""
     try:
+        prune_run_caches(api, now - BREAKER_WINDOW)
         since = iso(now - STATS_WINDOW)  # a rollup lives at most one train loop
         issues = api.get_all(
             f"/issues?labels={urllib.parse.quote(TRAIN_ROLLUP_LABEL)}&state=all&since={since}&per_page=100"
@@ -1004,7 +1071,7 @@ def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], di
             for r in list_runs(api, wf, now - BREAKER_WINDOW, now, event="pull_request"):
                 if r.get("head_sha") in rollups and wants_jobs(r, now, breaker_only=True):
                     runs.append(r)
-                    jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
+                    jobs_by_run[r["id"]] = run_jobs(api, r, now)
     except (OSError, http.client.HTTPException, ValueError, KeyError) as err:
         print(f"::warning::rollup runs not read: {err}")
         return [], {}

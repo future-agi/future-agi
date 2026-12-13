@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flutterwave"
+version: "1.0.0"
+name: "Flutterwave"
+description: "Pan-African payment rails supporting 30+ currencies, mobile money, virtual accounts, and payouts."
+vendor:
+  name: "Flutterwave"
+  domains:
+    - "flutterwave.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "africa"
+  - "fintech"
+tags:
+  - "flutterwave"
+  - "mobile-money"
+  - "virtual-cards"
+  - "fx"
+docsUrl: "https://developer.flutterwave.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.flutterwave.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

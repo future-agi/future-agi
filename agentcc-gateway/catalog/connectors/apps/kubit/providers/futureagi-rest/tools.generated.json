@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.kubit.ai",
+    "sha256": "8434c925615d0e2b441dc3c2b65139399e6c55a75077cddcc0ae53789be400d6"
+  },
+  "tools": [
+    {
+      "name": "list_kubit_schemas",
+      "title": "List Kubit kubit schemas",
+      "description": "Retrieve a paginated list of kubit schemas from Kubit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kubit schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kubit_schema",
+      "title": "Get Kubit kubit schema",
+      "description": "Fetch full details for one Kubit kubit schema by kubit_schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas/{kubit_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_schema_id": {
+            "type": "string",
+            "description": "Kubit kubit schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kubit_schema",
+      "title": "Create Kubit kubit schema",
+      "description": "Create a new kubit schema record in Kubit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Event schema name"
+          },
+          "warehouse_table": {
+            "type": "string",
+            "description": "Warehouse table FQN"
+          },
+          "timestamp_column": {
+            "type": "string",
+            "description": "Event timestamp column"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "name",
+          "warehouse_table",
+          "timestamp_column"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kubit_schema",
+      "title": "Update Kubit kubit schema",
+      "description": "Update fields on an existing Kubit kubit schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/schemas/{kubit_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_schema_id": {
+            "type": "string",
+            "description": "Kubit kubit schema identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Event schema name"
+          },
+          "warehouse_table": {
+            "type": "string",
+            "description": "Warehouse table FQN"
+          },
+          "timestamp_column": {
+            "type": "string",
+            "description": "Event timestamp column"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kubit_schema",
+      "title": "Delete Kubit kubit schema",
+      "description": "Permanently delete a kubit schema from Kubit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/schemas/{kubit_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_schema_id": {
+            "type": "string",
+            "description": "Kubit kubit schema identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kubit_cohorts",
+      "title": "List Kubit kubit cohorts",
+      "description": "Retrieve a paginated list of kubit cohorts from Kubit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kubit cohorts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kubit_cohort",
+      "title": "Get Kubit kubit cohort",
+      "description": "Fetch full details for one Kubit kubit cohort by kubit_cohort_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cohorts/{kubit_cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_cohort_id": {
+            "type": "string",
+            "description": "Kubit kubit cohort identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kubit_cohort",
+      "title": "Create Kubit kubit cohort",
+      "description": "Create a new kubit cohort record in Kubit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cohort name"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Behavioral SQL cohort spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "name",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kubit_cohort",
+      "title": "Update Kubit kubit cohort",
+      "description": "Update fields on an existing Kubit kubit cohort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cohorts/{kubit_cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_cohort_id": {
+            "type": "string",
+            "description": "Kubit kubit cohort identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cohort name"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Behavioral SQL cohort spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kubit_reports",
+      "title": "List Kubit kubit reports",
+      "description": "Retrieve a paginated list of kubit reports from Kubit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kubit reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kubit_report",
+      "title": "Get Kubit kubit report",
+      "description": "Fetch full details for one Kubit kubit report by kubit_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/{kubit_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_report_id": {
+            "type": "string",
+            "description": "Kubit kubit report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kubit_report",
+      "title": "Create Kubit kubit report",
+      "description": "Create a new kubit report record in Kubit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Report title"
+          },
+          "report_type": {
+            "type": "string",
+            "description": "funnel, retention, or path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "title",
+          "report_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kubit_report",
+      "title": "Update Kubit kubit report",
+      "description": "Update fields on an existing Kubit kubit report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reports/{kubit_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_report_id": {
+            "type": "string",
+            "description": "Kubit kubit report identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Report title"
+          },
+          "report_type": {
+            "type": "string",
+            "description": "funnel, retention, or path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kubit_measures",
+      "title": "List Kubit kubit measures",
+      "description": "Retrieve a paginated list of kubit measures from Kubit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/measures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kubit measures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kubit_measure",
+      "title": "Get Kubit kubit measure",
+      "description": "Fetch full details for one Kubit kubit measure by kubit_measure_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/measures/{kubit_measure_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kubit_measure_id": {
+            "type": "string",
+            "description": "Kubit kubit measure identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "kubit_measure_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kubit_measure",
+      "title": "Create Kubit kubit measure",
+      "description": "Create a new kubit measure record in Kubit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/measures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Measure name"
+          },
+          "aggregation": {
+            "type": "string",
+            "description": "count_unique, sum, or avg"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "name",
+          "aggregation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_kubit_funnel",
+      "title": "Execute Kubit warehouse funnel",
+      "description": "Run a live funnel conversion query directly on the cloud warehouse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reports/{report_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Report ID"
+          },
+          "date_range": {
+            "type": "string",
+            "description": "Date range window"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "report_id",
+          "date_range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_cohort_to_table",
+      "title": "Export Kubit cohort to warehouse",
+      "description": "Materialize cohort member IDs into a warehouse table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cohorts/{cohort_id}/materialize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "string",
+            "description": "Cohort ID"
+          },
+          "target_table": {
+            "type": "string",
+            "description": "Destination table FQN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubit.ai",
+        "required": [
+          "cohort_id",
+          "target_table"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

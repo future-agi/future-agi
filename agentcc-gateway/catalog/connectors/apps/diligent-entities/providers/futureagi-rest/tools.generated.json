@@ -1,0 +1,770 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.diligent.com/",
+    "sha256": "524c1f46303a551f2533c6eef5699206ad2a5cb6a1021b8c990a6ca1aa777944"
+  },
+  "tools": [
+    {
+      "name": "list_dil_entities",
+      "title": "List Diligent Entities dil entities",
+      "description": "Retrieve a paginated list of dil entities from Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Dissolved/Pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dil entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dil_entity",
+      "title": "Get Diligent Entities dil entity",
+      "description": "Fetch full details for one Diligent Entities dil entity by dil_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/entities/{dil_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Dissolved/Pending"
+          },
+          "dil_entity_id": {
+            "type": "string",
+            "description": "Diligent Entities dil entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dil_entities",
+      "title": "Search Diligent Entities dil entities",
+      "description": "Search and filter Diligent Entities dil entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Dissolved/Pending"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dil entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dil_entity",
+      "title": "Create Diligent Entities dil entity",
+      "description": "Create a new dil entity record in Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entities/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Dissolved/Pending"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Subsidiary legal name"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "Incorporation jurisdiction"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Corporation/LLC/GmbH/Ltd"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "legal_name",
+          "jurisdiction",
+          "entity_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dil_entity",
+      "title": "Update Diligent Entities dil entity",
+      "description": "Update fields on an existing Diligent Entities dil entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/entities/v1/entities/{dil_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Dissolved/Pending"
+          },
+          "dil_entity_id": {
+            "type": "string",
+            "description": "Diligent Entities dil entity identifier"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Subsidiary legal name"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "Incorporation jurisdiction"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Corporation/LLC/GmbH/Ltd"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dil_officers",
+      "title": "List Diligent Entities dil officers",
+      "description": "Retrieve a paginated list of dil officers from Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter current appointees"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dil officers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dil_officer",
+      "title": "Get Diligent Entities dil officer",
+      "description": "Fetch full details for one Diligent Entities dil officer by dil_officer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/appointments/{dil_officer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter current appointees"
+          },
+          "dil_officer_id": {
+            "type": "string",
+            "description": "Diligent Entities dil officer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_officer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dil_officer",
+      "title": "Create Diligent Entities dil officer",
+      "description": "Create a new dil officer record in Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entities/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter current appointees"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "person_name": {
+            "type": "string",
+            "description": "Director or officer name"
+          },
+          "role": {
+            "type": "string",
+            "description": "Director/Secretary/CEO"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "entity_id",
+          "person_name",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dil_officer",
+      "title": "Delete Diligent Entities dil officer",
+      "description": "Permanently delete a dil officer from Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/entities/v1/appointments/{dil_officer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter current appointees"
+          },
+          "dil_officer_id": {
+            "type": "string",
+            "description": "Diligent Entities dil officer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_officer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dil_filings",
+      "title": "List Diligent Entities dil filings",
+      "description": "Retrieve a paginated list of dil filings from Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/statutory-filings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Upcoming/Filed/Overdue"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dil filings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dil_filing",
+      "title": "Get Diligent Entities dil filing",
+      "description": "Fetch full details for one Diligent Entities dil filing by dil_filing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/statutory-filings/{dil_filing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Upcoming/Filed/Overdue"
+          },
+          "dil_filing_id": {
+            "type": "string",
+            "description": "Diligent Entities dil filing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_filing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dil_filing",
+      "title": "Create Diligent Entities dil filing",
+      "description": "Create a new dil filing record in Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entities/v1/statutory-filings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Upcoming/Filed/Overdue"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "filing_type": {
+            "type": "string",
+            "description": "AnnualReport/BOI/CharterAmendment"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Statutory due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "entity_id",
+          "filing_type",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dil_filing",
+      "title": "Update Diligent Entities dil filing",
+      "description": "Update fields on an existing Diligent Entities dil filing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/entities/v1/statutory-filings/{dil_filing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Upcoming/Filed/Overdue"
+          },
+          "dil_filing_id": {
+            "type": "string",
+            "description": "Diligent Entities dil filing identifier"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "filing_type": {
+            "type": "string",
+            "description": "AnnualReport/BOI/CharterAmendment"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Statutory due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_filing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dil_shareholdings",
+      "title": "List Diligent Entities dil shareholdings",
+      "description": "Retrieve a paginated list of dil shareholdings from Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/ownership"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dil shareholdings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dil_shareholding",
+      "title": "Get Diligent Entities dil shareholding",
+      "description": "Fetch full details for one Diligent Entities dil shareholding by dil_shareholding_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/ownership/{dil_shareholding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dil_shareholding_id": {
+            "type": "string",
+            "description": "Diligent Entities dil shareholding identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_shareholding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dil_shareholding",
+      "title": "Create Diligent Entities dil shareholding",
+      "description": "Create a new dil shareholding record in Diligent Entities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entities/v1/ownership"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary_id": {
+            "type": "string",
+            "description": "Subsidiary UUID"
+          },
+          "parent_entity_id": {
+            "type": "string",
+            "description": "Parent holder UUID"
+          },
+          "ownership_pct": {
+            "type": "number",
+            "description": "Ownership percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "subsidiary_id",
+          "parent_entity_id",
+          "ownership_pct"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dil_shareholding",
+      "title": "Update Diligent Entities dil shareholding",
+      "description": "Update fields on an existing Diligent Entities dil shareholding.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/entities/v1/ownership/{dil_shareholding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dil_shareholding_id": {
+            "type": "string",
+            "description": "Diligent Entities dil shareholding identifier"
+          },
+          "subsidiary_id": {
+            "type": "string",
+            "description": "Subsidiary UUID"
+          },
+          "parent_entity_id": {
+            "type": "string",
+            "description": "Parent holder UUID"
+          },
+          "ownership_pct": {
+            "type": "number",
+            "description": "Ownership percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "dil_shareholding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dil_org_chart",
+      "title": "Fetch Diligent Ownership Tree",
+      "description": "Retrieve multi-tier global corporate subsidiary hierarchy graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entities/v1/entities/{entity_id}/hierarchy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Ultimate parent entity UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_dil_board_res",
+      "title": "Log Diligent Board Resolution",
+      "description": "Record signed corporate board consent resolution for an entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entities/v1/entities/{entity_id}/resolutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Resolution title"
+          },
+          "adopted_date": {
+            "type": "string",
+            "description": "ISO date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.diligent.com",
+        "required": [
+          "entity_id",
+          "title",
+          "adopted_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

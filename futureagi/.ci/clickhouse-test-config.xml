@@ -49,6 +49,10 @@
     </node>
   </zookeeper>
 
+  <!-- Keep ClickHouse bounded on 16 GiB CI runners so large test inserts
+       cannot trigger host OOM kills of the runner worker process. -->
+  <max_server_memory_usage>3221225472</max_server_memory_usage>
+
   <!-- Test-only: speed up replication settle so tables become writable fast. -->
   <profiles>
     <default>

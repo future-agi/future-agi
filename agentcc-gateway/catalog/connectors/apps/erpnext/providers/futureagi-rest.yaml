@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "erpnext"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/erpnext/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "ERPNext API key"
+      help: "API credential from your ERPNext developer settings."
+      helpUrl: "https://frappeframework.com/docs/user/en/api/rest"
+  verify:
+    tool: "list_erpnext_sales_invs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://frappeframework.com/docs/user/en/api/rest"
+    format: "openapi-3"
+    sha256: "1559e060ce2f853fe0356fab492e824db957fdd20a44c163542634894c857f02"
+    licence: "Vendor API specification at erpnext.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://frappeframework.com/docs/user/en/api/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

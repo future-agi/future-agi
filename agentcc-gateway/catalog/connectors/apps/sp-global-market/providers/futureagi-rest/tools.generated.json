@@ -1,0 +1,609 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.marketplace.spglobal.com/",
+    "sha256": "c885c1bdc03a7d13c7d3b1ff97160b6ca5afcf1d1d4533b611ae027dbbfb2b84"
+  },
+  "tools": [
+    {
+      "name": "list_spg_entities",
+      "title": "List S&P Global Market Intel spg entities",
+      "description": "Retrieve a paginated list of spg entities from S&P Global Market Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Domicile ISO country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spg entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spg_entity",
+      "title": "Get S&P Global Market Intel spg entity",
+      "description": "Fetch full details for one S&P Global Market Intel spg entity by spg_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/entities/{spg_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Domicile ISO country"
+          },
+          "spg_entity_id": {
+            "type": "string",
+            "description": "S&P Global Market Intel spg entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "spg_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_spg_entities",
+      "title": "Search S&P Global Market Intel spg entities",
+      "description": "Search and filter S&P Global Market Intel spg entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Domicile ISO country"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for spg entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spg_credit_ratings",
+      "title": "List S&P Global Market Intel spg credit ratings",
+      "description": "Retrieve a paginated list of spg credit ratings from S&P Global Market Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/ratings/issuers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outlook": {
+            "type": "string",
+            "description": "Stable/Positive/Negative"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spg credit ratings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spg_credit_rating",
+      "title": "Get S&P Global Market Intel spg credit rating",
+      "description": "Fetch full details for one S&P Global Market Intel spg credit rating by spg_credit_rating_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/ratings/issuers/{spg_credit_rating_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outlook": {
+            "type": "string",
+            "description": "Stable/Positive/Negative"
+          },
+          "spg_credit_rating_id": {
+            "type": "string",
+            "description": "S&P Global Market Intel spg credit rating identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "spg_credit_rating_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_spg_credit_ratings",
+      "title": "Search S&P Global Market Intel spg credit ratings",
+      "description": "Search and filter S&P Global Market Intel spg credit ratings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/ratings/issuers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outlook": {
+            "type": "string",
+            "description": "Stable/Positive/Negative"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for spg credit ratings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spg_ma_deals",
+      "title": "List S&P Global Market Intel spg ma deals",
+      "description": "Retrieve a paginated list of spg ma deals from S&P Global Market Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/transactions/ma"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_value_usd": {
+            "type": "number",
+            "description": "Minimum transaction size"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spg ma deals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spg_ma_deal",
+      "title": "Get S&P Global Market Intel spg ma deal",
+      "description": "Fetch full details for one S&P Global Market Intel spg ma deal by spg_ma_deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/transactions/ma/{spg_ma_deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_value_usd": {
+            "type": "number",
+            "description": "Minimum transaction size"
+          },
+          "spg_ma_deal_id": {
+            "type": "string",
+            "description": "S&P Global Market Intel spg ma deal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "spg_ma_deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_spg_ma_deals",
+      "title": "Search S&P Global Market Intel spg ma deals",
+      "description": "Search and filter S&P Global Market Intel spg ma deals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/transactions/ma/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_value_usd": {
+            "type": "number",
+            "description": "Minimum transaction size"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for spg ma deals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spg_monitors",
+      "title": "List S&P Global Market Intel spg monitors",
+      "description": "Retrieve a paginated list of spg monitors from S&P Global Market Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_on_downgrade": {
+            "type": "boolean",
+            "description": "Alert on rating changes"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spg monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spg_monitor",
+      "title": "Get S&P Global Market Intel spg monitor",
+      "description": "Fetch full details for one S&P Global Market Intel spg monitor by spg_monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/watchlists/{spg_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_on_downgrade": {
+            "type": "boolean",
+            "description": "Alert on rating changes"
+          },
+          "spg_monitor_id": {
+            "type": "string",
+            "description": "S&P Global Market Intel spg monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "spg_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spg_monitor",
+      "title": "Create S&P Global Market Intel spg monitor",
+      "description": "Create a new spg monitor record in S&P Global Market Intel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gds/v3/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_on_downgrade": {
+            "type": "boolean",
+            "description": "Alert on rating changes"
+          },
+          "name": {
+            "type": "string",
+            "description": "Credit rating watchlist"
+          },
+          "ciq_ids": {
+            "type": "array",
+            "description": "Capital IQ company IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "name",
+          "ciq_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spg_monitor",
+      "title": "Delete S&P Global Market Intel spg monitor",
+      "description": "Permanently delete a spg monitor from S&P Global Market Intel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/gds/v3/watchlists/{spg_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_on_downgrade": {
+            "type": "boolean",
+            "description": "Alert on rating changes"
+          },
+          "spg_monitor_id": {
+            "type": "string",
+            "description": "S&P Global Market Intel spg monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "spg_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_spg_ciq_formula",
+      "title": "Evaluate Capital IQ Data Points",
+      "description": "Pull standardized S&P Capital IQ financial and consensus formulas.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/gds/v3/clientservice.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifiers": {
+            "type": "array",
+            "description": "CIQ IDs or tickers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mnemonics": {
+            "type": "array",
+            "description": "IQ_TOTAL_REV/IQ_EBITDA",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "identifiers",
+          "mnemonics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_spg_pd_score",
+      "title": "Fetch S&P Probability of Default",
+      "description": "Compute quantitative Credit Analytics PD score for a corporate entity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/credit-analytics/pd/{ciq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ciq_id": {
+            "type": "string",
+            "description": "Capital IQ entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "ciq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_spg_call_transcript",
+      "title": "Fetch S&P Capital IQ Transcript",
+      "description": "Retrieve structured earnings call transcript for a covered issuer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gds/v3/transcripts/{ciq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ciq_id": {
+            "type": "string",
+            "description": "Capital IQ entity ID"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketintelligence.spglobal.com",
+        "required": [
+          "ciq_id",
+          "fiscal_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

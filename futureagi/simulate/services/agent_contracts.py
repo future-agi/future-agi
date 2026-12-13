@@ -160,6 +160,14 @@ def has_reading_record(contract: dict[str, Any] | None) -> bool:
     return isinstance((contract or {}).get(_READING_INPUTS_KEY), dict)
 
 
+def has_tool_reading(contract: dict[str, Any] | None) -> bool:
+    """A completed reading may omit tools when the agent has none."""
+    return isinstance(contract, dict) and (
+        isinstance(contract.get("tools"), list)
+        or (has_reading_record(contract) and contract.get("tools") is None)
+    )
+
+
 def reading_digest(contract: dict[str, Any] | None) -> str:
     record = (contract or {}).get(_READING_INPUTS_KEY)
     if not isinstance(record, dict):

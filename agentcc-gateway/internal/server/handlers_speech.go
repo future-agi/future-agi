@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,10 +15,12 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 	"github.com/futureagi/agentcc-gateway/internal/realtime"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -93,9 +96,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	// Usage is only known when the session ends, so post-plugins run then, not after the dial.
 	rc.IsStream = true
-	rc.Metadata["client_ip"] = h.clientIP(r)
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.Metadata["x-guardrail-policy"] = r.Header.Get("X-Guardrail-Policy")
-	if key := speechClientKey(r); key != "" {
+	if key := middleware.SpeechRequestAPIKey(r); key != "" {
 		rc.Metadata["authorization"] = "Bearer " + key
 	}
 
@@ -121,6 +124,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgRateLimitOverrides(orgCfg, rc)
+	// per_model_rpm counts a session by the model its URL names. A session that names none
+	// (the vendor's default model, or Cartesia synthesis, whose requests name it) has no model
+	// to be counted under, so per_model_rpm does not count it.
+	if rc.Model == "" {
+		delete(rc.Metadata, "org_rate_limit_per_model_rpm")
+	}
 	h.applyOrgBudgetOverrides(orgCfg, rc)
 	h.applyOrgCostTrackingOverrides(orgCfg, rc)
 	h.applyOrgIPACLOverrides(orgCfg, rc)
@@ -143,14 +152,18 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		if isOrgProvider {
 			rc.Metadata["org_provider"] = "true"
 		}
-		if rc.Model != "" {
-			if err := h.keyModelAllowed(rc, rc.Model); err != nil {
-				return err
-			}
-		}
 		openedSession, err := relayer.Open(path, r.URL.Query(), r.Header)
 		if err != nil {
 			return err
+		}
+		if rc.Model == "" {
+			rc.Model = openedSession.Model()
+		}
+		// A session whose requests name the model is checked request by request (AdmitModel).
+		if rc.Model != "" || !openedSession.ModelPerMessage() {
+			if err := h.speechModelAllowed(rc, vendor, rc.Model); err != nil {
+				return err
+			}
 		}
 		plugin, ok := h.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin)
 		if !ok {
@@ -182,7 +195,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		}
 		conn, resp, err := speechDialerFor(openedSession).DialContext(ctx, openedSession.URL, openedSession.Header)
 		if err != nil {
-			return speechDialError(rc, resp, err, isOrgProvider)
+			return speechDialErrorFor(rc, resp, err, isOrgProvider)
 		}
 		recordServedBy(rc, relayer)
 		session = openedSession
@@ -208,7 +221,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 
 	// Cartesia synthesis names its model in each request, so it is checked as it arrives.
 	session.AdmitModel = func(model string) error {
-		err := h.keyModelAllowed(rc, model)
+		err := h.speechModelAllowed(rc, vendor, model)
 		if err == nil {
 			if admitErr := h.engine.AdmitModel(r.Context(), rc, model); admitErr != nil {
 				err = admitErr
@@ -380,6 +393,33 @@ func (h *Handlers) orgSpeechProviderCandidates(orgCfg *tenant.OrgConfig, vendor 
 	return append(exact, custom...)
 }
 
+func (h *Handlers) unbuiltOrgError(rc *models.RequestContext, orgCfg *tenant.OrgConfig) error {
+	if !orgCfg.Unbuilt() {
+		if h.tenantStore == nil {
+			return nil
+		}
+		if _, current := h.tenantStore.ResolveOrgConfig(rc.Metadata); !current.Unbuilt() {
+			return nil
+		}
+	}
+	return models.ErrProvidersUnavailable("your organization's provider configuration is temporarily unavailable; retry shortly")
+}
+
+func orgProviderIDs(orgCfg *tenant.OrgConfig) (servable, unservable []string) {
+	for providerID, pcfg := range orgCfg.Providers {
+		switch {
+		case pcfg == nil || !pcfg.Enabled:
+		case pcfg.HasCredentials():
+			servable = append(servable, providerID)
+		default:
+			unservable = append(unservable, providerID)
+		}
+	}
+	slices.Sort(servable)
+	slices.Sort(unservable)
+	return servable, unservable
+}
+
 func (h *Handlers) selectAllowedOrgSpeechProvider(ctx context.Context, rc *models.RequestContext, candidates []string) (string, error) {
 	var firstRefusal error
 	for _, candidateID := range candidates {
@@ -394,9 +434,65 @@ func (h *Handlers) selectAllowedOrgSpeechProvider(ctx context.Context, rc *model
 	return "", firstRefusal
 }
 
-// keyModelAllowed applies the key's model restrictions (its own model list and its access
-// groups) to a model. The auth plugin checks only a model known when the request arrives,
-// which a Cartesia synthesis connection never has, and never a model fallback.
+func orgProviderErrorForSubject(subject, providerID string, err error) *models.APIError {
+	var urlErr *providers.BaseURLError
+	if errors.As(err, &urlErr) {
+		status, errType, code := http.StatusForbidden, models.ErrTypePermission, "provider_base_url_blocked"
+		if urlErr.Reason == providers.BaseURLInvalid || urlErr.Reason == providers.BaseURLUnresolvable {
+			status, errType, code = http.StatusBadGateway, models.ErrTypeServer, "provider_base_url_unusable"
+		}
+		return &models.APIError{
+			Status: status,
+			Type:   errType,
+			Code:   code,
+			Message: fmt.Sprintf("%s is served by your organization's provider %q, but the gateway will not call it: %s.",
+				subject, providerID, urlErr.PublicMessage()),
+		}
+	}
+	return &models.APIError{
+		Status:  http.StatusBadGateway,
+		Type:    models.ErrTypeServer,
+		Code:    "provider_unavailable",
+		Message: fmt.Sprintf("%s is served by your organization's provider %q, but the gateway could not set that provider up; check its configuration.", subject, providerID),
+	}
+}
+
+// speechModelAllowed applies the key's model restrictions (its own model list and its access
+// groups) to a speech model. The auth plugin checks only a model known when the request
+// arrives, which a Cartesia synthesis connection never has.
+//
+// model "" is a session or request that names no model, which the vendor serves on a default
+// model of its own choosing. A key with a model list is refused it, since no list can name a
+// model the vendor picks; access groups admit it only when one of the key's groups admits
+// every model of the vendor ("*", or a pattern such as "deepgram/*").
+func (h *Handlers) speechModelAllowed(rc *models.RequestContext, vendor, model string) error {
+	key := h.lookupRequestKey(rc)
+	if model == "" {
+		if key != nil && len(key.AllowedModels) > 0 {
+			return models.ErrForbidden(fmt.Sprintf(
+				"API key is limited to named models; name the %s model this request should use", vendor))
+		}
+	} else if key != nil && !key.CanAccessModel(model) {
+		return models.ErrForbidden("API key does not have access to model: " + model)
+	}
+	groups := splitCSV(rc.Metadata["key_access_groups"])
+	if h.accessGroupChecker.IsEnabled() && len(groups) > 0 {
+		// "<vendor>/" matches "*" and every prefix pattern that covers all of the vendor's
+		// models, and no single model's name.
+		checked, shown := model, fmt.Sprintf("Model %q is", model)
+		if model == "" {
+			checked, shown = vendor+"/", fmt.Sprintf("The %s default model is", vendor)
+		}
+		if _, allowed := h.accessGroupChecker.Check(checked, groups); !allowed {
+			return models.ErrForbidden(fmt.Sprintf("%s not available for this API key. %s",
+				shown, h.accessGroupChecker.DescribeAllowed(groups)))
+		}
+	}
+	return nil
+}
+
+// keyModelAllowed applies the key's model restrictions (its own model list and
+// its access groups) to a model.
 func (h *Handlers) keyModelAllowed(rc *models.RequestContext, model string) error {
 	if key := h.lookupRequestKey(rc); key != nil && !key.CanAccessModel(model) {
 		return models.ErrForbidden("API key does not have access to model: " + model)
@@ -411,9 +507,9 @@ func (h *Handlers) keyModelAllowed(rc *models.RequestContext, model string) erro
 	return nil
 }
 
-// speechClientKey reads the gateway key from wherever the vendor's own SDK puts its key:
-// Deepgram's "Authorization: Token", Cartesia's X-API-Key header or api_key query parameter,
-// or a Bearer token.
+// speechClientKey reads the gateway key from wherever the vendor's own SDK puts
+// its key: Deepgram's "Authorization: Token", Cartesia's X-API-Key header or
+// api_key query parameter, or a Bearer token.
 func speechClientKey(r *http.Request) string {
 	if auth := r.Header.Get("Authorization"); auth != "" {
 		for _, scheme := range []string{"Token ", "Bearer "} {
@@ -443,19 +539,45 @@ func refuseAfterPolicyChange(policy *guardrails.RealtimePolicy, next func(int, [
 	}
 }
 
-// speechDialError reports a refused upstream handshake with the vendor's own message. A 4xx
+// speechErrorBodyLimit is how much of a vendor's refusal body the error
+// keeps; speechErrorReadLimit is how much is read to redact it first.
+const (
+	speechErrorBodyLimit = 4096
+	speechErrorReadLimit = 64 << 10
+	// speechHandshakeBodyCap is how much of a refused handshake's body
+	// gorilla/websocket keeps (client.go: the first 1024 bytes).
+	speechHandshakeBodyCap = 1024
+)
+
+func speechDialError(resp *http.Response, err error) error {
+	return speechDialErrorFor(nil, resp, err, false)
+}
+
+// speechDialErrorFor reports a refused upstream handshake with the vendor's own message. A 4xx
 // request error keeps its status; a rejected platform credential or an unreachable vendor is
 // the gateway's failure (502), while a rejected org BYOK credential keeps its 401/403 status.
-func speechDialError(rc *models.RequestContext, resp *http.Response, err error, isOrgProvider bool) error {
+func speechDialErrorFor(rc *models.RequestContext, resp *http.Response, err error, isOrgProvider bool) error {
+	redact := func(s string) string {
+		if rc != nil {
+			return rc.RedactForLog(s)
+		}
+		return models.RedactForCaller(s)
+	}
 	if resp == nil {
-		return models.ErrUpstreamProvider(http.StatusBadGateway, rc.RedactForLog("connecting to the speech provider: "+err.Error()))
+		return models.ErrUpstreamProvider(http.StatusBadGateway, redact("connecting to the speech provider: "+err.Error()))
 	}
 	var body []byte
 	if resp.Body != nil {
 		defer resp.Body.Close()
-		body, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, speechErrorReadLimit))
 	}
+	cut := len(body) >= speechHandshakeBodyCap && !strings.ContainsRune(" \n\r", rune(body[len(body)-1]))
 	message := strings.TrimSpace(string(body))
+	message = string(streaming.RedactEvent(streaming.Event{Raw: []byte(message)}).Raw)
+	message = models.RedactCutText(message, cut)
+	if len(message) > speechErrorBodyLimit {
+		message = message[:speechErrorBodyLimit]
+	}
 	if message == "" {
 		message = resp.Status
 	}
@@ -468,6 +590,6 @@ func speechDialError(rc *models.RequestContext, resp *http.Response, err error, 
 		Status:  status,
 		Type:    models.ErrTypeUpstream,
 		Code:    fmt.Sprintf("provider_%d", resp.StatusCode),
-		Message: rc.RedactForLog(message),
+		Message: redact(message),
 	}
 }

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rainforest-qa"
+version: "1.0.0"
+name: "Rainforest QA"
+description: "Orchestrate Rainforest QA automated and crowd QA tests, run groups, environments, and suites."
+vendor:
+  name: "Rainforest QA"
+  domains:
+    - "rainforestqa.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "e2e-testing"
+  - "test-automation"
+tags:
+  - "rainforest"
+  - "no-code-qa"
+  - "runs"
+  - "suites"
+docsUrl: "https://docs.rainforestqa.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rainforestqa.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "routable"
+version: "1.0.0"
+name: "Routable"
+description: "B2B payables and mass payout automation with two-way NetSuite and Xero ledger synchronization."
+vendor:
+  name: "Routable"
+  domains:
+    - "routable.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "payouts"
+  - "accounting"
+tags:
+  - "routable"
+  - "mass-payouts"
+  - "w9"
+  - "netsuite"
+docsUrl: "https://developers.routable.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.routable.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

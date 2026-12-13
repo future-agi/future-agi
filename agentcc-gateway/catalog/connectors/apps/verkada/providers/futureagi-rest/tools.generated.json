@@ -1,0 +1,592 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.verkada.com/",
+    "sha256": "1fe44e1c961a0227bf17c3f40ce0e7f4ca6cad93ee8d45eabc30c589d478f35d"
+  },
+  "tools": [
+    {
+      "name": "list_security_cameras",
+      "title": "List Verkada security cameras",
+      "description": "Retrieve a paginated list of security cameras from Verkada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cameras/v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum security cameras per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_security_camera",
+      "title": "Get Verkada security camera",
+      "description": "Fetch full details for one Verkada security camera by camera_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cameras/v1/devices/{camera_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_id": {
+            "type": "string",
+            "description": "Verkada security camera identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "camera_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_security_cameras",
+      "title": "Search Verkada security cameras",
+      "description": "Search and filter Verkada security cameras by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cameras/v1/devices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for security cameras"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_users",
+      "title": "List Verkada access users",
+      "description": "Retrieve a paginated list of access users from Verkada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access/v1/access_users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_user",
+      "title": "Get Verkada access user",
+      "description": "Fetch full details for one Verkada access user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access/v1/access_users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Verkada access user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_access_user",
+      "title": "Create Verkada access user",
+      "description": "Create a new access user record in Verkada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/access/v1/access_users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Employee badge holder email"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "HRIS badge ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_access_user",
+      "title": "Update Verkada access user",
+      "description": "Update fields on an existing Verkada access user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/access/v1/access_users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Verkada access user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee badge holder email"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "HRIS badge ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_access_user",
+      "title": "Delete Verkada access user",
+      "description": "Permanently delete a access user from Verkada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/access/v1/access_users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Verkada access user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_door_controllers",
+      "title": "List Verkada door controllers",
+      "description": "Retrieve a paginated list of door controllers from Verkada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access/v1/doors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum door controllers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_door_controller",
+      "title": "Get Verkada door controller",
+      "description": "Fetch full details for one Verkada door controller by door_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access/v1/doors/{door_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_id": {
+            "type": "string",
+            "description": "Verkada door controller identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "door_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_door_controllers",
+      "title": "Search Verkada door controllers",
+      "description": "Search and filter Verkada door controllers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access/v1/doors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for door controllers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_air_sensors",
+      "title": "List Verkada air sensors",
+      "description": "Retrieve a paginated list of air sensors from Verkada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/v1/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum air sensors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_air_sensor",
+      "title": "Get Verkada air sensor",
+      "description": "Fetch full details for one Verkada air sensor by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/v1/data/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Verkada air sensor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_air_sensors",
+      "title": "Search Verkada air sensors",
+      "description": "Search and filter Verkada air sensors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/v1/data/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for air sensors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remote_unlock_verkada",
+      "title": "Remote unlock Verkada door",
+      "description": "Trigger a momentary badge-controller unlock on an office entry door.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/access/v1/door/admin_unlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_id": {
+            "type": "string",
+            "description": "Verkada door UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "door_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_badge_credential",
+      "title": "Assign Verkada RFID badge card",
+      "description": "Bind a 26-bit Wiegand or NFC credential number to an employee access user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/access/v1/credentials/card"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Access user UUID"
+          },
+          "card_number": {
+            "type": "string",
+            "description": "Physical badge number"
+          },
+          "facility_code": {
+            "type": "string",
+            "description": "Facility code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "user_id",
+          "card_number",
+          "facility_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lpr_sightings",
+      "title": "Query Verkada license plate alerts",
+      "description": "Search vehicle license plate sightings across parking gate LPR cameras.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cameras/v1/analytics/lpr/timestamps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_id": {
+            "type": "string",
+            "description": "LPR camera UUID"
+          },
+          "license_plate": {
+            "type": "string",
+            "description": "Plate string filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.verkada.com",
+        "required": [
+          "camera_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

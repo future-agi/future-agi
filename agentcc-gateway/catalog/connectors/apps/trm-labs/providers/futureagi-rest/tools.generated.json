@@ -1,0 +1,669 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.trmlabs.com/",
+    "sha256": "6c0671cf4b42891bf7f2228767d1a9081421497f0d13cd9995bfd89c4bd36eb6"
+  },
+  "tools": [
+    {
+      "name": "list_trm_transfers",
+      "title": "List TRM Labs trm transfers",
+      "description": "Retrieve a paginated list of trm transfers from TRM Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/tm/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Minimum risk score"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trm transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trm_transfer",
+      "title": "Get TRM Labs trm transfer",
+      "description": "Fetch full details for one TRM Labs trm transfer by trm_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/tm/transfers/{trm_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Minimum risk score"
+          },
+          "trm_transfer_id": {
+            "type": "string",
+            "description": "TRM Labs trm transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trm_transfer",
+      "title": "Create TRM Labs trm transfer",
+      "description": "Create a new trm transfer record in TRM Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v2/tm/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Minimum risk score"
+          },
+          "account_external_id": {
+            "type": "string",
+            "description": "Customer account key"
+          },
+          "asset": {
+            "type": "string",
+            "description": "ETH/BTC/USDC/SOL"
+          },
+          "chain": {
+            "type": "string",
+            "description": "ethereum/bitcoin/solana"
+          },
+          "onchain_reference": {
+            "type": "string",
+            "description": "Transaction hash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "account_external_id",
+          "asset",
+          "chain",
+          "onchain_reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trm_transfer",
+      "title": "Update TRM Labs trm transfer",
+      "description": "Update fields on an existing TRM Labs trm transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v2/tm/transfers/{trm_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Minimum risk score"
+          },
+          "trm_transfer_id": {
+            "type": "string",
+            "description": "TRM Labs trm transfer identifier"
+          },
+          "account_external_id": {
+            "type": "string",
+            "description": "Customer account key"
+          },
+          "asset": {
+            "type": "string",
+            "description": "ETH/BTC/USDC/SOL"
+          },
+          "chain": {
+            "type": "string",
+            "description": "ethereum/bitcoin/solana"
+          },
+          "onchain_reference": {
+            "type": "string",
+            "description": "Transaction hash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trm_entities",
+      "title": "List TRM Labs trm entities",
+      "description": "Retrieve a paginated list of trm entities from TRM Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/screening/addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trm entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trm_entity",
+      "title": "Get TRM Labs trm entity",
+      "description": "Fetch full details for one TRM Labs trm entity by trm_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/screening/addresses/{trm_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trm_entity_id": {
+            "type": "string",
+            "description": "TRM Labs trm entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trm_entity",
+      "title": "Create TRM Labs trm entity",
+      "description": "Create a new trm entity record in TRM Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v2/screening/addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Blockchain wallet address"
+          },
+          "chain": {
+            "type": "string",
+            "description": "Network slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "address",
+          "chain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trm_entity",
+      "title": "Update TRM Labs trm entity",
+      "description": "Update fields on an existing TRM Labs trm entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v2/screening/addresses/{trm_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trm_entity_id": {
+            "type": "string",
+            "description": "TRM Labs trm entity identifier"
+          },
+          "address": {
+            "type": "string",
+            "description": "Blockchain wallet address"
+          },
+          "chain": {
+            "type": "string",
+            "description": "Network slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trm_alerts",
+      "title": "List TRM Labs trm alerts",
+      "description": "Retrieve a paginated list of trm alerts from TRM Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/tm/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trm alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trm_alert",
+      "title": "Get TRM Labs trm alert",
+      "description": "Fetch full details for one TRM Labs trm alert by trm_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/tm/alerts/{trm_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "trm_alert_id": {
+            "type": "string",
+            "description": "TRM Labs trm alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trm_alerts",
+      "title": "Search TRM Labs trm alerts",
+      "description": "Search and filter TRM Labs trm alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/tm/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for trm alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trm_cases",
+      "title": "List TRM Labs trm cases",
+      "description": "Retrieve a paginated list of trm cases from TRM Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trm cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trm_case",
+      "title": "Get TRM Labs trm case",
+      "description": "Fetch full details for one TRM Labs trm case by trm_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/cases/{trm_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "trm_case_id": {
+            "type": "string",
+            "description": "TRM Labs trm case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trm_case",
+      "title": "Create TRM Labs trm case",
+      "description": "Create a new trm case record in TRM Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v2/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "title": {
+            "type": "string",
+            "description": "Crypto investigation case title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "title",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trm_case",
+      "title": "Delete TRM Labs trm case",
+      "description": "Permanently delete a trm case from TRM Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/v2/cases/{trm_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "trm_case_id": {
+            "type": "string",
+            "description": "TRM Labs trm case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "trm_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "screen_trm_wallet",
+      "title": "Screen Wallet via TRM Labs",
+      "description": "Check cross-chain sanctions, hack, and illicit entity exposure on a wallet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v2/screening/addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Wallet address"
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug e.g. ethereum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "address",
+          "chain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_trm_attribution",
+      "title": "Fetch TRM Entity Attribution",
+      "description": "Identify VASP, bridge, mixer, or protocol attribution for an address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v2/attribution/{chain}/{address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chain": {
+            "type": "string",
+            "description": "Blockchain slug"
+          },
+          "address": {
+            "type": "string",
+            "description": "Wallet address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trmlabs.com",
+        "required": [
+          "chain",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

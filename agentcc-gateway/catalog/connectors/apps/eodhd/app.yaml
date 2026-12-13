@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "eodhd"
+version: "1.0.0"
+name: "EODHD Financial APIs"
+description: "Global stock prices, ETFs, fundamentals, and corporate actions across 70+ exchanges."
+vendor:
+  name: "EODHD"
+  domains:
+    - "eodhd.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "fundamentals"
+  - "finance"
+tags:
+  - "eodhd"
+  - "global-exchanges"
+  - "splits"
+  - "dividends"
+docsUrl: "https://eodhd.com/financial-apis/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://eodhd.com/financial-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

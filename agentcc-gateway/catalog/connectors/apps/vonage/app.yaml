@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "vonage"
+version: "1.0.0"
+name: "Vonage"
+description: "Global CPaaS communications API for programmable Voice, Messages, Verify 2FA, and Video."
+vendor:
+  name: "Ericsson"
+  domains:
+    - "vonage.com"
+    - "nexmo.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cpaas"
+  - "voice-api"
+  - "messaging"
+tags:
+  - "nexmo"
+  - "sms"
+  - "voice"
+  - "verify"
+docsUrl: "https://developer.vonage.com/en/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.vonage.com/en/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "smartsuite"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/smartsuite/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "SmartSuite API key"
+      help: "API credential from your SmartSuite developer settings."
+      helpUrl: "https://developers.smartsuite.com"
+  verify:
+    tool: "list_ss_solutions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.smartsuite.com"
+    format: "openapi-3"
+    sha256: "fc9c14dd13d300fc61036488f2951152f9f26631589a7c24be2af1f90d6b42dd"
+    licence: "Vendor API specification at smartsuite.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.smartsuite.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

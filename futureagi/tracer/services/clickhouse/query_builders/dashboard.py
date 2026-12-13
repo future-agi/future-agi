@@ -226,6 +226,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "model": ("spans", "model"),
     "status": ("spans", "status"),
     "service_name": ("spans", "service_name"),
+    "environment": ("spans", "environment"),
+    "release": ("spans", "release"),
     "span_kind": ("spans", "observation_type"),
     "provider": ("spans", "provider"),
     "session": ("spans", "trace_session_id"),
@@ -3480,6 +3482,8 @@ class DashboardQueryBuilder:
         "model": "model",
         "status": "status",
         "service_name": "service_name",
+        "environment": "environment",
+        "release": "release",
         "span_kind": "observation_type",
         "provider": "provider",
         "session": "toString(trace_session_id)",
@@ -3503,6 +3507,8 @@ class DashboardQueryBuilder:
         "status": "status",
         "model": "model",
         "service_name": "service_name",
+        "environment": "environment",
+        "release": "release",
         "span_kind": "observation_type",
         "provider": "provider",
         "session": "toString(trace_session_id)",
@@ -4327,11 +4333,17 @@ class DashboardQueryBuilder:
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric annotation output"
                         )
-                    json_key = "value" if output_type == "thumbs_up_down" else "text"
-                    filter_expr = (
-                        f"JSONExtract({annotation_alias}.value, '{json_key}', "
-                        "'Nullable(String)')"
-                    )
+                    if output_type == "thumbs_up_down":
+                        from tracer.services.clickhouse.query_builders.filters import (
+                            thumbs_vote_sql_expr,
+                        )
+
+                        filter_expr = thumbs_vote_sql_expr(f"{annotation_alias}.value")
+                    else:
+                        filter_expr = (
+                            f"JSONExtract({annotation_alias}.value, 'text', "
+                            "'Nullable(String)')"
+                        )
                     filter_value = _coerce_string_filter_value(val, op)
                     if output_type == "thumbs_up_down":
                         thumb_tokens = {

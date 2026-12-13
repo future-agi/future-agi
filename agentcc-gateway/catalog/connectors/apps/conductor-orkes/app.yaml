@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "conductor-orkes"
+version: "1.0.0"
+name: "Orkes Conductor"
+description: "Enterprise microservices and AI workflow orchestration powered by Conductor."
+vendor:
+  name: "Orkes"
+  domains:
+    - "orkes.io"
+    - "orkescloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "workflow-orchestration"
+  - "microservices"
+  - "durable-execution"
+tags:
+  - "orkes"
+  - "conductor"
+  - "workflows"
+  - "tasks"
+docsUrl: "https://orkes.io/content"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://orkes.io/content"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

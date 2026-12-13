@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tomorrow-io"
+version: "1.0.0"
+name: "Tomorrow.io"
+description: "Fetch hyperlocal minute forecasts, severe weather alerts, and route risk via Tomorrow.io."
+vendor:
+  name: "Tomorrow.io"
+  domains:
+    - "tomorrow.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "weather"
+  - "climate-risk"
+  - "geospatial"
+tags:
+  - "tomorrowio"
+  - "hyperlocal"
+  - "weather-alerts"
+  - "aviation"
+docsUrl: "https://docs.tomorrow.io/reference/welcome"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tomorrow.io/reference/welcome"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

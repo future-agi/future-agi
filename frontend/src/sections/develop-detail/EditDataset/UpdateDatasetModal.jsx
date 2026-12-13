@@ -2,20 +2,18 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
-import Iconify from "src/components/iconify";
 import { z } from "zod";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
@@ -104,7 +102,7 @@ const UpdateDatasetModal = ({ open, onClose }) => {
   const currentDataset = data?.find((d) => d.datasetId === dataset)?.name;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -129,9 +127,6 @@ const UpdateDatasetModal = ({ open, onClose }) => {
           <Typography color={"text.primary"} fontWeight={600} fontSize="16px">
             Update Dataset Details
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
       {currentDataset?.length && (
@@ -140,7 +135,7 @@ const UpdateDatasetModal = ({ open, onClose }) => {
           onClose={onClose}
         />
       )}
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

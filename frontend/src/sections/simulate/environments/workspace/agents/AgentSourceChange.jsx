@@ -113,7 +113,6 @@ function PromptEditor({ source, prompt, pending, held, onSave, onCancel }) {
           size="small"
           variant="contained"
           disabled={!canSave}
-          sx={{ textTransform: "none" }}
         >
           {pending ? COPY.creating : COPY.savePrompt}
         </Button>
@@ -122,7 +121,6 @@ function PromptEditor({ source, prompt, pending, held, onSave, onCancel }) {
           color="inherit"
           disabled={pending}
           onClick={onCancel}
-          sx={{ textTransform: "none" }}
         >
           {COPY.cancel}
         </Button>

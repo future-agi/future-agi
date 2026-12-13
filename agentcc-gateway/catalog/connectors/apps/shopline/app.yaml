@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shopline"
+version: "1.0.0"
+name: "SHOPLINE"
+description: "Global omnichannel ecommerce storefront and social commerce platform for APAC and Western brands."
+vendor:
+  name: "SHOPLINE"
+  domains:
+    - "shopline.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "social-commerce"
+  - "storefront"
+tags:
+  - "shopline"
+  - "storefront"
+  - "apac-commerce"
+  - "orders"
+docsUrl: "https://developer.shopline.com/docs/admin-rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.shopline.com/docs/admin-rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

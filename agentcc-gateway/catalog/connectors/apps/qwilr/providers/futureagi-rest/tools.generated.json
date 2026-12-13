@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.qwilr.com/",
+    "sha256": "42522605500d59f337cf222be93e080d6a23ec7943532be2d66cd765bec7a0b5"
+  },
+  "tools": [
+    {
+      "name": "list_qwilr_pages",
+      "title": "List Qwilr qwilr pages",
+      "description": "Retrieve a paginated list of qwilr pages from Qwilr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qwilr pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qwilr_page",
+      "title": "Get Qwilr qwilr page",
+      "description": "Fetch full details for one Qwilr qwilr page by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qwilr qwilr page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qwilr_page",
+      "title": "Create Qwilr qwilr page",
+      "description": "Create a new qwilr page record in Qwilr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Proposal page title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Base template ID"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Publish live state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qwilr_page",
+      "title": "Update Qwilr qwilr page",
+      "description": "Update fields on an existing Qwilr qwilr page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qwilr qwilr page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Proposal page title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Base template ID"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Publish live state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qwilr_page",
+      "title": "Delete Qwilr qwilr page",
+      "description": "Permanently delete a qwilr page from Qwilr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qwilr qwilr page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pricing_blocks",
+      "title": "List Qwilr pricing blocks",
+      "description": "Retrieve a paginated list of pricing blocks from Qwilr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blocks/pricing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pricing blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pricing_block",
+      "title": "Get Qwilr pricing block",
+      "description": "Fetch full details for one Qwilr pricing block by block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blocks/pricing/{block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "description": "Qwilr pricing block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pricing_block",
+      "title": "Create Qwilr pricing block",
+      "description": "Create a new pricing block record in Qwilr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/blocks/pricing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Pricing section title"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Selectable quote rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "title",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pricing_block",
+      "title": "Update Qwilr pricing block",
+      "description": "Update fields on an existing Qwilr pricing block.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/blocks/pricing/{block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "description": "Qwilr pricing block identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pricing section title"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Selectable quote rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_page_templates",
+      "title": "List Qwilr page templates",
+      "description": "Retrieve a paginated list of page templates from Qwilr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum page templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_page_template",
+      "title": "Get Qwilr page template",
+      "description": "Fetch full details for one Qwilr page template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Qwilr page template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_page_template",
+      "title": "Create Qwilr page template",
+      "description": "Create a new page template record in Qwilr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Qwilr template name"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Template tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_page_template",
+      "title": "Update Qwilr page template",
+      "description": "Update fields on an existing Qwilr page template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Qwilr page template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Qwilr template name"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Template tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acceptance_records",
+      "title": "List Qwilr acceptance records",
+      "description": "Retrieve a paginated list of acceptance records from Qwilr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/acceptances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acceptance records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acceptance_record",
+      "title": "Get Qwilr acceptance record",
+      "description": "Fetch full details for one Qwilr acceptance record by acceptance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/acceptances/{acceptance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acceptance_id": {
+            "type": "string",
+            "description": "Qwilr acceptance record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "acceptance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acceptance_record",
+      "title": "Create Qwilr acceptance record",
+      "description": "Create a new acceptance record record in Qwilr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/acceptances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Page project ID"
+          },
+          "signer_email": {
+            "type": "string",
+            "description": "Accepter email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "project_id",
+          "signer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acceptance_record",
+      "title": "Delete Qwilr acceptance record",
+      "description": "Permanently delete a acceptance record from Qwilr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/acceptances/{acceptance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acceptance_id": {
+            "type": "string",
+            "description": "Qwilr acceptance record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "acceptance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_qwilr_from_template",
+      "title": "Generate Qwilr proposal from template",
+      "description": "Populate template merge tokens and publish a personalized buyer proposal page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/create-from-template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "substitutions": {
+            "type": "object",
+            "description": "Token replacement map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "template_id",
+          "substitutions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qwilr_analytics",
+      "title": "Get Qwilr page analytics",
+      "description": "Fetch buyer views, session durations, and quote selections for a proposal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qwilr.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

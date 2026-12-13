@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "home-assistant"
+version: "1.0.0"
+name: "Home Assistant"
+description: "Inspect smart building states, call automation services, and query history in Home Assistant."
+vendor:
+  name: "Open Home Foundation"
+  domains:
+    - "home-assistant.io"
+    - "nabucasa.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "smart-home"
+  - "iot"
+  - "automation"
+tags:
+  - "home-assistant"
+  - "matter"
+  - "zigbee"
+  - "entities"
+docsUrl: "https://developers.home-assistant.io/docs/api/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.home-assistant.io/docs/api/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

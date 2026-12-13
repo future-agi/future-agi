@@ -1,0 +1,716 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.balena.io/reference/api/overview/",
+    "sha256": "f0ae7af02a1d1447ab8f804e7194ddbe0c4d9ce91d44562bbb28f267b4fb58eb"
+  },
+  "tools": [
+    {
+      "name": "list_balena_fleets",
+      "title": "List balenaCloud balena fleets",
+      "description": "Retrieve a paginated list of balena fleets from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum balena fleets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_balena_fleet",
+      "title": "Get balenaCloud balena fleet",
+      "description": "Fetch full details for one balenaCloud balena fleet by fleet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/application/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "balenaCloud balena fleet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_balena_fleet",
+      "title": "Create balenaCloud balena fleet",
+      "description": "Create a new balena fleet record in balenaCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v6/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Edge fleet name"
+          },
+          "device_type": {
+            "type": "string",
+            "description": "raspberrypi5 or jetson-orin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "app_name",
+          "device_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_balena_fleet",
+      "title": "Update balenaCloud balena fleet",
+      "description": "Update fields on an existing balenaCloud balena fleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v6/application/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "balenaCloud balena fleet identifier"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Edge fleet name"
+          },
+          "device_type": {
+            "type": "string",
+            "description": "raspberrypi5 or jetson-orin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_balena_fleet",
+      "title": "Delete balenaCloud balena fleet",
+      "description": "Permanently delete a balena fleet from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v6/application/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "balenaCloud balena fleet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_edge_nodes",
+      "title": "List balenaCloud edge nodes",
+      "description": "Retrieve a paginated list of edge nodes from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/device"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edge nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edge_node",
+      "title": "Get balenaCloud edge node",
+      "description": "Fetch full details for one balenaCloud edge node by uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/device/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "balenaCloud edge node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_edge_nodes",
+      "title": "Search balenaCloud edge nodes",
+      "description": "Search and filter balenaCloud edge nodes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/device/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for edge nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_edge_node",
+      "title": "Update balenaCloud edge node",
+      "description": "Update fields on an existing balenaCloud edge node.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v6/device/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "balenaCloud edge node identifier"
+          },
+          "device_name": {
+            "type": "string",
+            "description": "Edge device display name"
+          },
+          "should_be_running_release": {
+            "type": "integer",
+            "description": "Pinned release ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edge_node",
+      "title": "Delete balenaCloud edge node",
+      "description": "Permanently delete a edge node from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v6/device/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "balenaCloud edge node identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fleet_releases",
+      "title": "List balenaCloud fleet releases",
+      "description": "Retrieve a paginated list of fleet releases from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/release"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_release",
+      "title": "Get balenaCloud fleet release",
+      "description": "Fetch full details for one balenaCloud fleet release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/release/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "balenaCloud fleet release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleet_release",
+      "title": "Update balenaCloud fleet release",
+      "description": "Update fields on an existing balenaCloud fleet release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v6/release/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "balenaCloud fleet release identifier"
+          },
+          "is_final": {
+            "type": "boolean",
+            "description": "Promote draft release to final"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_env_vars",
+      "title": "List balenaCloud device env vars",
+      "description": "Retrieve a paginated list of device env vars from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/device_environment_variable"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device env vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_env_var",
+      "title": "Get balenaCloud device env var",
+      "description": "Fetch full details for one balenaCloud device env var by var_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/device_environment_variable/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "balenaCloud device env var identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_device_env_var",
+      "title": "Create balenaCloud device env var",
+      "description": "Create a new device env var record in balenaCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v6/device_environment_variable"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "integer",
+            "description": "Target edge device ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable string value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "device",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_device_env_var",
+      "title": "Update balenaCloud device env var",
+      "description": "Update fields on an existing balenaCloud device env var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v6/device_environment_variable/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "balenaCloud device env var identifier"
+          },
+          "device": {
+            "type": "integer",
+            "description": "Target edge device ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable string value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_device_env_var",
+      "title": "Delete balenaCloud device env var",
+      "description": "Permanently delete a device env var from balenaCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v6/device_environment_variable/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "balenaCloud device env var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_edge_node",
+      "title": "Reboot balenaCloud edge device",
+      "description": "Send a Supervisor reboot command to an online balenaOS edge gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v6/supervisor/v1/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "32-char balena device UUID"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Override update locks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_supervisor_state",
+      "title": "Inspect balena Supervisor state",
+      "description": "Query running container images, download progress, and CPU temperature.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v6/device/{uuid}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "balena device UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.balena-cloud.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

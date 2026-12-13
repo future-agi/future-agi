@@ -35,7 +35,6 @@ import {
   approvedModelsOf,
   blockerOf,
   costLimitOf,
-  countsLine,
   excludedWithoutSubGoalNote,
   heldBackNote,
   initialAllowedModels,
@@ -45,10 +44,13 @@ import {
   seenModelsOf,
   tracesUnreadable,
   guardsError,
+  isBelowScenariosMin,
+  launchBlockNotice,
   launchError,
   modelKeyOf,
   mustPassSummaryLine,
   reviewSentence,
+  scenariosSummaryLine,
   testSplitKeys,
   variationsNote,
 } from "./launchFormView";
@@ -125,19 +127,13 @@ SetupFrame.propTypes = {
 };
 
 // The footer's note, then any next step, Cancel, and the one primary action.
-export function SetupFooter({
-  note,
-  emphasis = false,
-  before,
-  onCancel,
-  children,
-}) {
+export function SetupFooter({ note, before, onCancel, children }) {
   return (
     <>
       <Typography
         sx={{
           typography: "s3",
-          color: emphasis ? "text.primary" : "text.tertiary",
+          color: "text.tertiary",
           flex: 1,
         }}
       >
@@ -154,7 +150,6 @@ export function SetupFooter({
 
 SetupFooter.propTypes = {
   note: PropTypes.node,
-  emphasis: PropTypes.bool,
   before: PropTypes.node,
   onCancel: PropTypes.func.isRequired,
   children: PropTypes.node,
@@ -403,6 +398,29 @@ export function LaunchFixSetup({
     options.must_pass_summary,
     protectedKeys.length,
   );
+  const fixableScenarios = options.scenarios.filter(
+    (s) => s.failing_sub_goals.length > 0,
+  );
+  const tooFewTargets = isBelowScenariosMin(targets.length, limits);
+  const blockNotice = launchBlockNotice({
+    blockedReason,
+    error,
+    targets,
+    fixableScenarios,
+    limits,
+    testKeys: testSplitKeys(options),
+    excludedWithoutSubGoalCount: options.excluded_without_sub_goal_count ?? 0,
+  });
+  const scenariosSummary = scenariosSummaryLine(
+    targets.length,
+    protectedKeys.length,
+    limits,
+    heldBack,
+  );
+  let footerNote = LAUNCH_NOTE;
+  if (blockNotice) {
+    footerNote = next ? null : "Resolve the issue above to run Epoch.";
+  }
   const startDisabled = !!blockedReason || !!error || launch.isPending;
   // No agent when neither the run nor its environment has an agent version: the
   // refusal says what to do, and there is no version to name.
@@ -462,8 +480,7 @@ export function LaunchFixSetup({
       }
       footer={
         <SetupFooter
-          note={blockedReason || error || LAUNCH_NOTE}
-          emphasis={!!(blockedReason || error)}
+          note={footerNote}
           onCancel={onClose}
           before={
             next ? (
@@ -486,20 +503,40 @@ export function LaunchFixSetup({
       }
     >
       {leadBox}
-      <Typography sx={{ typography: "s2", mb: 1.5 }}>
-        {reviewSentence({
-          targets: targets.length,
-          protectedCount: protectedKeys.length,
-          surfaces,
-          all: options.surfaces,
-          budget,
-          minutes,
-        })}
-      </Typography>
+      {blockNotice ? (
+        <Alert
+          severity="warning"
+          role="status"
+          data-testid="epoch-launch-blocked"
+          sx={{ mb: 1.5 }}
+        >
+          <AlertTitle>{blockNotice.title}</AlertTitle>
+          <Typography sx={{ typography: "s2", color: "inherit" }}>
+            {blockNotice.message}
+          </Typography>
+          {blockNotice.hint ? (
+            <Typography sx={{ typography: "s2", color: "inherit", mt: 0.5 }}>
+              {blockNotice.hint}
+            </Typography>
+          ) : null}
+        </Alert>
+      ) : (
+        <Typography sx={{ typography: "s2", mb: 1.5 }}>
+          {reviewSentence({
+            targets: targets.length,
+            protectedCount: protectedKeys.length,
+            surfaces,
+            all: options.surfaces,
+            budget,
+            minutes,
+          })}
+        </Typography>
+      )}
       {diagnosisUnavailable && (
         <Typography sx={{ typography: "s2", color: "text.secondary", mb: 1.5 }}>
-          No completed diagnosis is available for this run. You can still start
-          an epoch.
+          {blockNotice
+            ? "No completed diagnosis is available for this run."
+            : "No completed diagnosis is available for this run. You can still start an epoch."}
         </Typography>
       )}
       {/* The decisions; the rest waits under More settings. */}
@@ -519,12 +556,7 @@ export function LaunchFixSetup({
             columnGap={1}
           >
             <Typography sx={{ typography: "s2" }}>
-              {countsLine(
-                targets.length,
-                protectedKeys.length,
-                limits,
-                heldBack,
-              )}
+              {scenariosSummary}
             </Typography>
             <Link
               component="button"
@@ -554,7 +586,7 @@ export function LaunchFixSetup({
               {excludedNote}
             </Typography>
           ) : null}
-          {heldBack.pending && targets.length ? (
+          {!tooFewTargets && heldBack.pending && targets.length ? (
             <Typography
               sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
               data-testid="epoch-held-back"

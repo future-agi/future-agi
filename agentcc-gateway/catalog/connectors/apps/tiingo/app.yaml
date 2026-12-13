@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tiingo"
+version: "1.0.0"
+name: "Tiingo"
+description: "Developer-friendly EOD stock pricing, IEX intraday feeds, crypto quotes, and tagged financial news."
+vendor:
+  name: "Tiingo"
+  domains:
+    - "tiingo.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "quant"
+  - "finance"
+tags:
+  - "tiingo"
+  - "iex"
+  - "eod-prices"
+  - "financial-news"
+docsUrl: "https://www.tiingo.com/documentation/general/overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.tiingo.com/documentation/general/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

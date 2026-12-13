@@ -34,7 +34,7 @@ const SetupObsabilityInApplication = ({ setCurrentLabel }) => {
         <Button
           variant="text"
           size="small"
-          sx={{ color: "text.disabled" }}
+          sx={{ color: "text.secondary" }}
           onClick={() => setCurrentLabel("inviteTeamMembers")}
         >
           Skip
@@ -62,7 +62,7 @@ const SetupObsabilityInApplication = ({ setCurrentLabel }) => {
           handleOnDocsClicked("get_started_observe_demo_modal");
         }}
         viewDocTitle="View docs"
-        buttonTitle="Start experimenting"
+        buttonTitle="Start observing"
         buttonAction={handleClose}
         videoComponent={
           <div
