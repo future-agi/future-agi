@@ -17,6 +17,7 @@ vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "default", managedOffered: true }),
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: null }),
   useProviderHealth: () => ({
     data: state.providers,
     isLoading: state.loading,

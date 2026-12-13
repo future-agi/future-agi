@@ -68,7 +68,7 @@ export default function RunsChip({
           ))}
         </Box>
         <span>{short ? text.split(" · ")[0] : text}</span>
-        <Iconify icon="mdi:chevron-down" width={14} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={14} />
       </ButtonBase>
       <Popover
         open={open}

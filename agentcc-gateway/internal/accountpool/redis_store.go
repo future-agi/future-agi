@@ -625,3 +625,103 @@ func (s *RedisStore) SweepExpiredPending(now time.Time) int {
 	}
 	return int(n)
 }
+
+func (s *RedisStore) quotaDayKey(accountID, dayKey string) string {
+	return s.prefix + "quota:day:" + accountID + ":" + dayKey
+}
+
+func (s *RedisStore) quotaMonthKey(accountID, monthKey string) string {
+	return s.prefix + "quota:month:" + accountID + ":" + monthKey
+}
+
+// IncrementQuotaUsage atomically increments daily token and monthly USD usage in Redis
+// so caps are enforced consistently across all gateway replicas and restarts.
+func (s *RedisStore) IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+
+	var daily int64
+	if dayKey != "" {
+		k := s.quotaDayKey(accountID, dayKey)
+		var err error
+		if tokens > 0 {
+			daily, err = s.rdb.IncrBy(ctx, k, tokens).Result()
+			if err == nil {
+				_ = s.rdb.Expire(ctx, k, 48*time.Hour).Err()
+			}
+		} else {
+			daily, err = s.rdb.Get(ctx, k).Int64()
+			if errors.Is(err, redis.Nil) {
+				err = nil
+			}
+		}
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+
+	var monthly float64
+	if monthKey != "" {
+		k := s.quotaMonthKey(accountID, monthKey)
+		var err error
+		if usd > 0 {
+			monthly, err = s.rdb.IncrByFloat(ctx, k, usd).Result()
+			if err == nil {
+				_ = s.rdb.Expire(ctx, k, 35*24*time.Hour).Err()
+			}
+		} else {
+			monthly, err = s.rdb.Get(ctx, k).Float64()
+			if errors.Is(err, redis.Nil) {
+				err = nil
+			}
+		}
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+	return daily, monthly, true
+}
+
+// GetQuotaUsage reads the shared daily token and monthly USD usage counters from Redis.
+func (s *RedisStore) GetQuotaUsage(accountID, dayKey, monthKey string) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+
+	var daily int64
+	if dayKey != "" {
+		v, err := s.rdb.Get(ctx, s.quotaDayKey(accountID, dayKey)).Int64()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return 0, 0, false
+		}
+		daily = v
+	}
+	var monthly float64
+	if monthKey != "" {
+		v, err := s.rdb.Get(ctx, s.quotaMonthKey(accountID, monthKey)).Float64()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return 0, 0, false
+		}
+		monthly = v
+	}
+	return daily, monthly, true
+}
+
+// DeleteQuotaUsage cleans up current-window quota keys for a deleted account.
+func (s *RedisStore) DeleteQuotaUsage(accountID string) {
+	if accountID == "" {
+		return
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	now := time.Now().UTC()
+	_ = s.rdb.Del(ctx,
+		s.quotaDayKey(accountID, now.Format("2006-01-02")),
+		s.quotaMonthKey(accountID, now.Format("2006-01")),
+	).Err()
+}
