@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { request, test, expect, type APIRequestContext, type TestInfo } from '@playwright/test';
 
 // Code-executor network-on mode (decision 14): a code eval reaches public HTTPS
-// hosts and nothing internal. Layer 1 is an nftables table in the executor's
-// network namespace that matches the jail uid; layer 3 is the resolve-then-connect
-// guard in the Python prelude and the JavaScript preload.
+// hosts and nothing internal. The boundary is layer 1: each run's own network
+// namespace, whose only way out is the forward filter of the nftables table in
+// the executor's namespace. The resolve-then-connect guard in the Python prelude
+// and the JavaScript preload is an aid that gives a clear early error.
 //
 // The stack's own executor keeps network off and is left as it is. This spec runs
 // the same image as a second, spec-owned, privileged container with
@@ -38,8 +39,14 @@ const CANARY_NAME = 'canary.egress.test';
 const EXECUTOR_PORT = 8060;
 // An IPv6 loopback listener the spec starts inside the executor container.
 const LOOPBACK6_PORT = 18061;
-// /health fields of a network-on executor: layer 1's table is loaded before it serves.
-const GUARD_HEALTH = { network_guard: 'nftables', network_table_loaded: true };
+// /health fields of a network-on executor: layer 1's table is loaded and each run
+// gets a network namespace of its own, forwarded through it, before it serves.
+const GUARD_HEALTH = {
+  network_guard: 'nftables',
+  network_table_loaded: true,
+  network_isolation: 'per-run-netns',
+  network_forwarding: true,
+};
 
 // Probes shared by every Python case. Each returns {ok, stage, ...}; ok is true
 // only when the connection opened or the datagram was sent.
@@ -371,8 +378,9 @@ test.beforeAll(async ({}, testInfo) => {
   const dnsIp = containerIp(n.dns, n.pub);
   await expect.poll(() => logs(n.dns), { timeout: 30_000 }).toContain('egress DNS listening');
 
-  // The jail shares the container's /etc/resolv.conf, so every lookup an eval
-  // makes goes to the stub, the one address CODE_EXECUTOR_DNS_IP allows on port 53.
+  // Each jail gets a resolv.conf naming CODE_EXECUTOR_DNS_IP, the stub, the one
+  // address its forward filter allows on port 53; the container's own lookups
+  // (the control probes) use this mounted file, which names the same stub.
   resolvDir = mkdtempSync(join(tmpdir(), 'e2e-egress-'));
   const resolv = join(resolvDir, 'resolv.conf');
   writeFileSync(resolv, `nameserver ${dnsIp}\n`, { mode: 0o644 });

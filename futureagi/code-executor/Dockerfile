@@ -9,11 +9,12 @@
 #   3. rlimits: address space, CPU time, open files, and file size for Python
 #   4. A wall-clock time limit
 # There is no seccomp filter. With CODE_EXECUTOR_ALLOW_NETWORK off (the
-# default) each run gets a new, empty network namespace. On, a run shares the
-# container's network (-N), and server.py first loads the nftables table
-# inet codeexec, without which it does not start: the jail's uid then reaches
-# public IPv4 addresses on CODE_EXECUTOR_EGRESS_PORTS and DNS on one resolver
-# only, never loopback or IPv6.
+# default) each run gets a new, empty network namespace. On, each run gets a
+# network namespace of its own, joined to the container's by a veth pair and
+# routed through the forward filter of the nftables table inet codeexec that
+# server.py loads at start (it does not start without the table and working
+# per-run namespaces): public IPv4 addresses on CODE_EXECUTOR_EGRESS_PORTS and
+# DNS to one resolver only, never the container itself, another run or IPv6.
 #
 # System packages, the nsjail build and the sandbox Python libs live in
 # Dockerfile.base, published as futureagi/code-executor-base by
@@ -28,6 +29,20 @@
 ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.3
 FROM ${CODE_EXECUTOR_BASE}
 
+# Network access for runs (CODE_EXECUTOR_ALLOW_NETWORK): nft loads the table,
+# ip and conntrack set up and clear each run's network namespace, and nsenter
+# and setpriv (util-linux) start nsjail inside it. Installed here rather than
+# in Dockerfile.base, so the published base needs no new version. The build
+# fails, not the server's start, when one of them is missing.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nftables iproute2 conntrack \
+    && rm -rf /var/lib/apt/lists/* \
+    && nft --version >/dev/null \
+    && ip -V >/dev/null \
+    && conntrack --version >/dev/null \
+    && nsenter --version >/dev/null \
+    && setpriv --version >/dev/null
+
 # config/python.cfg is not read: server.py passes nsjail flags (see above).
 COPY config/ /sandbox/config/
 COPY server.py /sandbox/server.py
@@ -38,8 +53,10 @@ EXPOSE 8060
 
 # Runs as root (https://docs.futureagi.com/docs/self-hosting/images#users):
 # nsjail needs it, with `privileged: true`, to
-# create the namespaces and cgroups of each jail, and to load the nftables
-# table when CODE_EXECUTOR_ALLOW_NETWORK is on. server.py runs nsjail with
+# create the namespaces and cgroups of each jail, and, when
+# CODE_EXECUTOR_ALLOW_NETWORK is on, to load the nftables table, switch on
+# IPv4 forwarding and create each run's network namespace and veth pair.
+# server.py runs nsjail with
 # command-line flags, not config/python.cfg, so evaluated code runs inside
 # the jail as uid 65534 (CODE_EXECUTOR_JAIL_UID) with every capability
 # dropped and without a seccomp filter, with no network unless
@@ -50,7 +67,9 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD ["python", "-I", "-S", "-c", "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8060/health', timeout=5).close()"]
 # Run the HTTP API server
-CMD ["gunicorn", "--bind", "0.0.0.0:8060", "--workers", "4", "--timeout", "60", "server:app"]
+# --timeout 90: a run may take 60 s (MAX_TIMEOUT), nsjail is given 5 s more,
+# and a network-on run's namespace is set up and removed around it.
+CMD ["gunicorn", "--bind", "0.0.0.0:8060", "--workers", "4", "--timeout", "90", "server:app"]
 
 # Image metadata (TESTING.md › Image conventions). Declared last: a new version, commit or
 # build time changes the image config only, never a cached layer.

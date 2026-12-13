@@ -150,7 +150,9 @@ services:
   # Each code eval gets a network namespace of its
   # own with no network unless CODE_EXECUTOR_ALLOW_NETWORK is true (not set
   # here); then it may reach public IPv4 addresses on TCP 80 and 443 only,
-  # never private, loopback, link-local or metadata addresses, or IPv6.
+  # never private, loopback, link-local or metadata addresses, the executor,
+  # another eval, or IPv6. An eval cannot reach Docker's DNS at 127.0.0.11,
+  # so set CODE_EXECUTOR_DNS_IP too (e.g. 1.1.1.1).
   # A service added in an override file that calls code-executor
   # must list both networks: [default, executor].
   code-executor:

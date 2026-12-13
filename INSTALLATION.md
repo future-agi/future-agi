@@ -479,11 +479,17 @@ eval is trusted with the data, such as a laptop or a single team. For installs
 shared by people who must not trust one another, set
 `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
 then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. nsjail still allows network
-access, and in Standalone the sandbox shares the Compose network with Postgres
-and ClickHouse, so keep code-eval authorship to people you trust with the
-databases on any install that holds sensitive data. (Distributed's
-`code-executor` is on a network of its own; see below.)
+the filesystem. It needs privileged containers. Each run also gets a network
+namespace of its own with no network at all, so it reaches none of the
+services on the Compose network. To let code evals reach the internet, set
+`CODE_EXECUTOR_ALLOW_NETWORK=true` on the `code-executor` service (for
+example in `docker-compose.override.yml`): each run then reaches public IPv4
+addresses on TCP 80 and 443 and DNS on one resolver, through a filter in the
+executor, and nothing on the Compose network, the executor itself or another
+run. A run's namespace cannot reach Docker's embedded DNS (127.0.0.11), so
+also set `CODE_EXECUTOR_DNS_IP` to a resolver that is not on loopback, such
+as `1.1.1.1`; the executor does not start with network on without one.
+(Distributed's `code-executor` is on a network of its own; see below.)
 
 ### Distributed (at scale)
 

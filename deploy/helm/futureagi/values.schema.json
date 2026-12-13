@@ -2997,7 +2997,7 @@
         },
         "allowNetwork": {
           "type": "boolean",
-          "description": "[CODE_EXECUTOR_ALLOW_NETWORK] let eval code connect to public IPv4 addresses on TCP ports 80 and 443. Off (default): eval code has no network, and the sandbox's NetworkPolicy allows only DNS to the cluster's DNS pods (`dnsSelector`). On needs `networkPolicy.clusterCIDRs`: private, loopback, link-local, reserved and cloud metadata addresses, the cluster's pod and service CIDRs and all of IPv6 stay out of reach, in the sandbox and in its NetworkPolicy."
+          "description": "[CODE_EXECUTOR_ALLOW_NETWORK] let eval code connect to public IPv4 addresses on TCP ports 80 and 443. Off (default): eval code has no network, and the sandbox's NetworkPolicy allows only DNS to the cluster's DNS pods (`dnsSelector`). On needs `networkPolicy.clusterCIDRs`: private, loopback, link-local, reserved and cloud metadata addresses, the cluster's pod and service CIDRs and all of IPv6 stay out of reach, in the sandbox and in its NetworkPolicy. The sandbox's own filter applies on every cluster; the NetworkPolicy takes effect only where the cluster enforces NetworkPolicy (for example GKE Dataplane V2 or the network policy add-on)."
         },
         "dnsSelector": {
           "type": "object",
