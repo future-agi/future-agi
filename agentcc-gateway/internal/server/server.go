@@ -2256,8 +2256,8 @@ func (s *Server) releaseRegistries() {
 // configA2ARegistry is the registry of the A2A agents the operator's config
 // file names. Like the config-file guardrail rules, they are the operator's own
 // and keep a plain client: an in-cluster http:// or private agent is reached,
-// and a task may run for the client's full 120 s. The egress guard
-// (Registry.SetEgress) is for agents a caller can name.
+// and a task may run for the client's full 120 s. No production path sets
+// Registry.SetEgress: org configs do not add agents to this registry.
 func configA2ARegistry(cfg config.A2AConfig) *a2a.Registry {
 	agentConfigs := make(map[string]a2a.AgentConfig, len(cfg.Agents))
 	for name, agentCfg := range cfg.Agents {

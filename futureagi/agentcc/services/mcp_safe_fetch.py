@@ -66,14 +66,19 @@ _FORBIDDEN = tuple(
         "0.0.0.0/8",
         "169.254.0.0/16",
         "224.0.0.0/4",
+        "240.0.0.0/4",
         "255.255.255.255/32",
         "::/128",
+        "100::/64",
         "fe80::/10",
         "ff00::/8",
         "100.100.100.200/32",
+        "fd00:ec2::/32",
         "fd00:ec2::254/128",
+        "fd00:c1::a9fe:a9fe/128",
         "fd20:ce::254/128",
         "168.63.129.16/32",
+        "64:ff9b:1::/48",
     )
 )
 _LOOPBACK = tuple(ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128"))
@@ -85,9 +90,11 @@ _PRIVATE = tuple(
         "192.168.0.0/16",
         "100.64.0.0/10",
         "fc00::/7",
+        "fec0::/10",
     )
 )
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_SIIT = ipaddress.ip_network("::ffff:0:0:0/96")
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 _IPV6_SPECIAL = ipaddress.ip_network("::/127")
 
@@ -402,9 +409,10 @@ def _classify_address(ip) -> str:
 
 
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
-    """netguard's embeddedIPv4: NAT64's well-known prefix, 6to4, Teredo (both
-    addresses) and IPv4-compatible (not ``::`` or ``::1``)."""
-    if ip in _NAT64:
+    """netguard's embeddedIPv4: NAT64's well-known prefix, SIIT-translated
+    (``::ffff:0:a.b.c.d``), 6to4, Teredo (both addresses) and IPv4-compatible
+    (not ``::`` or ``::1``)."""
+    if ip in _NAT64 or ip in _SIIT:
         return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
     if ip.sixtofour is not None:
         return [ip.sixtofour]

@@ -170,6 +170,17 @@ def test_localhost_resolving_to_a_listed_loopback_address_can_be_saved(
         ("0.0.0.0/0", "http://169.254.169.254/latest/meta-data/"),
         ("fe80::/10", "https://[fe80::1]/mcp"),
         ("0.0.0.0/0", "http://metadata.google.internal/computeMetadata/v1/"),
+        # Metadata services inside ranges an operator can list (netguard.go).
+        ("fc00::/7", "http://[fd00:ec2::254]/latest/meta-data/"),
+        ("fc00::/7", "http://[fd00:ec2::1]/mcp"),
+        ("fc00::/7", "http://[fd00:c1::a9fe:a9fe]/mcp"),
+        ("::/0", "http://[fd00:c1::a9fe:a9fe]/mcp"),
+        ("100.64.0.0/10", "http://100.100.100.200/latest/meta-data/"),
+        ("0.0.0.0/0", "http://240.0.0.1/mcp"),
+        ("::/0", "http://[100::1]/mcp"),
+        ("::/0", "http://[64:ff9b:1::a9fe:a9fe]/mcp"),
+        # SIIT-translated 169.254.169.254.
+        ("::/0", "http://[::ffff:0:a9fe:a9fe]/mcp"),
     ],
 )
 def test_an_address_the_list_does_not_open_is_still_rejected(monkeypatch, allow, url):
@@ -191,6 +202,46 @@ def test_one_unlisted_address_among_listed_ones_is_rejected(monkeypatch):
         )
 
     assert reason is not None
+
+
+def test_a_listed_name_resolving_to_a_metadata_address_is_rejected(monkeypatch):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "mcp.lan")
+
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo",
+        return_value=_answers("169.254.169.254"),
+    ):
+        reason = mcp_settings_error({"servers": {"lan": {"url": "http://mcp.lan/mcp"}}})
+
+    assert reason is not None
+
+
+def test_a_listed_unique_local_address_can_be_saved(monkeypatch):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "fc00::/7")
+
+    reason = mcp_settings_error({"servers": {"lan": {"url": "http://[fd12::5]/mcp"}}})
+
+    assert reason is None
+
+
+def test_ipv6_answers_with_a_zone_are_checked_by_their_address(monkeypatch):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "fc00::/7")
+    answers = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fd12::5%eth0", 0, 0, 2)),
+    ]
+
+    with patch("agentcc.services.url_safety.socket.getaddrinfo", return_value=answers):
+        listed = mcp_settings_error(
+            {"servers": {"lan": {"url": "http://mcp6.lan/mcp"}}}
+        )
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "10.0.0.0/8")
+    with patch("agentcc.services.url_safety.socket.getaddrinfo", return_value=answers):
+        unlisted = mcp_settings_error(
+            {"servers": {"lan": {"url": "http://mcp6.lan/mcp"}}}
+        )
+
+    assert listed is None
+    assert unlisted is not None
 
 
 def test_org_config_serializer_saves_a_listed_lan_mcp_server(monkeypatch):
