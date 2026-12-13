@@ -3327,6 +3327,108 @@ export interface GatewayHealthErrorResponseApi {
   details?: GatewayHealthErrorResponseApiDetails;
 }
 
+export type GatewayMCPPromptGetRequestApiArguments = { [key: string]: string };
+
+export interface GatewayMCPPromptGetRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  name: string;
+  arguments?: GatewayMCPPromptGetRequestApiArguments;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiSize = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiResource = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiAnnotations = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiIcons = { [key: string]: unknown };
+
+export interface GatewayMCPPromptContentPartApi {
+  /** @minLength 1 */
+  type: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
+  uri?: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  /** Any valid JSON value. */
+  size?: GatewayMCPPromptContentPartApiSize;
+  /** Any valid JSON value. */
+  resource?: GatewayMCPPromptContentPartApiResource;
+  /** Any valid JSON value. */
+  annotations?: GatewayMCPPromptContentPartApiAnnotations;
+  /** Any valid JSON value. */
+  icons?: GatewayMCPPromptContentPartApiIcons;
+}
+
+export interface GatewayMCPPromptMessageApi {
+  /** @minLength 1 */
+  role: string;
+  content: GatewayMCPPromptContentPartApi;
+}
+
+export interface GatewayMCPPromptGetResultApi {
+  description?: string;
+  messages?: GatewayMCPPromptMessageApi[];
+  error?: string;
+  server_id?: string;
+  code?: string;
+  duration_ms?: number;
+}
+
+export interface GatewayMCPPromptGetResponseApi {
+  status: boolean;
+  result: GatewayMCPPromptGetResultApi;
+}
+
+export interface GatewayMCPResourceReadRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  uri: string;
+}
+
+export interface GatewayMCPResourceContentApi {
+  /** @minLength 1 */
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface GatewayMCPResourceReadResultApi {
+  contents?: GatewayMCPResourceContentApi[];
+  error?: string;
+  server_id?: string;
+  code?: string;
+  duration_ms?: number;
+}
+
+export interface GatewayMCPResourceReadResponseApi {
+  status: boolean;
+  result: GatewayMCPResourceReadResultApi;
+}
+
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
