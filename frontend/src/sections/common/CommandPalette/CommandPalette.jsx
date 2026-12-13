@@ -176,7 +176,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
       }}
     >
       <Iconify
-        icon={cmd.icon ?? "mdi:chevron-right"}
+        icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
         width={18}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
@@ -436,7 +436,7 @@ export default function CommandPalette({ host = "app" }) {
           group: "Glossary",
           label: `What does “${entry.label}” mean?`,
           hint: entry.short,
-          icon: "mdi:book-open-variant",
+          icon: "solar:book-2-linear",
           run: () => openSheet({ tab: "glossary", query: entry.label }),
         }),
       );
@@ -485,7 +485,7 @@ export default function CommandPalette({ host = "app" }) {
             id: "falcon.askText",
             group: "Falcon",
             label: `Ask Falcon: “${q}”`,
-            icon: "mdi:creation-outline",
+            icon: "solar:stars-minimalistic-linear",
             run: () => askFalcon(q),
           },
         ],
@@ -618,7 +618,7 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="mdi:magnify" width={20} />
+              <Iconify icon="solar:magnifer-linear" width={20} />
             </InputAdornment>
           }
           endAdornment={
@@ -628,7 +628,7 @@ export default function CommandPalette({ host = "app" }) {
                 onClick={close}
                 sx={{ mr: 1, width: 44, height: 44 }}
               >
-                <Iconify icon="mdi:close" width={20} />
+                <Iconify icon="solar:close-linear" width={20} />
               </IconButton>
             ) : (
               <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
