@@ -12,12 +12,14 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import OrgApiKey
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HostedHarnessJob,
+    SimulateEvalConfig,
 )
 from simulate.models import TestExecution as Execution
 from simulate.models.harness_versioning import (
@@ -823,6 +825,50 @@ class TestVerifyApi:
         specs.assert_called_once_with(run.run_test_id)
         assert outcome.call_count == 1
         assert (result["passed"], result["failed"]) == (0, 1)
+
+    @pytest.mark.parametrize(
+        ("required_rule", "held_sub_goal", "expected"),
+        [
+            (True, True, (0, 0, 1)),
+            (True, False, (0, 1, 1)),
+            (False, True, (1, 0, 1)),
+        ],
+    )
+    def test_skipped_required_eval_does_not_count_held_back_trial_as_passed(
+        self, settings, environment, required_rule, held_sub_goal, expected
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        run = _verify(environment, _second_agent(environment), trials=1)
+        template = EvalTemplate.objects.create(
+            name="Coherence",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        required = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test_id=run.run_test_id,
+            config={"required": True},
+        )
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(
+            call, execution.source_scenario.scenario_key, {"refunded": held_sub_goal}
+        )
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "passed" if held_sub_goal else "failed",
+        }
+        call.eval_outputs = {
+            str(required.id): {"status": "skipped", "skipped": True, "output": None}
+        }
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        result = verify_result(run)
+
+        assert (result["passed"], result["failed"], result["total"]) == expected
 
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
@@ -1663,6 +1709,49 @@ class TestWhatACodingAgentReads:
         assert reasons == {job.json()["status"]["failure"]["person_message"]}
         run.refresh_from_db()
         assert run.failure["message"] == raw
+
+    def test_a_run_that_fails_to_install_its_agent_fails_every_call_with_a_reason(
+        self, api_client, environment, keys
+    ):
+        created = _as(
+            api_client,
+            keys.user,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": _suite_keys(environment)[:2], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="person-run-install-egress",
+        )
+        assert created.status_code == 202, created.content
+        raw = (
+            "this run installs its agent's packages, which needs 21 egress domains; "
+            "the sandbox provider allows 20"
+        )
+        run = HostedHarnessJob.no_workspace_objects.get(id=created.json()["job_id"])
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "agent_install_egress",
+            "message": raw,
+        }
+        run.save(update_fields=["state", "failure", "updated_at"])
+
+        project_terminal_job_onto_run(run, timezone.now())
+
+        execution = Execution.no_workspace_objects.get(
+            id=created.json()["test_execution_id"]
+        )
+        calls = list(CallExecution.objects.filter(test_execution_id=execution.id))
+        assert calls
+        assert {call.status for call in calls} == {CallExecution.CallStatus.FAILED}
+        reasons = {call.ended_reason for call in calls}
+        assert reasons == {raw}
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
+        # The run's own error reads the same words.
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == raw
 
     def test_its_result_rows_name_each_failure_s_domain_and_code(
         self, api_client, environment, keys

@@ -1,7 +1,7 @@
 import copy
 import json
+import re
 import time
-import traceback
 import uuid
 from decimal import Decimal
 
@@ -9,7 +9,9 @@ import structlog
 from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
+from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -18,6 +20,7 @@ from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
+from model_hub.services.provider_key_auth import ProviderKeyRejectedError
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -41,8 +44,8 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -50,10 +53,59 @@ logger = structlog.get_logger(__name__)
 # run was checked against (``run_eval_func``'s ``playground_call_id``).
 PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 
+# The reason a failed run records when it failed for any reason other than a
+# setup error below. The judge runner's exception text can quote a provider's
+# reply, so it is never recorded or logged; the log names the error class.
+EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
+
+# Setup errors whose text is always the backend's own and says what to change
+# (the views show it as it is), so a failed run records that text.
+_SETUP_ERRORS = (
+    EvalConfigError,
+    CodeEvalSetupError,
+    UnavailableModelError,
+    MissingProviderKeyError,
+    ProviderKeyRejectedError,
+    ServingUnavailableError,
+)
+
+# The agent evaluator refuses a mapping that lacks a required input with a
+# ValueError in exactly this shape. It names only the template's and the
+# mapping's keys, never their values, and says what to change, so a failed run
+# records it. Only a whole message of this shape counts, and every key in it
+# must be a plain identifier.
+_INPUT_KEY = r"[A-Za-z_][A-Za-z0-9_]*"
+_INPUT_KEY_LIST = rf"\[(?:'{_INPUT_KEY}'(?:, '{_INPUT_KEY}')*)?\]"
+MISSING_INPUT_MESSAGE = re.compile(
+    rf"Missing required input\(s\) for eval: {_INPUT_KEY}(?:, {_INPUT_KEY})*\. "
+    rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
+    rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
+    r"in this evaluator's variable mapping\."
+)
+
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+
+
+def failed_evaluation_reason(error: BaseException) -> str:
+    """The reason recorded for a run that failed with ``error``.
+
+    A failed Jev run gets its fixed text, and a setup error or a missing input
+    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
+    its own text.
+    """
+    from tfc.ee_gates import jev_error_message
+
+    jev_message = jev_error_message(error)
+    if jev_message is not None:
+        return jev_message
+    if isinstance(error, _SETUP_ERRORS):
+        return str(error)
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+        return str(error)
+    return EVALUATION_FAILED_REASON
 
 
 def _canonical_playground_output(
@@ -700,15 +752,13 @@ def run_eval_func(
     except Exception as e:
         try:
             if api_call_log_row:
-                from tfc.ee_gates import jev_error_message
-
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 current_config = json.loads(api_call_log_row.config)
                 current_config.update(
                     {
                         "output": {
                             "output": None,
-                            "reason": jev_error_message(e) or str(e),
+                            "reason": failed_evaluation_reason(e),
                         },
                         "mappings": mappings,
                         "required_keys": list(mappings.keys()),
@@ -716,9 +766,14 @@ def run_eval_func(
                 )
                 api_call_log_row.config = json.dumps(current_config, default=str)
                 api_call_log_row.save()
-        except Exception as exc:
-            logger.exception(f"Error updating api call log row status: {str(exc)}")
-            pass
+        except Exception as exc:  # noqa: BLE001 - best-effort record of a failure
+            # Raised while handling the run's failure: a rendered traceback
+            # would quote the run's exception too, so log classes and frames.
+            logger.error(
+                "evaluation_failure_not_recorded",
+                error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
+            )
 
         if isinstance(e, UnavailableModelError):
             # A saved model retired from the catalog is the user's to replace,
@@ -728,12 +783,18 @@ def run_eval_func(
                 error_type=type(e).__name__,
                 model=e.model_name,
             )
-        elif isinstance(e, (EvalConfigError, MissingProviderKeyError)):
+        elif isinstance(
+            e, (EvalConfigError, MissingProviderKeyError, ProviderKeyRejectedError)
+        ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
         else:
-            logger.exception(f"Error running evaluation: {str(e)}")
+            logger.error(
+                "evaluation_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         raise e
 
 
@@ -896,17 +957,21 @@ def process_eval_for_single_row(
             "error_code": error.code,
         }
     except Exception as e:
+        reason = failed_evaluation_reason(e)
         try:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             current_config = json.loads(api_call_log_row.config)
-            current_config.update({"output": {"output": None, "reason": str(e)}})
+            current_config.update({"output": {"output": None, "reason": reason}})
             api_call_log_row.config = json.dumps(current_config, default=str)
             api_call_log_row.save()
         except Exception:
             pass
-        traceback.print_exc()
-        response = {"reason": get_specific_error_message(e), "output_type": "reason"}
-        return response
+        logger.error(
+            "evaluation_row_run_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
+        return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
 
@@ -1009,4 +1074,10 @@ def run_eval_func_task(
     except Exception as e:
         if log_lookup_failed:
             raise
-        logger.exception(f"Error running evaluation for feedback: {str(e)}")
+        # Usually the run's own failure, raised again by run_eval_func: its
+        # text is not logged there, so it is not logged here either.
+        logger.error(
+            "feedback_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )

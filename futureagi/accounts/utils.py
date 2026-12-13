@@ -5,6 +5,8 @@ import secrets
 import string
 import threading
 import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import requests
 import structlog
@@ -26,6 +28,10 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
+from accounts.services.invite_identity import (
+    InviteAddressRefused,
+    resolve_invite_account,
+)
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -164,18 +170,20 @@ def lock_owner_memberships(organization, target_membership_id):
     return target, active_owner_count
 
 
-def lock_account_and_membership(organization, target_user):
+def lock_account_and_membership(organization, target_user, *, no_key=False):
     """Lock ``target_user``'s account row, then their membership row in
     ``organization``, and return that row (active or not) or ``None``.
 
     For callers that read neither the Owner rows nor the legacy role: nothing
     else is locked, so two of them working on different members never wait on
     each other's rows. The order, account row then membership, is the one
-    ``lock_account_and_owner_memberships`` takes.
+    ``lock_account_and_owner_memberships`` takes. With ``no_key=True``,
+    concurrent grants can reference the membership while its role and active
+    state remain stable.
     """
     target_user.lock_row()
     return (
-        OrganizationMembership.no_workspace_objects.select_for_update()
+        OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
         .filter(user=target_user, organization=organization)
         .order_by("pk")
         .first()
@@ -469,7 +477,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")
     # UserSignupSerializer trims the password before it validates and stores it.
-    validate_password(password.strip())
+    validate_password(password.strip(), user=User(email=email, name=full_name))
     signup_data = {
         "email": email,
         "full_name": full_name,
@@ -509,6 +517,41 @@ def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
     return False
 
 
+def removed_membership_refusal(user, organization, email):
+    """The error code for inviting ``user`` back into ``organization``, if any.
+
+    A membership row in the organization that was removed or deactivated comes
+    back only through Reactivate or an organization Admin's invite, which check
+    who may restore it and at what level. Returns ``INVITE_PENDING_EXPIRED``
+    when the account has never been active and every invite still pending for
+    ``email`` has expired, ``INVITE_MEMBERSHIP_REMOVED`` for any other such row,
+    and ``None`` for a current member, an account with no membership row here,
+    or one that has never been active and holds an invite it can still accept.
+    """
+    org_memberships = OrganizationMembership.all_objects.filter(
+        user=user, organization=organization
+    )
+    if not org_memberships.exists():
+        return None
+    live_membership = org_memberships.filter(deleted=False).first()
+    if live_membership is not None and live_membership.is_active:
+        return None
+    # Only an account that has never been active is still waiting to join;
+    # any other inactive row was removed or deactivated, whatever invite was
+    # left open. The invite must also be one that can still be accepted.
+    if live_membership is not None and not user.is_active and not user.ever_activated:
+        # Only offers addressed to this account count, not another account's
+        # offer for a differently cased spelling of the address.
+        pending_invites = list(
+            OrganizationInvite.pending_for(user).filter(organization=organization)
+        )
+        if any(not invite.is_expired for invite in pending_invites):
+            return None
+        if pending_invites:
+            return "INVITE_PENDING_EXPIRED"
+    return "INVITE_MEMBERSHIP_REMOVED"
+
+
 def persist_pending_org_invite(
     organization,
     target_email,
@@ -529,7 +572,8 @@ def persist_pending_org_invite(
     unique_pending_invite_per_org_email constraint. org_role may be None for
     workspace-only invites (falls back to Level.VIEWER). workspace_access,
     when given, is written as is instead of workspace_role in each of
-    workspaces. Returns the invite.
+    workspaces. An existing pending invite also gets a fresh expiry, so the
+    new email has a full validity period. Returns the invite.
     """
     org_level = Level.from_string(org_role) if org_role else Level.VIEWER
     if workspace_access is None:
@@ -537,7 +581,7 @@ def persist_pending_org_invite(
         workspace_access = [
             {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
         ]
-    invite, _created = OrganizationInvite.objects.update_or_create(
+    invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
@@ -547,6 +591,8 @@ def persist_pending_org_invite(
             "invited_by": invited_by,
         },
     )
+    if not created:
+        invite.refresh_expiration()
     return invite
 
 
@@ -569,38 +615,44 @@ def refresh_pending_invite_expiration(organization, email):
         invite.refresh_expiration()
 
 
-def build_invite_accept_link(user):
+def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     """Build the accept-invite link for an inactive invited user.
 
     Same URL that goes out in invite_user.html — OSS deployments surface it in
     the API so an admin can share it manually when SMTP isn't configured.
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = invite_token_generator.make_token(user)
+    if offer is None:
+        token = invite_token_generator.make_token(user)
+    else:
+        kind = "mail" if mailbox_only else "offer"
+        generator = invite_token_generator.for_offer(offer, mailbox_only=mailbox_only)
+        token = f"{kind}-{generator.make_token(user)}"
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
-def build_invite_links(emails):
-    """Map lowercased email -> accept-invite link, OSS only.
-
-    Shared by invite creation and both member lists so they cannot disagree
-    about who gets a link.
-    """
+def build_invite_links(invites):
+    """Map each home organization's exact pending offer to its activation link."""
     from tfc.ee_gating import is_oss
 
-    if not emails or not is_oss():
+    if not invites or not is_oss():
         return {}
 
-    lowered = {email.lower() for email in emails}
+    offers = {
+        (invite.organization_id, invite.target_email): invite
+        for invite in invites
+        if invite.status == InviteStatus.PENDING
+    }
+    users = User.objects.using("default").filter(
+        ~User.ever_activated_q(),
+        email__in=[email for _, email in offers],
+        is_active=False,
+    )
     return {
-        user.email.lower(): build_invite_accept_link(user)
-        for user in User.objects.annotate(email_lower=Lower("email")).filter(
-            # A deactivated account gets no link; it comes back only through
-            # Reactivate.
-            ~User.ever_activated_q(),
-            email_lower__in=lowered,
-            is_active=False,
-        )
+        offer.pk: build_invite_accept_link(user, offer=offer)
+        for user in users
+        if (offer := offers.get((user.organization_id, user.email))) is not None
+        and offer.accepted_by_id in (None, user.pk)
     }
 
 
@@ -614,60 +666,86 @@ def build_password_reset_link(uidb64, token):
     return f"{settings.APP_BASE_URL}/auth/jwt/verify/{uidb64}/{token}"
 
 
-def send_invite_email(email, organization, inviter):
-    """Send invite email to the target user.
+@dataclass(frozen=True)
+class InviteEmail:
+    """Delivery for one account; link is set only for a shareable home-org offer."""
 
-    Log lines name the account and organization by id, never the address.
+    account: User
+    link: str | None
+    deliver: Callable[[], None]
+
+
+def send_invite_email(
+    email, organization, inviter, *, prepare_only=False, offer=None
+) -> InviteEmail | None:
+    """Prepare mail for the resolved account and deliver it after commit.
+
+    A caller deciding whether to update an existing invite can request the
+    prepared message and schedule delivery once that decision is made.
     """
-    existing = None
-    try:
-        org_name = organization.display_name or organization.name
+    from tfc.ee_gating import is_oss
 
-        existing = User.objects.filter(email__iexact=email).first()
-        if existing and existing.is_active:
-            template = "existing_user_invite.html"
-            extra_context = {}
-        elif existing and existing.is_deactivated:
-            # A deactivated account gets no link; it comes back only through
-            # Reactivate.
-            logger.info(
-                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
-            )
-            return
-        elif existing:
-            # Inactive user — send invite with activation token
-            template = "invite_user.html"
-            extra_context = {"invite_link": build_invite_accept_link(existing)}
-        else:
-            # No user record yet; email will be sent once the user signs up.
+    existing = resolve_invite_account(email, allow_new=prepare_only)
+    if existing is None:
+        if not prepare_only:
             logger.info(
                 "invite_email_skipped_no_user",
                 user_id="unknown account",
                 organization_id=str(organization.id),
             )
-            return
+        return None
+    if existing.is_deactivated:
+        logger.info(
+            "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+        )
+        raise InviteAddressRefused
 
-        email_helper(
-            f"You are invited to join {org_name} - Future AGI",
-            template,
-            {
-                "org_name": org_name,
-                "invited_by": inviter.name,
-                "app_url": settings.APP_URL,
-                "ssl": ssl,
-                **extra_context,
-            },
-            [email],
-        )
-    except Exception as e:  # noqa: BLE001 - mail send boundary; class only
-        # Mail errors often repeat the recipient address, so log the failure
-        # class only, without the exception text or traceback.
-        logger.error(
-            "invite_email_failed",
-            user_id=str(existing.id) if existing else "unknown account",
-            organization_id=str(getattr(organization, "id", "")),
-            error_type=type(e).__name__,
-        )
+    org_name = organization.display_name or organization.name
+    subject = f"You are invited to join {org_name} - Future AGI"
+    context = {
+        "org_name": org_name,
+        "invited_by": inviter.name,
+        "app_url": settings.APP_URL,
+        "ssl": ssl,
+    }
+    template = "existing_user_invite.html"
+    link = None
+    if not existing.is_active:
+        template = "invite_user.html"
+        if (
+            offer is not None
+            and offer.status == InviteStatus.PENDING
+            and offer.organization_id == existing.organization_id == organization.pk
+            and offer.target_email == existing.email
+        ):
+            if is_oss():
+                link = build_invite_accept_link(existing, offer=offer)
+                context["invite_link"] = link
+            else:
+                context["invite_link"] = build_invite_accept_link(
+                    existing, offer=offer, mailbox_only=True
+                )
+        else:
+            context["invite_link"] = build_invite_accept_link(existing)
+
+    recipient = existing.email
+    user_id = str(existing.pk)
+    organization_id = str(organization.pk)
+
+    def deliver():
+        try:
+            email_helper(subject, template, context, [recipient])
+        except Exception as exc:  # noqa: BLE001 - mail failures log the class only
+            logger.error(
+                "invite_email_failed",
+                user_id=user_id,
+                organization_id=organization_id,
+                error_type=type(exc).__name__,
+            )
+
+    if not prepare_only:
+        transaction.on_commit(deliver)
+    return InviteEmail(existing, link, deliver)
 
 
 def send_signup_email(generated_password, user_email, user_name):

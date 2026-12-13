@@ -242,6 +242,12 @@ const pollWhileStepInProgress = (query) =>
     ? STEP_POLL_INTERVAL_MS
     : false;
 
+// A transient failure gets one automatic retry. A refused read is final: it
+// is not retried, and the error view below offers no Retry for it either.
+const MAX_AUTO_RETRIES = 1;
+const retryUnlessRefused = (failureCount, readError) =>
+  !isRefusedRead(readError) && failureCount < MAX_AUTO_RETRIES;
+
 export default function NodeOutputDetail({
   executionId,
   nodeExecutionId,
@@ -263,7 +269,7 @@ export default function NodeOutputDetail({
     error,
     refetch,
   } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
-    retry: (failureCount, err) => failureCount < 1 && !isRefusedRead(err),
+    retry: retryUnlessRefused,
     refetchInterval: isRunLive ? pollWhileStepInProgress : false,
   });
   const nodeStatus = nodeDetail?.status?.toLowerCase();

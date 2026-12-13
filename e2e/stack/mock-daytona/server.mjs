@@ -1,5 +1,9 @@
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const PORT = Number(process.env.PORT || 8080);
 const TOOLBOX = process.env.TOOLBOX_URL || `http://mock-daytona:${PORT}/toolbox`;
@@ -61,8 +65,9 @@ const sessions = new Map();
 // keep only that small file, never uploaded bundles.
 const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
 const uploads = new Map();
-// Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch keeps
-// failing at create_session (404), which SIM-E2E-067's parity check relies on.
+// Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch, except the
+// pinned benchmark job below, keeps failing at create_session (404), which SIM-E2E-067's
+// parity check relies on.
 const bundleSandboxes = new Set();
 
 function reply(res, status, body) {
@@ -84,19 +89,112 @@ function sandbox(id, labels = {}, state = 'started') {
   };
 }
 
-function multipart(sandboxId, paths) {
-  const boundary = `e2e-${randomUUID()}`;
-  const parts = paths.map((path) => {
-    const content = uploads.get(`${sandboxId}:${path}`) ?? (path in FILES ? JSON.stringify(FILES[path]) : undefined);
-    if (content === undefined) {
-      return `--${boundary}\r\nContent-Disposition: form-data; name="error"; filename="${path}"\r\n`
-        + 'Content-Type: application/json\r\n\r\n'
-        + JSON.stringify({ message: `no such file: ${path}`, statusCode: 404, code: 'FILE_NOT_FOUND' }) + '\r\n';
+// Only this pinned, two-task subset has guest output fixtures. A different benchmark job
+// (including a different subset of the same benchmark) still has no session routes.
+const BENCHMARK = { benchmark_id: 'bfcl-v3-simple', upstream_revision: 'bfcl-v3.0' };
+const TASKS = ['bfcl-simple-1', 'bfcl-simple-kf'];
+const SESSION = 'alk-harness';
+const OUTPUT_FILE = '/tmp/benchmark-output.tar.gz';
+
+// Recognizes the pinned benchmark job from its /work/job.json and retains no part of it.
+// The command id read-back and uploaded-bundle jobs are kept by the bulk-upload route itself.
+async function receiveUpload(box, body, contentType) {
+  // Ignore archives and secret uploads.
+  if (!contentType?.startsWith('multipart/form-data') || !body.includes('job.json')) return;
+  try {
+    const form = await new Response(body, { headers: { 'content-type': contentType } }).formData();
+    for (const [field, file] of form) {
+      if (typeof file === 'string') continue;
+      if (field === '/work/job.json' || ['/work/job.json', 'job.json'].includes(file.name)) {
+        const job = JSON.parse(await file.text()).metadata?.benchmark_job;
+        if (job?.schema_version === 'futureagi.benchmark-job.v1'
+            && job.benchmark_id === BENCHMARK.benchmark_id && job.upstream_revision === BENCHMARK.upstream_revision
+            && job.is_subset && JSON.stringify(job.selected_task_ids) === JSON.stringify(TASKS)
+            && ['parity', 'seal'].includes(job.action)) box.action = job.action;
+      }
     }
-    return `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${path}"\r\n`
-      + 'Content-Type: application/octet-stream\r\n\r\n' + content + '\r\n';
+  } catch {
+    // Not this fixture's job document.
+  }
+}
+
+// Pack only the constant fixture members below, never uploaded bytes, filenames or commands.
+function tarGz(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'benchmark-output-'));
+  try {
+    for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
+    return execFileSync('tar', ['-czf', '-', '-C', dir, ...Object.keys(files)]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function canonical(value) {
+  return Buffer.from(JSON.stringify(value, (_, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item));
+}
+
+function sealedRelease(manifestName, core, memberName, document) {
+  const bytes = canonical(document);
+  const record = { path: memberName, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const encoded = canonical(record);
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64BE(BigInt(encoded.length));
+  const digest = 'sha256:' + createHash('sha256').update(canonical(core)).update(length).update(encoded).digest('hex');
+  const manifest = { ...core, files: [record], digest };
+  return { digest, archive: tarGz({ [manifestName]: canonical(manifest), [memberName]: bytes }) };
+}
+
+function benchmarkOutput(action) {
+  const result = { schema_version: 'futureagi.benchmark-job-result.v1', status: 'completed', action, ...BENCHMARK };
+  const rows = TASKS.map((task, i) => ({ task, upstream: i ? 'fail' : 'pass', hosted: i ? 'fail' : 'pass',
+    match: true, known_failure: i === 1 }));
+  const parity = { is_matched: true, matched: rows.length, total: rows.length, known_failures: 1,
+    known_failure_task: TASKS[1], known_failure_matched: true, verification_mode: 'bundled_reference_suite',
+    source_mode: 'bundled_reference_suite', world_runtime: 'function_calling_world',
+    fixture_digest: 'sha256:' + createHash('sha256').update(canonical(rows)).digest('hex') };
+  if (action === 'parity') {
+    const parity_report = { ...BENCHMARK, ...parity, rows, reference_agent: 'fixture-reference', mismatch: null,
+      determinism: 'deterministic', deterministic_checks: ['ast_function_name', 'ast_argument_equivalence'],
+      llm_judged_checks: [], determinism_note: '', non_deterministic_pinning: null };
+    return tarGz({ 'result.json': canonical({ ...result, parity_report }) });
+  }
+  const release = { ...BENCHMARK, release_id: 'bfcl-v3-simple-2', source: 'public_benchmark', is_subset: true };
+  const env = sealedRelease('release.json', { ...release, schema_version: 'futureagi.environment-release.v1',
+    is_locked: true, parity }, 'tools.json', []);
+  const personas = TASKS.map(task => ({ scenario_key: task, name: task, split: 'test',
+    situation: 'Select the requested function.', outcome: 'The function matches the reference.' }));
+  const suite = sealedRelease('suite.json', {
+    ...release, schema_version: 'futureagi.suite-release.v1', environment: { digest: env.digest },
+    scenarios: TASKS.map(key => ({ key, origin: 'base', split: 'test' })),
+  }, 'provision.json', { personas });
+  return tarGz({
+    'result.json': canonical({ ...result, environment_archive: 'environment_release.tar.gz', suite_archive: 'suite_release.tar.gz' }),
+    'environment_release.tar.gz': env.archive,
+    'suite_release.tar.gz': suite.archive,
   });
-  return { boundary, body: Buffer.from(parts.join('') + `--${boundary}--\r\n`) };
+}
+
+// Bytes, not strings: the benchmark fixture output is a binary archive.
+function multipart(sandboxId, paths) {
+  const files = sandboxes.get(sandboxId)?.files;
+  const boundary = `e2e-${randomUUID()}`;
+  const parts = [];
+  for (const path of paths) {
+    // The benchmark fixture's own files, then a kept command id, then the reading files.
+    const kept = uploads.get(`${sandboxId}:${path}`);
+    const content = files?.get(path) ?? (kept === undefined ? undefined : Buffer.from(kept))
+      ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+    const type = content === undefined ? 'error' : 'file';
+    const mime = content === undefined ? 'application/json' : 'application/octet-stream';
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${type}"; filename="${path}"\r\n`
+      + `Content-Type: ${mime}\r\n\r\n`));
+    parts.push(content ?? Buffer.from(JSON.stringify({ message: `no such file: ${path}`, statusCode: 404, code: 'FILE_NOT_FOUND' })));
+    parts.push(Buffer.from('\r\n'));
+  }
+  parts.push(Buffer.from(`--${boundary}--\r\n`));
+  return { boundary, body: Buffer.concat(parts) };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -111,7 +209,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/sandbox' && req.method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString() || '{}');
     const id = `e2e-${randomUUID()}`;
-    sandboxes.set(id, body.labels || {});
+    sandboxes.set(id, { labels: body.labels || {}, files: new Map() });
     return reply(res, 200, sandbox(id, body.labels));
   }
   const control = path.match(/^\/api\/sandbox\/([^/]+)(\/toolbox-proxy-url)?$/);
@@ -123,19 +221,24 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, sandbox(id, {}, 'destroyed'));
     }
     if (!sandboxes.has(id)) return reply(res, 404, { message: 'sandbox not found', statusCode: 404 });
-    return reply(res, 200, sandbox(id, sandboxes.get(id)));
+    return reply(res, 200, sandbox(id, sandboxes.get(id).labels));
   }
 
   const toolbox = path.match(/^\/toolbox\/([^/]+)(\/.*)$/);
   if (toolbox) {
     const [, sandboxId, route] = toolbox;
+    const box = sandboxes.get(sandboxId);
     const record = (body) => journal.push({
-      sandboxId, jobId: sandboxes.get(sandboxId)?.['futureagi.job'] ?? null,
+      sandboxId, jobId: box?.labels['futureagi.job'] ?? null,
       command: body.command, sequence: journal.length,
     });
     if (route === '/process/session' && req.method === 'POST') {
-      if (!bundleSandboxes.has(sandboxId)) return reply(res, 404, { message: 'process sessions are not mocked' });
+      if (!bundleSandboxes.has(sandboxId) && !box?.action) return reply(res, 404, { message: 'process sessions are not mocked' });
       const body = JSON.parse((await readBody(req)).toString());
+      // The pinned benchmark job gets only its entrypoint session.
+      if (!bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
+        return reply(res, 404, { message: 'process sessions are not mocked' });
+      }
       sessions.set(`${sandboxId}:${body.sessionId}`, []);
       return reply(res, 200, { sessionId: body.sessionId });
     }
@@ -150,12 +253,24 @@ const server = http.createServer(async (req, res) => {
         const cmdId = randomUUID();
         sessions.get(key).push({ id: cmdId, command: body.command });
         // No guest runs in this mock: leave the command pending, never invent certification success.
+        // Only the pinned benchmark job's entrypoint ends, with its constant fixture output (command/ below).
+        if (box?.action && sessionId === SESSION
+            && body.command?.includes('python -m fi.alk.bench.hosted_benchmark_entrypoint ')) box.cmdId = cmdId;
         return reply(res, 200, { cmdId, output: '' });
       }
       if (req.method === 'GET') {
         if (action?.endsWith('/logs')) return reply(res, 200, { output: '' });
         if (action?.startsWith('command/')) {
           const command = sessions.get(key).find((one) => one.id === action.split('/')[1]);
+          if (command && box?.cmdId && command.id === box.cmdId) {
+            // The benchmark guest has exited. Its packed output is now readable by the gateway.
+            try {
+              if (!box.files.has(OUTPUT_FILE)) box.files.set(OUTPUT_FILE, benchmarkOutput(box.action));
+            } catch {
+              return reply(res, 500, { message: 'could not pack benchmark fixture', statusCode: 500 });
+            }
+            return reply(res, 200, { id: box.cmdId, command: 'benchmark', exitCode: 0 });
+          }
           return command ? reply(res, 200, command) : reply(res, 404, { message: 'command not found' });
         }
         return reply(res, 200, { sessionId, commands: sessions.get(key) });
@@ -167,17 +282,24 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, {});
     }
     if (route === '/files/bulk-upload' && req.method === 'POST') {
-      const form = await new Response(await readBody(req), { headers: { 'content-type': req.headers['content-type'] } }).formData();
-      for (const [key, value] of form) {
-        const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
-        if (index !== undefined && value === COMMAND_ID_FILE) {
-          uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+      // The body is read once: the benchmark fixture and the bundle-job reading below both parse it.
+      const body = await readBody(req);
+      if (box?.labels['futureagi.job']) await receiveUpload(box, body, req.headers['content-type']);
+      try {
+        const form = await new Response(body, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+        for (const [key, value] of form) {
+          const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
+          if (index !== undefined && value === COMMAND_ID_FILE) {
+            uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+          }
+          if (index !== undefined && value === '/work/job.json') {
+            try {
+              if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+            } catch { /* not a job document */ }
+          }
         }
-        if (index !== undefined && value === '/work/job.json') {
-          try {
-            if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
-          } catch { /* not a job document */ }
-        }
+      } catch {
+        // An upload that is not a readable form is accepted and kept nowhere; a throw here would stop the mock.
       }
       return reply(res, 200, {});
     }

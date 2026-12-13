@@ -18,6 +18,8 @@ import subprocess
 
 BACKEND = "futureagi/"
 SETTINGS = "futureagi/tfc/settings/"
+EE_LOADER = "futureagi/tfc/ee_loader.py"
+EE_LOADER_MODULE = "tfc.ee_loader"
 # What Django's migrate reads from settings: the apps and migration modules it
 # applies, the database, router and tablespaces it writes them to, and the
 # swappable user model, key type and time zone the migrations resolve.
@@ -200,8 +202,20 @@ def _function(node):
     return writes - own, reads - own
 
 
-def _settings_imports(node):
-    """(settings module, None for all of it, or (its name, the name bound)).
+def _module_path(name):
+    return EE_LOADER if name == EE_LOADER_MODULE else f"{SETTINGS}{name}.py"
+
+
+def _module_package(name):
+    return "tfc" if name == EE_LOADER_MODULE else "tfc.settings"
+
+
+def _is_analyzed_settings_path(path):
+    return (path.startswith(SETTINGS) and path.endswith(".py")) or path == EE_LOADER
+
+
+def _settings_imports(node, package="tfc.settings"):
+    """(analyzed module, None for all of it, or (its name, the name bound)).
 
     The module is None for an import by a name computed at run time.
     """
@@ -216,11 +230,17 @@ def _settings_imports(node):
         for alias in node.names:
             if alias.name.startswith(prefix + "."):
                 yield alias.name[len(prefix) + 1 :].split(".")[0], None
+            elif alias.name == EE_LOADER_MODULE:
+                yield EE_LOADER_MODULE, None
         return
     if not isinstance(node, ast.ImportFrom):
         return
-    # Relative to tfc.settings (level 1) or to tfc (level 2).
-    module = {0: "", 1: prefix + ".", 2: "tfc."}.get(node.level, "-")
+    # Relative to the current package: tfc.settings (level 1 -> tfc.settings,
+    # level 2 -> tfc) or tfc (level 1 -> tfc).
+    if package == "tfc":
+        module = {0: "", 1: "tfc."}.get(node.level, "-")
+    else:
+        module = {0: "", 1: prefix + ".", 2: "tfc."}.get(node.level, "-")
     module += node.module or ""
     if module.startswith(prefix + "."):
         inner = module[len(prefix) + 1 :].split(".")[0]
@@ -229,6 +249,18 @@ def _settings_imports(node):
         for alias in node.names:
             yield alias.name, None
         return
+    elif module == EE_LOADER_MODULE:
+        for alias in node.names:
+            bound = alias.asname or alias.name
+            yield EE_LOADER_MODULE, (ALL if alias.name == "*" else (alias.name, bound))
+        return
+    elif module.rstrip(".") == "tfc":
+        for alias in node.names:
+            if alias.name == "ee_loader":
+                yield EE_LOADER_MODULE, None
+            elif alias.name == "settings":
+                yield "__init__", None
+        return
     else:
         return
     for alias in node.names:
@@ -236,7 +268,9 @@ def _settings_imports(node):
         yield inner, (ALL if alias.name == "*" else (alias.name, bound))
 
 
-def settings_slice(source, wanted, whole=False, read=frozenset()):
+def settings_slice(
+    source, wanted, whole=False, read=frozenset(), package="tfc.settings"
+):
     """The part of a settings module that builds the `wanted` names (or ALL).
 
     Returns (each top-level statement of that part, in order, as ast.dump
@@ -281,21 +315,28 @@ def settings_slice(source, wanted, whole=False, read=frozenset()):
     while grew:
         grew = False
         for writes, reads in runs.values():
-            for name in reads & runs.keys():
+            for name in list(reads & runs.keys()):
                 if not runs[name][0] <= writes:
                     writes |= runs[name][0]
+                    grew = True
+                if not runs[name][1] <= reads:
+                    reads |= runs[name][1]
                     grew = True
     facts = []
     for statement in body:
         nodes = _in_scope(statement)
-        writes, reads = _writes(nodes), _reads(nodes)
+        writes, top_reads = _writes(nodes), _reads(nodes)
+        for name in list(top_reads & runs.keys()):
+            top_reads |= runs[name][1]
+        body_reads = set()
         for node in nodes:
             if isinstance(node, SCOPES):
-                reads |= _function(node)[1]
+                body_reads |= _function(node)[1]
+        reads = top_reads | body_reads
         for name in reads & runs.keys():
             writes |= runs[name][0]
         held = set().union(*_held(nodes).values())
-        facts.append((statement, writes - {ALL}, reads, ALL in writes, held))
+        facts.append((statement, writes - {ALL}, top_reads, reads, ALL in writes, held))
     everything = wanted == ALL
     names = set() if everything else set(wanted) | read
     # Names whose objects a wanted name may be: changing one changes it.
@@ -304,10 +345,12 @@ def settings_slice(source, wanted, whole=False, read=frozenset()):
     grew = True
     while grew:
         grew = False
-        for index, (_statement, writes, reads, any_name, held) in enumerate(facts):
-            if not (index in kept or any_name or writes & names or reads & aliases):
+        for index, (_statement, writes, top_reads, reads, any_name, held) in enumerate(
+            facts
+        ):
+            if not (index in kept or any_name or writes & names or top_reads & aliases):
                 continue
-            more = set(writes) if reads & aliases else set()
+            more = set(writes) if top_reads & aliases else set()
             if writes & aliases:
                 more |= held
             if index not in kept or not (reads | more) <= names or not more <= aliases:
@@ -318,7 +361,7 @@ def settings_slice(source, wanted, whole=False, read=frozenset()):
     imports, reads = {}, {}
     for index in sorted(kept):
         for node in ast.walk(facts[index][0]):
-            for module, name in _settings_imports(node):
+            for module, name in _settings_imports(node, package):
                 if name is None or (name == ALL and not whole):
                     imports[module] = ALL
                 elif name == ALL:
@@ -331,18 +374,18 @@ def settings_slice(source, wanted, whole=False, read=frozenset()):
 
 
 @functools.lru_cache(maxsize=256)
-def _module_slice(root, entry, wanted, whole, read):
+def _module_slice(root, entry, wanted, whole, read, package="tfc.settings"):
     """settings_slice of one blob; the ancestor walk meets the same ones again."""
-    return settings_slice(_blob(root, entry), wanted, whole, read)
+    return settings_slice(_blob(root, entry), wanted, whole, read, package)
 
 
 def _settings_change(root, base, head, settings, whole):
     """Why HEAD's settings modules may make another schema than base's, or None.
 
     Follows SCHEMA_SETTINGS from tfc/settings/<settings>.py through the
-    imports between the settings modules, and compares the part of each
-    module that builds what is followed. The package's __init__.py, and each
-    module in `whole`, count whole.
+    imports between the settings modules (and tfc/ee_loader.py), and compares
+    the part of each module that builds what is followed. The package's
+    __init__.py, and each module in `whole`, count whole.
     """
     wanted = {settings: set(SCHEMA_SETTINGS), "__init__": ALL}
     # Per module, the names only read through a star import (settings_slice).
@@ -351,7 +394,7 @@ def _settings_change(root, base, head, settings, whole):
     queue = list(wanted)
     while queue:
         name = queue.pop()
-        path = f"{SETTINGS}{name}.py"
+        path = _module_path(name)
         if path not in base and path not in head and name == "__init__":
             continue
         for side, entries in (("base", base), ("head", head)):
@@ -365,6 +408,7 @@ def _settings_change(root, base, head, settings, whole):
                     want if want == ALL else frozenset(want),
                     name in whole,
                     frozenset(read.get(name, ())),
+                    _module_package(name),
                 )
             except (SyntaxError, ValueError, RecursionError):
                 return f"{_path(path)} does not parse"
@@ -383,7 +427,7 @@ def _settings_change(root, base, head, settings, whole):
                     wanted.setdefault(module, set())
                     queue.append(module)
     for name, want in wanted.items():
-        path = f"{SETTINGS}{name}.py"
+        path = _module_path(name)
         if base.get(path) == head.get(path):
             continue
         if (
@@ -399,15 +443,16 @@ def forward_only(root, base, head, settings, whole=frozenset()):
     """Why HEAD's inputs are not base's plus added migrations, or None.
 
     `base` and `head` map each migrate input's path to its ls-tree entry. A
-    changed settings module is fine when the settings the migrate reads are
-    built the same way (_settings_change) from `settings`, the module of
-    tfc.settings the migrate loads; the modules in `whole` must not change.
+    changed settings module (or tfc/ee_loader.py) is fine when the settings the
+    migrate reads are built the same way (_settings_change) from `settings`,
+    the module of tfc.settings the migrate loads; the modules in `whole` must
+    not change.
     """
     changed = False
     for path, entry in base.items():
         if head.get(path) == entry:
             continue
-        if path.startswith(SETTINGS) and path.endswith(".py") and path in head:
+        if _is_analyzed_settings_path(path) and path in head:
             changed = True
             continue
         return f"{_path(path)} is changed or deleted"

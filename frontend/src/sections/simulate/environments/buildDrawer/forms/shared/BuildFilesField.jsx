@@ -25,6 +25,7 @@ export default function BuildFilesField({
   accept = BUILD_FILES_ACCEPT,
   flagged = false,
   disabled = false,
+  hint = null,
 }) {
   const input = useRef(null);
   const [over, setOver] = useState(false);
@@ -49,6 +50,7 @@ export default function BuildFilesField({
       </Stack>
       <Typography sx={{ ...T12, color: "text.secondary", mb: 0.75 }}>
         Add policies, reference documents or records for review.
+        {hint && ` ${hint}`}
       </Typography>
       <Box
         onDragOver={(e) => {
@@ -143,4 +145,6 @@ BuildFilesField.propTypes = {
   onChange: PropTypes.func,
   accept: PropTypes.string,
   disabled: PropTypes.bool,
+  // A sentence added to the description, e.g. which files can be a policy.
+  hint: PropTypes.string,
 };

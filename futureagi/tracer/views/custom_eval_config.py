@@ -8,9 +8,6 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
-from tracer.queries.projects import projects_for_config_request
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
@@ -21,6 +18,7 @@ from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
+from tracer.queries.projects import projects_for_config_request
 from tracer.serializers.custom_eval_config import (
     CustomEvalConfigListQuerySerializer,
     CustomEvalConfigSerializer,
@@ -29,6 +27,9 @@ from tracer.serializers.custom_eval_config import (
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
+from tracer.utils.eval_tags import span_type_eval_tags
+
+logger = structlog.get_logger(__name__)
 
 
 def _scoped_eval_template(request, eval_template_id):
@@ -371,10 +372,11 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             if eval_tags is None or len(eval_tags) == 0:
                 return self._gm.bad_request("No eval tags found in the project version")
 
+            # A tag with an unset value names no span type to run on.
             req_eval_tag = next(
                 (
                     eval_tag
-                    for eval_tag in eval_tags
+                    for eval_tag in span_type_eval_tags(eval_tags, require_type=False)
                     if str(eval_tag.get("custom_eval_config_id"))
                     == str(custom_eval_config.id)
                 ),

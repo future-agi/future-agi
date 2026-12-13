@@ -3809,7 +3809,6 @@ simulate/services/run_results_v3_scan.py:0: error: Incompatible types in assignm
 simulate/services/run_results_v3_scan.py:0: error: Returning Any from function declared to return "float | None"  [no-any-return]
 simulate/services/run_results_v3_scan.py:0: error: Returning Any from function declared to return "float | None"  [no-any-return]
 simulate/services/run_results_v3_scan.py:0: error: Returning Any from function declared to return "tuple[bool, bool, bool]"  [no-any-return]
-simulate/services/run_results_v3_scan.py:0: error: Returning Any from function declared to return "tuple[tuple[float | None, bool | None, bool | None], bool | None]"  [no-any-return]
 simulate/services/run_results_v3_scan.py:0: error: Value of type "Literal[True]" is not indexable  [index]
 simulate/services/scenario_service.py:0: error: Incompatible types in assignment (expression has type "list[str]", target has type "str")  [assignment]
 simulate/services/scoring_status.py:0: error: Argument 1 to "CallScoring" has incompatible type "str"; expected "Literal['not_applicable', 'pending', 'succeeded', 'failed', 'timed_out']"  [arg-type]

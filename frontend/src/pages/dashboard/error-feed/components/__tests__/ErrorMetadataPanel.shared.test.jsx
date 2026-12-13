@@ -27,6 +27,12 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
   useLinearTeams: mocks.useLinearTeams,
   useCreateLinearIssue: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+vi.mock("src/api/errorFeed/alerts", () => ({
+  useErrorFeedAlerts: () => ({ data: [], isLoading: false }),
+}));
+vi.mock("src/api/integrations", () => ({
+  useIntegrationConnections: () => ({ data: [], isLoading: false }),
+}));
 
 const error = {
   cluster_id: "E-1",
@@ -43,8 +49,9 @@ const shared = {
   token: "tok",
   sidebar: {
     timeline: { age_days: 5 },
-    ai_metadata: { model: "gpt-4o-mini", project: "Support Bot" },
-    evaluations: [],
+    evaluations: [
+      { label: "Groundedness", type: "deterministic", result: "FAIL", value: "Failed check" },
+    ],
     co_occurring_issues: [],
   },
 };
@@ -58,7 +65,7 @@ describe("ErrorMetadataPanel on a shared issue", () => {
     );
 
     expect(screen.getByText("owner@acme.test")).toBeInTheDocument();
-    expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument();
+    expect(screen.getByText("Groundedness")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /TH-1/ })).toHaveAttribute(
       "href",
       "https://linear.app/acme/issue/TH-1",
@@ -80,7 +87,12 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       selectedTraceIdByCluster: { "E-1": "trace-2" },
     });
     mocks.useSharedIssueSidebar.mockReturnValue({
-      data: { ...shared.sidebar, ai_metadata: { model: "claude-haiku" } },
+      data: {
+        ...shared.sidebar,
+        evaluations: [
+          { label: "Tool schema", type: "deterministic", result: "FAIL", value: "Mismatch" },
+        ],
+      },
       isLoading: false,
     });
 
@@ -91,8 +103,8 @@ describe("ErrorMetadataPanel on a shared issue", () => {
     );
 
     expect(mocks.useSharedIssueSidebar).toHaveBeenCalledWith("tok", "trace-2");
-    expect(screen.getByText("claude-haiku")).toBeInTheDocument();
-    expect(screen.queryByText("gpt-4o-mini")).not.toBeInTheDocument();
+    expect(screen.getByText("Tool schema")).toBeInTheDocument();
+    expect(screen.queryByText("Groundedness")).not.toBeInTheDocument();
   });
 
   it("does not show the first trace's metadata while the picked trace loads", () => {
@@ -110,7 +122,7 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       </SharedIssueContext.Provider>,
     );
 
-    expect(screen.queryByText("gpt-4o-mini")).not.toBeInTheDocument();
+    expect(screen.queryByText("Groundedness")).not.toBeInTheDocument();
   });
 
   it("never links a Linear URL that is not http or https", () => {
@@ -161,5 +173,62 @@ describe("ErrorMetadataPanel severity not assessed", () => {
       />,
     );
     expect(screen.getByText("Medium")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorMetadataPanel issue switching and details", () => {
+  it("resets severity and owner state when the issue changes", () => {
+    mocks.useOrgMembers.mockReturnValue({
+      data: [
+        { email: "alice@acme.test", name: "Alice" },
+        { email: "bob@acme.test", name: "Bob" },
+      ],
+    });
+    const { rerender } = render(
+      <ErrorMetadataPanel
+        error={{
+          ...error,
+          cluster_id: "E-1",
+          severity: "critical",
+          assignees: ["alice@acme.test"],
+        }}
+      />,
+    );
+    expect(screen.getByText("Critical")).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+
+    rerender(
+      <ErrorMetadataPanel
+        error={{
+          ...error,
+          cluster_id: "E-2",
+          severity: "low",
+          assignees: ["bob@acme.test"],
+        }}
+      />,
+    );
+    expect(screen.getByText("Low")).toBeInTheDocument();
+    expect(screen.getByText("Bob")).toBeInTheDocument();
+    expect(screen.queryByText("Critical")).not.toBeInTheDocument();
+    mocks.useOrgMembers.mockReturnValue({ data: [] });
+  });
+
+  it("shows Age and distinguishes manual reopen", () => {
+    useErrorFeedStore.setState({ selectedTraceIdByCluster: {} });
+    render(
+      <SharedIssueContext.Provider value={shared}>
+        <ErrorMetadataPanel
+          error={{
+            ...error,
+            status: "reopened",
+            status_origin: "manual",
+            status_changed_at: "2026-10-22T12:00:00Z",
+          }}
+        />
+      </SharedIssueContext.Provider>,
+    );
+    expect(screen.getByText("Age")).toBeInTheDocument();
+    expect(screen.getByText("5 days")).toBeInTheDocument();
+    expect(screen.getByText("Reopened manually")).toBeInTheDocument();
   });
 });

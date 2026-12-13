@@ -44,6 +44,7 @@ def configured_key_client(auth_client, api_client, user, workspace):
 
 
 def _approve_and_exchange(dashboard, credentials, groups):
+    # ``dashboard`` carries the user's own sign-in: consent needs it.
     consent = dashboard.post(
         "/mcp/oauth/consent/",
         {
@@ -103,16 +104,16 @@ def _retired_refresh_token(connection, credentials, **claims):
 
 
 def test_first_grant_preserves_key_listing_and_dashboard_groups(
-    auth_client, configured_key_client, client_credentials
+    auth_client, signed_in_client, configured_key_client, client_credentials
 ):
-    issued = _approve_and_exchange(auth_client, client_credentials, ["context"])
+    issued = _approve_and_exchange(signed_in_client, client_credentials, ["context"])
     assert issued["scope"] == "context"
     _assert_key_and_dashboard_groups(auth_client, configured_key_client)
 
 
 @pytest.mark.parametrize("groups", [["context"], []])
-def test_refresh_retains_original_consent(auth_client, client_credentials, groups):
-    issued = _approve_and_exchange(auth_client, client_credentials, groups)
+def test_refresh_retains_original_consent(signed_in_client, client_credentials, groups):
+    issued = _approve_and_exchange(signed_in_client, client_credentials, groups)
     # Check the wire payload against the previous decoder's exact allowlist,
     # independently of the new decoder. An old worker must reject this token.
     wire_type = decrypt_message(issued["refresh_token"])["type"]
@@ -147,10 +148,10 @@ def test_old_refresh_type_requires_reauthorization(
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
 )
 def test_retired_refresh_retries_do_not_lock_out_scoped_refresh(
-    auth_client, client_credentials, mcp_connection
+    signed_in_client, client_credentials, mcp_connection
 ):
     old_token = _retired_refresh_token(mcp_connection, client_credentials)
-    issued = _approve_and_exchange(auth_client, client_credentials, ["context"])
+    issued = _approve_and_exchange(signed_in_client, client_credentials, ["context"])
     for _ in range(6):
         response = _refresh(client_credentials, old_token)
         assert response.status_code == 400
