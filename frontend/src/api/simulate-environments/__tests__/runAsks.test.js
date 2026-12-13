@@ -105,6 +105,23 @@ describe("launchBodyOf", () => {
     ).toEqual({ requested: 4, credits_estimate: 0.5, fingerprints: ["f1"] });
   });
 
+  // Without a digest for each question the launch goes without any, so the
+  // server answers fingerprints_required and the page checks again.
+  it.each([
+    ["no questions", {}],
+    ["a question with no digest", { questions: [{ name: "Tone" }] }],
+    ["an empty digest", { questions: [{ fingerprint: "" }] }],
+  ])("sends no digests when the check has %s", (_, shown) => {
+    const own = {
+      ...body,
+      questions: [{ configured_eval: { name: "Tone", eval_config_id: "c1" } }],
+    };
+    expect(launchBodyOf(own, { ...check, ...shown }).accepted).toStrictEqual({
+      requested: 4,
+      credits_estimate: 0.5,
+    });
+  });
+
   it("sends no digests for a platform eval", () => {
     const platform = {
       ...body,

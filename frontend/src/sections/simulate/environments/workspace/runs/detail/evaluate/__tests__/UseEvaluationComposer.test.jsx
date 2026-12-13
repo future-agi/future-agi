@@ -63,6 +63,7 @@ const CHECK = {
     {
       name: "Task success v2",
       kinds: ["transcript", "scenario"],
+      fingerprint: "digest-1",
       ready: 2,
       unmeasured: 1,
       not_applicable: 0,
@@ -183,6 +184,44 @@ describe("UseEvaluationComposer", () => {
     );
     await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
   });
+
+  // The server holds a launch of one of the run's own evals to the digest its
+  // check gave, so a refused digest is only replaced by checking again.
+  it.each([
+    ["question_changed", 409, "This eval was changed. Choose it again."],
+    [
+      "fingerprints_required",
+      400,
+      "Confirm what the check showed for this evaluation before launching.",
+    ],
+  ])(
+    "checks again on %s, and launches what the new check showed",
+    async (code, statusCode, message) => {
+      const fresh = {
+        ...CHECK,
+        questions: [{ ...CHECK.questions[0], fingerprint: "digest-2" }],
+      };
+      checkAsk.mockResolvedValueOnce(CHECK).mockResolvedValue(fresh);
+      launchAsk.mockRejectedValueOnce({ statusCode, code, message });
+      const user = userEvent.setup();
+      renderComposer();
+
+      await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+      await user.click(evaluateButton());
+
+      expect(
+        await screen.findByTestId("eval-error", {}, SLOW),
+      ).toHaveTextContent(message);
+      await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
+      await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+      await user.click(evaluateButton());
+
+      expect(launchAsk).toHaveBeenCalledTimes(2);
+      expect(launchAsk.mock.calls[1][2].questions[0].fingerprint).toBe(
+        "digest-2",
+      );
+    },
+  );
 
   it("keeps Evaluate disabled, and checks nothing, until every field is mapped", async () => {
     const user = userEvent.setup();
