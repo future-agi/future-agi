@@ -53,7 +53,10 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v1"
+REWARD_DEFINITION = "futureagi.reward.v2"
+# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
+# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
+KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -574,7 +577,10 @@ def reward(
     ``policy_calls`` missing on a graded receipt means no relay counted for it: as untrained as
     zero. A receipt naming another ``reward_definition`` than ours was scored by rules this
     mapping does not know, so it earns none; one naming none predates the stamp."""
-    if reward_definition not in (None, REWARD_DEFINITION):
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
         return None, REWARD_DEFINITION_MISMATCH
     if status in REWARDS and not policy_calls:
         return None, POLICY_NOT_CALLED
