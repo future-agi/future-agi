@@ -304,12 +304,24 @@ def dispatch_reviewed_design(job_id, base_url):
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=job_id)
+    # PENDING_DISPATCH marks one approval waiting to start; dispatching it moves the
+    # job on, so each approval starts the build once.
     if (
         job.current_stage != PENDING_DISPATCH
-        or job.current_attempt_number
         or job.state != HostedHarnessJob.State.QUEUED
     ):
         return
+    # A build approved again after earlier attempts has run its gateway workflow
+    # before. That run may still be returning, and starting the same workflow id
+    # then would attach to it and launch nothing; once it has returned, the new
+    # approval starts it again. A build that never ran keeps refusing a replay.
+    ran_before = bool(job.current_attempt_number)
+    if ran_before:
+        from simulate.services.harness_build_retry import (
+            _refuse_while_workflow_exits,
+        )
+
+        _refuse_while_workflow_exits(job)
     retry = job.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
@@ -318,7 +330,7 @@ def dispatch_reviewed_design(job_id, base_url):
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
-            allow_completed_replay=False,
+            allow_completed_replay=ran_before,
         )
     except WorkflowAlreadyStartedError:
         pass
