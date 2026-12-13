@@ -121,7 +121,14 @@ def registration_operation(connector, *, match_registration=False):
 
 
 def save_connector(
-    connector, changes, *, fresh_metadata=False, discard_stale=False, erase=None
+    connector,
+    changes,
+    *,
+    fresh_metadata=False,
+    discard_stale=False,
+    erase=None,
+    expected_page_version=None,
+    page_version_fn=None,
 ):
     """Own-column locked generation CAS, on the WRITE route without instance hints.
 
@@ -160,9 +167,28 @@ def save_connector(
             if discard_stale:
                 return False
             _refuse()
-        if fresh_metadata and not set(changes).issubset({"name", "is_active"}):
-            _refuse()
+        if (
+            expected_page_version is not None
+            and page_version_fn is not None
+            and page_version_fn(current) != expected_page_version
+        ):
+            return False
         changes = dict(changes)
+        if fresh_metadata:
+            allowed_admin = {"name", "is_active", "server_url", "transport"}
+            if not set(changes).issubset(allowed_admin):
+                _refuse()
+            new_target = (
+                changes.get("server_url", current.server_url),
+                changes.get("transport", current.transport),
+            )
+            if new_target != (current.server_url, current.transport):
+                for field in current.clear_credentials():
+                    changes[field] = getattr(current, field)
+                for field in current.reset_verification():
+                    changes[field] = getattr(current, field)
+                changes["oauth_client_id"] = ""
+                changes["oauth_server_metadata"] = {}
         if erase:
             if current.deleted and all(
                 getattr(current, key) == value for key, value in changes.items()
@@ -217,3 +243,32 @@ def create_connector(**fields):
     return MCPConnector.objects.using(router.db_for_write(MCPConnector)).create(
         **fields
     )
+
+
+def update_connector_if_target_unchanged(
+    connector, loaded_target, fields, expected=None
+) -> bool:
+    """Save ``fields`` only while the row still points at ``loaded_target``."""
+    from ee.falcon_ai.models import MCPConnector
+
+    server_url, transport = loaded_target
+    now = timezone.now()
+    values = {field: getattr(connector, field) for field in fields}
+    values["updated_at"] = now
+    written = MCPConnector.no_workspace_objects.filter(
+        pk=connector.pk, server_url=server_url, transport=transport, **(expected or {})
+    ).update(**values)
+    if written:
+        connector.updated_at = now
+    return bool(written)
+
+
+def release_deleted_connector_name(workspace_id, name) -> None:
+    """Rename soft-deleted connectors that still hold ``name`` in the workspace."""
+    from ee.falcon_ai.models import MCPConnector
+
+    for old in MCPConnector.all_objects.filter(
+        workspace_id=workspace_id, name=name, deleted=True
+    ):
+        old.name = f"{old.id}:{old.name}"[:100]
+        old.save(update_fields=["name", "updated_at"])

@@ -116,14 +116,6 @@ class MCPConnectorUpdateRequestSerializer(StrictInputSerializer):
     )
     is_active = serializers.BooleanField(required=False)
 
-    def validate_server_url(self, value):
-        from ee.falcon_ai.outbound import check_connector_url
-
-        try:
-            check_connector_url(value)
-        except ValueError as exc:
-            raise serializers.ValidationError(str(exc)) from None
-        return value
 
     def validate_auth_header_name(self, value):
         from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED, header_name_allowed

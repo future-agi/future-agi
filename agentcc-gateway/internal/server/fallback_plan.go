@@ -214,6 +214,12 @@ func declaresFallbackPlan(rc *models.RequestContext) bool {
 	return len(rc.Routing.Models) > 0
 }
 
+// hasOuterFallbackPlan reports whether rc has any configured or caller-declared
+// model fallback plan before routing fixes rc.FallbackRoute().
+func (h *Handlers) hasOuterFallbackPlan(rc *models.RequestContext) bool {
+	return len(h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, rc.Model, rc.Model))) > 0 || len(rc.CallerFallbacks) > 0
+}
+
 // fallbackChainModel is the model a chat request's model fallback chain is
 // looked up under, given routed, the model its first attempt was sent. An org
 // provider match sends the org's registered id rather than the model the
@@ -265,4 +271,23 @@ func nodeFallbackCount(r *config.RoutingConfig) int {
 // setNodeFallbackPlans swaps in the node's chains (nil for none).
 func (h *Handlers) setNodeFallbackPlans(mf *routing.ModelFallbacks) {
 	h.modelFallbacks.Store(mf)
+}
+
+// hasConfiguredModelFallbacks reports whether rc or its effective routing
+// config declares any model fallback chain for rc.Model before routing fixes
+// the fallback route.
+func (h *Handlers) hasConfiguredModelFallbacks(rc *models.RequestContext, orgCfg *tenant.OrgConfig) bool {
+	if rc == nil {
+		return false
+	}
+	if len(rc.CallerFallbacks) > 0 {
+		return true
+	}
+	if orgCfg != nil && orgCfg.Routing != nil && orgCfg.Routing.FallbackEnabled && len(orgCfg.Routing.ModelFallbacks[rc.Model]) > 0 {
+		return true
+	}
+	if mf := h.modelFallbacks.Load(); mf != nil && mf.HasFallbacks(rc.Model) {
+		return true
+	}
+	return false
 }

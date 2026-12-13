@@ -71,12 +71,17 @@ function BoardWithDrawer() {
 function renderBoard() {
   return render(
     <MemoryRouter initialEntries={[`${BOARD_PATH}?sort=acc`]}>
-      <Suspense fallback={<div>Loading this page…</div>}>
-        <Routes>
-          <Route path={BOARD_PATH} element={<BoardWithDrawer />} />
-          <Route path="*" element={<LoadingPage />} />
-        </Routes>
-      </Suspense>
+      <Routes>
+        <Route path={BOARD_PATH} element={<BoardWithDrawer />} />
+        <Route
+          path="*"
+          element={
+            <Suspense fallback={<div>Loading this page…</div>}>
+              <LoadingPage />
+            </Suspense>
+          }
+        />
+      </Routes>
     </MemoryRouter>,
   );
 }

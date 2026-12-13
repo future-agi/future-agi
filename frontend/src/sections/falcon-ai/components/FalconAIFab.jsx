@@ -44,7 +44,7 @@ export default function FalconAIFab() {
     if (!falconAllowed) return undefined;
 
     const handleKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === "k") {
         e.preventDefault();
         e.stopPropagation();
         openFalconAI();
@@ -72,6 +72,7 @@ export default function FalconAIFab() {
   return (
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>
       <Fab
+        data-testid="falcon-ai-fab"
         onClick={openFalconAI}
         aria-label="Chat (⌘K)"
         size="medium"

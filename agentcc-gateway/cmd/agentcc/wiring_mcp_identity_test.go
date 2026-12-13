@@ -71,6 +71,13 @@ func identityWiringWith(t *testing.T, authEnabled, anonymousDev bool, staticOrg 
 // headers, and returns the HTTP status and the error's data.code, if any.
 func mcpInitialize(t *testing.T, srv *server.Server, headers map[string]string) (int, string) {
 	t.Helper()
+	status, code, _ := mcpInitializeError(t, srv, headers)
+	return status, code
+}
+
+// mcpInitializeError is mcpInitialize that also returns the error's message.
+func mcpInitializeError(t *testing.T, srv *server.Server, headers map[string]string) (int, string, string) {
+	t.Helper()
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
 		"params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "t", "version": "1"}}})
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
@@ -83,16 +90,17 @@ func mcpInitialize(t *testing.T, srv *server.Server, headers map[string]string) 
 	srv.MCP().HandlePost(w, req)
 	var msg struct {
 		Error *struct {
-			Data struct {
+			Message string `json:"message"`
+			Data    struct {
 				Code string `json:"code"`
 			} `json:"data"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &msg)
 	if msg.Error == nil {
-		return w.Code, ""
+		return w.Code, "", ""
 	}
-	return w.Code, msg.Error.Data.Code
+	return w.Code, msg.Error.Data.Code, msg.Error.Message
 }
 
 // TestMCPIdentityInstalledWithRequestAuthOff: with request auth off, the
@@ -120,8 +128,8 @@ func TestMCPIdentityInstalledWithRequestAuthOff(t *testing.T) {
 		if code, _ := mcpInitialize(t, srv, map[string]string{"Authorization": "Bearer " + identityWiringKey}); code != http.StatusOK {
 			t.Fatalf("a valid key: %d", code)
 		}
-		if code, reason := mcpInitialize(t, srv, map[string]string{"x-api-key": identityWiringExpired}); code != http.StatusUnauthorized || reason != mcp.AuthKeyExpired {
-			t.Fatalf("an expired key: %d %q, want 401 key_expired", code, reason)
+		if code, reason := mcpInitialize(t, srv, map[string]string{"x-api-key": identityWiringExpired}); code != http.StatusUnauthorized || reason != mcp.AuthInvalidAPIKey {
+			t.Fatalf("an expired key: %d %q, want 401 invalid_api_key, as an unknown key", code, reason)
 		}
 		if code, reason := mcpInitialize(t, srv, map[string]string{"Authorization": "Bearer nope"}); code != http.StatusUnauthorized || reason != mcp.AuthInvalidAPIKey {
 			t.Fatalf("a bad key: %d %q, want 401 invalid_api_key", code, reason)
@@ -170,15 +178,27 @@ func TestMCPIdentityInstalledWithRequestAuthOff(t *testing.T) {
 	t.Run("request auth on: the identity replaces the routes' authenticator", func(t *testing.T) {
 		srv, d := identityWiring(t, true, false)
 		// The routes' authenticator knows only active or not.
-		if code, reason := mcpInitialize(t, srv, map[string]string{"x-api-key": identityWiringExpired}); code != http.StatusUnauthorized || reason != mcp.AuthInvalidAPIKey {
+		code, reason, before := mcpInitializeError(t, srv, map[string]string{"x-api-key": identityWiringExpired})
+		if code != http.StatusUnauthorized || reason != mcp.AuthInvalidAPIKey {
 			t.Fatalf("expired key before the identity step: %d %q", code, reason)
 		}
 		d.server = srv
 		if err := d.startServerWiring(); err != nil {
 			t.Fatalf("startServerWiring: %v", err)
 		}
-		if code, reason := mcpInitialize(t, srv, map[string]string{"x-api-key": identityWiringExpired}); code != http.StatusUnauthorized || reason != mcp.AuthKeyExpired {
-			t.Fatalf("expired key after the identity step: %d %q, want key_expired from the identity", code, reason)
+		// The identity answers an expired key exactly as an unknown one, in
+		// its own words: the message shows which authenticator answered.
+		code, reason, after := mcpInitializeError(t, srv, map[string]string{"x-api-key": identityWiringExpired})
+		unknownCode, unknownReason, unknown := mcpInitializeError(t, srv, map[string]string{"x-api-key": "m8-wiring-test-key-unknown"})
+		if code != unknownCode || reason != unknownReason || after != unknown {
+			t.Fatalf("expired key after the identity step: %d %q %q, want the unknown key's %d %q %q",
+				code, reason, after, unknownCode, unknownReason, unknown)
+		}
+		if code != http.StatusUnauthorized || reason != mcp.AuthInvalidAPIKey {
+			t.Fatalf("expired key after the identity step: %d %q, want 401 invalid_api_key", code, reason)
+		}
+		if after == before {
+			t.Fatalf("expired key after the identity step got the routes' answer %q; the identity did not answer it", after)
 		}
 	})
 

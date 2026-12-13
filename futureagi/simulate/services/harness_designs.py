@@ -40,6 +40,7 @@ from simulate.constants.harness_environment import (
 from simulate.models import (
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessSourceReview,
     HarnessSuiteRelease,
     HostedHarnessConversation,
     HostedHarnessConversationMessage,
@@ -55,6 +56,7 @@ from simulate.services.harness_releases import (
     design_world_outputs,
     index_suite_release_scenarios,
     register_release,
+    world_cache_value,
 )
 from simulate.services.harness_storage import put_private, read_private
 from simulate.services.hosted_harness import HostedHarnessError
@@ -440,11 +442,23 @@ def annotate_design_phase(
     )
 
 
-def design_phase(job: HostedHarnessJob) -> str | None:
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+def design_phase(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str | None:
     """Whether an unfinished design is waiting on the person or still being drafted, else None.
 
-    Waiting: its sources are in review, or its design proposal is open. Drafting: the person has
-    not yet chosen "Build this", so nothing is built. After that it is building like any job.
+    Waiting: its sources are ready for review, or its design proposal is open. Reading or
+    failed/needs-repair sources block awaiting_approval. Drafting: the person has not yet
+    chosen "Build this", so nothing is built. After that it is building like any job.
     shortcut: an approval ALK refuses (the proposal still has open dependencies) reads as
     building until the builder proposes again; ALK records no approval the platform can read.
     """
@@ -452,6 +466,21 @@ def design_phase(job: HostedHarnessJob) -> str | None:
     if job.state in _ENDED or design is None:
         return None
     if job.current_stage == AWAITING_REVIEW:
+        from simulate.services.harness_environment import (
+            _source_review_status_for_job,
+            _sources_are_accepting,
+        )
+
+        if not isinstance(source_review, _Unset):
+            gated = _source_review_status_for_job(job, source_review=source_review)
+            accepting = _sources_are_accepting(job, source_review=source_review)
+        else:
+            gated = _source_review_status_for_job(job)
+            accepting = _sources_are_accepting(job)
+        if gated:
+            return gated
+        if accepting:
+            return None
         return STATUS_AWAITING_APPROVAL
     if job.current_stage == PENDING_DISPATCH:
         # Accepted sources, launch not started yet: the stage the chat is held back on.
@@ -981,11 +1010,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             for item in world
             if isinstance(item, dict) and item.get("kind")
         }
-        job.stage_outputs = [
+        outputs = [
             output
             for output in (job.stage_outputs or [])
             if output.get("kind") not in replaced_kinds
         ] + world
+        job.stage_outputs = world_cache_value(outputs)
     sealed_scenarios = (design_result.get("suite") or {}).get("scenarios")
     if isinstance(sealed_scenarios, int) and sealed_scenarios >= 0:
         job.scenario_count = sealed_scenarios
@@ -1009,6 +1039,8 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    if world:
+        job.stage_outputs = outputs
     if design_result and (design_result.get("suite") or {}).get("id"):
         from simulate.models import HarnessSuiteRelease
 

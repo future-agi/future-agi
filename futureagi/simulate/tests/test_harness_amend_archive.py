@@ -602,6 +602,29 @@ def test_a_rewrite_writes_the_same_index_whatever_order_the_suite_keys_are_in():
     assert once == again
 
 
+def test_rewrite_is_identical_for_reordered_new_case_fields():
+    body = _archive()
+    source = {"kind": "file", "ref": "rules.txt", "quote": "Hold the line"}
+    fields = {"background_noise": "street", "keywords": ["pin"], "sources": [source]}
+    reordered = {
+        "sources": [dict(reversed(list(source.items())))],
+        "keywords": ["pin"],
+        "background_noise": "street",
+    }
+
+    once = _rewritten_authoring_archive(body, _suite(explain_pin=fields))
+    again = _rewritten_authoring_archive(body, _suite(explain_pin=reordered))
+
+    path = "scenarios/explain_pin/scenario.json"
+    original = json.loads(_read(body)[path])
+    in_order = {key: source[key] for key in sorted(source)}
+    expected = json.dumps(
+        {**original, **fields, "sources": [in_order]}, indent=2
+    ).encode()
+    assert _read(once)[path] == _read(again)[path] == expected
+    assert once == again
+
+
 def _unpinned(environment):
     """The pre-versioning shape: no version pair, so a new Run is not pinned and its
     replay is decided by the stored request digest, not by _replayed_run."""

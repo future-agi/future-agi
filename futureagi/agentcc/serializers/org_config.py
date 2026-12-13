@@ -35,8 +35,10 @@ from agentcc.services.org_config_secrets import (
 )
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
+    a2a_settings_error,
     alerting_settings_error,
     guardrail_settings_error,
+    mcp_settings_error,
 )
 
 # The gateway resolves these names before consulting config.provider.
@@ -446,11 +448,15 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_mcp(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("mcp must be a JSON object")
+        if reason := mcp_settings_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_a2a(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("a2a must be a JSON object")
+        if reason := a2a_settings_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_audit(self, value):
