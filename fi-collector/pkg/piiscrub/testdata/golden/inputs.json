@@ -1249,7 +1249,7 @@
     {
       "id": "attr-noncontent-01",
       "attributes": {"input.mime_type": "user@example.com", "llm.model_name": "user@example.com", "service.name": "user@example.com", "openinference.span.kind": "LLM"},
-      "note": "no content substring or structural suffix; llm.model_name is scrubbed as caller text, the others pass through unchanged"
+      "note": "no content substring; llm.model_name is a model column source, so its whole value is scrubbed; the others pass through unchanged"
     },
     {
       "id": "attr-content-int-01",
@@ -1325,6 +1325,71 @@
       "id": "attr-messages-input-01",
       "attributes": {"gen_ai.input.messages": "[{\"role\": \"user\", \"parts\": [{\"type\": \"text\", \"content\": \"ssn 123-45-6789\"}]}]"},
       "note": "gen_ai.input.messages JSON"
+    },
+    {
+      "id": "attr-whole-model-01",
+      "attributes": {"llm.model_name": "user@example.com", "gen_ai.request.model": "gpt-4o for user@example.com", "gen_ai.response.model": "gpt-4o", "llm.request.model": "ring 212-555-0123"},
+      "note": "model column sources; each whole value is scrubbed, and a plain model name stays unchanged"
+    },
+    {
+      "id": "attr-whole-provider-01",
+      "attributes": {"gen_ai.provider.name": "user@example.com", "llm.system": "openai", "gen_ai.system": "212-555-0123", "llm.vendor": "acme user@example.com", "llm.provider": "anthropic"},
+      "note": "provider column sources; each whole value is scrubbed, and a plain provider name stays unchanged"
+    },
+    {
+      "id": "attr-whole-operation-01",
+      "attributes": {"gen_ai.operation.name": "chat for user@example.com"},
+      "note": "operation name column source; whole value scrubbed"
+    },
+    {
+      "id": "attr-whole-params-map-01",
+      "attributes": {"gen_ai.request.parameters": {"max_tokens": 256, "extra_body": {"user": "user@example.com"}}},
+      "note": "request parameters as a native map; the nested email is scrubbed and the number is kept"
+    },
+    {
+      "id": "attr-whole-params-json-01",
+      "attributes": {"llm.invocation_parameters": "{\"max_tokens\": 256, \"extra_body\": {\"user\": \"user@example.com\"}}"},
+      "note": "request parameters as JSON text; parsed, the nested email scrubbed, the number kept and the text re-serialised"
+    },
+    {
+      "id": "attr-whole-tags-01",
+      "attributes": {"tag.tags": ["vip", "user@example.com", "212-555-0123"]},
+      "note": "tags as a list; each element is scrubbed"
+    },
+    {
+      "id": "attr-whole-metadata-01",
+      "attributes": {"metadata": "{\"customer\": \"user@example.com\", \"tier\": \"gold\"}", "user.metadata": {"email": "user@example.com", "plan": "pro"}},
+      "note": "span metadata as JSON text and end user metadata as a native map; both scrubbed whole"
+    },
+    {
+      "id": "attr-whole-langfuse-model-01",
+      "attributes": {"langfuse.observation.model.name": "user@example.com", "langfuse.observation.model.parameters": "{\"user\": \"user@example.com\", \"max_tokens\": 256}"},
+      "note": "keys under the langfuse.observation.model. prefix; whole values scrubbed"
+    },
+    {
+      "id": "attr-whole-mixed-case-01",
+      "attributes": {"Langfuse.Observation.Model.Name": "user@example.com", "LLM.Model_Name": "user@example.com", "Tag.Tags": ["user@example.com"], "USER.METADATA": "user@example.com"},
+      "note": "whole-value keys and the prefix are matched on key.lower(); all scrubbed"
+    },
+    {
+      "id": "attr-whole-int-01",
+      "attributes": {"gen_ai.request.parameters": 4111111111111111, "llm.model_name": 42},
+      "note": "an integer shaped like a card number under a column source is scanned as digits and redacted; a small integer is kept"
+    },
+    {
+      "id": "attr-whole-dated-model-01",
+      "attributes": {"gen_ai.request.model": "gpt-4o-2024-08-06"},
+      "note": "a dated model id under a model column source; scanned whole"
+    },
+    {
+      "id": "attr-whole-dated-model-02",
+      "attributes": {"llm.model_name": "claude-3-5-sonnet-20241022"},
+      "note": "a dated model id under a model column source; scanned whole"
+    },
+    {
+      "id": "attr-whole-negative-01",
+      "attributes": {"llm.prompt.model": "user@example.com", "llm.invocation_parameters.temperature": "user@example.com", "langfuse.observation.modelx": "user@example.com"},
+      "note": "not whole-value keys: a structural .model key, a longer name than a column source, and a name past the prefix without its dot; all unchanged"
     }
   ]
 }
