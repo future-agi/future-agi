@@ -17,7 +17,6 @@ const USERS = '/tracer/users/';
 const FILTER_VALUES = '/tracer/dashboard/filter_values/';
 const METRICS = '/tracer/dashboard/metrics/';
 const DASHBOARD_QUERY = '/tracer/dashboard/query/';
-const KEYS = '/api/traces/span-attribute-keys/';
 const VALUES = '/api/traces/span-attribute-values/';
 const DETAIL = '/api/traces/span-attribute-detail/';
 const DATASET = '/tracer/dataset/add_to_new_dataset/';
@@ -95,13 +94,13 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
   //   trace detail and two span details at TRACE_DETAIL_DEADLINE_MS: 3 x 9.5 = 28.5 s
   //   the one admitted sampling preview at its read budget (preview_guard.py): 30 s
   //   four dashboard queries at DASHBOARD_ACTION_WALL_DEADLINE_MS (30 s default): 4 x 30 = 120 s
-  //   five served dashboard catalog and attribute reads (key catalog, catalog and legacy filter
-  //     values, span attribute values, exact attribute detail) at their 30 s walls
+  //   four served filter-value and attribute reads (catalog and legacy filter values, span
+  //     attribute values, exact attribute detail) at their 30 s walls
   //     (DASHBOARD_FILTER_VALUE_WALL_MS, FILTER_VALUE_READ_TIMEOUT_MS,
-  //     EXACT_ATTRIBUTE_DETAIL_QUERY_TIMEOUT_MS): 5 x 30 = 150 s
-  //   subtotal 733.5 s; plus an allowance, not a bound, of 2 s for each of the ~25 other API
-  //   and probe reads (refusals, and reads of five spans; each normally well under a second): 50 s
-  //   total 783.5 s; 900 s leaves about 116 s of margin.
+  //     EXACT_ATTRIBUTE_DETAIL_QUERY_TIMEOUT_MS): 4 x 30 = 120 s
+  //   subtotal 703.5 s; plus an allowance, not a bound, of 2 s for each of the 23 other API
+  //   and probe reads (refusals, and reads of five spans; each normally well under a second): 46 s
+  //   total 749.5 s; 900 s leaves about 150 s of margin.
   test.setTimeout(900_000);
   const prefix = `s156-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-${prefix}`;
@@ -322,10 +321,10 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
       const reply = await metrics('e2e.s156');
       return reply.status === 200 ? reply.body.result.metrics.map(metric => metric.property_id).sort() : reply.status;
     }, POLL.ASYNC_JOB).toEqual([`custom_attribute:${KEPT}`, `custom_attribute:${KEPT_COUNT}`]);
-    const containers = await metrics('fi.skill');
-    served('attribute key catalog', containers.status, containers.body, []);
-    const keys = await actor.api.request('get', KEYS, { params: { project_id: projectId, q: 'fi.skill', page_size: 10 } });
-    served('span attribute keys', keys.status, keys.body, []);
+    // No key-name listing is asserted: key listings return key names and metadata, never stored
+    // values, and lists and searches of key names are unaffected by the reserved-key checks
+    // (reserved_value_key, skill_files_read.py), so a listing would pass with those checks removed.
+    // The poll above only waits for the catalog; the value reads below carry the assertions.
 
     const catalog = (key: string) => actor.api.request<ValuePage>('post', FILTER_VALUES, { data: {
       property_id: `custom_attribute:${key}`, source: 'traces', project_ids: projectId, page_size: 25 } });
@@ -377,6 +376,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     // The fi.skill group is refused by validate_policy (policy.py attribute) before the guard, so
     // only the kept group is admitted and counted: 1 of the 12. The client never replays a POST.
     // A closed window must end in the past; the spans started a minute before sending.
+    // Date.now() is the runner's clock: policy.py refuses an end after the server's now, so this assumes the runner is at most 1 s ahead.
     const preview = (key: string) => actor.api.request('post', PREVIEW, { data: { project: projectId, row_type: 'spans',
       evals: [], sampling_policy: { version: 1, sampling_unit: 'span', mode: 'closed', default: { rate: 100 },
         window: { start: new Date(Date.now() - 3_600_000).toISOString(), end: new Date(Date.now() - 1_000).toISOString() },
