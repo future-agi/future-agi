@@ -59,11 +59,19 @@ class MCPConnection(BaseModel):
     def save(self, *args, **kwargs):
         ending = not self.is_active or self.deleted
         if ending:
+            self.oauth_token_encrypted = None
+            self.oauth_token_expires_at = None
             self.oauth_refresh_token_encrypted = None
             update_fields = kwargs.get("update_fields")
             if update_fields is not None:
                 fields = set(update_fields)
-                fields.add("oauth_refresh_token_encrypted")
+                fields.update(
+                    {
+                        "oauth_token_encrypted",
+                        "oauth_token_expires_at",
+                        "oauth_refresh_token_encrypted",
+                    }
+                )
                 kwargs = {**kwargs, "update_fields": list(fields)}
         super().save(*args, **kwargs)
         if ending:

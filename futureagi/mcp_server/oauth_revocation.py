@@ -134,7 +134,9 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
     if not conn_ids:
         return
     _all_connections().filter(pk__in=conn_ids).update(
-        oauth_refresh_token_encrypted=None
+        oauth_token_encrypted=None,
+        oauth_token_expires_at=None,
+        oauth_refresh_token_encrypted=None,
     )
     for conn_id in conn_ids:
         bump_connection_generation(conn_id)

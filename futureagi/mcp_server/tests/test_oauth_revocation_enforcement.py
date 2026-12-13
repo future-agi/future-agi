@@ -862,7 +862,6 @@ def test_in_flight_legacy_refresh_aborts_when_revocation_commits(
     code = _approve_legacy_code(dashboard, legacy_creds)
     issued = _exchange_legacy_code(legacy_creds, code, remote_addr="198.51.100.30")
     assert issued.status_code == 200, issued.data
-    original_access = issued.data["access_token"]
     refresh_token = issued.data["refresh_token"]
 
     reached_mint = threading.Event()
@@ -917,7 +916,9 @@ def test_in_flight_legacy_refresh_aborts_when_revocation_commits(
     assert "access_token" not in refresh_response.data
 
     persisted = QuerySet(model=MCPConnection).get(user=user, workspace=workspace)
-    assert persisted.oauth_token_encrypted == original_access
+    assert persisted.oauth_token_encrypted is None
+    assert persisted.oauth_token_expires_at is None
+    assert persisted.oauth_refresh_token_encrypted is None
     if revoke_action == "disable_via_config":
         assert persisted.is_active is False
     else:
@@ -1355,3 +1356,133 @@ async def test_legacy_refresh_succeeds_and_supersedes_previous_bearer_token(
     superseded = await _post_mcp_list_tools(original_access)
     assert superseded.status_code == 401
     assert superseded.json()["error"] == "invalid_token"
+
+
+async def test_disabling_and_reenabling_connection_clears_stored_legacy_access_token(
+    monkeypatch, user, workspace
+):
+    """Disabling an MCPConnection clears its stored access token and expiry so
+    re-enabling never lets a db-backed token without generation claims work again."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    cfg = await sync_to_async(dashboard.get)("/mcp/config/")
+    assert cfg.status_code == 200, cfg.content
+
+    stored_access, expires_at = generate_oauth_token(
+        user_id=user.id,
+        org_id=user.organization_id,
+        workspace_id=str(workspace.id),
+        client_id="legacy-client",
+        scope="context",
+        db_backed=True,
+    )
+
+    def seed_stored_tokens():
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        conn.oauth_token_encrypted = stored_access
+        conn.oauth_token_expires_at = expires_at
+        conn.oauth_refresh_token_encrypted = "stored-refresh-token"
+        conn.save(
+            update_fields=[
+                "oauth_token_encrypted",
+                "oauth_token_expires_at",
+                "oauth_refresh_token_encrypted",
+            ]
+        )
+
+    await sync_to_async(seed_stored_tokens)()
+
+    async with _mcp_bearer_session(monkeypatch, stored_access) as session:
+        names = {tool.name for tool in (await session.list_tools()).tools}
+    assert "whoami" in names
+
+    disabled = await sync_to_async(dashboard.put)(
+        "/mcp/config/", {"is_active": False}, format="json"
+    )
+    assert disabled.status_code == 200, disabled.content
+
+    def assert_tokens_cleared():
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        assert conn.oauth_token_encrypted is None
+        assert conn.oauth_token_expires_at is None
+        assert conn.oauth_refresh_token_encrypted is None
+
+    await sync_to_async(assert_tokens_cleared)()
+
+    reenabled = await sync_to_async(dashboard.put)(
+        "/mcp/config/", {"is_active": True}, format="json"
+    )
+    assert reenabled.status_code == 200, reenabled.content
+
+    refused = await _post_mcp_list_tools(stored_access)
+    assert refused.status_code == 401
+    assert refused.json()["error"] == "invalid_token"
+
+
+async def test_hard_deleting_linked_api_key_clears_stored_legacy_access_token(
+    monkeypatch, user, workspace
+):
+    """Hard-deleting an OrgApiKey linked to an MCPConnection clears its stored
+    access token and expiry so db-backed tokens without generation claims fail."""
+    dashboard = await sync_to_async(sign_in)(user, workspace=workspace)
+    cfg = await sync_to_async(dashboard.get)("/mcp/config/")
+    assert cfg.status_code == 200, cfg.content
+
+    stored_access, expires_at = generate_oauth_token(
+        user_id=user.id,
+        org_id=user.organization_id,
+        workspace_id=str(workspace.id),
+        client_id="legacy-client",
+        scope="context",
+        db_backed=True,
+    )
+
+    def link_key_and_seed_tokens():
+        key = OrgApiKey.objects.create(
+            name="Hard-delete stored-token key",
+            user=user,
+            organization=user.organization,
+            workspace=workspace,
+            type="mcp",
+        )
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        conn.api_key = key
+        conn.oauth_token_encrypted = stored_access
+        conn.oauth_token_expires_at = expires_at
+        conn.oauth_refresh_token_encrypted = "stored-refresh-token"
+        conn.save(
+            update_fields=[
+                "api_key",
+                "oauth_token_encrypted",
+                "oauth_token_expires_at",
+                "oauth_refresh_token_encrypted",
+            ]
+        )
+        return key
+
+    key = await sync_to_async(link_key_and_seed_tokens)()
+
+    async with _mcp_bearer_session(monkeypatch, stored_access) as session:
+        names = {tool.name for tool in (await session.list_tools()).tools}
+    assert "whoami" in names
+
+    def hard_delete_key_and_assert_cleared():
+        QuerySet(model=OrgApiKey).filter(pk=key.pk).delete()
+        conn = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace, deleted=False
+        )
+        assert conn.api_key_id is None
+        assert conn.oauth_token_encrypted is None
+        assert conn.oauth_token_expires_at is None
+        assert conn.oauth_refresh_token_encrypted is None
+
+    await sync_to_async(hard_delete_key_and_assert_cleared)()
+
+    refused = await _post_mcp_list_tools(stored_access)
+    assert refused.status_code == 401
+    assert refused.json()["error"] == "invalid_token"
