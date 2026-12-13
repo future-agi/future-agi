@@ -5,7 +5,7 @@
   here is real.
 */
 
-export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve";
+export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve" | "rl_train";
 
 export interface RunFromCodeStep {
   title: string;
@@ -60,6 +60,7 @@ export type RunFromCodeTab = TabBase &
         steps: (input: RunFromCodeInput) => RunFromCodeStep[];
       }
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
+    | { kind: "rl_access" }
   );
 
 // The SDK releases after these carry `client.simulation.environments.run` and
@@ -100,7 +101,7 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   improveIntro: "The same Epoch as on the Epochs tab.",
   askAgent: "Ask your coding agent",
   mcpNote:
-    "Results, failures and Epochs from your coding agent. Connect it once in",
+    "Results, failures, Epochs, and RL training tools (create_rl_run, list_rl_run_episodes) from your coding agent. Connect it once in",
   mcpLink: "Settings → MCP Server",
 });
 
@@ -334,7 +335,76 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     intro: RUN_FROM_CODE_COPY.improveIntro,
     steps: improveSteps,
   },
+  {
+    id: "rl_train",
+    label: "Train externally",
+    kind: "rl_access",
+  },
 ]);
+
+export function openRewardExample({
+  baseUrl,
+  envName,
+}: {
+  baseUrl: string;
+  envName: string;
+}): string {
+  const trimmedBase = baseUrl.replace(/\/+$/, "");
+  return `import os, requests
+
+BASE = "${trimmedBase}"
+ENV_NAME = "${envName}"
+HEADERS = {
+    "X-Api-Key": os.environ["FI_RL_API_KEY"],
+    "X-Secret-Key": os.environ["FI_RL_SECRET_KEY"],
+}
+
+# 1. List train-split tasks
+tasks = requests.get(
+    f"{BASE}/environments/{ENV_NAME}/tasks",
+    params={"split": "train"},
+    headers=HEADERS,
+    timeout=30,
+).json()
+task_id = tasks["tasks"][0]["id"]
+
+# 2. Open an episode session
+session = requests.post(
+    f"{BASE}/environments/{ENV_NAME}/sessions",
+    json={"task_id": task_id, "split": "train"},
+    headers=HEADERS,
+    timeout=30,
+).json()
+session_id = session["session_id"]
+
+# 3. Call an environment tool
+step = requests.post(
+    f"{BASE}/sessions/{session_id}/tools/call",
+    json={"name": session["tools"][0]["name"], "arguments": {}},
+    headers=HEADERS,
+    timeout=30,
+).json()
+
+# 4. Finish the episode and read the reward
+result = requests.post(
+    f"{BASE}/sessions/{session_id}/finish",
+    headers=HEADERS,
+    timeout=30,
+).json()
+print("reward:", result.get("reward"))`;
+}
+
+export function rlAccessLookupCommand({
+  apiUrl,
+  envId,
+}: {
+  apiUrl: string;
+  envId: string;
+}): string {
+  const origin = apiUrl.replace(/\/+$/, "");
+  return `curl -sS -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" "${origin}/simulate/api/rl-access/${envId}/"`;
+}
+
 
 export const visibleTabs = (epochs: boolean): RunFromCodeTab[] =>
   RUN_FROM_CODE_TABS.filter((tab) => !tab.epoch || epochs);

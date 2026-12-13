@@ -170,6 +170,7 @@ describe("Run from code", () => {
       "Node",
       "Your agent (MCP)",
       "Improve",
+      "Train externally",
     ]);
     for (const left of ["CI", "Environment release"])
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
@@ -375,6 +376,7 @@ describe("Run from code", () => {
       "Python",
       "Node",
       "Your agent (MCP)",
+      "Train externally",
     ]);
     await user.click(within(panel).getByRole("button", { name: "Python" }));
     expect(within(panel).queryByText(/epochs\.launch\(/)).toBeNull();
@@ -383,6 +385,21 @@ describe("Run from code", () => {
     );
     expect(
       within(panel).getByText(/summarise what failed and why\.$/),
+    ).toBeVisible();
+  });
+
+  it("shows Open Reward external training details and checkpoint ownership on the Train externally tab", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Train externally" }),
+    );
+    expect(within(panel).getByText(/Open Reward base URL/i)).toBeVisible();
+    expect(
+      within(panel).getByRole("button", { name: /Mint RL trainer key/i }),
+    ).toBeVisible();
+    expect(
+      within(panel).getByText(/Checkpoints & deployment ownership/i),
     ).toBeVisible();
   });
 });

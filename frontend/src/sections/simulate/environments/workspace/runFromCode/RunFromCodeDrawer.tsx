@@ -2,7 +2,10 @@ import { useContext, useState, type ReactNode } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import {
+  Alert,
   Box,
+  Button,
+  Chip,
   Link,
   Stack,
   ToggleButton,
@@ -12,12 +15,20 @@ import {
 
 import CodeBlock from "src/components/code-block";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
+import {
+  mintRlTrainerKey,
+  useRlAccess,
+  type MintedRlTrainerKey,
+  type RlAccessResponse,
+} from "src/api/simulate-environments/rlAccess";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 
 import SideDrawer from "../../components/SideDrawer";
 import {
+  openRewardExample,
+  rlAccessLookupCommand,
   RUN_FROM_CODE_COPY as COPY,
   visibleTabs,
   type RunFromCodeBlock,
@@ -137,6 +148,184 @@ function AgentPrompt({ prompt }: { prompt: string }) {
   );
 }
 
+
+function RlTrainPanelContent({
+  input,
+  sdkUrls,
+  rlAccess,
+  loading,
+}: {
+  input: RunFromCodeInput;
+  sdkUrls: SdkUrls | null;
+  rlAccess?: RlAccessResponse;
+  loading: boolean;
+}) {
+  const [minting, setMinting] = useState(false);
+  const [mintError, setMintError] = useState<string | null>(null);
+  const [mintedKey, setMintedKey] = useState<MintedRlTrainerKey | null>(null);
+
+  const apiOrigin = sdkUrls?.apiUrl || "https://api.futureagi.com";
+  const baseUrl =
+    rlAccess?.lock?.base_url || `${apiOrigin.replace(/\/+$/, "")}/simulate/api/rl/v1`;
+  const envName =
+    rlAccess?.lock?.env_name ||
+    rlAccess?.lock?.model_env_name ||
+    input.envName ||
+    input.envId;
+  const locked = rlAccess?.locked ?? false;
+  const trainTasks = rlAccess?.lock?.train_tasks ?? 0;
+  const testTasks = rlAccess?.lock?.test_tasks ?? 0;
+
+  const handleMintKey = async () => {
+    setMinting(true);
+    setMintError(null);
+    try {
+      const key = await mintRlTrainerKey({
+        keyName: `rl-trainer-${input.envId.slice(0, 8)}`,
+        environmentId: input.envId,
+      });
+      setMintedKey(key);
+    } catch {
+      setMintError("Could not mint an RL trainer key. You can also create one in Settings → API Keys.");
+    } finally {
+      setMinting(false);
+    }
+  };
+
+  return (
+    <Stack spacing={2}>
+      <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+        Connect an external RL trainer to this environment using the Open Reward
+        Standard front door.
+      </Typography>
+
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Chip
+          size="small"
+          label={
+            loading
+              ? "Checking lock..."
+              : locked
+                ? "Locked for training"
+                : "Unlocked — lock environment to train"
+          }
+          color={locked ? "success" : "warning"}
+          variant="outlined"
+        />
+        {rlAccess?.lock && (
+          <Chip
+            size="small"
+            label={`Train ${trainTasks} · Test ${testTasks}`}
+            variant="outlined"
+          />
+        )}
+      </Stack>
+
+      <Section title="Open Reward base URL">
+        <CodeBlock code={baseUrl} ariaLabel="Copy: Open Reward base URL" quietScrollbar />
+      </Section>
+
+      <Section title="Environment name">
+        <CodeBlock code={envName} ariaLabel="Copy: RL environment name" quietScrollbar />
+      </Section>
+
+      <Section title="RL trainer API key">
+        <Stack spacing={1}>
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            Mint an <code>rl_trainer</code> key scoped to this environment so your
+            external trainer can access the train split only.
+          </Typography>
+          <Box>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleMintKey}
+              disabled={minting}
+            >
+              {minting ? "Minting key..." : "Mint RL trainer key"}
+            </Button>
+          </Box>
+          {mintError && <Alert severity="error">{mintError}</Alert>}
+          {mintedKey && (
+            <Stack spacing={1}>
+              <Alert severity="success">
+                Save these credentials now — the secret key is shown once.
+              </Alert>
+              <CodeBlock
+                code={`export FI_RL_API_KEY="${mintedKey.api_key ?? ""}"
+export FI_RL_SECRET_KEY="${mintedKey.secret_key ?? ""}"`}
+                ariaLabel="Copy: RL trainer credentials"
+                quietScrollbar
+              />
+            </Stack>
+          )}
+        </Stack>
+      </Section>
+
+      <Section title="Open Reward client example (Python)">
+        <CodeBlock
+          code={openRewardExample({ baseUrl, envName })}
+          ariaLabel="Copy: Open Reward client example"
+          quietScrollbar
+        />
+      </Section>
+
+      <Section title="Inspect RL access from CLI">
+        <CodeBlock
+          code={rlAccessLookupCommand({ apiUrl: apiOrigin, envId: input.envId })}
+          ariaLabel="Copy: RL access lookup command"
+          wrap
+        />
+      </Section>
+
+      <Alert severity="info">
+        <strong>Checkpoints &amp; deployment ownership:</strong> Your external
+        trainer owns model weights, checkpoints, and deployment. Future AGI hosts
+        the locked environment, tool execution, and reward scoring.
+      </Alert>
+    </Stack>
+  );
+}
+
+function RlTrainPanel({
+  input,
+  sdkUrls,
+}: {
+  input: RunFromCodeInput;
+  sdkUrls: SdkUrls | null;
+}) {
+  const queryClient = useContext(QueryClientContext);
+  if (!queryClient) {
+    return (
+      <RlTrainPanelContent
+        input={input}
+        sdkUrls={sdkUrls}
+        rlAccess={undefined}
+        loading={false}
+      />
+    );
+  }
+  return <RlTrainPanelWithQuery input={input} sdkUrls={sdkUrls} />;
+}
+
+function RlTrainPanelWithQuery({
+  input,
+  sdkUrls,
+}: {
+  input: RunFromCodeInput;
+  sdkUrls: SdkUrls | null;
+}) {
+  const { data, isLoading } = useRlAccess(input.envId, { enabled: true });
+  return (
+    <RlTrainPanelContent
+      input={input}
+      sdkUrls={sdkUrls}
+      rlAccess={data}
+      loading={isLoading}
+    />
+  );
+}
+
 interface TabBodyProps {
   tab: RunFromCodeTab;
   input: RunFromCodeInput;
@@ -165,6 +354,8 @@ function TabBody({
       );
     case "prompt":
       return <AgentPrompt prompt={tab.prompt(withUrls)} />;
+    case "rl_access":
+      return <RlTrainPanel input={withUrls} sdkUrls={sdkUrls} />;
   }
 }
 

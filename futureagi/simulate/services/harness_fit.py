@@ -11,6 +11,7 @@ once. The same model reads the agent's instructions against the world's rules an
 conflict with the instruction quoted; a quote the instructions don't hold is dropped.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -325,6 +326,21 @@ def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any
         )
     definition = agent_version.agent_definition
     connector = str(definition.provider or "").strip().lower()
+    agent_type = str(definition.agent_type or "").strip().lower()
+    if connector == "others" and agent_type == "text":
+        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        if endpoint_url.startswith(("http://", "https://")):
+            instructions = str(getattr(definition, "description", "") or "").strip()
+            model_name = str(getattr(definition, "model", "") or "").strip()
+            digest = hashlib.sha256(
+                f"http:{endpoint_url}:{model_name}:{instructions}".encode()
+            ).hexdigest()
+            return {
+                "tools": [],
+                "platform_actions": [],
+                "instructions": instructions,
+                "digest": digest,
+            }
     provider = CONNECTOR_PROVIDERS.get(connector)
     profile = profile_for_version(agent_version) if provider else None
     if provider is None or profile is None:
