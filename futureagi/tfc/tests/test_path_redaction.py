@@ -176,6 +176,36 @@ def test_app_startup_attaches_the_filter_to_django_request_loggers():
         assert TOKEN_PATH_FILTER in logging.getLogger(name).filters
 
 
+def test_granian_access_lines_show_the_placeholder():
+    # Granian's access logger formats each request from a mapping argument.
+    assert TOKEN_PATH_FILTER in logging.getLogger("granian.access").filters
+    path = f"/accounts/organization/invite/join/{TRACE_ID}/{TOKENS['activate']}/"
+    record = logging.LogRecord(
+        "granian.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%(addr)s - "%(method)s %(path)s %(protocol)s" %(status)d',
+        (
+            {
+                "addr": "127.0.0.1",
+                "method": "POST",
+                "path": path,
+                "protocol": "HTTP/1.1",
+                "status": 200,
+            },
+        ),
+        None,
+    )
+
+    for log_filter in logging.getLogger("granian.access").filters:
+        log_filter.filter(record)
+
+    message = record.getMessage()
+    assert TOKENS["activate"] not in message
+    assert f"/accounts/organization/invite/join/{TRACE_ID}/[token]/" in message
+
+
 def test_installing_again_keeps_one_filter_per_logger():
     install_request_log_filter()
     install_request_log_filter()

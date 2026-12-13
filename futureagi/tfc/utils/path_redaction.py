@@ -33,9 +33,12 @@ _TOKEN_PATH = re.compile(
     r")[^/?#\s\"']+"
 )
 
-# Django logs the request path in these: "Bad Request: <path>" and the like
-# from django.request, and the request line from runserver's django.server.
-REQUEST_LOGGERS = ("django.request", "django.server")
+# These log the request path: "Bad Request: <path>" and the like from
+# django.request, the request line from runserver's django.server, and the
+# access line from Granian's granian.access. Granian logs each request as
+# ``access_logger.info(fmt, {"path": ..., ...})`` in the worker process that
+# imported the application, so the path is a mapping argument the filter reads.
+REQUEST_LOGGERS = ("django.request", "django.server", "granian.access")
 
 
 def redact_token_path(text: str) -> str:
@@ -69,7 +72,7 @@ TOKEN_PATH_FILTER = TokenPathFilter()
 
 
 def install_request_log_filter() -> None:
-    """Attach the filter to Django's request loggers.
+    """Attach the filter to the request loggers: Django's and Granian's.
 
     Safe to call more than once: a logger holds a given filter only once.
     """
