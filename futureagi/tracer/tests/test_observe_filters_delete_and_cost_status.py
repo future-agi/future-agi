@@ -8,7 +8,6 @@ from django.urls import resolve, reverse
 
 from tracer.services import dashboard_metrics_catalog
 from tracer.services.clickhouse.query_builders.dashboard import (
-    SYSTEM_METRICS,
     DashboardQueryBuilder,
 )
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
