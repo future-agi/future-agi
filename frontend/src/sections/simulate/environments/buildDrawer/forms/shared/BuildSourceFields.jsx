@@ -25,7 +25,11 @@ export default function BuildSourceFields({
   return (
     <Stack spacing={1}>
       {showUpload && (
-        <BuildFilesField uploads={sources.uploads} disabled={disabled} />
+        <BuildFilesField
+          uploads={sources.uploads}
+          disabled={disabled}
+          hint={SOURCES_COPY.pdfPolicyOnly}
+        />
       )}
       {pdfs.length > 0 && (
         <Stack>

@@ -38,6 +38,8 @@ class VariationsStep(StrEnum):
 @dataclass(frozen=True)
 class AgentFixInput:
     fix_run_id: str
+    # Segment counter for in-place continued Epochs; defaults to 0 for Temporal replay compatibility.
+    segment: int = 0
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,7 @@ class AgentFixLaunch:
 class AgentFixWatchInput:
     fix_run_id: str
     command_id: str
+    segment: int = 0
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,7 @@ class AgentFixCloseInput:
     state: str
     code: str = ""
     message: str = ""
+    segment: int = 0
 
 
 @dataclass(frozen=True)

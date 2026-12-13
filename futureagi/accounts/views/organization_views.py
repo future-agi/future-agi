@@ -17,6 +17,7 @@ from accounts.serializers.contracts import (
     OrganizationUpdateRequestSerializer,
     OrganizationUpdateResponseSerializer,
 )
+from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.utils import process_post_registration
 from tfc.constants.email import default_organization_name
@@ -48,6 +49,10 @@ class OrganizationCreateAPIView(APIView):
     )
     def post(self, request):
         gm = GeneralMethods()
+        if credential_organization_id(request) is not None:
+            return gm.forbidden_response(
+                "An independent user session is required to create an organization."
+            )
         user = request.user
 
         # Only allow org-less users (membership is source of truth)
@@ -219,6 +224,10 @@ class CreateAdditionalOrganizationView(APIView):
     )
     def post(self, request):
         gm = GeneralMethods()
+        if credential_organization_id(request) is not None:
+            return gm.forbidden_response(
+                "An independent user session is required to create an organization."
+            )
         user = request.user
 
         org_name = (request.validated_data.get("name") or "").strip()

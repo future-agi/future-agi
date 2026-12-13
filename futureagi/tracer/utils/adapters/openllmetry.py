@@ -31,6 +31,7 @@ from typing import Any
 from tracer.utils.adapters.base import (
     BaseTraceAdapter,
     extract_query,
+    first_finite_not_none,
     first_not_none,
     flatten_input_messages,
     flatten_output_messages,
@@ -39,7 +40,13 @@ from tracer.utils.adapters.base import (
     set_io_value,
     strip_keys,
 )
-from tracer.utils.otel import DETAILED_USAGE_KEYS, SpanAttributes
+from tracer.utils.attribute_text import text_attribute
+from tracer.utils.nonfinite_floats import DROPPED_TOKEN_COUNT_KEY
+from tracer.utils.otel import (
+    DETAILED_USAGE_KEYS,
+    SpanAttributes,
+    _as_count,
+)
 
 # traceloop.span.kind → fi.span.kind
 _TRACELOOP_KIND_MAP = {
@@ -130,7 +137,7 @@ _COMPLETION_RE = re.compile(r"^gen_ai\.completion\.(\d+)\.(.+)$")
 
 
 def _extract_indexed_messages(
-    attributes: dict[str, Any], prefix_re: re.Pattern
+    attributes: dict[Any, Any], prefix_re: re.Pattern
 ) -> list[dict[str, Any]]:
     """
     Extract indexed message attributes into a list of message dicts.
@@ -140,6 +147,8 @@ def _extract_indexed_messages(
     """
     messages: dict[int, dict[str, Any]] = {}
     for key, val in attributes.items():
+        if not isinstance(key, str):
+            continue
         m = prefix_re.match(key)
         if not m:
             continue
@@ -149,7 +158,7 @@ def _extract_indexed_messages(
             messages[idx] = {}
         # Parse JSON-encoded content (e.g. multi-part content blocks)
         if field == "content" and isinstance(val, str):
-            parsed = parse_json_attr(val)
+            parsed = parse_json_attr(val, allow_nonfinite=False)
             messages[idx][field] = parsed
         else:
             messages[idx][field] = val
@@ -179,15 +188,17 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
         # Only match actual OpenLLMetry SDK spans (traceloop.* marker present).
         # Plain gen_ai.* spans (e.g. from traceai SDK) use standard OTEL GenAI
         # conventions and are handled by the OtelGenAIAdapter instead.
-        return any(k.startswith("traceloop.") for k in attributes)
+        return any(
+            isinstance(k, str) and k.startswith("traceloop.") for k in attributes
+        )
 
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         # --- Extract values before stripping ---
 
         # Span kind
-        traceloop_kind = attributes.get("traceloop.span.kind", "").lower()
-        operation_name = attributes.get("gen_ai.operation.name", "").lower()
-        request_type = attributes.get("llm.request.type", "").lower()
+        traceloop_kind = text_attribute(attributes.get("traceloop.span.kind")).lower()
+        operation_name = text_attribute(attributes.get("gen_ai.operation.name")).lower()
+        request_type = text_attribute(attributes.get("llm.request.type")).lower()
 
         # Model (response model takes priority — it's the actual model used)
         model = first_not_none(
@@ -196,26 +207,32 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
         )
 
         # Provider
-        system = first_not_none(
-            attributes.get("gen_ai.system"),
-            attributes.get("gen_ai.provider.name"),
+        system = text_attribute(
+            first_not_none(
+                attributes.get("gen_ai.system"),
+                attributes.get("gen_ai.provider.name"),
+            )
         )
         if system:
             system = system.lower()
 
         # Token counts (both old and new OTel formats)
-        prompt_tokens = first_not_none(
+        prompt_candidates = (
             attributes.get("gen_ai.usage.input_tokens"),
             attributes.get("gen_ai.usage.prompt_tokens"),
         )
-        completion_tokens = first_not_none(
+        comp_candidates = (
             attributes.get("gen_ai.usage.output_tokens"),
             attributes.get("gen_ai.usage.completion_tokens"),
         )
-        total_tokens = first_not_none(
+        prompt_tokens = first_finite_not_none(*prompt_candidates)
+        completion_tokens = first_finite_not_none(*comp_candidates)
+        total_tokens = first_finite_not_none(
             attributes.get("gen_ai.usage.total_tokens"),
             attributes.get("llm.usage.total_tokens"),
         )
+        saw_prompt = any(v is not None for v in prompt_candidates)
+        saw_comp = any(v is not None for v in comp_candidates)
 
         # Model parameters from individual gen_ai.request.* keys
         invocation_params = {}
@@ -271,7 +288,11 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
         if is_llm and input_messages:
             set_io_value(attributes, "input", input_messages)
         elif entity_input is not None:
-            set_io_value(attributes, "input", parse_json_attr(entity_input))
+            set_io_value(
+                attributes,
+                "input",
+                parse_json_attr(entity_input, allow_nonfinite=False),
+            )
 
         if is_llm and output_messages:
             obs_output = (
@@ -279,7 +300,11 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
             )
             set_io_value(attributes, "output", obs_output)
         elif entity_output is not None:
-            set_io_value(attributes, "output", parse_json_attr(entity_output))
+            set_io_value(
+                attributes,
+                "output",
+                parse_json_attr(entity_output, allow_nonfinite=False),
+            )
 
         # --- LLM-specific ---
         if is_llm:
@@ -290,18 +315,21 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
                 attributes[SpanAttributes.LLM_PROVIDER] = provider
                 attributes[SpanAttributes.LLM_SYSTEM] = provider
 
-            if prompt_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = int(prompt_tokens)
-            if completion_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = int(
-                    completion_tokens
-                )
-            if total_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(total_tokens)
-            elif prompt_tokens is not None and completion_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(
-                    prompt_tokens
-                ) + int(completion_tokens)
+            prompt = _as_count("prompt_tokens", prompt_tokens)
+            if prompt is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = prompt
+            comp = _as_count("completion_tokens", completion_tokens)
+            if comp is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = comp
+            total = _as_count("total_tokens", total_tokens)
+            if total is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total
+            elif prompt is not None and comp is not None:
+                computed_total = _as_count("total_tokens", prompt + comp)
+                if computed_total is not None:
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = computed_total
+            if (saw_prompt and prompt is None) or (saw_comp and comp is None):
+                attributes[DROPPED_TOKEN_COUNT_KEY] = True
 
             if invocation_params:
                 attributes[SpanAttributes.LLM_INVOCATION_PARAMETERS] = invocation_params
@@ -318,6 +346,10 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
                     output_messages[0] if len(output_messages) == 1 else output_messages
                 )
                 attributes[SpanAttributes.RAW_OUTPUT] = raw
+        elif (saw_prompt and prompt_tokens is None) or (
+            saw_comp and completion_tokens is None
+        ):
+            attributes[DROPPED_TOKEN_COUNT_KEY] = True
 
         # --- Prompt template ---
         if prompt_key is not None:

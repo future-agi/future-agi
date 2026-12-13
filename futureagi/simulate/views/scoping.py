@@ -2,12 +2,18 @@ from uuid import UUID
 
 from django.db.models import Q
 
+from tfc.utils.base_viewset import no_workspace_q
+
 
 def run_test_workspace_filter(request, relation_prefix=""):
-    """Return a Q object limiting a RunTest relation to the active workspace."""
+    """Return a Q object limiting a RunTest relation to the active workspace.
+
+    With no workspace, every workspace for an organization Admin or Owner and
+    none for anyone else (``no_workspace_q``).
+    """
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return Q()
+        return no_workspace_q(request)
 
     prefix = f"{relation_prefix}__" if relation_prefix else ""
     workspace_query = Q(**{f"{prefix}workspace": workspace})

@@ -34,6 +34,9 @@ pytestmark = pytest.mark.unit
 
 PROJECT = str(uuid4())
 ORG = str(uuid4())
+# The session graph reads and schedules a snapshot only for a request that
+# carries its workspace with its organization, as the view passes them.
+WORKSPACE = str(uuid4())
 
 _MODEL_FILTER = {
     "column_id": "model",
@@ -143,6 +146,7 @@ def test_session_graph_identity_is_versioned(monkeypatch):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
         organization_id=ORG,
+        workspace_id=WORKSPACE,
     )
     ((namespace, identity),) = calls
     assert namespace == "observe-session-system-graph"
@@ -388,6 +392,7 @@ def _session_graph(monkeypatch, metric_id):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": metric_id},
         organization_id=ORG,
+        workspace_id=WORKSPACE,
     )
 
 
@@ -450,6 +455,92 @@ def test_legacy_latency_snapshot_serves_utc_bucket(monkeypatch, module, read_gra
     assert payload["data"] == [
         {**old["data"][0], "timestamp": "2026-06-01T00:00:00+00:00"}
     ]
+
+
+@pytest.mark.usefixtures("clean_cache")
+def test_legacy_eval_chart_series_list_snapshot_serves_utc_buckets():
+    # The eval chart caches one series per choice as a list, not a dict; an
+    # older worker's naive buckets in every series are served as UTC.
+    namespace = "observe-eval-chart-series"
+    identity = {
+        "project_id": PROJECT,
+        "filters": [_WINDOW_FILTER],
+        "interval": "day",
+        "req_data_config": {"id": "quality", "type": "EVAL", "output_type": "CHOICES"},
+        "eval_name": "quality",
+        "organization_id": ORG,
+    }
+    old = []
+    for choice, stamp in (
+        ("good", "2026-06-01T00:00:00"),
+        ("bad", "2026-06-02T00:00:00"),
+    ):
+        series = _cached_payload("quality", name=choice)
+        series["data"][0]["timestamp"] = stamp
+        old.append(series)
+    exact_aggregation_cache.publish_exact_snapshot(namespace, identity, old)
+
+    served = exact_aggregation_cache.read_exact_snapshot(namespace, identity)
+
+    assert isinstance(served, list) and len(served) == 2
+    assert all(series["query_cached"] is True for series in served)
+    assert [series["name"] for series in served] == ["good", "bad"]
+    assert [series["data"] for series in served] == [
+        [{**old[0]["data"][0], "timestamp": "2026-06-01T00:00:00+00:00"}],
+        [{**old[1]["data"][0], "timestamp": "2026-06-02T00:00:00+00:00"}],
+    ]
+
+
+@pytest.mark.usefixtures("clean_cache")
+def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
+    monkeypatch, queue_accepts_without_running
+):
+    # The eval chart worker caches a list of series. It must pass the read
+    # guards and be served from the cache, not counted as a miss.
+    series = [
+        _cached_payload("quality", name=choice, id="quality")
+        for choice in ("good", "bad")
+    ]
+    seeded = _seed_before_first_read(monkeypatch, graph_dispatch, series)
+
+    served = graph_dispatch.fetch_eval_chart_series_ch(
+        analytics=_Analytics(),
+        project_id=PROJECT,
+        filters=[_WINDOW_FILTER],
+        interval="day",
+        req_data_config={"id": "quality", "type": "EVAL", "output_type": "CHOICES"},
+        eval_name="quality",
+        organization_id=ORG,
+    )
+
+    assert seeded == ["observe-eval-chart-series"]
+    assert queue_accepts_without_running == []
+    assert isinstance(served, list) and len(served) == 2
+    assert [item["name"] for item in served] == ["good", "bad"]
+    assert all(item["query_cached"] is True for item in served)
+    assert all(item["query_status"] == "complete" for item in served)
+
+
+@pytest.mark.parametrize(
+    ("namespace", "metric_id"),
+    [
+        ("observe-agent-graph", None),
+        ("observe-all-system-graphs", None),
+        ("observe-system-graph", "cost"),
+        ("observe-user-system-graph", "avg_cost_per_user"),
+    ],
+)
+def test_only_the_eval_chart_accepts_a_list_snapshot(namespace, metric_id):
+    # A list is the eval chart's own shape; the money-carrying graphs keep
+    # treating it as a miss.
+    series = [_cached_payload("quality", name="good")]
+
+    assert graph_dispatch._snapshot_has_monetary_coverage(
+        "observe-eval-chart-series", "quality", series
+    )
+    assert not graph_dispatch._snapshot_has_monetary_coverage(
+        namespace, metric_id, series
+    )
 
 
 @pytest.mark.usefixtures("clean_cache")
@@ -602,6 +693,7 @@ def _queued_session_graph(monkeypatch, metric_id, *, refresh=False):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": metric_id},
         organization_id=ORG,
+        workspace_id=WORKSPACE,
         refresh=refresh,
     )
 

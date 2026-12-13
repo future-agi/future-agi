@@ -160,7 +160,7 @@ jobs:
     needs: queue-pool
     if: ${{ !cancelled() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
     steps:
@@ -189,6 +189,10 @@ jobs:
         run: python3 -I .github/scripts/test_merge_group_forks.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
+      - name: E2E image handoff on a fake docker and gh
+        run: python3 -I .github/scripts/test_e2e_images.py
+      - name: Test CI asset verification and failure paths
+        run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
 
   changes:
     needs: queue-pool
@@ -564,16 +568,23 @@ jobs:
               echo '::warning title=Timings::Could not restore committed timings'
             fi
           fi
-      - name: Test CI asset verification and failure paths
-        run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
       - name: Raise known long tests to their weight floors (raise only)
         # The saved timings keep each test's last time, and pytest-split runs a
         # test alone in its group only while its weight is high enough. One
         # fast sample of a bimodal test would fill its group with other tests.
         # Applied once, here, so every shard plans from the same bytes.
         run: python3 -I futureagi/.ci/duration_floors.py apply futureagi/.ci/test_duration_floors.json futureagi/.test_durations
+      - name: Build deterministic hybrid file-level shard plan for main
+        run: python3 -I futureagi/.ci/shard_plan.py build futureagi futureagi/.test_durations "$SPLITS" futureagi/.ci-shard-plan.json --suite main
       - name: Restore pinned Temporal archive
+        if: github.event_name != 'merge_group'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/temporal-archive
+          key: temporal-test-server-linux-x64-${{ hashFiles('futureagi/.ci/temporal-test-server.sh') }}
+      - name: Restore pinned Temporal archive (read-only in merge groups)
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/temporal-archive
           key: temporal-test-server-linux-x64-${{ hashFiles('futureagi/.ci/temporal-test-server.sh') }}
@@ -589,7 +600,14 @@ jobs:
         id: lock-wheels
         run: python3 -I futureagi/.ci/lock_wheels.py key --build futureagi/uv.lock >> "$GITHUB_OUTPUT"
       - name: Restore lock wheels (verified against uv.lock before use)
+        if: github.event_name != 'merge_group'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/lock-wheels-cache
+          key: ${{ steps.lock-wheels.outputs.key }}
+      - name: Restore lock wheels read-only in merge groups (verified against uv.lock before use)
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/lock-wheels-cache
           key: ${{ steps.lock-wheels.outputs.key }}
@@ -597,6 +615,8 @@ jobs:
         # The script stops each fetch's retries after 180 s and the build
         # after 240 s (10 minutes in all); this caps a stalled transfer.
         timeout-minutes: 11
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I futureagi/.ci/lock_wheels.py fetch --build futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
       - name: Distribute verified lock wheels to backend jobs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -604,6 +624,15 @@ jobs:
           name: backend-lock-wheels
           path: ${{ runner.temp }}/lock-wheels/*.whl
           if-no-files-found: error
+          compression-level: 0
+      - name: Save built lock wheels for refs outside the dev cache scope
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.lock-wheels.outputs.key }}
+          path: ${{ runner.temp }}/lock-wheels/*.whl
+          if-no-files-found: error
+          retention-days: 14
           compression-level: 0
       # One read of the saved dump per run, not one per shard: the GITHUB_TOKEN
       # API quota is per repository. Queue and fork runs read it with no
@@ -669,6 +698,7 @@ jobs:
           # whose rate limit failed this step four times in one queue burst
           # (8 Dec), and every shard then migrated from zero.
           services: test-db test-redis test-clickhouse
+          install-apt: "false"
           # Off the hosted pool, the caches stay apart as the shards' do.
           uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
           apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
@@ -700,9 +730,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: test-durations-plan
-          path: futureagi/.test_durations
-          # .test_durations is a dotfile and upload-artifact@v4 defaults
-          # include-hidden-files: false, dropping it even when named literally.
+          path: |
+            futureagi/.test_durations
+            futureagi/.ci-shard-plan.json
+          # .test_durations and .ci-shard-plan.json are dotfiles and
+          # upload-artifact@v4 defaults include-hidden-files: false.
           include-hidden-files: true
           if-no-files-found: error
       # Routed merge groups only: the dispatched GCE shard run reads the shard
@@ -871,17 +903,23 @@ jobs:
         # registry errors are retried (.github/scripts/registry-retry.sh). It
         # starts after the EE checkout, which drops its token, so the
         # candidate's script never runs beside that credential.
+        env:
+          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
         run: |
           rm -f "$RUNNER_TEMP/service-pull.status"
           : > "$RUNNER_TEMP/service-pull.log"
           nohup bash -c '
-            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image prefetch" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
+            read -r -a services <<< "${SERVICES:-}"
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image prefetch" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet ${services[@]+"${services[@]}"}
             echo "$?" > "$RUNNER_TEMP/service-pull.status"
           ' >> "$RUNNER_TEMP/service-pull.log" 2>&1 &
 
       - uses: ./.github/actions/backend-test-packages/environment
         with:
           profile: ${{ inputs.backend_setup || 'tuned' }}
+          services: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
+          install-apt: ${{ matrix.suite != 'metrics' && 'true' || 'false' }}
+          include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -895,6 +933,8 @@ jobs:
         # artifact and no verdict reads it. The script bounds all its reads to
         # 60 s, so this timeout is only a backstop.
         timeout-minutes: 2
+        env:
+          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
         run: python3 -I .ci/service_receipt.py "$RUNNER_TEMP/shard-receipt/services.json"
 
       - name: Fetch this run's pinned Temporal archive
@@ -925,6 +965,19 @@ jobs:
         env:
           RECIPE: ${{ steps.db-key.outputs.key }}
         run: |
+          # Pre-warm repo and hot runtime bytecode on idle CPUs during DB
+          # restore to eliminate the cold .pyc stampede across xdist workers.
+          (
+            site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+            hot=()
+            for pkg in django rest_framework pydantic pytest _pytest clickhouse_connect clickhouse_driver sqlglot litellm openai temporalio celery psycopg; do
+              [[ -d "$site/$pkg" ]] && hot+=("$site/$pkg")
+            done
+            .venv/bin/python -m compileall -q -j 4 \
+              -x '(^|/)(\.venv|\.git|node_modules|model_serving|agentic_eval|code-executor|ee/cloud)/' \
+              . "${hot[@]}" >/dev/null 2>&1 || true
+          ) &
+          compile_pid=$!
           bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"
           db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
           "${db[@]}" createdb -U test_user test_tfc_test
@@ -933,6 +986,7 @@ jobs:
           # sidecar with FI_CH25_SCHEMA_APPLY_STRICT. The dump is Postgres only.
           CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
           cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
+          wait "$compile_pid" || true
 
       - name: Migrate the test database from zero (no dump for this key)
         if: steps.saved-db.outcome != 'success'
@@ -957,11 +1011,11 @@ jobs:
           path: futureagi
 
       - name: Exercise terminal recording with the installed shard pytest
-        if: matrix.group == 1 && matrix.suite == 'main'
+        if: matrix.group == 1 && matrix.suite == 'agentic_eval'
         run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest ImpactRecorderTest
 
       - name: Check capability fixtures before the legacy EE decorator (one process)
-        if: matrix.group == 1 && matrix.suite == 'main'
+        if: matrix.group == 1 && matrix.suite == 'agentic_eval'
         run: |
           uv run pytest -v -n 0 -o usefixtures=check_capability_isolation \
             'tfc/capabilities/tests/test_enforcement_matrix.py::TestExpiredDeniesLockedFeatures::test_unlocked_feature_allowed_when_expired[optimization]' \
@@ -971,16 +1025,25 @@ jobs:
             tfc/tests/test_ee_gating.py::TestRequireEEFeatureDecorator::test_sync_fn_passes_in_ee
 
       - name: Collect the eligible inventory without sharding
-        if: matrix.group == 1
+        if: matrix.group == 1 || (matrix.suite == 'main' && needs.gce.outputs.leg != 'gce')
         env:
           PYTHONPATH: .ci
+          SUITE: ${{ matrix.suite }}
+          GROUP: ${{ matrix.group }}
           SUITE_MARKERS: ${{ matrix.markers }}
+          SHARD_PLAN: ${{ matrix.suite == 'main' && needs.gce.outputs.leg != 'gce' && '.ci-shard-plan.json' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/shard-receipt"
           # A failure in the independent inventory must not preempt the real shard.
           # The terminal verifier requires a successful exit as well as the inventory.
+          plan_args=()
+          if [[ -n ${SHARD_PLAN:-} ]]; then
+            plan_args=(--ci-shard-plan="$SHARD_PLAN" --ci-shard-group="$GROUP")
+          fi
           status=0
           uv run pytest --collect-only -q --ignore=tests/stress -p collected_ids \
+            --ci-suite="$SUITE" \
+            ${plan_args[@]+"${plan_args[@]}"} \
             --ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json" \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" > "$RUNNER_TEMP/collection.log" || status=$?
           printf '%s\n' "$status" > "$RUNNER_TEMP/shard-receipt/inventory-exit.txt"
@@ -996,6 +1059,7 @@ jobs:
           SHARDS: ${{ needs.changes.outputs.shards }}
           SUITE_MARKERS: ${{ matrix.markers }}
           SUITE_SPLITS: ${{ matrix.splits }}
+          SHARD_PLAN: ${{ matrix.suite == 'main' && needs.gce.outputs.leg != 'gce' && '.ci-shard-plan.json' || '' }}
           DB_KEY: ${{ steps.db-key.outputs.key }}
           PYTHONPATH: .ci
           # Dev pushes only: record which files each test file runs, for the
@@ -1008,6 +1072,14 @@ jobs:
           if [[ ${CI_IMPACT_MAP:-} == record ]]; then
             mkdir -p "$RUNNER_TEMP/impact-data"
             impact=--ci-impact-map=$RUNNER_TEMP/impact-data/impact.json
+          fi
+          plan_args=()
+          if [[ -n ${SHARD_PLAN:-} ]]; then
+            plan_args=(
+              --ci-shard-plan="$SHARD_PLAN"
+              --ci-collected-shared-ids="$RUNNER_TEMP/shard-receipt/collected-ids-shared.txt"
+              --ci-shard-plan-digest="$RUNNER_TEMP/shard-receipt/shard-plan.sha256"
+            )
           fi
           ee=oss
           if [[ $IS_INTERNAL_RUN == true ]]; then ee=$(git -C ee/cloud rev-parse HEAD); fi
@@ -1033,6 +1105,8 @@ jobs:
           # processing after the tests have passed. Keep full JUnit results.
           status=0
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
+            --ci-suite="$SUITE" \
+            ${plan_args[@]+"${plan_args[@]}"} \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
             --ci-failed-ids="$retry/failed-ids.txt" \
@@ -1154,7 +1228,7 @@ jobs:
     # sharing one database, so the shards deselect them. This job runs them
     # against two Granian workers on the test database pytest creates.
     name: SAML multiworker races
-    # plan: this run's verified lock wheels (en-core-web-sm).
+    # plan: this run's verified lock wheels (en-core-web-sm, hdbscan) and DB dump.
     needs: [changes, plan, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
@@ -1163,52 +1237,104 @@ jobs:
       run:
         working-directory: futureagi
     env:
+      LITELLM_MODE: PRODUCTION
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       CH25_DATABASE: test_tfc
       CH_DATABASE: test_tfc
+      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+      FI_CH25_SCHEMA_APPLY_STRICT: "1"
       PYTHONHASHSEED: "0"
+      UV_PYTHON: "3.12.3"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+          prune-cache: false
+          cache-suffix: no-torch-v2
           cache-dependency-glob: futureagi/uv.lock
 
       - uses: ./.github/actions/backend-test-packages
         with:
           cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
 
-      - name: Install dependencies
-        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan
+      - name: Start test services
+        # Overlap service image pull/startup with frozen dependency sync.
+        # Only the pull retries; a failed `up` is a real service failure.
+        run: |
+          (
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-clickhouse &&
+            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+          ) > "$RUNNER_TEMP/saml-services.log" 2>&1 &
+          service_pid=$!
+          torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
+          torch_skip_flags=()
+          while IFS= read -r pkg; do
+            [[ -n $pkg ]] && torch_skip_flags+=(--no-install-package "$pkg")
+          done <<< "$torch_pkgs"
+          sync_status=0
+          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink ${torch_skip_flags[@]+"${torch_skip_flags[@]}"} || sync_status=$?
+          service_status=0
+          wait "$service_pid" || service_status=$?
+          cat "$RUNNER_TEMP/saml-services.log"
+          if (( sync_status || service_status )); then
+            printf 'dependency sync=%d service health=%d\n' "$sync_status" "$service_status" >&2
+            exit 1
+          fi
 
       - uses: ./.github/actions/backend-test-packages/lock-wheels
         with:
           built: "true"
 
-      - name: Start test services
-        # Only the pull retries; a failed `up` is a real service failure.
+      - name: Key of the migrated database for this checkout
+        id: db-key
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
-          docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180
+          key=$(bash ../.github/actions/backend-test-packages/database/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the saved dump only for the identical recipe
+        id: saved-db
+        if: needs.plan.outputs.db_artifact != '' && needs.plan.outputs.db_recipe == steps.db-key.outputs.key
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.plan.outputs.db_artifact }}
+          path: ${{ runner.temp }}/migrated-db
+
+      - name: Restore the migrated database (exact key hit only)
+        if: steps.saved-db.outcome == 'success'
+        env:
+          RECIPE: ${{ steps.db-key.outputs.key }}
+        run: |
+          bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"
+          db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
+          "${db[@]}" createdb -U test_user test_tfc_test
+          python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz" test_user test_tfc_test "${db[@]}"
+          CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
+          cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
 
       - name: Create and migrate the test database
-        # Collecting the module needs the database; without SAML_MULTIWORKER
-        # every case skips, and --reuse-db (pytest.ini) keeps the database.
+        # Fallback on dump miss: collecting the module needs the database;
+        # without SAML_MULTIWORKER every case skips, and --reuse-db keeps it.
+        if: steps.saved-db.outcome != 'success'
         run: uv run pytest saml2_auth/tests/test_multiworker.py -m multiworker --create-db -q
 
       - name: Run the races against two workers
         run: |
+          : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
-              uv run granian --interface asgi --host 127.0.0.1 --port "$port" \
+              .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
               --workers 1 tfc.asgi:application > "$RUNNER_TEMP/worker-$port.log" 2>&1 &
+            printf '%s\n' "$!" >> "$RUNNER_TEMP/saml-worker.pids"
           done
           for port in 38001 38002; do
-            timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:$port/health/; do sleep 2; done"
+            timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:$port/health/; do sleep 1; done"
           done
           SAML_MULTIWORKER=1 SAML_WORKER_URLS=http://127.0.0.1:38001,http://127.0.0.1:38002 \
             uv run pytest saml2_auth/tests/test_multiworker.py -m multiworker -q -ra
@@ -1220,33 +1346,73 @@ jobs:
           docker compose -f docker-compose.test.yml -p futureagi-test logs --tail 100
 
       - name: Stop the workers
-        # The two `uv run granian` workers above run in the background and
-        # hold uv's cache lock. If they are still alive, setup-uv's post step
-        # waits the full lock timeout (300 s) to prune the cache and then
-        # fails with exit code 2, turning this job red after the races pass.
         if: always()
         run: |
-          pkill -TERM -f 'granian --interface asgi' || true
-          for _ in $(seq 1 15); do pgrep -f 'granian --interface asgi' >/dev/null || exit 0; sleep 1; done
-          pkill -KILL -f 'granian --interface asgi' || true
+          pids=()
+          if [[ -f "$RUNNER_TEMP/saml-worker.pids" ]]; then
+            mapfile -t pids < "$RUNNER_TEMP/saml-worker.pids"
+          fi
+          for pid in "${pids[@]}"; do
+            [[ -n $pid ]] && kill -TERM "$pid" 2>/dev/null || true
+          done
+          for _ in $(seq 1 10); do
+            alive=0
+            for pid in "${pids[@]}"; do
+              if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then alive=1; break; fi
+            done
+            (( alive == 0 )) && break
+            sleep 0.5
+          done
+          for pid in "${pids[@]}"; do
+            [[ -n $pid ]] && kill -KILL "$pid" 2>/dev/null || true
+          done
+          pkill -KILL -f '[g]ranian --interface asgi' 2>/dev/null || true
 
   migrated-database:
     # The control for every shard that restored the plan job's dump, saved or
     # migrated by the plan itself: it migrates this checkout from zero and
     # fails the run if the dump differs. It runs beside the shards, never
     # before them. It saves the next public dump on dev pushes, and on pull
-    # requests from this repository whose plan found no saved one, so the
-    # runs after a new migration restore instead of migrating
-    # (.github/actions/backend-test-packages/database). Never on a merge
-    # group: it can hold a fork's pull request (futureagi/.ci/fetch_migrated_db.py).
+    # requests from this repository and merge groups into dev whose plan
+    # found no saved one, so the runs after a new migration restore instead
+    # of migrating (.github/actions/backend-test-packages/database). A merge
+    # group saves only when every queued pull request comes from this
+    # repository: never one that holds a fork's pull request (the members
+    # step below). Its dump is then taken under the same checks as a dev
+    # push's (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read # a merge group's fork check reads each member's pull request
     env: *backend_database_env
     steps:
       - uses: actions/checkout@v4
+      - name: Save only a merge group whose pull requests all come from this repository
+        # A fork could change a helper a migration imports: the migrate-inputs
+        # key does not cover it, and the control below compares the dump with
+        # a migrate of that same code, so it cannot tell. The check runs from
+        # the landed dev tip (merge_group_forks.py --save-gate), never from
+        # this group's own code. A fork member, an API error, or a dev tip
+        # whose script has no save gate writes no save=true: no save.
+        id: members
+        if: github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          check="$RUNNER_TEMP/merge_group_forks.py"
+          if git fetch --no-tags --quiet --depth=1 origin "$BASE_REF" &&
+            git show FETCH_HEAD:.github/scripts/merge_group_forks.py > "$check"; then
+            python3 -I "$check" --save-gate
+          else
+            echo "::notice title=Database dump::not saving this merge group's dump: could not read the fork check from dev"
+          fi
       - name: Derive the release pointer (internal runs only)
         # Empty unless this is a release-please pull request into main; then
         # EE pairs only with the release train's pointer (checkout-ee).
@@ -1269,7 +1435,8 @@ jobs:
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
           forward: ${{ needs.plan.outputs.db_forward }}
-          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') }}
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true' && steps.members.outputs.save == 'true') }}
+          record-inputs: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1287,7 +1454,7 @@ jobs:
   agentic-eval:
     # This suite has its own pytest root and is excluded from the backend shards.
     name: Evaluator test setup and offline suite
-    # plan: this run's verified lock wheels (en-core-web-sm).
+    # plan: this run's verified lock wheels (en-core-web-sm) and migrated DB dump.
     needs: [changes, plan, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
@@ -1300,38 +1467,75 @@ jobs:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       NLTK_DOWNLOAD_MISSING: "false"
+      CH25_DATABASE: test_tfc
+      CH_DATABASE: test_tfc
+      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
       PYTHONHASHSEED: "0"
+      UV_PYTHON: "3.12.3"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           cache-dependency-glob: futureagi/uv.lock
       - uses: ./.github/actions/backend-test-packages
         with:
           cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
-      - name: Install frozen backend and test dependencies
-        run: uv sync --frozen --extra dev --no-install-package en-core-web-sm
-      - uses: ./.github/actions/backend-test-packages/lock-wheels
       - name: Start test dependencies
+        # Overlap service image pull/startup with frozen dependency sync.
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
-          docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180
+          (
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-clickhouse &&
+            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+          ) > "$RUNNER_TEMP/eval-services.log" 2>&1 &
+          service_pid=$!
+          sync_status=0
+          uv sync --frozen --extra dev --no-install-package en-core-web-sm --no-compile-bytecode --link-mode hardlink || sync_status=$?
+          service_status=0
+          wait "$service_pid" || service_status=$?
+          cat "$RUNNER_TEMP/eval-services.log"
+          if (( sync_status || service_status )); then
+            printf 'dependency sync=%d service health=%d\n' "$sync_status" "$service_status" >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/backend-test-packages/lock-wheels
+      - name: Key of the migrated database for this checkout
+        id: db-key
+        run: |
+          key=$(bash ../.github/actions/backend-test-packages/database/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Fetch the saved dump only for the identical recipe
+        id: saved-db
+        if: needs.plan.outputs.db_artifact != '' && needs.plan.outputs.db_recipe == steps.db-key.outputs.key
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.plan.outputs.db_artifact }}
+          path: ${{ runner.temp }}/migrated-db
+      - name: Restore the migrated database (exact key hit only)
+        if: steps.saved-db.outcome == 'success'
+        env:
+          RECIPE: ${{ steps.db-key.outputs.key }}
+        run: |
+          bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"
+          db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
+          "${db[@]}" createdb -U test_user test_tfc_test
+          python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz" test_user test_tfc_test "${db[@]}"
+          CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
+          cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
       - name: Run evaluator suite from the backend working directory
         id: evaluator-suite
         # The backend cwd is required by existing fixtures' relative paths.
         # Keep the nested root: importing the parent conftest would hide a
-        # regression in agentic_eval's own Django setup.
+        # regression in agentic_eval's own Django setup. --reuse-db reuses the
+        # restored dump above (or migrates from zero if no dump matched).
         run: |
           uv run --no-sync python -m pytest \
             -c agentic_eval/pytest.ini --confcutdir=agentic_eval agentic_eval \
-            -q -ra --color=no --junitxml=agentic-eval-junit.xml
+            --reuse-db -q -ra --color=no --junitxml=agentic-eval-junit.xml
       - name: Retain evaluator results
         if: ${{ !cancelled() && steps.evaluator-suite.conclusion != 'skipped' }}
         uses: actions/upload-artifact@v4

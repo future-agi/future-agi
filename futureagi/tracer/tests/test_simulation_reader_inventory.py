@@ -695,6 +695,10 @@ _SESSION_OR_USER = filed(
         "in"
     ),
 )
+_SESSION_RECORDING_EVIDENCE = filed(
+    PROJECT_SET,
+    why="session list recording evidence, for the project ids the list view passes in",
+)
 _SESSION_USER_SURVIVOR_MAP = filed(
     NO_SPAN_TABLE,
     why="survivor map of renamed session and user ids",
@@ -959,6 +963,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
+        ),
+    },
     "simulate.services.run_results_v3_queries": {
         "_RunCallsTable.as_sql": filed(
             NO_SPAN_TABLE,
@@ -971,6 +982,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why="run results scan reads call execution and scenario rows",
             table="CallExecution and Scenarios",
+        ),
+        "_VERDICTS_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="run verdicts scan reads call execution and hosted harness rows",
+            table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
         ),
     },
     "simulate.services.run_traces_v3": {
@@ -1300,6 +1316,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="tracer_eval_logger and traces",
         ),
+        "DashboardQueryBuilder._eval_root_rows": _DASHBOARD_SOURCE,
+        "DashboardQueryBuilder._eval_root_witnesses": _DASHBOARD_SOURCE,
         "DashboardQueryBuilder._spans_source": _DASHBOARD_SOURCE,
         "_resolved_spans_source": _DASHBOARD_SOURCE,
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
@@ -1439,6 +1457,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "SessionListQueryBuilder._build_session_user_membership_clause"
         ): _SESSION_OR_USER,
         "SessionListQueryBuilder._build_user_presence_clause": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
@@ -1720,6 +1740,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="observed_attribute_keys and observed_attribute_values",
         ),
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of the URL values of one catalog page, read for the "
+                "project ids the view passes in"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.skill_runtime": {
         "SkillRuntimeQueryBuilder.build_cohort_metrics": filed(
@@ -1762,6 +1790,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.query_builders.dashboard": {
         "DashboardQueryBuilderV2._build_custom_attr_query": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
@@ -1884,6 +1913,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+    },
+    "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
+        "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
+        "SessionTraceEvidenceQuery.probe": _SESSION_RECORDING_EVIDENCE,
     },
     "tracer.services.clickhouse.v2.query_builders.span_list": {
         "SpanListQueryBuilderV2._latest_state_source_sql": _SPAN_LIST_SOURCE,
@@ -2051,6 +2084,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.sole_live_trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
@@ -2768,6 +2802,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "GroupingFeatureStore.write_and_verify": _GROUPING_STORE,
         "nearest_sql": _GROUPING_STORE,
     },
+    "tracer.services.grouping.lsh_narrowing": {
+        "lsh_bucket_sql": _GROUPING_STORE,
+    },
     "tracer.services.instant_eval_rows": {
         "_FACET_SQL": filed(
             BY_ID_ALONE,
@@ -2781,6 +2818,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "first and last span start of the trace, session or user ids an "
                 "Instant eval run reads; the run's project only narrows the read"
+            ),
+        ),
+    },
+    "tracer.services.simulation_recordings": {
+        "_KEY_FILTER": filed(
+            BY_ID_ALONE,
+            why=(
+                "recording evidence of the (project, trace) keys of a page its "
+                "caller already read; the project only narrows the read"
             ),
         ),
     },
@@ -2970,9 +3016,9 @@ _RUN_USAGE_CALLERS = frozenset(
 # way so that a new route to a builder fails here too.
 ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
-    # tracer.views.trace._project_queryset_for_request, a manager that leaves
-    # out simulation projects, and takes no run scope, so it never opens a
-    # hidden project.
+    # tracer.utils.request_authority.project_queryset_for_request, a manager
+    # that leaves out simulation projects, and takes no run scope, so it never
+    # opens a hidden project.
     "read_trace_detail": (
         None,
         frozenset(

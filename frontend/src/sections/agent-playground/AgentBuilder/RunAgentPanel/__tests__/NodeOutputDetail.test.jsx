@@ -289,23 +289,32 @@ describe("NodeOutputDetail - polling follows the run", () => {
     vi.clearAllMocks();
   });
 
-  it.each(["success", "failed", "error", "cancelled", "SUCCESS"])(
-    "does not poll a RUNNING step row once the run is %s",
-    (runStatus) => {
-      showStep({ status: "running", inputs: [], outputs: [] });
+  // A run with no status (undefined, or null from the API) is settled too:
+  // isInProgress counts only pending and running (NodeOutputDetail.jsx:229,
+  // :232-235), so isRunLive is false (:262), refetchInterval is false (:273)
+  // and no grid row is marked running (:326).
+  it.each([
+    "success",
+    "failed",
+    "error",
+    "cancelled",
+    "SUCCESS",
+    undefined,
+    null,
+  ])("does not poll a RUNNING step row once the run is %s", (runStatus) => {
+    showStep({ status: "running", inputs: [], outputs: [] });
 
-      render(
-        <NodeOutputDetail
-          executionId="exec-1"
-          nodeExecutionId="node-exec-1"
-          runStatus={runStatus}
-        />,
-      );
+    render(
+      <NodeOutputDetail
+        executionId="exec-1"
+        nodeExecutionId="node-exec-1"
+        runStatus={runStatus}
+      />,
+    );
 
-      expect(queryOptions().refetchInterval).toBe(false);
-      expect(gridRunning()).toBe("false");
-    },
-  );
+    expect(queryOptions().refetchInterval).toBe(false);
+    expect(gridRunning()).toBe("false");
+  });
 
   it.each(["running", "pending", "PENDING"])(
     "polls the selected step while the run is %s",

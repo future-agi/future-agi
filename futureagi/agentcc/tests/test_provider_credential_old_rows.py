@@ -325,6 +325,8 @@ def _dialog_save(name, shown):
         config["max_concurrent"] = max(shown["max_concurrent"], 0)
     # No weight: an edit asks for the one the row stores when it is saved.
     config["keep_weight"] = True
+    # Nor pool size, which has no input: likewise the one the row stores.
+    config["keep_conn_pool_size"] = True
     return {"name": name, "config": config}
 
 
@@ -1050,6 +1052,88 @@ def test_update_provider_refuses_an_unclear_keep_weight(
         "stored_prefix",
         extra_config={"api_path_prefix": "/openai/v1", "weight": 2},
     )
+    before = _saved(cred)
+    _, shown = _config_entry(auth_client, name)
+    body = _dialog_save(name, shown)
+    body["config"].update(sent)
+
+    response = auth_client.post(UPDATE_PROVIDER_URL, body, format="json")
+
+    assert response.status_code == 400, response.json()
+    assert message in response.json()["message"]
+    gateway.set_org_config.assert_not_called()
+    assert _saved(cred) == before
+
+
+@pytest.mark.parametrize("pool", [8, 0])
+def test_a_dialog_save_keeps_the_pool_size_an_api_save_left_after_the_read(
+    auth_client, organization, gateway, pool
+):
+    # The dialog opens on a row stored with pool size 40. Before its Save, an
+    # API client sets another. The dialog has no pool size input, so Save
+    # asks for the pool size the row stores when it lands, and the API
+    # client's write stands. A save that sends a pool size still sets it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(organization, "stored_prefix")
+    AgentccProviderCredential.no_workspace_objects.filter(pk=cred.pk).update(
+        conn_pool_size=40
+    )
+    _, shown = _config_entry(auth_client, name)
+    assert shown["conn_pool_size"] == 40
+    api_body = _dialog_save(name, shown)
+    del api_body["config"]["keep_conn_pool_size"]
+    api_body["config"]["conn_pool_size"] = pool
+    api_response = auth_client.post(UPDATE_PROVIDER_URL, api_body, format="json")
+    assert api_response.status_code == 200, api_response.json()
+    before = _saved(cred)
+    assert before["conn_pool_size"] == pool
+    push_before = _push_entry_now(organization, name)
+    gateway.reset_mock()
+
+    response = auth_client.post(
+        UPDATE_PROVIDER_URL,
+        _dialog_save(name, {**shown, "models": ["model-c"]}),
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {**before, "models_list": ["model-c"]}
+    pushed = _pushed(gateway, organization, name)
+    assert pushed == {**push_before, "models": ["model-c"]}
+    assert pushed["conn_pool_size"] == pool
+
+    gateway.reset_mock()
+    edit = _dialog_save(name, {**shown, "models": ["model-c"]})
+    del edit["config"]["keep_conn_pool_size"]
+    edit["config"]["conn_pool_size"] = 12
+    edited = auth_client.post(UPDATE_PROVIDER_URL, edit, format="json")
+
+    assert edited.status_code == 200, edited.json()
+    assert _saved(cred) == {
+        **before,
+        "models_list": ["model-c"],
+        "conn_pool_size": 12,
+    }
+    assert _pushed(gateway, organization, name)["conn_pool_size"] == 12
+
+
+@pytest.mark.parametrize(
+    ("sent", "message"),
+    [
+        (
+            {"keep_conn_pool_size": True, "conn_pool_size": 3},
+            "Send a conn_pool_size or keep_conn_pool_size",
+        ),
+        ({"keep_conn_pool_size": "yes"}, "keep_conn_pool_size must be true or false"),
+    ],
+)
+def test_update_provider_refuses_an_unclear_keep_conn_pool_size(
+    auth_client, organization, gateway, sent, message
+):
+    # keep_conn_pool_size is a yes or no, and a save that sends a pool size
+    # sets it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(organization, "stored_prefix")
     before = _saved(cred)
     _, shown = _config_entry(auth_client, name)
     body = _dialog_save(name, shown)

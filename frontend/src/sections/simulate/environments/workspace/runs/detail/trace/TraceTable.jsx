@@ -19,6 +19,8 @@ import {
 } from "@mui/material";
 
 import {
+  CALL_DETAILS_COL_WIDTH,
+  CHECKBOX_COL_WIDTH,
   defaultTraceColumns,
   headCellSx,
   bandCellSx,
@@ -27,8 +29,10 @@ import {
   HEAD_ROW_PX,
   GROUP_ROW_PX,
   bodyCellSx,
+  callDetailsWidthSx,
   CLOSED_GROUP_VIEW,
   neutralCheckboxSx,
+  pinnedEdgeSx,
   pinnedLeftSx,
   LIVE_CALL_STATUSES,
   TRACE_CELL_KEYS,
@@ -58,19 +62,32 @@ const checkboxCellSx = {
   ...bodyCellSx,
   ...pinnedLeftSx,
   zIndex: 1,
-  width: 44,
-  minWidth: 44,
+  width: CHECKBOX_COL_WIDTH,
+  minWidth: CHECKBOX_COL_WIDTH,
+  maxWidth: CHECKBOX_COL_WIDTH,
   px: 1,
   textAlign: "center",
 };
 // The head row centres its labels, so its box is centred too, level with
 // "Use case" rather than at the top like the call rows' boxes.
 const checkboxHeadSx = {
-  width: 44,
-  minWidth: 44,
+  width: CHECKBOX_COL_WIDTH,
+  minWidth: CHECKBOX_COL_WIDTH,
+  maxWidth: CHECKBOX_COL_WIDTH,
   px: 1,
   textAlign: "center",
   verticalAlign: "middle",
+};
+// The row's open-call tint, layered over the opaque base of sticky cells.
+const activeTintSx = {
+  backgroundImage: (th) =>
+    `linear-gradient(${th.palette.action.selected}, ${th.palette.action.selected})`,
+};
+// 360px header cell minus 12px left/right padding and 1px left divider.
+const callDetailsHeadInnerSx = {
+  maxWidth: CALL_DETAILS_COL_WIDTH - 25,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
 };
 /**
  * The per-call traces, as a grouped table. Real data only: rows read the mapped
@@ -109,8 +126,22 @@ export default function TraceTable({
   const expandedForRef = expandedForRefProp || ownExpandedForRef;
   const visible = columns || defaultTraceColumns();
   const show = (key) => visible.has(key);
+  const showCallDetails = show("callDetails");
+  const callDetailsLeft = selection ? CHECKBOX_COL_WIDTH : 0;
+  const pinnedCallDetailsHeadSx = {
+    ...callDetailsWidthSx,
+    ...pinnedLeftSx,
+    ...pinnedEdgeSx,
+    left: callDetailsLeft,
+    zIndex: 4,
+  };
   const showSubGoalEvals = show("subGoalEvals");
-  const scoredColumns = [...(showSubGoalEvals ? subGoalEvals : []), ...evals];
+  const scoredColumns = [
+    ...(showSubGoalEvals
+      ? subGoalEvals.map((column) => ({ ...column, kind: "sub_goal" }))
+      : []),
+    ...evals,
+  ];
   // The band above the head row: one segment per run of columns sharing a
   // group, in column order, then the scored columns under their own names.
   const bandSegments = TRACE_COLUMNS.filter(
@@ -118,7 +149,7 @@ export default function TraceTable({
   ).reduce((acc, c) => {
     const last = acc[acc.length - 1];
     if (last && last.name === c.group) last.span += 1;
-    else acc.push({ name: c.group, span: 1 });
+    else acc.push({ name: c.group, span: 1, pinned: c.key === "callDetails" });
     return acc;
   }, []);
   if (showSubGoalEvals && subGoalEvals.length)
@@ -192,6 +223,13 @@ export default function TraceTable({
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const renderRow = (t) => {
     const active = isActive(t);
+    const callDetailsCellSx = {
+      ...pinnedLeftSx,
+      ...pinnedEdgeSx,
+      left: callDetailsLeft,
+      zIndex: 1,
+      ...(active && activeTintSx),
+    };
     return (
       <TableRow
         key={t.id}
@@ -210,11 +248,8 @@ export default function TraceTable({
           <TableCell
             sx={{
               ...checkboxCellSx,
-              // The row's open-call tint, layered over the opaque base.
-              ...(active && {
-                backgroundImage: (th) =>
-                  `linear-gradient(${th.palette.action.selected}, ${th.palette.action.selected})`,
-              }),
+              ...(!showCallDetails && pinnedEdgeSx),
+              ...(active && activeTintSx),
             }}
           >
             {selection.canSelect(t) && (
@@ -229,7 +264,13 @@ export default function TraceTable({
           </TableCell>
         )}
         {TRACE_CELL_KEYS.filter(show).map((key) => (
-          <TraceCell key={key} columnKey={key} task={t} onOpen={onOpen} />
+          <TraceCell
+            key={key}
+            columnKey={key}
+            task={t}
+            onOpen={onOpen}
+            cellSx={key === "callDetails" ? callDetailsCellSx : null}
+          />
         ))}
         {scoredColumns.map((e) => (
           <EvalCell key={e.id} column={e} task={t} onOpen={onOpen} />
@@ -249,16 +290,32 @@ export default function TraceTable({
               <TableRow>
                 {selection && (
                   <TableCell
-                    sx={{ ...bandCellSx, ...pinnedLeftSx, zIndex: 4 }}
+                    sx={{
+                      ...bandCellSx,
+                      ...pinnedLeftSx,
+                      ...(!showCallDetails && pinnedEdgeSx),
+                      width: CHECKBOX_COL_WIDTH,
+                      minWidth: CHECKBOX_COL_WIDTH,
+                      maxWidth: CHECKBOX_COL_WIDTH,
+                      px: 1,
+                      zIndex: 4,
+                    }}
                   />
                 )}
                 {bandSegments.map((segment) => (
                   <TableCell
                     key={segment.name}
                     colSpan={segment.span}
-                    sx={bandCellSx}
+                    sx={{
+                      ...bandCellSx,
+                      ...(segment.pinned && pinnedCallDetailsHeadSx),
+                    }}
                   >
-                    {segment.name}
+                    {segment.pinned ? (
+                      <Box sx={callDetailsHeadInnerSx}>{segment.name}</Box>
+                    ) : (
+                      segment.name
+                    )}
                   </TableCell>
                 ))}
               </TableRow>
@@ -270,6 +327,7 @@ export default function TraceTable({
                     ...headSx,
                     ...checkboxHeadSx,
                     ...pinnedLeftSx,
+                    ...(!showCallDetails && pinnedEdgeSx),
                     zIndex: 4,
                   }}
                 >
@@ -289,11 +347,17 @@ export default function TraceTable({
               {TRACE_CELL_KEYS.filter(show).map((key) => (
                 <TableCell
                   key={key}
-                  sx={{ ...headSx, width: TRACE_HEAD_WIDTH[key] }}
+                  sx={{
+                    ...headSx,
+                    width: TRACE_HEAD_WIDTH[key],
+                    ...(key === "callDetails" && pinnedCallDetailsHeadSx),
+                  }}
                 >
-                  {key === "callDetails"
-                    ? firstColumnLabel
-                    : TRACE_COLUMNS.find((c) => c.key === key).label}
+                  {key === "callDetails" ? (
+                    <Box sx={callDetailsHeadInnerSx}>{firstColumnLabel}</Box>
+                  ) : (
+                    TRACE_COLUMNS.find((c) => c.key === key).label
+                  )}
                 </TableCell>
               ))}
               {scoredColumns.map((e) => {

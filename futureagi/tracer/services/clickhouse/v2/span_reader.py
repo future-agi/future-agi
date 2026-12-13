@@ -695,6 +695,14 @@ class UnscopedSpanReadError(ValueError):
     run without the scope the caller has already verified."""
 
 
+class ConflictingSpanOwnerError(ValueError):
+    """A read for a verified organization found a span whose latest version is
+    tagged with a different organization.
+
+    A NULL tag is a collector row that never carried one. Any other value names
+    another owner, so the read refuses instead of returning that span."""
+
+
 def _scope_project_ids(project_ids: Iterable[str] | None) -> tuple[str, ...] | None:
     """``project_ids`` as the de-duplicated tuple the SQL binds, or None."""
     if project_ids is None:
@@ -2280,6 +2288,37 @@ class CHSpanReader:
         ).result_rows
         return {str(r[0]): str(r[1]) for r in rows}
 
+    def sole_live_trace_ids_for_span_ids(
+        self, span_ids: list[str], *, project_id: str
+    ) -> dict[str, str]:
+        """``{span_id: trace_id}`` for each given span id that exactly one live
+        trace of ``project_id`` holds; an id held by several traces, or by
+        none, is left out.
+
+        A span id can be written under more than one trace of a project, so
+        the id alone does not name its trace. A trace holds the id when the
+        latest version of its copy is not deleted. Every copy in the project
+        counts, whatever its organization tag. Pinned to the project and the
+        ids before anything is read, within the trace-unit caps."""
+        _require_scope("sole_live_trace_ids_for_span_ids", project_id=project_id)
+        ids = tuple(dict.fromkeys(str(span_id) for span_id in span_ids))
+        if not ids:
+            return {}
+        rows = self._client.query(
+            "SELECT id, any(trace_id) AS sole_trace_id FROM ("
+            " SELECT id, trace_id,"
+            " argMax(is_deleted, _version) AS latest_is_deleted"
+            " FROM spans"
+            " PREWHERE project_id = %(pid)s AND id IN %(ids)s"
+            " GROUP BY id, trace_id"
+            ") WHERE latest_is_deleted = 0"
+            " GROUP BY id"
+            " HAVING count() = 1",
+            parameters={"pid": str(project_id), "ids": ids},
+            settings=_TRACE_UNIT_SETTINGS,
+        ).result_rows
+        return {str(span_id): str(trace_id) for span_id, trace_id in rows}
+
     def trace_units(
         self, trace_ids: list[str], *, project_id: str
     ) -> dict[str, TraceUnit]:
@@ -2408,6 +2447,7 @@ class CHSpanReader:
         *,
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
+        owner_org_id: str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """Fetch all spans for the given traces, returning only columns needed
         for child-tree serialization (excludes resource_attrs).
@@ -2419,6 +2459,10 @@ class CHSpanReader:
         ``project_id`` or ``project_ids`` is required
         (``UnscopedSpanReadError`` otherwise): a trace id can be held by
         several projects and organizations.
+
+        ``owner_org_id`` is the verified organization of those projects. When
+        it is given, a span whose latest organization tag is neither NULL nor
+        that organization raises ``ConflictingSpanOwnerError``.
         """
         pids = _scope_project_ids(project_ids)
         _require_scope(
@@ -2439,6 +2483,10 @@ class CHSpanReader:
         select_exprs = ["id", "trace_id"]
         for expr, alias in cols:
             select_exprs.append(f"argMax({expr}, _version) AS {alias}")
+        if owner_org_id:
+            # A tuple keeps a latest NULL: argMax skips NULL values themselves.
+            select_exprs.append("argMax(tuple(org_id), _version).1 AS latest_org_id")
+            aliases = (*aliases, "latest_org_id")
 
         where = ["trace_id IN %(tids)s"]
         params: dict[str, Any] = {"tids": tuple(trace_ids)}
@@ -2463,6 +2511,15 @@ class CHSpanReader:
         ).result_rows
 
         all_dicts = [dict(zip(aliases, row, strict=False)) for row in rows]
+        if owner_org_id:
+            owner = _uuid_text(owner_org_id)
+            for d in all_dicts:
+                tag = d.pop("latest_org_id", None)
+                if tag not in (None, "") and _uuid_text(tag) != owner:
+                    raise ConflictingSpanOwnerError(
+                        "CHSpanReader.child_tree_spans_by_trace_ids: a span of "
+                        "the read is tagged with another organization"
+                    )
         if all_dicts:
             if include_traj:
                 self._hydrate_dict_rows(

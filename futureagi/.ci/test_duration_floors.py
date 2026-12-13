@@ -239,13 +239,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(apply, self.plan)
         order = [
             "- name: Restore newest timing cache over the committed floor",
-            "- name: Test CI asset verification and failure paths",
             apply,
             "name: test-durations-plan",
         ]
         positions = [self.plan.index(text) for text in order]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(self.plan.count("name: test-durations-plan"), 1)
+        policy = self.workflow.split("  policy-self-test:\n", 1)[1].split(
+            "\n  changes:\n", 1
+        )[0]
+        self.assertIn("- name: Test CI asset verification and failure paths", policy)
         shard = self.workflow.split("\n  test:\n", 1)[1].split(
             "\n  saml-multiworker:", 1
         )[0]

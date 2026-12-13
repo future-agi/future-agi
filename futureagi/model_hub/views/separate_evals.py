@@ -183,10 +183,12 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q, reads_every_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
@@ -531,24 +533,60 @@ def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
 
 
 def playground_call_context_for_run(call, call_context: Any) -> Any:
-    """The final ``call_context`` handed to the judge for a named call.
+    """The final ``call_context`` handed to the judge.
 
     Where the named call's run keeps no recordings, every URL is left out of
     the whole context (``without_urls``), however it was built: by
     ``load_playground_call``, or for a hosted harness call by
     ``call_context_for``, whose transcript, tool calls and world records
     may quote one. The context keeps its type, so a hosted harness call's
-    context is still read as one. Where the run keeps its recordings, or no
-    call is named, the context is returned as it is.
+    context is still read as one. Where the run keeps its recordings, the
+    context is returned as it is.
+
+    Where no call is named, the context is the caller's own, of any type, and
+    no environment can be read for it, so every URL is left out of it too.
+    ``without_urls`` leaves out an entry whose key holds a URL; should a URL
+    still be left in what it serves, the context is not handed over at all
+    (``None``).
     """
     from common.utils.data_injection import HostedCallContext
     from simulate.utils.recording_visibility import without_urls
 
-    if call is None or call.keeps_recordings or not isinstance(call_context, dict):
+    if call is None:
+        served = without_urls(call_context)
+        if any("://" in _normalised_text(text) for text in _strings_in(served)):
+            return None
+        return served
+    if call.keeps_recordings or not isinstance(call_context, dict):
         return call_context
     served = without_urls(call_context)
     if isinstance(call_context, HostedCallContext):
         return HostedCallContext(served)
+    return served
+
+
+def without_call_context_urls(run_input: Any) -> Any:
+    """A run's ``mapping`` or ``config`` with no URL in a ``call_context`` sent
+    in it, for a run that names no call.
+
+    ``run_eval_func`` hands the judge a mapping's ``call_context``, and with an
+    empty mapping the config's, and writes both to the usage log, the config's
+    own ``mapping`` included. A ``call_context`` sent there names no call, so
+    each is served as ``playground_call_context_for_run`` serves one sent with
+    no call id, and left out where that serves none. The dict passed in is not
+    modified, and is returned as it is where it holds no ``call_context``.
+    """
+    if not isinstance(run_input, dict):
+        return run_input
+    served = run_input
+    if run_input.get("call_context") is not None:
+        served = dict(run_input)
+        context = playground_call_context_for_run(None, served.pop("call_context"))
+        if context is not None:
+            served["call_context"] = context
+    nested = run_input.get("mapping")
+    if isinstance(nested, dict) and nested.get("call_context") is not None:
+        served = {**served, "mapping": without_call_context_urls(nested)}
     return served
 
 
@@ -562,11 +600,12 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     environment does not keep; otherwise the context is handed on as
     ``playground_call_context_for_run`` serves it. An ``id`` that names no
     such call is refused as unavailable rather than passed on. A context
-    with no ``id`` names no call and is passed on as sent.
+    with no ``id`` names no call and is passed on with no URL in it
+    (``playground_call_context_for_run``).
     """
     call_id = named_call_id(None, req.call_context)
     if call_id is None:
-        return req.call_context, None
+        return playground_call_context_for_run(None, req.call_context), None
     call = load_playground_call(request, org, call_id)
     if call is None:
         return None, CALL_UNAVAILABLE_MESSAGE
@@ -588,6 +627,25 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     if refusal:
         return None, refusal
     return playground_call_context_for_run(call, call.context), None
+
+
+def composite_run_inputs(req, child_links) -> tuple[Any, Any]:
+    """The ``mapping`` and ``config`` a composite playground run hands its
+    children.
+
+    Where the run's ``call_context`` names no call, a ``call_context`` sent in
+    the mapping, the config or a child's link config (laid over the config for
+    that child) is served with no URL in it (``without_call_context_urls``);
+    the links are changed in memory only. Where a call is named they are
+    handed on as sent, and the run is refused where they hold a recording its
+    environment does not keep (``composite_call_context``).
+    """
+    if named_call_id(None, req.call_context) is not None:
+        return req.mapping, req.config
+    for link in child_links:
+        link.config = without_call_context_urls(link.config)
+    mapping = without_call_context_urls(req.mapping)
+    return mapping, without_call_context_urls(req.config)
 
 
 def apply_filters(row_data, filters):
@@ -3260,6 +3318,43 @@ class EvalTemplateBulkDeleteView(APIView):
             return self._gm.bad_request("Evaluation templates could not be deleted")
 
 
+def _user_eval_name_error(cleaned_name, organization, exclude_id=None):
+    """Return the 400 message for an unusable user eval name, or None.
+
+    Shared by create-v2 and update so both answer a bad name with the same
+    specific message instead of failing later in EvalTemplate.clean().
+    ``exclude_id`` leaves the template being updated out of the
+    uniqueness check.
+    """
+    import re
+
+    if not cleaned_name:
+        return "Name is required."
+    if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
+        return "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
+    if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(("-", "_")):
+        return "Name cannot start or end with hyphens (-) or underscores (_)."
+    if "_-" in cleaned_name or "-_" in cleaned_name:
+        return "Name cannot contain consecutive separators (_- or -_)."
+
+    org_matches = EvalTemplate.objects.filter(
+        name=cleaned_name,
+        organization=organization,
+        deleted=False,
+    )
+    system_matches = EvalTemplate.no_workspace_objects.filter(
+        name=cleaned_name,
+        owner=OwnerChoices.SYSTEM.value,
+        deleted=False,
+    )
+    if exclude_id is not None:
+        org_matches = org_matches.exclude(id=exclude_id)
+        system_matches = system_matches.exclude(id=exclude_id)
+    if org_matches.exists() or system_matches.exists():
+        return "An evaluation with this name already exists."
+    return None
+
+
 class EvalTemplateCreateV2View(APIView):
     """
     POST /model-hub/eval-templates/create-v2/
@@ -3309,41 +3404,11 @@ class EvalTemplateCreateV2View(APIView):
 
                 cleaned_name = f"draft-{_uuid.uuid4().hex[:8]}"
             else:
-                # 2. Validate name format
+                # 2-3. Validate name format and uniqueness
                 cleaned_name = req.name.strip()
-                if not cleaned_name:
-                    return self._gm.bad_request("Name is required.")
-                if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
-                    )
-                if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(
-                    ("-", "_")
-                ):
-                    return self._gm.bad_request(
-                        "Name cannot start or end with hyphens (-) or underscores (_)."
-                    )
-                if "_-" in cleaned_name or "-_" in cleaned_name:
-                    return self._gm.bad_request(
-                        "Name cannot contain consecutive separators (_- or -_)."
-                    )
-
-                # 3. Check name uniqueness
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned_name,
-                        organization=organization,
-                        deleted=False,
-                    ).exists()
-                    or EvalTemplate.no_workspace_objects.filter(
-                        name=cleaned_name,
-                        owner=OwnerChoices.SYSTEM.value,
-                        deleted=False,
-                    ).exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
+                name_error = _user_eval_name_error(cleaned_name, organization)
+                if name_error:
+                    return self._gm.bad_request(name_error)
 
             # 4. Validate instructions/code (skip for drafts)
             if not is_draft:
@@ -4041,22 +4106,15 @@ class EvalTemplateUpdateView(APIView):
                 # Update fields if provided
                 # Skip the validation + uniqueness scan when the name is unchanged;
                 # autosave otherwise fires the collision query on every keystroke.
+                # Same name rules as create-v2, so a bad name is a specific 400
+                # here instead of a ValidationError from EvalTemplate.clean().
                 if req.name is not None and req.name.strip() != template.name:
                     cleaned = req.name.strip()
-                    if not re.match(r"^[a-z0-9_-]+$", cleaned):
-                        return self._gm.bad_request(
-                            "Name can only contain lowercase letters, numbers, hyphens, or underscores."
-                        )
-                    if (
-                        EvalTemplate.objects.filter(
-                            name=cleaned, organization=organization, deleted=False
-                        )
-                        .exclude(id=template_id)
-                        .exists()
-                    ):
-                        return self._gm.bad_request(
-                            "An evaluation with this name already exists."
-                        )
+                    name_error = _user_eval_name_error(
+                        cleaned, organization, exclude_id=template.id
+                    )
+                    if name_error:
+                        return self._gm.bad_request(name_error)
                     template.name = cleaned
 
                 # Single source of truth for template format
@@ -4467,12 +4525,12 @@ class EvalTemplateVersionListView(APIView):
                         output_type_normalized=v.output_type_normalized,
                         pass_threshold=v.pass_threshold,
                         choice_scores=v.choice_scores,
-                        error_localizer_enabled=bool(v.error_localizer_enabled),
+                        error_localizer_enabled=v.error_localizer_enabled,
+                        multi_choice=v.multi_choice,
                         eval_tags=list(v.eval_tags or []),
                         # Derived; tolerate camelCase from older FE round-trips.
                         choices=cs.get("choices") or [],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
-                        multi_choice=bool(cs.get("multi_choice", False)),
                     )
                 )
 
@@ -4838,7 +4896,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -5708,12 +5767,13 @@ class CompositeEvalExecuteView(APIView):
             )
             if refusal:
                 return self._gm.bad_request(refusal)
+            run_mapping, run_config = composite_run_inputs(req, child_links)
 
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
-                mapping=req.mapping,
-                config=req.config,
+                mapping=run_mapping,
+                config=run_config,
                 org=org,
                 workspace=workspace,
                 model=req.model,
@@ -5736,7 +5796,7 @@ class CompositeEvalExecuteView(APIView):
                 parent_template=parent,
                 child_links=child_links,
                 outcome=outcome,
-                mapping=req.mapping,
+                mapping=run_mapping,
                 model=req.model,
             )
 
@@ -5887,6 +5947,7 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             if refusal:
                 return self._gm.bad_request(refusal)
+            run_mapping, run_config = composite_run_inputs(req, child_links)
 
             prepared_children = {}
             for link in child_links:
@@ -5909,8 +5970,8 @@ class CompositeEvalAdhocExecuteView(APIView):
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
-                mapping=req.mapping,
-                config=req.config,
+                mapping=run_mapping,
+                config=run_config,
                 org=org,
                 workspace=getattr(request, "workspace", None),
                 model=req.model,
@@ -6454,6 +6515,45 @@ def _pending_eval_usage_payload(template_id, page, page_size):
     }
 
 
+def _empty_eval_usage_payload(template_id, page, page_size):
+    """A complete Usage page with no runs and no rows."""
+
+    return {
+        "template_id": str(template_id),
+        "is_composite": False,
+        "completeness": EvalUsageReadCompleteness.COMPLETE.value,
+        "unavailable_fields": [],
+        "stats": {
+            "total_runs": 0,
+            "runs_period": 0,
+            "success_count": 0,
+            "error_count": 0,
+            "pass_rate": 0.0,
+        },
+        "chart": [],
+        "table": [],
+        "logs": {"total": 0, "page": page, "page_size": page_size},
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+        "query_completed_at": timezone.now().isoformat(),
+        "query_cached": False,
+    }
+
+
+def _refresh_scope_matches(request, cache_identity) -> bool:
+    """Whether a refresh computes the project scope it was scheduled for.
+
+    The exact-aggregation worker passes the ``source_scope`` of the identity
+    it refreshes. When the projects have changed since the read that
+    scheduled it, the refresh publishes nothing; the next read names the new
+    scope and schedules its own refresh.
+    """
+    if not hasattr(request, "_exact_source_scope"):
+        return True
+    return bool(request._exact_source_scope == cache_identity["source_scope"])
+
+
 # How a Usage payload lists trace-attached logs. Every payload this code
 # computes carries it. During a rolling deploy an older worker can take a
 # refresh job keyed by the new identity (it ignores ``trace_logs_by``) and cache
@@ -6616,27 +6716,7 @@ class EvalUsageStatsView(APIView):
             if APICallLog is None:
                 # OSS build — no usage app. Return an empty-but-contracted
                 # shape instead of a bare [] so the FE parses it uniformly.
-                empty = {
-                    "template_id": str(template_id),
-                    "is_composite": False,
-                    "completeness": EvalUsageReadCompleteness.COMPLETE.value,
-                    "unavailable_fields": [],
-                    "stats": {
-                        "total_runs": 0,
-                        "runs_period": 0,
-                        "success_count": 0,
-                        "error_count": 0,
-                        "pass_rate": 0.0,
-                    },
-                    "chart": [],
-                    "table": [],
-                    "logs": {"total": 0, "page": page, "page_size": page_size},
-                    "query_complete": True,
-                    "query_status": "complete",
-                    "query_sampled": False,
-                    "query_completed_at": timezone.now().isoformat(),
-                    "query_cached": False,
-                }
+                empty = _empty_eval_usage_payload(template_id, page, page_size)
                 return self._gm.success_response(
                     EvalUsageStatsResponseResultSerializer(instance=empty).data
                 )
@@ -6645,6 +6725,19 @@ class EvalUsageStatsView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             workspace = getattr(request, "workspace", None)
+            is_worker = getattr(request, "_exact_aggregation_worker", False)
+            if (
+                workspace is None
+                and not is_worker
+                and not reads_every_workspace(request)
+            ):
+                # With no current workspace a caller reads only their own
+                # workspaces: an organization Admin or Owner reads every one,
+                # anyone else none. Nothing is read or scheduled for them.
+                empty = _empty_eval_usage_payload(template_id, page, page_size)
+                return self._gm.success_response(
+                    EvalUsageStatsResponseResultSerializer(instance=empty).data
+                )
 
             # System templates are global (organization=NULL) and must stay
             # readable — only user-owned templates are org- and
@@ -6715,11 +6808,21 @@ class EvalUsageStatsView(APIView):
                     source_project_ids, configured_project_ids
                 ),
             }
-            if clickhouse_usage_enabled:
+            if is_worker and not _refresh_scope_matches(request, cache_identity):
+                return self._gm.custom_error_response(
+                    503,
+                    "Evaluation usage could not be loaded exactly. Please retry.",
+                    code="eval_usage_scope_changed",
+                )
+            # Snapshots and their refreshes belong to one workspace. A request
+            # with no current workspace (an organization Admin or Owner here)
+            # reads its rows directly and schedules no refresh.
+            uses_snapshots = clickhouse_usage_enabled and workspace is not None
+            if uses_snapshots:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
                 if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
-                if not getattr(request, "_exact_aggregation_worker", False):
+                if not is_worker:
                     served_payload = read_or_schedule_exact_snapshot(
                         "eval-usage",
                         cache_identity,
@@ -7233,7 +7336,7 @@ class EvalUsageStatsView(APIView):
             if getattr(request, "_exact_aggregation_worker", False):
                 # The worker returns the payload it publishes, marker included.
                 return self._gm.success_response(serialized)
-            if clickhouse_usage_enabled:
+            if uses_snapshots:
                 serialized = publish_exact_snapshot(
                     "eval-usage", cache_identity, serialized
                 )
@@ -7506,12 +7609,13 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
-            except Exception as eval_error:
+            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
-                logger.exception(
+                logger.error(
                     "trace_evaluation_execution_failed",
                     error_type=type(eval_error).__name__,
+                    exception_traceback=sanitized_exception_traceback(eval_error),
                 )
                 response = TraceEvalResponse(
                     template_id=str(template_id),
@@ -7525,10 +7629,11 @@ class TraceEvalView(APIView):
 
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "trace_evaluation_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Trace evaluation could not be completed")
 
@@ -7782,12 +7887,13 @@ class EvalPlayGroundAPIView(APIView):
                         # any other span of its trace, or the metadata of
                         # its trace's Postgres trace row is linked to a
                         # simulation call of this organization whose run
-                        # keeps no recordings, as the trace context is. A
-                        # trace over the trace detail's bound raises where
-                        # the span or a span read names a call or a
-                        # simulation mark, or the organization has any
-                        # simulation call, and no span context is handed
-                        # over.
+                        # keeps no recordings, as the trace context is. Its
+                        # trace is decided by every physical row of it, with
+                        # the evidence read, where the span names a call or
+                        # a simulation mark, or the organization has any
+                        # simulation call; a trace the read serves in strict
+                        # mode hands the span over with no URL at all, and a
+                        # read that fails hands no span context over.
                         _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
                         )
@@ -7810,8 +7916,11 @@ class EvalPlayGroundAPIView(APIView):
                                 _s.trace_id, _s.project_id
                             ),
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch span {_span_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no span context then
+                    logger.warning(
+                        "playground_span_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if trace_context is None and _trace_id:
                 try:
                     _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
@@ -8158,11 +8267,17 @@ class EvalPlayGroundAPIView(APIView):
                 return self._gm.bad_request(_refusal)
 
             # The final call context, after the hosted harness override above:
-            # where the named call's run keeps no recordings, it is handed
-            # over with no URL in it.
+            # where the named call's run keeps no recordings, or no call is
+            # named and the context is the caller's own, it is handed over
+            # with no URL in it.
             call_context = playground_call_context_for_run(
                 _playground_call, call_context
             )
+            if _playground_call is None:
+                # run_eval_func also hands the judge and the usage log a
+                # call_context sent in the mapping or config; it names no call.
+                mapping = without_call_context_urls(mapping)
+                runtime_config = without_call_context_urls(runtime_config)
 
             try:
                 # Run the evaluation with the provided config
@@ -8222,7 +8337,7 @@ class EvalPlayGroundAPIView(APIView):
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
                 return self._gm.bad_request(exc.user_message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8239,18 +8354,20 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
-                logger.exception(
+                logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
+                    exception_traceback=sanitized_exception_traceback(exc),
                 )
                 return self._gm.bad_request(
                     "Evaluation could not be completed. Please retry."
                 )
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation playground request could not be completed"
@@ -8801,18 +8918,38 @@ class DuplicateEvalTemplateView(APIView):
                     get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
                 )
 
-            fields_to_copy = {
-                field.name: getattr(eval_template, field.name)
-                for field in eval_template._meta.fields
-                if field.name not in ["id", "created_at", "updated_at", "name"]
-            }
-            fields_to_copy["name"] = name
-            fields_to_copy["organization"] = org  # Explicitly set organization
-            fields_to_copy["created_at"] = timezone.now()
-            fields_to_copy["updated_at"] = timezone.now()
+            if eval_template.template_type == COMPOSITE:
+                try:
+                    new_eval_template = composite_versions.duplicate_composite(
+                        eval_template,
+                        name=name,
+                        organization=org,
+                        workspace=(
+                            getattr(request, "workspace", None)
+                            or get_current_workspace()
+                        ),
+                        user_child_scope=_request_workspace_filter(request),
+                        user=request.user,
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        get_error_message("MISSING_EVAL_TEMPLATE")
+                    )
+                except composite_versions.CompositeVersionNotRestorable as exc:
+                    return self._gm.bad_request(str(exc))
+            else:
+                fields_to_copy = {
+                    field.name: getattr(eval_template, field.name)
+                    for field in eval_template._meta.fields
+                    if field.name not in ["id", "created_at", "updated_at", "name"]
+                }
+                fields_to_copy["name"] = name
+                fields_to_copy["organization"] = org  # Explicitly set organization
+                fields_to_copy["created_at"] = timezone.now()
+                fields_to_copy["updated_at"] = timezone.now()
 
-            # Create the new EvalTemplate instance
-            new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                # Create the new EvalTemplate instance
+                new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
 
             return self._gm.success_response(
                 {
@@ -8964,6 +9101,24 @@ class TestEvaluationTemplateAPIView(APIView):
                     f"Unsupported template_type: {template_type}"
                 )
 
+            # This route names no call. A call_context sent in the mapping, the
+            # config or the logged top-level mapping reaches the judge or the
+            # usage log through run_eval_func, so each is served with no URL.
+            mappings = without_call_context_urls(mappings)
+            config = without_call_context_urls(config)
+            config["config"] = without_call_context_urls(config.get("config"))
+            # A Function template with no params schema keeps the sent config
+            # under "configuration" too, which is logged and, with an empty
+            # mapping, handed to the judge.
+            configuration = config.get("configuration")
+            if isinstance(configuration, dict):
+                sent_config = configuration.get("config")
+                if isinstance(sent_config, dict):
+                    config["configuration"] = {
+                        **configuration,
+                        "config": without_call_context_urls(sent_config),
+                    }
+
             if eval_template is None:
                 template_config = dict(config.get("config", {}) or {})
                 template_config.setdefault("eval_type_id", eval_id)
@@ -9034,7 +9189,7 @@ class TestEvaluationTemplateAPIView(APIView):
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - template test boundary; fixed reply, class only
             from model_hub.utils.jev_templates import jev_error_response
 
             jev_error = jev_error_response(exc)
@@ -9043,9 +9198,10 @@ class TestEvaluationTemplateAPIView(APIView):
                     "evaluation_template_test_jev_error", code=jev_error.data["code"]
                 )
                 return jev_error
-            logger.exception(
+            logger.error(
                 "evaluation_template_test_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation template test could not be completed"
