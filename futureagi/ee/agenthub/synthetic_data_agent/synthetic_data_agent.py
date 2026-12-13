@@ -103,6 +103,7 @@ class SyntheticDataAgent:
         request_uuid=None,
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
+        org_id: str | None = None,
     ):
         embedding_manager = EmbeddingManager()
 
@@ -115,6 +116,7 @@ class SyntheticDataAgent:
             temperature=temperature,
             max_tokens=max_tokens,
             provider=provider,
+            org_id=org_id,
         )
         self.quality_thresholds = (
             quality_thresholds or self._default_quality_thresholds()
