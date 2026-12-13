@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -25,6 +26,12 @@ var (
 
 type valueScanner interface {
 	ScanText(text string, strict bool) (string, error)
+}
+
+// valuePhoneFreeScanner is implemented by scanners that can scan without the
+// phone recognizer (Cache). Other scanners scan identifier text as usual.
+type valuePhoneFreeScanner interface {
+	scanTextWithoutPhones(text string, strict bool) (string, error)
 }
 
 // ScrubValue scrubs one attribute value in place. Text (including UTF-8
@@ -217,7 +224,7 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int
 		v.SetStr("<PHONE_NUMBER>")
 		return 0
 	}
-	w := valueWalk{scanner: s}
+	w := valueWalk{scanner: s, identifier: keyIsIdentifier(key)}
 	failed = w.scrub(v) != nil
 	return w.masked
 }
@@ -225,6 +232,28 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int
 type valueWalk struct {
 	scanner valueScanner
 	masked  int
+	// identifier is set for model id and provider attributes
+	// (keyIsIdentifier): their single-token leaves skip the phone matcher.
+	identifier bool
+}
+
+// valueIsIdentifierToken reports whether text is one token that contains a
+// letter, such as a dated model id (o1-2024-12-17). The phone shape matcher
+// does not validate numbering plans, so it masks the date digits in such an
+// id, which the backend's validating matcher keeps. Text with whitespace or
+// without a letter, such as a bare phone number or "ring 212-555-0123",
+// still runs every recognizer.
+func valueIsIdentifierToken(text string) bool {
+	letter := false
+	for _, r := range text {
+		if unicode.IsSpace(r) {
+			return false
+		}
+		if unicode.IsLetter(r) {
+			letter = true
+		}
+	}
+	return letter
 }
 
 // scan is called on text leaves (including object keys and media headers),
@@ -234,7 +263,13 @@ func (w *valueWalk) scan(text string) (string, error) {
 		w.masked++
 		return UnscannableValue, nil
 	}
-	out, err := w.scanner.ScanText(text, true)
+	var out string
+	var err error
+	if pf, ok := w.scanner.(valuePhoneFreeScanner); ok && w.identifier && valueIsIdentifierToken(text) {
+		out, err = pf.scanTextWithoutPhones(text, true)
+	} else {
+		out, err = w.scanner.ScanText(text, true)
+	}
 	if err == nil && out == UnscannableValue && text != out {
 		w.masked++
 	}

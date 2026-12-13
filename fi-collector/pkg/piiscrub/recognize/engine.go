@@ -180,9 +180,21 @@ func (b *FindingBudget) admit(work int) Limit {
 // partial result, even in best-effort mode. The exact-limit case succeeds if
 // there is no further candidate.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
+	return b.redact(text, true)
+}
+
+// RedactWithoutPhones is Redact without the phone recognizer. Every other
+// recognizer runs and charges the budget as in Redact. It is for identifier
+// values such as dated model ids, whose date digits form a phone shape that
+// the reference matcher rejects as an invalid number.
+func (b *FindingBudget) RedactWithoutPhones(text string) (string, Limit) {
+	return b.redact(text, false)
+}
+
+func (b *FindingBudget) redact(text string, phones bool) (string, Limit) {
 	work := 0
 	var reason Limit
-	found, ok := collectCandidates(text, func() bool {
+	found, ok := collectCandidatesMode(text, phones, func() bool {
 		reason = b.admit(work)
 		if reason != WithinLimits {
 			return false
@@ -216,6 +228,12 @@ func findCandidates(text string) []Finding {
 // be able to stop *before* checking a candidate or growing a result slice.
 // Use the same patterns, validators, match order and body offsets as Analyze.
 func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+	return collectCandidatesMode(text, true, admit)
+}
+
+// collectCandidatesMode is collectCandidates, skipping the phone recognizer
+// when phones is false.
+func collectCandidatesMode(text string, phones bool, admit func() bool) ([]Finding, bool) {
 	if text == "" {
 		return nil, true
 	}
@@ -340,6 +358,9 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 	}
 	if strings.ContainsAny(text, "-_") && !pattern(apiKeyRE, EntityAPIKey, func(string) float64 { return apiKeyScore }) {
 		return nil, false
+	}
+	if !phones {
+		return out, true
 	}
 	return collectPhones(text, out, admit)
 }

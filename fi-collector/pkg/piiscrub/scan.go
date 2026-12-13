@@ -18,8 +18,9 @@ const ScanTextMaxRunes = 1_000_000
 
 // scanCacheKey keys one ScanText result.
 type scanCacheKey struct {
-	text   string
-	strict bool
+	text     string
+	strict   bool
+	noPhones bool // scanned without the phone recognizer (identifier values)
 }
 
 // Limit both map growth for short labels and key text for long leaves. The
@@ -130,11 +131,23 @@ var scanRedact func(text string) string
 // The error is reserved and currently always nil. Neither the result of a
 // strict failure nor any log carries the text.
 func (c *Cache) ScanText(text string, strict bool) (string, error) {
+	return c.scanText(text, strict, false)
+}
+
+// scanTextWithoutPhones is ScanText without the phone recognizer. Its results
+// are cached apart from ScanText's, so a text scanned under one mode is never
+// answered from the other. A text refused by the per-value limit in either
+// mode stays refused in both.
+func (c *Cache) scanTextWithoutPhones(text string, strict bool) (string, error) {
+	return c.scanText(text, strict, true)
+}
+
+func (c *Cache) scanText(text string, strict, noPhones bool) (string, error) {
 	if text == "" {
 		return text, nil
 	}
 	var budget *recognize.FindingBudget
-	key := scanCacheKey{text: text, strict: strict}
+	key := scanCacheKey{text: text, strict: strict, noPhones: noPhones}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
 			return out, nil
@@ -148,7 +161,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 		}
 		budget = c.budget
 	}
-	out, cacheable, limit := scanTextOnce(text, strict, budget)
+	out, cacheable, limit := scanTextOnce(text, strict, noPhones, budget)
 	if c != nil {
 		switch limit {
 		case recognize.RequestLimit:
@@ -169,7 +182,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 			}
 			// Clone so a key cut from a larger value retains only its own bytes,
 			// and share the copy when the result is the text unchanged.
-			k := scanCacheKey{text: strings.Clone(text), strict: strict}
+			k := scanCacheKey{text: strings.Clone(text), strict: strict, noPhones: noPhones}
 			if out == text {
 				out = k.text
 			}
@@ -181,7 +194,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 
 // scanTextOnce reports whether the result belongs in the mode-specific cache.
 // ScanText handles the mode-independent per-value limit separately.
-func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (out string, cacheable bool, limit recognize.Limit) {
+func scanTextOnce(text string, strict, noPhones bool, budget *recognize.FindingBudget) (out string, cacheable bool, limit recognize.Limit) {
 	if scanTooLong(text) {
 		return UnscannableValue, true, recognize.WithinLimits
 	}
@@ -204,7 +217,11 @@ func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (ou
 	if scanRedact != nil {
 		return scanRedact(text), true, recognize.WithinLimits
 	}
-	out, limit = budget.Redact(text)
+	if noPhones {
+		out, limit = budget.RedactWithoutPhones(text)
+	} else {
+		out, limit = budget.Redact(text)
+	}
 	return out, limit == recognize.WithinLimits, limit
 }
 
