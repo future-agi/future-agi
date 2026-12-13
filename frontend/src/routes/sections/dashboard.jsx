@@ -713,6 +713,14 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "keys",
+      element: <Navigate to="/dashboard/keys" replace />,
+    },
+    {
+      path: "sandboxes",
+      element: <Navigate to="/dashboard/settings/profile-settings" replace />,
+    },
+    {
       path: "usage-summary",
       element: (
         <RoleProtection
@@ -1134,6 +1142,14 @@ export const dashboardRoutes = (
     //   element: <Evals />,
     // },
     {
+      path: "evaluate",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
+      path: "evaluate/*",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
       path: "evaluations",
       children: [
         {
@@ -1407,6 +1423,14 @@ export const dashboardRoutes = (
           ],
         },
       ],
+    },
+    {
+      path: "knowledge-base",
+      element: <Navigate to="/dashboard/knowledge" replace />,
+    },
+    {
+      path: "knowledge-base/*",
+      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "knowledge",
