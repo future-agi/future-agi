@@ -421,7 +421,7 @@ class HostedHarnessScenario(BaseModel):
     background_noise = models.CharField(max_length=64, blank=True, default="")
     max_turns = models.PositiveIntegerField(null=True, blank=True)
     surface_kind = models.CharField(
-        max_length=16, blank=True, default="", db_index=True
+        max_length=16, blank=True, default="", db_default="", db_index=True
     )
     surface_task = models.JSONField(null=True, blank=True)
     # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.
