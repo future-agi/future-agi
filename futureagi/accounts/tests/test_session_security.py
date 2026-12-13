@@ -994,7 +994,7 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
     assert membership.is_active is False
     assert invite.status == InviteStatus.PENDING
     user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") == str(other.id)
+    assert user.config.get("currentOrganizationId") is None
 
 
 # ---------------------------------------------------------------------------

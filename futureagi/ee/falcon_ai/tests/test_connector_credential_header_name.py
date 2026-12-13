@@ -23,6 +23,9 @@ from ee.falcon_ai.credentials import encrypt_falcon_token
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED
 from ee.falcon_ai.tests import test_connector_calls_through_the_address_check as calls
+from ee.falcon_ai.views_connectors import (
+    HEADER_NAME_REFUSED as UPDATE_HEADER_NAME_REFUSED,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -119,7 +122,7 @@ def test_changing_to_a_header_name_its_calls_cannot_carry_saves_nothing(
     response = change(user, record, data)
 
     assert response.status_code == 400
-    assert response.data["detail"] == HEADER_NAME_REFUSED
+    assert response.data["detail"] == UPDATE_HEADER_NAME_REFUSED
     stored = row(record)
     assert stored.auth_header_name == "X-Api-Key"
     assert stored.name == before.name

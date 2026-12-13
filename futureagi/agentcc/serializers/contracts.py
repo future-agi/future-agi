@@ -586,6 +586,9 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
         choices=["off", "log_only", "reject"], default="off"
     )
     expires_at = serializers.DateTimeField(allow_null=True)
+    allowed_ips = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
 
 
 class APIKeyBulkResponseSerializer(serializers.Serializer):

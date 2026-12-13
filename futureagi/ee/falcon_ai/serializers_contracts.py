@@ -115,13 +115,9 @@ class MCPConnectorUpdateRequestSerializer(StrictInputSerializer):
         required=False, allow_blank=True, allow_null=True, write_only=True
     )
     is_active = serializers.BooleanField(required=False)
-
-    def validate_auth_header_name(self, value):
-        from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED, header_name_allowed
-
-        if value and not header_name_allowed(value):
-            raise serializers.ValidationError(HEADER_NOT_ALLOWED)
-        return value
+    # auth_header_name changes are validated in views_connectors.py against the
+    # stored connector so unchanged legacy header names can be preserved when
+    # other fields change, while any newly submitted disallowed name is refused.
 
 
 class MCPConnectorDiscoverResponseSerializer(serializers.Serializer):

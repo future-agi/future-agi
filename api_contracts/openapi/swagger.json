@@ -138579,6 +138579,14 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
                 }
             }
         },
