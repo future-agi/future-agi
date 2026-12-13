@@ -29,6 +29,10 @@ class GatewayKeyIdCollision(Exception):
     """The gateway returned a key ID that already belongs to another key."""
 
 
+class GatewayKeyWorkspaceDeleted(Exception):
+    """The workspace a new key was stored in was deleted while it was created."""
+
+
 def _live_keys(org: "Organization | None" = None) -> QuerySet[AgentccAPIKey]:
     """Active, not deleted, not expired and not in a deleted workspace; the
     org's only, when given."""
@@ -183,6 +187,26 @@ def provision_key(
                 "deleted": False,
             },
         )
+        # A workspace delete revokes its keys, deactivates the workspace, then
+        # revokes keys stored before that pass. This check runs after the row is
+        # stored, so a key the last pass did not see finds the workspace
+        # deactivated here: it is marked revoked and revoked on the gateway below.
+        # This holds only while the row above is committed before the check, so
+        # provision_key must not run inside a caller's transaction.atomic block.
+        from accounts.models.workspace import Workspace
+
+        if (
+            api_key.workspace_id
+            and not Workspace.no_workspace_objects.filter(
+                id=api_key.workspace_id, is_active=True
+            ).exists()
+        ):
+            api_key.status = AgentccAPIKey.REVOKED
+            api_key.save(update_fields=["status", "updated_at"])
+            raise GatewayKeyWorkspaceDeleted(
+                "The workspace was deleted while the key was created, so the key "
+                "was not created."
+            )
     except Exception:
         # Compensate: remove orphan key from Go gateway
         try:
@@ -378,7 +402,7 @@ def retire_key(api_key):
     return api_key
 
 
-def retire_workspace_keys(workspace):
+def retire_workspace_keys(workspace, *, resend_revoked=True):
     """
     Revoke on the Go gateway every key scoped to ``workspace``, marking each one
     revoked as soon as the gateway confirms it.
@@ -392,13 +416,18 @@ def retire_workspace_keys(workspace):
     replica. Any other gateway error raises ``GatewayClientError`` at that key:
     the keys revoked before it stay revoked, and it and the ones after it are
     left as they were. Returns how many keys were newly marked revoked.
+
+    With ``resend_revoked=False`` only keys not yet revoked are sent, as in the
+    pass a workspace delete makes after deactivating the workspace.
     """
     keys = AgentccAPIKey.no_workspace_objects.filter(
         workspace=workspace, deleted=False
     )
     # Read before the first loop marks keys revoked, so none is sent twice.
-    already_revoked = list(
-        keys.filter(status=AgentccAPIKey.REVOKED).order_by("created_at", "id")
+    already_revoked = (
+        list(keys.filter(status=AgentccAPIKey.REVOKED).order_by("created_at", "id"))
+        if resend_revoked
+        else []
     )
     client = None
     revoked = 0
