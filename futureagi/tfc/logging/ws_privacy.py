@@ -636,6 +636,37 @@ def _project_template(template: str) -> str:
     return _WS_TARGET.sub(_project_template_target, template)
 
 
+def _project_template_literals(template: str) -> str:
+    """Filter literal spans of a ``%`` format template while keeping directives intact."""
+    parts: list[str] = []
+    pos = 0
+    changed = False
+    for directive in _DIRECTIVE.finditer(template):
+        if directive["kind"] is None:
+            continue  # A literal percent sign stays part of the surrounding span.
+        span = template[pos : directive.start()]
+        if span:
+            unescaped = span.replace("%%", "%")
+            cleaned = sanitize_websocket_text(unescaped)
+            if cleaned != unescaped:
+                parts.append(cleaned.replace("%", "%%"))
+                changed = True
+            else:
+                parts.append(span)
+        parts.append(directive[0])
+        pos = directive.end()
+    tail = template[pos:]
+    if tail:
+        unescaped = tail.replace("%%", "%")
+        cleaned = sanitize_websocket_text(unescaped)
+        if cleaned != unescaped:
+            parts.append(cleaned.replace("%", "%%"))
+            changed = True
+        else:
+            parts.append(tail)
+    return "".join(parts) if changed else template
+
+
 def _directive_kinds(template: str) -> tuple[list[str], dict[str, str]]:
     """The conversion the % operator applies to each argument, in order."""
     positional: list[str] = []
@@ -1142,6 +1173,22 @@ def _project_message(
         return _FILTERED, ()
     if template == text and clean == formatted:
         return (msg if type(msg) is str else _Rendered(text)), safe_args
+    if template == text and clean != formatted:
+        literal_template = _project_template_literals(text)
+        if literal_template != text:
+            try:
+                lit_formatted = literal_template % safe_args
+            except Exception:  # noqa: BLE001 - fall back to preformatted text
+                lit_formatted = None
+            if (
+                lit_formatted == clean
+                and sanitize_websocket_text(lit_formatted) == lit_formatted
+            ):
+                return (
+                    literal_template
+                    if type(msg) is str
+                    else _Rendered(literal_template)
+                ), safe_args
     return clean, ()
 
 

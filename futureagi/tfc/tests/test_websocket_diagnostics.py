@@ -1665,3 +1665,24 @@ def test_getattr_query_string_default_is_filtered_narrowly(tmp_path):
     assert MARKER not in handler.lines[0]
     assert sanitize_websocket_text(text) == expected
     assert sanitize_websocket_text(expected) == expected
+
+
+def test_parameterized_bearer_template_preserves_args_for_sentry(tmp_path):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(f"retry with Bearer {MARKER}: %s", "GET")
+    logger.info(f"callback %%20Bearer%%20{MARKER}: %s", "GET")
+    logger.info(f"Authorization: Bearer {MARKER} %s", "GET")
+
+    plain, encoded, header = handler.records
+    assert plain.msg == "retry with Bearer [Filtered]: %s"
+    assert plain.args == ("GET",)
+    assert encoded.msg == "callback %%20Bearer%%20[Filtered]: %s"
+    assert encoded.args == ("GET",)
+    assert header.args == ()
+    assert handler.lines == [
+        "retry with Bearer [Filtered]: GET",
+        "callback %20Bearer%20[Filtered]: GET",
+        "Authorization: [Filtered]",
+    ]
+    assert MARKER not in repr([(r.msg, r.args) for r in handler.records])
