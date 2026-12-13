@@ -354,7 +354,7 @@ def _nftables_ruleset(
 ) -> str:
     """The nftables table inet codeexec, as `nft -f -` reads it.
 
-    Runs (chains fwd and run_out): a run's packets leave its own network
+    Runs (chains forward_guard and run_out): a run's packets leave its own network
     namespace through its veth pair (cxr*) and are forwarded by this
     namespace. From a run's /30 in `pool` they may go to `dns_ip` on port 53
     (UDP and TCP), and as TCP on `ports` to IPv4 addresses outside the
@@ -363,7 +363,7 @@ def _nftables_ruleset(
     not to another run, not IPv6, not to a blocked address. Chain in drops
     every packet a run sends to this namespace itself (its addresses and this
     server's port 8060 included); replies to the run's own connections come
-    back through fwd.
+    back through forward_guard.
 
     Sockets of `uid` in this namespace (chains out and jail_out), a jail
     sharing it, which per-run namespaces replace: DNS to `dns_ip` (matched on
@@ -430,7 +430,7 @@ def _nftables_ruleset(
         f"        tcp dport {{ {port_list} }} accept",
         "        drop",
         "    }",
-        "    chain fwd {",
+        "    chain forward_guard {",
         "        type filter hook forward priority 0; policy drop;",
         f'        iifname "{NET_IF_PREFIX}*" jump run_out',
         f'        oifname "{NET_IF_PREFIX}*" ct state established,related accept',
@@ -460,7 +460,7 @@ def _nftables_ruleset(
 
 
 # The chains a loaded table must list (_install_network_table).
-NFT_CHAINS = ("out", "jail_out", "fwd", "run_out", "in", "post")
+NFT_CHAINS = ("out", "jail_out", "forward_guard", "run_out", "in", "post")
 
 
 def _apply_nftables(ruleset: str) -> None:

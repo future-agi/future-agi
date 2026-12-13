@@ -236,11 +236,11 @@ def verdict(ruleset, *, uid, proto, daddr, dport, original=None):
 
 
 def forward_verdict(ruleset, *, daddr, dport, proto="tcp", **fields):
-    """What chain fwd does with one packet: by default one a run (198.18.0.2,
+    """What chain forward_guard does with one packet: by default one a run (198.18.0.2,
     in through cxr0h) sends out of eth0 to open a connection."""
     iif = fields.pop("iif", "cxr0h")
     packet = _packet(ruleset, daddr=daddr, dport=dport, proto=proto, iif=iif, **fields)
-    return evaluate(ruleset, "fwd", packet)
+    return evaluate(ruleset, "forward_guard", packet)
 
 
 JAIL_SUCCESS = '{"status": "success", "data": {"result": 1.0}}'
@@ -359,7 +359,7 @@ def test_the_ruleset_text_holds_every_rule_in_order(executor):
 
 def test_the_ruleset_adds_forward_input_and_nat_chains(executor):
     ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
-    assert _chain(ruleset, "fwd") == (
+    assert _chain(ruleset, "forward_guard") == (
         [
             'iifname "cxr*" jump run_out',
             'oifname "cxr*" ct state established,related accept',
