@@ -3,6 +3,7 @@
 // of that dataset (`T26`, `Row 12`, or free text through the existing table
 // query). Hooks return commands (commandRegistry.js); runs also expose read state.
 import { useMemo } from "react";
+import { useDebounce } from "src/hooks/use-debounce";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
@@ -151,7 +152,8 @@ export function useGlobalCommands(ctx) {
 
 /** Datasets from the existing list hook (searched server-side). */
 export function useDatasetCommands(query, { enabled = true } = {}) {
-  const q = (query ?? "").trim();
+  const debouncedQuery = useDebounce(query ?? "", 250);
+  const q = debouncedQuery.trim();
   const { data } = useDevelopDatasetList(q.length >= 2 ? q : undefined, [], {
     enabled,
   });

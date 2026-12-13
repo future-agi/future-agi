@@ -73,13 +73,13 @@ const L1_BACKENDS = [
   { value: "memory", label: "Memory (In-Process)", icon: "solar:cpu-linear" },
   { value: "disk", label: "Disk (Local File)", icon: "solar:server-linear" },
   { value: "redis", label: "Redis", icon: "solar:database-linear" },
-  { value: "s3", label: "Amazon S3", icon: "mdi:aws" },
+  { value: "s3", label: "Amazon S3", icon: "solar:cloud-storage-linear" },
   {
     value: "azure-blob",
     label: "Azure Blob Storage",
-    icon: "mdi:microsoft-azure",
+    icon: "solar:cloud-linear",
   },
-  { value: "gcs", label: "Google Cloud Storage", icon: "mdi:google-cloud" },
+  { value: "gcs", label: "Google Cloud Storage", icon: "solar:cloud-linear" },
 ];
 
 const L2_BACKENDS = [
