@@ -654,3 +654,70 @@ func TestRequestToCanonical_DocumentWithInvalidBase64IsAnError(t *testing.T) {
 		t.Errorf("error repeats the document data: %q", err)
 	}
 }
+
+func TestRequestToCanonical_DocumentRejectsUnsupportedOrMalformedMediaType(t *testing.T) {
+	cases := []string{
+		"image/png;base64,injected",
+		"application/pdf,extra",
+		"text/html",
+		"image/svg+xml",
+	}
+	for _, mt := range cases {
+		t.Run(mt, func(t *testing.T) {
+			body := []byte(`{
+				"model": "claude-3-5-sonnet-20241022",
+				"max_tokens": 64,
+				"messages": [{
+					"role": "user",
+					"content": [{"type": "document", "source": {
+						"type": "base64",
+						"media_type": "` + mt + `",
+						"data": "JVBERi0xLjQK"
+					}}]
+				}]
+			}`)
+			if _, _, err := tr.RequestToCanonical(body); err == nil {
+				t.Fatalf("expected error for media_type %q, got nil", mt)
+			}
+		})
+	}
+}
+
+func TestRequestToCanonical_DocumentRejectsURLSafeBase64AndNormalizesCase(t *testing.T) {
+	// Standard data: URIs require RFC 4648 standard base64 alphabet.
+	urlSafe := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [{"type": "document", "source": {
+				"type": "base64",
+				"media_type": "application/pdf",
+				"data": "ab-_cd=="
+			}}]
+		}]
+	}`)
+	if _, _, err := tr.RequestToCanonical(urlSafe); err == nil {
+		t.Fatal("expected error for URL-safe base64 in standard data URI")
+	}
+
+	upper := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [{"type": "document", "source": {
+				"type": "base64",
+				"media_type": "APPLICATION/PDF",
+				"data": "JVBERi0xLjQK"
+			}}]
+		}]
+	}`)
+	req, _, err := tr.RequestToCanonical(upper)
+	if err != nil {
+		t.Fatalf("unexpected error for uppercase APPLICATION/PDF: %v", err)
+	}
+	if !strings.Contains(string(req.Messages[0].Content), `"data:application/pdf;base64,JVBERi0xLjQK"`) {
+		t.Fatalf("expected normalized lowercase media_type, got %s", string(req.Messages[0].Content))
+	}
+}

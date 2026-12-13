@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -509,21 +510,43 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 // whose media type defaults to application/pdf, the Anthropic document block's
 // base64 type, and the part is named document.pdf for a PDF, document
 // otherwise.
+// allowedDocumentMediaType restricts inline base64 document media types to an
+// explicit allowlist (normalized to lowercase) so parameter delimiters or
+// unsupported types are never interpolated into a data: URI.
+func allowedDocumentMediaType(raw string) (string, bool) {
+	mt := strings.ToLower(strings.TrimSpace(raw))
+	if mt == "" {
+		return "application/pdf", true
+	}
+	switch mt {
+	case "application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mt, true
+	default:
+		return "", false
+	}
+}
+
+// validateStandardBase64 streams through base64.StdEncoding without allocating
+// a decoded copy of the payload.
+func validateStandardBase64(data string) error {
+	if data == "" {
+		return fmt.Errorf("empty base64 payload")
+	}
+	_, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	return err
+}
+
 func documentSourceToFilePart(src *ImageSource) (oaiFilePart, error) {
-	mediaType := src.MediaType
-	if mediaType == "" {
-		mediaType = "application/pdf"
+	mediaType, ok := allowedDocumentMediaType(src.MediaType)
+	if !ok {
+		return oaiFilePart{}, fmt.Errorf("unsupported document media_type")
 	}
 	filename := "document"
 	if mediaType == "application/pdf" {
 		filename = "document.pdf"
 	}
-	// Validate that the data field is valid base64, mirroring the image path.
-	if _, err := base64.StdEncoding.DecodeString(src.Data); err != nil {
-		// Try URL-safe base64 before giving up.
-		if _, err2 := base64.URLEncoding.DecodeString(src.Data); err2 != nil {
-			return oaiFilePart{}, fmt.Errorf("document source data is not valid base64: %w", err)
-		}
+	if err := validateStandardBase64(src.Data); err != nil {
+		return oaiFilePart{}, fmt.Errorf("document source data is not valid base64: %w", err)
 	}
 	return oaiFilePart{
 		Type: "file",

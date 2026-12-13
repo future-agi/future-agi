@@ -2276,3 +2276,28 @@ func TestTranslateVisionContent_InlineFileOtherThanPDFOrImageIsNotADocument(t *t
 		t.Fatalf("blocks = %+v, want only the text block", blocks)
 	}
 }
+
+func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *testing.T) {
+	// Uppercase DATA:/APPLICATION/PDF is normalized to lowercase.
+	upper := json.RawMessage(`[
+		{"type":"file","file":{"file_data":"DATA:APPLICATION/PDF;BASE64,JVBERi0x"}}
+	]`)
+	blocks := translateVisionContent(upper)
+	if len(blocks) != 1 || blocks[0].Type != "document" || blocks[0].Source == nil || blocks[0].Source.MediaType != "application/pdf" {
+		t.Fatalf("expected normalized document block, got %+v", blocks)
+	}
+
+	// Unsupported MIME types (e.g. image/svg+xml, image/png;foo=bar) or invalid base64
+	// are not emitted as inline base64 blocks.
+	for name, fileData := range map[string]string{
+		"svg":            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+		"invalid base64": "data:application/pdf;base64,!!!not-base64!!!",
+		"mime params":    "data:image/png;foo=bar;base64,iVBORw0KGgo=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := inlineFileBlock(fileData, ""); got != nil {
+				t.Fatalf("inlineFileBlock(%q) = %+v, want nil", fileData, got)
+			}
+		})
+	}
+}

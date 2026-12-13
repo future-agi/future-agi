@@ -1,8 +1,10 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -432,25 +434,34 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 // format, then application/pdf. It returns nil when file_data is not a data:
 // URI with data, or names another media type, so the part keeps the file_id
 // handling.
+func isValidBase64Data(data string) bool {
+	if data == "" {
+		return false
+	}
+	_, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	return err == nil
+}
+
 func inlineFileBlock(fileData, format string) *anthropicContentBlock {
-	if !strings.HasPrefix(fileData, "data:") {
+	if len(fileData) < 5 || !strings.EqualFold(fileData[:5], "data:") {
 		return nil
 	}
 	mediaType, data := parseDataURI(fileData)
-	if data == "" {
+	if !isValidBase64Data(data) {
 		return nil
 	}
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
 	if mediaType == "" {
-		mediaType = format
+		mediaType = strings.ToLower(strings.TrimSpace(format))
 	}
 	if mediaType == "" {
 		mediaType = "application/pdf"
 	}
 	var blockType string
-	switch {
-	case mediaType == "application/pdf":
+	switch mediaType {
+	case "application/pdf":
 		blockType = "document"
-	case strings.HasPrefix(mediaType, "image/"):
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		blockType = "image"
 	default:
 		return nil
@@ -496,7 +507,10 @@ func convertImageToAnthropic(imageURL string) *anthropicContentBlock {
 // parseDataURI extracts media type and base64 data from a data URI.
 func parseDataURI(uri string) (mediaType, data string) {
 	// data:image/png;base64,iVBOR...
-	after := strings.TrimPrefix(uri, "data:")
+	if len(uri) < 5 || !strings.EqualFold(uri[:5], "data:") {
+		return "", ""
+	}
+	after := uri[5:]
 	semicolonIdx := strings.Index(after, ";")
 	if semicolonIdx < 0 {
 		return "", ""
@@ -504,8 +518,8 @@ func parseDataURI(uri string) (mediaType, data string) {
 	mediaType = after[:semicolonIdx]
 
 	rest := after[semicolonIdx+1:]
-	if strings.HasPrefix(rest, "base64,") {
-		data = strings.TrimPrefix(rest, "base64,")
+	if len(rest) >= 7 && strings.EqualFold(rest[:7], "base64,") {
+		data = rest[7:]
 	}
 	return mediaType, data
 }
