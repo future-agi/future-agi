@@ -1,6 +1,6 @@
 import SideDrawer from "src/components/side-drawer";
 import { Box, Button, IconButton, Typography } from "@mui/material";
-import React from "react";
+import React, { useState } from "react";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
 import { useExecuteCodeStore } from "../../states";
@@ -67,6 +67,11 @@ const ExecuteCode = () => {
     setOpenExecuteCode(false);
   };
 
+  const isOpen = Boolean(openExecuteCode);
+  // Mount the drawer body only after the drawer is first opened, then keep it
+  // mounted across close and reopen.
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  if (isOpen && !hasOpened) setHasOpened(true);
   return (
     <SideDrawer
       size="md"
@@ -89,7 +94,7 @@ const ExecuteCode = () => {
         },
       }}
     >
-      <ExecuteCodeChild onClose={onClose} />
+      {hasOpened && <ExecuteCodeChild onClose={onClose} />}
     </SideDrawer>
   );
 };
