@@ -179,6 +179,12 @@ docker compose exec -T app python manage.py omega_rollout allow all \
   --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
 ```
 
+If you need a break-glass self-hosted recovery shell under `ENV_TYPE=production` (never allowed on Cloud and never configured on running app/worker services):
+
+```bash
+docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell
+```
+
 > **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
 
 ### Reset a password

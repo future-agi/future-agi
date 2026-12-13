@@ -123977,6 +123977,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        final_turn: {
+          title: "Final turn",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     SessionComparisonResponse: {
