@@ -778,7 +778,7 @@ def list_workspace_runs(
 
     Cost: every page reads each ever-locked environment's runs (about eight queries per
     environment), then sorts and pages in memory; a never-locked one costs no query of its
-    own, since a run needs a lock. Batching across environments is a follow-up."""
+    own, since a run needs a lock. Batching across environments is tracked in TH-15322."""
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
