@@ -2160,7 +2160,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["STORAGE_BUNDLED_SERVER"]
     default = "S: `versitygw` (set by the image); unset elsewhere"
     setups = ["S"]
-    text = "Which server the bundled object storage is. Standalone bundles VersityGW, whose bucket policies take no principal-type condition, so the app writes the private-prefix denial without one there. Read only with `STORAGE_BUNDLED=true` and `STORAGE_BACKEND=minio`; do not change."
+    text = "Which server the bundled object storage is. Standalone bundles VersityGW, whose bucket policies take no principal-type condition, so the app writes the private-prefix denial without one there. Read only with `STORAGE_BUNDLED=true`, `STORAGE_BACKEND=minio` and the app's endpoint on the bundled store; do not change. The denial applies to every key but the store's root keys, which the app uses: a VersityGW IAM key you add reads no private-prefix object."
 
     [[part.section.row]]
     keys = ["PGSSLMODE"]
