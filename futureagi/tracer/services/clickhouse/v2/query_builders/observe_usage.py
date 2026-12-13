@@ -93,6 +93,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
             raise ValueError("Usage sorting requires one project and an explicit sort")
         if any(item.get("column_id") not in USAGE_COLUMNS for item in sort_params):
             raise ValueError("Only cost and token sorting is supported")
+
         def _is_io_filter(item: dict) -> bool:
             col = item.get("column_id") or item.get("columnId")
             cfg = item.get("filter_config") or item.get("filterConfig") or {}
@@ -161,7 +162,9 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
             io_predicate, io_params = io_compiler.translate(io_filters)
             if io_predicate:
                 params.update(io_params)
-                io_select = f",\n                        toUInt8({io_predicate}) AS is_io_match"
+                io_select = (
+                    f",\n                        toUInt8({io_predicate}) AS is_io_match"
+                )
                 io_having = " AND countIf(live.is_io_match = 1) > 0"
         root_condition = f"""(parent_span_id IS NULL OR parent_span_id = '')
             AND {time_condition} AND ({exclusion or "1 = 1"})"""

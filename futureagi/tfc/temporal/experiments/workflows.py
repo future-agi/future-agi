@@ -515,7 +515,7 @@ class RunExperimentWorkflow:
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort cleanup before final status check
                     workflow.logger.warning(
                         "cleanup_running_cells_activity failed after V1 child failure for experiment %s",
                         input.experiment_id,
@@ -923,7 +923,8 @@ class ProcessAgentWorkflow:
         failed_count = input.failed_count
         batch_size = max(1, input.max_concurrent_rows)
         can_threshold = (
-            input.continue_as_new_batch_threshold or CONTINUE_AS_NEW_BATCH_THRESHOLD
+            input.continue_as_new_batch_threshold
+            or DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES
         )
         batches_in_run = 0
         eval_handles = []

@@ -200,9 +200,7 @@ def test_session_filter_values_refuses_other_org_project_on_real_postgres():
     assert connection.in_atomic_block is False
 
     # Own project is authorized; other org's project is refused.
-    own_request = SimpleNamespace(
-        user=user_a, organization=org_a, workspace=ws_a
-    )
+    own_request = SimpleNamespace(user=user_a, organization=org_a, workspace=ws_a)
     assert (
         _read_session_filter_project_in_scope(
             request=own_request,

@@ -116,7 +116,7 @@ def test_filters_py_io_expr_quoting_is_valid():
             }
         ]
     )
-    assert 'output = '""'' in null_sql
+    assert "output = " in null_sql
 
 
 def test_environment_and_release_wired_across_catalog_dashboard_v1_and_public_query():
@@ -133,7 +133,9 @@ def test_environment_and_release_wired_across_catalog_dashboard_v1_and_public_qu
     assert "release" in DashboardQueryBuilder._STRING_FILTER_COL
 
     # Public query uses fallback expression instead of bare column
-    assert "deployment.environment" in PublicObserveQueryBuilder._GROUP_SQL["environment"]
+    assert (
+        "deployment.environment" in PublicObserveQueryBuilder._GROUP_SQL["environment"]
+    )
     assert "service.version" in PublicObserveQueryBuilder._GROUP_SQL["release"]
     assert (
         "resource_attrs.`environment`"

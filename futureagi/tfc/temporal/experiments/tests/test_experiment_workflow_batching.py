@@ -350,17 +350,22 @@ def test_agent_workflow_batches_evals_per_batch_and_continues_as_new():
         assert out.failed_rows == 1
         assert out.status == "PARTIAL"
         # setup_agent_activity ran only once (not re-run after continue-as-new)
-        assert sum(1 for name, _ in executed_activities if name == "setup_agent_activity") == 1
+        assert (
+            sum(1 for name, _ in executed_activities if name == "setup_agent_activity")
+            == 1
+        )
         # Evals batched per (batch, template, terminal_col): 3 batches * 2 templates = 6
         batch_evals = [
-            arg for name, arg in started_activities
+            arg
+            for name, arg in started_activities
             if name == "process_batch_template_eval_activity"
         ]
         assert len(batch_evals) == 6
         assert any(len(arg.row_ids) == 2 for arg in batch_evals)
         # Error eval cells batched once for failed batch
         err_evals = [
-            arg for name, arg in started_activities
+            arg
+            for name, arg in started_activities
             if name == "create_error_eval_cells_activity"
         ]
         assert len(err_evals) == 1

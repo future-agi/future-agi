@@ -103,6 +103,7 @@ from tracer.views.shared_link import (
 )
 from tracer.views.sql_query import SavedSQLQueryViewSet, SQLQueryViewSet
 from tracer.views.trace import GetUserCodeExampleView, TraceView, UsersView
+from tracer.views.trace_delete import ProjectTraceDeleteView
 from tracer.views.trace_grouping import (
     AcknowledgeGroupingOutboxView,
     ClaimGroupingFeaturesView,
@@ -124,7 +125,6 @@ from tracer.views.trace_investigation import (
     SimulationEvidenceView,
     UpdateInvestigationAttemptView,
 )
-from tracer.views.trace_delete import ProjectTraceDeleteView
 from tracer.views.trace_session import TraceSessionView
 from tracer.views.trace_severity import (
     ClaimSeverityView,

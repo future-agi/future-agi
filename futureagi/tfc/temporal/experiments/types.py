@@ -442,9 +442,9 @@ class ProcessAgentWorkflowInput:
     row_offset: int = 0
     experiment_dataset_id: str = ""
     graph_version_id: str = ""
-    node_column_mapping: Dict[str, Any] = field(default_factory=dict)
-    terminal_column_ids: List[str] = field(default_factory=list)
-    row_ids: List[str] = field(default_factory=list)
+    node_column_mapping: dict[str, Any] = field(default_factory=dict)
+    terminal_column_ids: list[str] = field(default_factory=list)
+    row_ids: list[str] = field(default_factory=list)
     completed_count: int = 0
     failed_count: int = 0
     continue_as_new_batch_threshold: int = 0

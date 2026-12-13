@@ -12,13 +12,14 @@ expressions are code constants chosen from :mod:`fields` allowlists.
 
 from __future__ import annotations
 
-from tracer.services.clickhouse.v2.query_builders.filters import ClickHouseFilterBuilderV2
-
 import re
 from datetime import UTC, datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
@@ -465,7 +466,12 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # (schema 028) that the shared collapse does not know by name. Only the
     # metrics statement groups by them, so only it carries them in the winner
     # tuple; every other read of this builder keeps the shared column set.
-    _METRICS_PACKED_COLUMNS = ("environment", "release", "attrs_string", "resource_attrs")
+    _METRICS_PACKED_COLUMNS = (
+        "environment",
+        "release",
+        "attrs_string",
+        "resource_attrs",
+    )
     _extra_packed_columns: tuple[str, ...] = ()
 
     def _latest_state_packed_columns(self, consumer_sql):  # type: ignore[override]
