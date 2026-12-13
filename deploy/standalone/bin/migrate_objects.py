@@ -333,18 +333,30 @@ def required_free_bytes(used: int, already_copied: int = 0) -> int:
 
 def preflight(data: Path, versitygw: str = VERSITYGW) -> dict[str, str]:
     """What /data needs. Reads only."""
-    if (data / WORKDIR / DONE).exists():
-        return {"status": "done"}
+    # A restore that did not finish comes first: the DONE marker of the
+    # migration it undoes may still be there.
     phase = read_state(data).get("phase")
     if phase == "restoring":
         raise Refusal(
             "putting the MinIO tree back did not finish: run"
             " migrate-object-store --restore-legacy again."
         )
+    if (data / WORKDIR / DONE).exists():
+        return {"status": "done"}
     if phase in ("copied", "swapping"):
         return {"status": "swap"}
     objects = data / OBJECTS
     if not (objects / MINIO_FORMAT).is_file():
+        marker = objects / MINIO_FORMAT.split("/", 1)[0]
+        if marker.exists() or marker.is_symlink():
+            # The object store stays off for this tree (bin/objects-store), so
+            # "nothing to migrate" would leave it off with no next step.
+            raise Refusal(
+                f"/data/{OBJECTS}/{marker.name} is there without"
+                f" {MINIO_FORMAT.split('/', 1)[1]}, so this is not a MinIO tree"
+                " this tool can copy, and the object store stays off for it."
+                " Nothing was changed."
+            )
         return {"status": "nothing"}
     if not os.access(versitygw, os.X_OK):
         raise Refusal(
@@ -686,6 +698,18 @@ class Manifest:
             os.fsync(handle.fileno())
         self.rows[(row["bucket"], row["key"])] = row
 
+    def drop(self, keys: list[tuple[str, str]]) -> None:
+        """Rewrites the file without these records."""
+        for key in keys:
+            self.rows.pop(key, None)
+        partial = self.path.with_name(self.path.name + ".partial")
+        with open(partial, "w", encoding="utf-8") as handle:
+            for row in self.rows.values():
+                handle.write(json.dumps(row, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(partial, self.path)
+
 
 def copy_policy(src, dst, bucket: str) -> str:
     """Copies the bucket's access policy when the new store accepts it. One it
@@ -774,6 +798,36 @@ def verify(plans: list[BucketPlan], dst, manifest: Manifest) -> list[str]:
     return errors
 
 
+def prune_removed(plans: list[BucketPlan], dst, manifest: Manifest) -> None:
+    """Takes out of the new store, and out of the manifest, what an earlier run
+    copied that the old store no longer holds: objects or buckets deleted since
+    (the old release may run between two migration runs). Writes only to the
+    new store."""
+    wanted = {plan.name: set(plan.sizes) for plan in plans}
+    removed = 0
+    for bucket in dst.buckets():
+        keys = wanted.get(bucket)
+        for item in list(dst.list_objects(bucket)):
+            if keys is None or item.key not in keys:
+                dst.remove(bucket, item.key)
+                removed += 1
+        if keys is None:
+            dst.remove_bucket(bucket)
+            log(f"bucket {bucket}: no longer in the old store, removed from the copy.")
+    stale = [
+        (bucket, key)
+        for bucket, key in manifest.rows
+        if key not in wanted.get(bucket, ())
+    ]
+    if stale:
+        manifest.drop(stale)
+    if removed or stale:
+        log(
+            f"{removed} copied objects and {len(stale)} copy records the old store"
+            " no longer holds were removed."
+        )
+
+
 def run_copy(src, dst, data: Path, latest_only: bool = False) -> dict:
     """Copies, verifies and records every object; the bucket counts."""
     plans = scan(src, latest_only)
@@ -781,6 +835,7 @@ def run_copy(src, dst, data: Path, latest_only: bool = False) -> dict:
     work.mkdir(mode=0o700, exist_ok=True)
     manifest = Manifest(work / MANIFEST)
     manifest.load()
+    prune_removed(plans, dst, manifest)
     state = read_state(data)
     state.pop("errors", None)
     state["phase"] = "copying"
@@ -892,6 +947,12 @@ class MinioStore:
 
     def make_bucket(self, bucket: str) -> None:
         self._call(self._client.make_bucket, bucket)
+
+    def remove(self, bucket: str, key: str) -> None:
+        self._call(self._client.remove_object, bucket, key)
+
+    def remove_bucket(self, bucket: str) -> None:
+        self._call(self._client.remove_bucket, bucket)
 
     def versioning(self, bucket: str) -> str:
         return self._call(self._client.get_bucket_versioning, bucket).status or ""

@@ -66,6 +66,13 @@ class FakeStore:
     def make_bucket(self, bucket):
         self.objects.setdefault(bucket, {})
 
+    def remove(self, bucket, key):
+        self.objects.get(bucket, {}).pop(key, None)
+
+    def remove_bucket(self, bucket):
+        assert not self.objects.get(bucket), "the bucket still has objects"
+        self.objects.pop(bucket, None)
+
     def versioning(self, bucket):
         return self.versioning_status.get(bucket, "Off")
 
@@ -275,6 +282,30 @@ class CopyTests(QuietTestCase):
         self.assertIn("dropped the unfinished last line", self.stderr.getvalue())
         self.assertEqual(mo.read_state(self.data)["phase"], "copied")
         self.assertNotIn("errors", mo.read_state(self.data))
+
+    def test_a_rerun_drops_what_the_old_store_deleted_since(self):
+        src, dst = source_store(), FakeStore()
+        dst.fail_puts_after = 6
+        with self.assertRaises(mo.MigrationError):
+            mo.run_copy(src, dst, self.data)
+        copied = {(row["bucket"], row["key"]) for row in self.manifest_rows()}
+        self.assertIn(("futureagi", "small.txt"), copied)
+        # The old release runs in between and deletes an object and a bucket.
+        del src.objects["futureagi"]["small.txt"]
+        del src.objects["other"]
+        dst.add("other", "x.txt", b"x")
+        dst.fail_puts_after = None
+
+        counts = mo.run_copy(src, dst, self.data)
+
+        self.assertEqual(counts, {"futureagi": 5})
+        self.assertNotIn("small.txt", dst.objects["futureagi"])
+        self.assertNotIn("other", dst.objects)
+        keys = {(row["bucket"], row["key"]) for row in self.manifest_rows()}
+        self.assertNotIn(("futureagi", "small.txt"), keys)
+        self.assertFalse(any(bucket == "other" for bucket, _ in keys))
+        self.assertEqual(mo.read_state(self.data)["phase"], "copied")
+        self.assertIn("no longer holds were removed", self.stderr.getvalue())
 
     def test_a_copy_that_reads_back_differently_fails_and_is_not_recorded(self):
         src, dst = source_store(), FakeStore()
@@ -493,6 +524,30 @@ class DataTreeTests(QuietTestCase):
         self.assertIn("not enough free space on the volume", message)
         self.assertIn(f"({needed - 1} bytes) free", message)
         self.assertIn(f"({needed} bytes) needed", message)
+        self.assertIn("Nothing was changed", message)
+
+    def test_a_restore_that_stopped_is_refused_before_the_done_marker(self):
+        make_minio_tree(self.data)
+        make_copy(self.data)
+        mo.swap(self.data)
+        state = mo.read_state(self.data)
+        state["phase"] = "restoring"
+        mo.write_state(self.data, state)
+        self.assertTrue((self.data / mo.WORKDIR / mo.DONE).exists())
+
+        with self.assertRaises(mo.Refusal) as refused:
+            self.preflight()
+
+        self.assertIn("--restore-legacy again", str(refused.exception))
+
+    def test_a_minio_marker_without_its_format_file_is_refused(self):
+        (self.data / mo.OBJECTS / ".minio.sys").mkdir(parents=True)
+
+        with self.assertRaises(mo.Refusal) as refused:
+            self.preflight()
+
+        message = str(refused.exception)
+        self.assertIn("/data/objects/.minio.sys is there without format.json", message)
         self.assertIn("Nothing was changed", message)
 
     def test_an_image_without_versitygw_is_refused(self):
