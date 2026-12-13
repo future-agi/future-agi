@@ -8,6 +8,7 @@ Reading the link changes nothing; joining is a separate POST. Every link the
 server will not honour gets the same answer.
 """
 
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -24,7 +25,10 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.views.invite_join import INVITE_JOIN_LINK_REFUSED
+from accounts.views.invite_join import (
+    INVITE_JOIN_LINK_REFUSED,
+    InviteJoinPreviewThrottle,
+)
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.tests.sign_in import sign_in
@@ -39,19 +43,18 @@ def _clear_throttles():
     cache.clear()
 
 
-@pytest.fixture
-def invited(user):
-    """A pending invite for ``user``'s own address into another organization."""
+def _invite_into_another_org(account):
+    """A pending invite for ``account``'s own address into a new organization."""
     other = Organization.objects.create(name="Inviting Org")
     other_ws = Workspace.objects.create(
         name="Inviting Default",
         organization=other,
         is_default=True,
         is_active=True,
-        created_by=user,
+        created_by=account,
     )
     membership = OrganizationMembership.no_workspace_objects.create(
-        user=user,
+        user=account,
         organization=other,
         role=OrganizationRoles.MEMBER,
         level=Level.MEMBER,
@@ -59,7 +62,7 @@ def invited(user):
     )
     invite = OrganizationInvite.objects.create(
         organization=other,
-        target_email=user.email,
+        target_email=account.email,
         status=InviteStatus.PENDING,
         level=Level.MEMBER,
         workspace_access=[
@@ -67,6 +70,12 @@ def invited(user):
         ],
     )
     return other, other_ws, membership, invite
+
+
+@pytest.fixture
+def invited(user):
+    """A pending invite for ``user``'s own address into another organization."""
+    return _invite_into_another_org(user)
 
 
 def _another_account(email):
@@ -318,7 +327,7 @@ def test_joins_are_limited_per_account(user, invited):
 
     assert answers[:10] == [status.HTTP_400_BAD_REQUEST] * 10
     assert answers[10] == status.HTTP_429_TOO_MANY_REQUESTS
-    # Reading the link is not limited, and the right link still reads.
+    # Reading the link has a limit of its own, and the right link still reads.
     read = client.get(_url(invite, _token(invite, user)))
     assert read.status_code == status.HTTP_200_OK, read.content
     _assert_still_pending(invite, membership)
@@ -339,6 +348,114 @@ def test_joins_are_limited_per_invite(user, invited):
 
     assert limited.status_code == status.HTTP_429_TOO_MANY_REQUESTS
     _assert_still_pending(invite, membership)
+
+
+def test_reading_the_link_is_limited_per_account_apart_from_joins(user, invited):
+    _, _, membership, invite = invited
+    client = sign_in(user)
+    bad = _url(invite, "1-abc")
+
+    with patch.object(InviteJoinPreviewThrottle, "rate", "3/min"):
+        answers = [client.get(bad).status_code for _ in range(4)]
+        joined = client.post(_url(invite, _token(invite, user)))
+
+    assert answers[:3] == [status.HTTP_400_BAD_REQUEST] * 3
+    assert answers[3] == status.HTTP_429_TOO_MANY_REQUESTS
+    # Reads count only toward the read limit: the right link still joins.
+    assert joined.status_code == status.HTTP_200_OK, joined.content
+    membership.refresh_from_db()
+    assert membership.is_active is True
+
+
+def test_a_join_with_a_body_gets_the_same_answer_as_any_refusal(user, invited):
+    _, _, membership, invite = invited
+    client = sign_in(user)
+
+    with_body = client.post(
+        _url(invite, _token(invite, user)),
+        {"organization_id": str(invite.organization_id)},
+        format="json",
+    )
+    bad_token = client.post(_url(invite, "1-abc"))
+
+    _assert_refused(with_body)
+    assert with_body.json() == bad_token.json()
+    _assert_still_pending(invite, membership)
+
+
+def test_a_member_with_no_workspace_seat_reads_and_joins_from_the_link(
+    user, organization
+):
+    """A Member of their home organization with no workspace seat there is
+    marked no_workspace_access on each request, and still reads the link and
+    joins from it."""
+    seatless = User.objects.create_user(
+        email=f"seatless-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Seatless Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=seatless,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    assert Workspace.no_workspace_objects.filter(organization=organization).exists()
+    assert not WorkspaceMembership._base_manager.filter(user=seatless).exists()
+    _, other_ws, membership, invite = _invite_into_another_org(seatless)
+    client = sign_in(seatless, organization=organization)
+    link = _url(invite, _token(invite, seatless))
+
+    read = client.get(link)
+    joined = client.post(link)
+
+    assert read.status_code == status.HTTP_200_OK, read.content
+    assert joined.status_code == status.HTTP_200_OK, joined.content
+    membership.refresh_from_db()
+    assert membership.is_active is True
+    assert WorkspaceMembership.no_workspace_objects.get(
+        user=seatless, workspace=other_ws
+    ).is_active
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [("make_token", ()), ("check_token", ("1-abc",))],
+)
+def test_join_tokens_are_made_and_checked_only_for_an_offer(user, method, args):
+    with pytest.raises(NotImplementedError):
+        getattr(invite_join_token_generator, method)(user, *args)
+
+
+def test_the_invite_email_links_an_offer_stored_in_another_case(user, invited):
+    from accounts.utils import send_invite_email
+
+    other, _, membership, invite = invited
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        target_email=user.email.upper()
+    )
+    invite.refresh_from_db()
+    assert invite.target_email != user.email
+    inviter = _another_account("inviter@futureagi.com")
+
+    with patch("accounts.utils.email_helper") as email_helper:
+        message = send_invite_email(
+            user.email, other, inviter, prepare_only=True, offer=invite
+        )
+        message.deliver()
+
+    # The link is sent for the offers the link's view accepts, matched by
+    # address as OrganizationInvite.pending_for matches them.
+    context = email_helper.call_args.args[2]
+    prefix = f"{settings.APP_BASE_URL}/invite/join/{invite.id}/"
+    assert context["join_link"].startswith(prefix)
+    response = sign_in(user).post(_url(invite, context["join_link"][len(prefix) :]))
+    assert response.status_code == status.HTTP_200_OK, response.content
+    membership.refresh_from_db()
+    assert membership.is_active is True
 
 
 def test_the_invite_email_to_an_existing_account_carries_the_join_link(user, invited):

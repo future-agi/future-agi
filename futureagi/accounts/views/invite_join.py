@@ -7,13 +7,20 @@ link's token shows the person controls the address the invite went to.
 
 import structlog
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
+from rest_framework.throttling import (
+    BaseThrottle,
+    SimpleRateThrottle,
+    UserRateThrottle,
+)
 from rest_framework.views import APIView
 
 from accounts.invite_tokens import invite_join_token_generator
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
-from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
+from accounts.serializers.contracts import (
+    ACCOUNTS_ERROR_RESPONSES,
+    AccountsEmptyRequestSerializer,
+)
 from accounts.serializers.rbac import (
     InviteJoinPreviewResponseSerializer,
     InviteJoinResponseSerializer,
@@ -29,13 +36,32 @@ logger = structlog.get_logger(__name__)
 INVITE_JOIN_LINK_REFUSED = "This invitation link is invalid or has expired."
 
 
-class _CountsJoinsOnly:
-    """Count only the join itself; reading what the link offers is not limited."""
+def _link_refused(_errors=None):
+    return GeneralMethods().bad_request(INVITE_JOIN_LINK_REFUSED)
+
+
+class _CountsOnly(BaseThrottle):
+    """Count only requests made with one of ``counted_methods``."""
+
+    counted_methods: tuple[str, ...] = ()
 
     def allow_request(self, request, view):
-        if request.method != "POST":
+        if request.method not in self.counted_methods:
             return True
         return super().allow_request(request, view)
+
+
+class _CountsJoinsOnly(_CountsOnly):
+    counted_methods = ("POST",)
+
+
+class InviteJoinPreviewThrottle(_CountsOnly, UserRateThrottle):
+    """Reading the link checks its token too, so reads have their own,
+    higher limit per account."""
+
+    scope = "invite_join_preview"
+    rate = "60/min"
+    counted_methods = ("GET", "HEAD")
 
 
 class InviteJoinUserThrottle(_CountsJoinsOnly, UserRateThrottle):
@@ -71,7 +97,11 @@ class InviteJoinAPIView(APIView):
         RequiresUserSignIn,
         RequiresIndependentAuth,
     ]
-    throttle_classes = [InviteJoinUserThrottle, InviteJoinOfferThrottle]
+    throttle_classes = [
+        InviteJoinPreviewThrottle,
+        InviteJoinUserThrottle,
+        InviteJoinOfferThrottle,
+    ]
     _gm = GeneralMethods()
 
     def _offer(self, request, invite_id, token):
@@ -127,7 +157,11 @@ class InviteJoinAPIView(APIView):
         )
 
     @validated_request(
-        responses={200: InviteJoinResponseSerializer, **ACCOUNTS_ERROR_RESPONSES}
+        request_serializer=AccountsEmptyRequestSerializer,
+        responses={200: InviteJoinResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+        reject_unknown_fields=True,
+        # A body is refused with the same answer as every other refusal.
+        validation_error_response=_link_refused,
     )
     def post(self, request, invite_id, token):
         offer, reason = self._offer(request, invite_id, token)

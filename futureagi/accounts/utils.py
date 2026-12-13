@@ -733,13 +733,13 @@ def send_invite_email(
     if existing.is_active:
         # An account that already exists joins from the link in this email,
         # which only this address receives. The link is not returned in
-        # ``link``, which an admin may be shown.
+        # ``link``, which an admin may be shown. It is added for exactly the
+        # offers the link's view accepts for this account: pending, for this
+        # account, matched by address as OrganizationInvite.pending_for does.
         if (
             offer is not None
-            and offer.status == InviteStatus.PENDING
             and offer.organization_id == organization.pk
-            and offer.target_email == existing.email
-            and offer.accepted_by_id in (None, existing.pk)
+            and OrganizationInvite.pending_for(existing).filter(pk=offer.pk).exists()
         ):
             context["join_link"] = build_invite_join_link(existing, offer)
     else:

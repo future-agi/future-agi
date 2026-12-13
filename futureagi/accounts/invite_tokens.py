@@ -91,6 +91,18 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
 invite_token_generator = InviteTokenGenerator()
 
 
+class _OfferJoinTokens(InviteTokenGenerator):
+    """Join tokens for one offer, built only by InviteJoinTokenGenerator."""
+
+    def __init__(self, key_salt):
+        super().__init__()
+        self.key_salt = key_salt
+
+    def _make_hash_value(self, user, timestamp):
+        email = getattr(user, user.get_email_field_name(), "") or ""
+        return f"{user.pk}{timestamp}{email}"
+
+
 class InviteJoinTokenGenerator(InviteTokenGenerator):
     """The link an existing account follows to join an organization.
 
@@ -100,19 +112,23 @@ class InviteJoinTokenGenerator(InviteTokenGenerator):
     to the password or the last sign-in, so signing in to follow the link
     keeps it valid; changing the account's email makes it invalid. It lasts
     INVITE_VALIDITY_DAYS, and the offer stops being pending once accepted.
+
+    Only make_join_token and check_join_token make and check these tokens;
+    each binds the token to the offer it names. make_token and check_token,
+    which name no offer, raise NotImplementedError.
     """
 
     key_salt = InviteTokenGenerator.key_salt + "/invite-join"
 
-    def _make_hash_value(self, user, timestamp):
-        email = getattr(user, user.get_email_field_name(), "") or ""
-        return f"{user.pk}{timestamp}{email}"
+    def make_token(self, user):
+        raise NotImplementedError("Join tokens name an offer: use make_join_token.")
+
+    def check_token(self, user, token, *, offer=None):
+        raise NotImplementedError("Join tokens name an offer: use check_join_token.")
 
     def _for(self, offer):
-        generator = InviteJoinTokenGenerator()
         grant = [str(offer.pk), str(offer.organization_id)]
-        generator.key_salt = self.key_salt + json.dumps(grant)
-        return generator
+        return _OfferJoinTokens(self.key_salt + json.dumps(grant))
 
     def make_join_token(self, offer, user):
         return self._for(offer).make_token(user)

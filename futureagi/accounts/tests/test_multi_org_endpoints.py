@@ -554,7 +554,8 @@ def test_org_list_from_a_support_session_leaves_the_invite_pending(multi_user):
 
     It signs in as the user, so the org list answers, but a pending invite
     stays pending and no membership starts. The user's own session accepts
-    the same invite (test_open_session_org_list_accepts_pending_invite).
+    the same invite only by following the link in the invite email
+    (accounts/tests/test_invite_join_link.py).
     """
     from accounts.models.organization_invite import InviteStatus
     from accounts.services.sos_service import start_sos_session
