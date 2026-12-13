@@ -1,0 +1,589 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.saucelabs.com/dev/api/",
+    "sha256": "8f8f2ce8d3e0724f3a0c20bcb86a87030a49edfae59e1298e3627c3fb98d8d45"
+  },
+  "tools": [
+    {
+      "name": "list_sauce_jobs",
+      "title": "List Sauce Labs sauce jobs",
+      "description": "Retrieve a paginated list of sauce jobs from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/{username}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sauce jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sauce_job",
+      "title": "Get Sauce Labs sauce job",
+      "description": "Fetch full details for one Sauce Labs sauce job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/{username}/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sauce_job",
+      "title": "Update Sauce Labs sauce job",
+      "description": "Update fields on an existing Sauce Labs sauce job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1/{username}/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce job identifier"
+          },
+          "passed": {
+            "type": "boolean",
+            "description": "Mark test job passed or failed"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Job labels",
+            "items": {
+              "type": "string"
+            }
+          },
+          "build": {
+            "type": "string",
+            "description": "Build grouping name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sauce_job",
+      "title": "Delete Sauce Labs sauce job",
+      "description": "Permanently delete a sauce job from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1/{username}/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sauce_builds",
+      "title": "List Sauce Labs sauce builds",
+      "description": "Retrieve a paginated list of sauce builds from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/v2/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sauce builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sauce_build",
+      "title": "Get Sauce Labs sauce build",
+      "description": "Fetch full details for one Sauce Labs sauce build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/v2/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sauce_tunnels",
+      "title": "List Sauce Labs sauce tunnels",
+      "description": "Retrieve a paginated list of sauce tunnels from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/{username}/tunnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sauce tunnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sauce_tunnel",
+      "title": "Get Sauce Labs sauce tunnel",
+      "description": "Fetch full details for one Sauce Labs sauce tunnel by tunnel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/{username}/tunnels/{tunnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "tunnel_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce tunnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "tunnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sauce_tunnel",
+      "title": "Delete Sauce Labs sauce tunnel",
+      "description": "Permanently delete a sauce tunnel from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1/{username}/tunnels/{tunnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Sauce Labs username"
+          },
+          "tunnel_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce tunnel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "tunnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sauce_app_files",
+      "title": "List Sauce Labs sauce app files",
+      "description": "Retrieve a paginated list of sauce app files from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/v1/storage/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sauce app files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sauce_app_file",
+      "title": "Get Sauce Labs sauce app file",
+      "description": "Fetch full details for one Sauce Labs sauce app file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/v1/storage/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce app file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sauce_app_file",
+      "title": "Delete Sauce Labs sauce app file",
+      "description": "Permanently delete a sauce app file from Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1/v1/storage/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Sauce Labs sauce app file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sauce_job_assets",
+      "title": "List Sauce Labs job test assets",
+      "description": "Retrieve video recording, HAR network log, and Selenium log URLs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/{username}/jobs/{job_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Username"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_sauce_job",
+      "title": "Stop active Sauce Labs test job",
+      "description": "Force-stop an executing Selenium or Appium session on Sauce Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/rest/v1/{username}/jobs/{job_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Username"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sauce_real_devices",
+      "title": "List available Sauce real devices",
+      "description": "Query currently available physical iOS and Android devices in the RDC cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/v1/rdc/devices/available"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sauce_concurrency",
+      "title": "Check Sauce Labs concurrency usage",
+      "description": "Inspect active VM and real-device test concurrency vs organization quota.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/{username}/concurrency"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-1.saucelabs.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

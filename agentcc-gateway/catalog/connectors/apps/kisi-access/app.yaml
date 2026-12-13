@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kisi-access"
+version: "1.0.0"
+name: "Kisi"
+description: "Provision office door shares, NFC/Apple Wallet badges, geofenced locks, and security alerts in Kisi."
+vendor:
+  name: "Kisi"
+  domains:
+    - "kisi.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "access-control"
+  - "workplace"
+tags:
+  - "kisi"
+  - "nfc-access"
+  - "locks"
+  - "places"
+docsUrl: "https://api.kisi.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.kisi.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

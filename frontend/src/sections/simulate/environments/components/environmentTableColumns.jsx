@@ -35,6 +35,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
           progress={row?.original?.buildProgress}
           awaitingApproval={row?.original?.awaitingApproval}
           designing={row?.original?.designing}
+          adapting={row?.original?.adapting}
         />
       ),
     },

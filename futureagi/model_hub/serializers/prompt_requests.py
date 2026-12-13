@@ -51,10 +51,21 @@ class PromptRunRequestSerializer(serializers.Serializer):
     is_run = JsonValueField(
         required=False,
         allow_null=True,
-        help_text='Use "prompt" to run the LLM, "eval" for evaluations, or false to save configuration.',
+        help_text='Use "prompt" (or true) to run the LLM, "eval" for evaluations, or false to save configuration.',
     )
     is_sdk = serializers.BooleanField(required=False)
     run_index = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+
+    def validate_is_run(self, value):
+        if value is None or value is False:
+            return False
+        if value is True:
+            return "prompt"
+        if isinstance(value, str) and value in ("prompt", "eval"):
+            return value
+        raise serializers.ValidationError(
+            'is_run must be "prompt", "eval", true, or false.'
+        )
 
     def validate(self, data):
         if not data.get("version") and not data.get("prompt_config"):

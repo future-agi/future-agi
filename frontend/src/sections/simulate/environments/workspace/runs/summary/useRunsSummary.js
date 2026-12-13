@@ -17,7 +17,12 @@ import { buildSummaryRow, buildEvalSeries, deriveEvals } from "./summaryData";
 // run-detail page reads (`extractKpis(...).evalMetrics`), fetched once per run
 // and cached — so the summary and the detail never disagree. A mock run (the
 // `?mockRuns=1` switch) carries its scores inline, so no fetch is made for it.
-export function useRunsSummary(env, envState, paging, graphRuns = RUNS_PAGE_SIZE) {
+export function useRunsSummary(
+  env,
+  envState,
+  paging,
+  graphRuns = RUNS_PAGE_SIZE,
+) {
   const {
     runs = [],
     count,
@@ -34,7 +39,7 @@ export function useRunsSummary(env, envState, paging, graphRuns = RUNS_PAGE_SIZE
     pageSize: paging?.pageSize ?? RUNS_PAGE_SIZE,
   });
   const graphRunList = useMemo(
-    () => firstPage.slice(0, graphRuns),
+    () => firstPage.filter((r) => !r.adaptationJobId).slice(0, graphRuns),
     [firstPage, graphRuns],
   );
   const scoredRuns = [
@@ -66,7 +71,9 @@ export function useRunsSummary(env, envState, paging, graphRuns = RUNS_PAGE_SIZE
     // Rows are newest-first (the executions list is already sorted that way) for
     // the table; the graph reads them oldest-first so the trend runs left→right.
     const rows = runs.map((r) => buildSummaryRow(r, scoresById[r.id]));
-    const graphRows = graphRunList.map((r) => buildSummaryRow(r, scoresById[r.id]));
+    const graphRows = graphRunList.map((r) =>
+      buildSummaryRow(r, scoresById[r.id]),
+    );
     const rowsChrono = [...graphRows].reverse();
     const evals = deriveEvals([
       ...graphRows,
@@ -87,5 +94,14 @@ export function useRunsSummary(env, envState, paging, graphRuns = RUNS_PAGE_SIZE
     // scoreKey stands in for scoresById (fresh object each render); runs is stable
     // across renders while the query data is unchanged.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runs, graphRunList, scoreKey, runsLoading, count, coveredScenarioCount, error, refetch]);
+  }, [
+    runs,
+    graphRunList,
+    scoreKey,
+    runsLoading,
+    count,
+    coveredScenarioCount,
+    error,
+    refetch,
+  ]);
 }

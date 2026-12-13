@@ -1009,6 +1009,47 @@ describe("jobRefetchInterval", () => {
     conversation,
   });
 
+  it("keeps polling until an automatic adaptation records its run outcome", () => {
+    const pending = {
+      status: { state: "completed", stage: "completed" },
+      job: {
+        metadata: {
+          adaptation: { mode: "run" },
+          adaptation_result: { composition_id: "env-1" },
+        },
+      },
+    };
+    expect(jobRefetchInterval(pending)).toBe(2000);
+    for (const outcome of [
+      { run: { run_test_id: "rt-1", test_execution_id: "te-1" } },
+      { run_failure: { code: "usage_limit_reached" } },
+      { run_failure: {} },
+      { compose: { message: "no matching tools" } },
+      { compose: {} },
+    ]) {
+      expect(
+        jobRefetchInterval({
+          ...pending,
+          job: {
+            metadata: {
+              ...pending.job.metadata,
+              adaptation_result: {
+                ...pending.job.metadata.adaptation_result,
+                ...outcome,
+              },
+            },
+          },
+        }),
+      ).toBe(false);
+    }
+    expect(
+      jobRefetchInterval({
+        ...pending,
+        status: { state: "failed", stage: "failed" },
+      }),
+    ).toBe(false);
+  });
+
   it("polls fast while a chat turn is in flight", () => {
     const busy = completed({ conversation_id: "c-busy", state: "responding" });
     expect(jobRefetchInterval(busy, 0)).toBe(1000);
@@ -1033,6 +1074,59 @@ describe("jobRefetchInterval", () => {
     expect(jobRefetchInterval({ status: { stage: "authoring" } }, 0)).toBe(
       2000,
     );
+  });
+
+  it("polls fast while sources are reading or accepting, and parks when source read fails", () => {
+    expect(
+      jobRefetchInterval({ status: { stage: "reading_sources" } }, 0),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval({ status: { stage: "applying_sources" } }, 0),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "awaiting_approval" },
+          job: { metadata: { source_review: { state: "reading" } } },
+        },
+        0,
+      ),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "awaiting_source_review" },
+          job: { metadata: { source_review: { state: "accepting" } } },
+        },
+        0,
+      ),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "source_read_failed" },
+          job: {
+            metadata: {
+              source_review: { state: "needs_repair", failed: true },
+            },
+          },
+        },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "source_needs_repair" },
+          job: {
+            metadata: {
+              source_review: { state: "needs_repair", failed: false },
+            },
+          },
+        },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
   });
 
   it("polls slowly at PARKED_REFETCH_MS while parked for user input", () => {

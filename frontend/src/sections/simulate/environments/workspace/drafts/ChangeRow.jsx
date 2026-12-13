@@ -125,6 +125,7 @@ export default function ChangeRow({
   change,
   changes,
   canEdit,
+  disabled = false,
   onDecide,
   onOpen,
 }) {
@@ -223,6 +224,7 @@ export default function ChangeRow({
         {canEdit && (
           <ChangeDecision
             decision={change.decision}
+            disabled={disabled}
             rejectReason={
               heldFromReject ? COPY.rejectBlocked(heldFromReject.by) : null
             }
@@ -259,6 +261,7 @@ ChangeRow.propTypes = {
   // Every change in the review, to see which kept one needs this.
   changes: PropTypes.arrayOf(PropTypes.object).isRequired,
   canEdit: PropTypes.bool,
+  disabled: PropTypes.bool,
   // (decision or null): decide this change, or clear its decision.
   onDecide: PropTypes.func,
   // (source link): go to where the change came from.

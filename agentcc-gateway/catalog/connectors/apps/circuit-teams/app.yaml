@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "circuit-teams"
+version: "1.0.0"
+name: "Circuit for Teams"
+description: "Create courier delivery plans, optimize stop order, and collect delivery proof in Circuit."
+vendor:
+  name: "Circuit Routing"
+  domains:
+    - "getcircuit.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "route-optimization"
+  - "last-mile"
+  - "courier"
+tags:
+  - "circuit"
+  - "stops"
+  - "depots"
+  - "pod"
+docsUrl: "https://docs.getcircuit.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getcircuit.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

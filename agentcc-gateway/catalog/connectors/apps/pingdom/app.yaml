@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pingdom"
+version: "1.0.0"
+name: "SolarWinds Pingdom"
+description: "Manage SolarWinds Pingdom uptime checks, transaction monitors, maintenance, and alerts."
+vendor:
+  name: "SolarWinds"
+  domains:
+    - "pingdom.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "uptime-monitoring"
+  - "synthetic-monitoring"
+  - "observability"
+tags:
+  - "pingdom"
+  - "uptime"
+  - "probes"
+  - "rum"
+docsUrl: "https://docs.pingdom.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pingdom.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

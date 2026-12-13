@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "brivo-access"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/brivo-access/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Brivo Access API key"
+      help: "API credential from your Brivo Access developer settings."
+      helpUrl: "https://apidocs.brivo.com/"
+  verify:
+    tool: "list_brivo_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.brivo.com/"
+    format: "openapi-3"
+    sha256: "9603be1424bc91c95fa313a5c6a8e41c6b688bbf601273611c4006143c7ca49d"
+    licence: "Vendor API specification at brivo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.brivo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

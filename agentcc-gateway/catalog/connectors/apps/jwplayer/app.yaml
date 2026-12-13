@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jwplayer"
+version: "1.0.0"
+name: "JW Player"
+description: "Deliver video streaming catalogs, dynamic playlists, and SSAI ad schedules via JW Player."
+vendor:
+  name: "JW Player"
+  domains:
+    - "jwplayer.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "streaming"
+  - "monetization"
+tags:
+  - "jwplayer"
+  - "playlists"
+  - "advertising"
+  - "ott"
+docsUrl: "https://docs.jwplayer.com/platform/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.jwplayer.com/platform/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

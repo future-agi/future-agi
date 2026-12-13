@@ -10,6 +10,8 @@ vi.mock("src/utils/axios", () => ({
 import axios from "src/utils/axios";
 import {
   approveHarnessAdaptation,
+  fitHarnessRelease,
+  getHarnessFitProgress,
   useHarnessAdaptationDesign,
   useHarnessReleaseFit,
 } from "./releases";
@@ -101,6 +103,33 @@ describe("approveHarnessAdaptation", () => {
     expect(
       validateContractedRequestConfig({ url, method: "post", data }),
     ).toMatchObject({ ok: true });
+  });
+});
+
+describe("a fit followed by a key that is not a UUID", () => {
+  // Without crypto.randomUUID or getRandomValues the page's key is `harness-…`; the fit
+  // still goes out and its progress is still read.
+  const progressId = "harness-lx2k9a1b-4f8q0z3w";
+
+  it("sends the fit within its contract", async () => {
+    await fitHarnessRelease({
+      suite_id: ID,
+      agent_version_id: ID,
+      progress_id: progressId,
+    });
+    const [url, data] = axios.post.mock.calls[0];
+    expect(data.progress_id).toBe(progressId);
+    expect(
+      validateContractedRequestConfig({ url, method: "post", data }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("reads its progress", async () => {
+    axios.get.mockResolvedValue({ data: { done: 0 } });
+    await getHarnessFitProgress(progressId);
+    expect(axios.get).toHaveBeenCalledWith(
+      `/simulate/api/harness-releases/fit/progress/${progressId}/`,
+    );
   });
 });
 

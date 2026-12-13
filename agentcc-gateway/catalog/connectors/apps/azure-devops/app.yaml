@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-devops"
+version: "1.0.0"
+name: "Azure DevOps"
+description: "Manage Azure DevOps projects, Git repositories, pull requests, work items, and CI/CD pipeline."
+vendor:
+  name: "Azure DevOps"
+  domains:
+    - "dev.azure.com"
+    - "visualstudio.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-tools"
+  - "ci-cd"
+tags:
+  - "ci-cd"
+  - "developer-tools"
+  - "engineering"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

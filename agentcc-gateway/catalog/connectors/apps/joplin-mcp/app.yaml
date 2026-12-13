@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "joplin-mcp"
+version: "1.0.0"
+name: "Joplin Notes MCP"
+description: "Local stdio MCP server organizing notebooks, tags, and encrypted Markdown notes."
+vendor:
+  name: "Joplin"
+  domains:
+    - "joplinapp.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notes"
+  - "open-source-notes"
+  - "markdown"
+tags:
+  - "joplin"
+  - "notebooks"
+  - "markdown"
+  - "notes"
+docsUrl: "https://joplinapp.org/help/api/references/rest_api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://joplinapp.org/help/api/references/rest_api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "wave-accounting"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/wave-accounting/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Wave Accounting API key"
+      help: "API credential from your Wave Accounting developer settings."
+      helpUrl: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"
+  verify:
+    tool: "list_wave_invoices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"
+    format: "openapi-3"
+    sha256: "98290a61fdc56aa46619f7e834951fcf58c8cf2f8dcbbc10a526f537db2ae39c"
+    licence: "Vendor API specification at waveapps.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

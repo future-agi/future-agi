@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dhl-express"
+version: "1.0.0"
+name: "DHL Express"
+description: "Ship cross-border express parcels, estimate landed duties, and book courier pickups via MyDHL API."
+vendor:
+  name: "DHL Group"
+  domains:
+    - "dhl.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "international-parcel"
+  - "customs"
+tags:
+  - "dhl"
+  - "mydhl"
+  - "landed-cost"
+  - "express"
+docsUrl: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "majestic-seo"
+version: "1.0.0"
+name: "Majestic"
+description: "Backlink intelligence database measuring Trust Flow, Citation Flow, and Topical Trust Flow."
+vendor:
+  name: "Majestic-12"
+  domains:
+    - "majestic.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "seo"
+  - "backlinks"
+  - "link-intelligence"
+tags:
+  - "trust-flow"
+  - "citation-flow"
+  - "backlinks"
+  - "seo"
+docsUrl: "https://developer-support.majestic.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer-support.majestic.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

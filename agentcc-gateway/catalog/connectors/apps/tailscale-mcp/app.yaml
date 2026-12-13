@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tailscale-mcp"
+version: "1.0.0"
+name: "Tailscale Tailnet MCP"
+description: "Remote MCP server for auditing Tailscale tailnet devices, ACL policies, MagicDNS, and routes."
+vendor:
+  name: "Tailscale"
+  domains:
+    - "tailscale.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "networking"
+  - "vpn"
+  - "mcp"
+tags:
+  - "tailscale"
+  - "wireguard"
+  - "acls"
+  - "mcp"
+docsUrl: "https://tailscale.com/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tailscale.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

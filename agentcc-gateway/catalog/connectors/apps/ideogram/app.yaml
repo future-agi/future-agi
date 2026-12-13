@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ideogram"
+version: "1.0.0"
+name: "Ideogram"
+description: "Generate typography-accurate posters, brand logos, and graphic layouts with Ideogram API."
+vendor:
+  name: "Ideogram"
+  domains:
+    - "ideogram.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-media"
+  - "typography"
+  - "graphic-design"
+tags:
+  - "ideogram"
+  - "posters"
+  - "logos"
+  - "typography"
+docsUrl: "https://developer.ideogram.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ideogram.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

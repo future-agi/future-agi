@@ -89,6 +89,6 @@ export function computeGranularity(start, end) {
   const diffMs = new Date(end).getTime() - new Date(start).getTime();
   const diffHours = diffMs / (1000 * 60 * 60);
   if (diffHours <= 6) return "minute";
-  if (diffHours <= 168) return "hour"; // 7 days
+  if (diffHours <= 168) return "hour";
   return "day";
 }

@@ -8,9 +8,8 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // AddNewDataset.jsx `addToDatasetMutation` → utils/axios.js endpoints.project.addNewDataset.
 const ADD_NEW_DATASET_PATH = '/tracer/dataset/add_to_new_dataset/';
 // The refusal tracer/views/dataset.py raises for an empty filtered select-all,
-// prefixed by add_to_new_dataset's ValueError handler and toasted by
-// utils/queryErrorHandler.js. Captured from the running app.
-const NO_ROWS_TOAST = 'Error creating the dataset observe No rows match the selection.';
+// carried in add_to_new_dataset's 400 body. Captured from the running app.
+const NO_ROWS = 'No rows match the selection.';
 // APP_CONSTANTS.AG_GRID_SELECTION_COLUMN: the checkbox column of every Observe grid.
 const SELECTION_COLUMN = 'ag-Grid-SelectionColumn';
 // The default mapping maps the span field `id` to a column of the same name
@@ -82,11 +81,12 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
       'narrow the date range to Past 7D and see only the three recent ones',
       'select all with the header checkbox, then untick one row',
       'Actions → Move to dataset → Add to a new dataset with the default mapping',
-      'filter by a trace name that matches nothing, select all and try to add to another new dataset'],
+      'filter by a trace name that matches nothing, select all and see no bulk actions offered',
+      'send the same add-to-new-dataset request with that empty filter through the API'],
     backendChecks: ['all twelve seeded spans present in CH `spans` (FINAL) under the auto-created project',
       'the new dataset has exactly the grid count minus one rows in PG model_hub_row',
       "the dataset's `id` cells in PG model_hub_cell are exactly the root spans of the two still-selected recent traces: no unticked, non-matching or out-of-window trace",
-      'the no-match add is refused with a 400 and the "No rows match the selection." toast, and no dataset of that name exists in PG model_hub_dataset'],
+      'the no-match add is refused with a 400 carrying "No rows match the selection.", and no dataset of that name exists in PG model_hub_dataset'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   // SPAN_VISIBLE 15 + ASYNC_JOB 60 + navigation and ~14 UI_READY-bounded steps
@@ -165,10 +165,13 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
       return count;
     });
 
+    // The UI's own add request, reused below for the no-match refusal over the API.
+    let addRequest: unknown;
     const datasetId = await test.step('UI: add the selection to a new dataset', async () => {
       const response = await addSelectionToNewDataset(page, datasetName);
+      addRequest = response.request().postDataJSON();
       await testInfo.attach('add-to-new-dataset', { body: JSON.stringify({
-        request: response.request().postDataJSON(), status: response.status(),
+        request: addRequest, status: response.status(),
         response: await response.json() }), contentType: 'application/json' });
       expect(response.status()).toBe(200);
       await expect(page.getByText('Dataset created. Rows are still being added in the background'))
@@ -194,20 +197,33 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
       expect(rows[0].n).toBe(gridCount - 1);
     });
 
-    await test.step('UI: a filter that matches nothing is refused, and no dataset is made', async () => {
+    await test.step('UI: a filter that matches nothing offers no bulk actions', async () => {
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await page.getByRole('button', { name: 'Clear all', exact: true }).click();
       await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
       await filterByTraceName(page, missingName, false);
       await expect(grid.getByText('No traces found', { exact: true })).toBeVisible({ timeout: UI_READY });
       await grid.locator(`.ag-header-cell[col-id="${SELECTION_COLUMN}"] input[type="checkbox"]`).click();
-      await expect(page.getByText(/^\d+ selected$/)).toBeVisible({ timeout: UI_READY });
-      const response = await addSelectionToNewDataset(page, emptyDatasetName);
-      await testInfo.attach('add-no-match', { body: JSON.stringify({
-        request: response.request().postDataJSON(), status: response.status(),
-        response: await response.json() }), contentType: 'application/json' });
-      expect(response.status()).toBe(400);
-      await expect(page.getByText(NO_ROWS_TOAST, { exact: true })).toBeVisible({ timeout: UI_READY });
+      // ObserveToolbar shows the bulk actions bar (labelled "N selected", with its
+      // Actions menu) only for a selection of one or more rows, in place of the
+      // Filter button. With none it keeps the Filter button, so the UI cannot
+      // start an add from an empty list.
+      await expect(page.getByRole('button', { name: 'Filter', exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByText(/^\d+ selected$/)).toHaveCount(0);
+    });
+
+    await test.step('API: the same add with a filter that matches nothing is refused, and no dataset is made', async () => {
+      // The UI request from above, pointed at the no-match name and a new dataset name.
+      const body = JSON.parse(JSON.stringify(addRequest)
+        .replaceAll(keepName, missingName).replaceAll(datasetName, emptyDatasetName));
+      // Proves the swap took: the request now filters on the no-match name only.
+      expect(JSON.stringify(body)).toContain(missingName);
+      expect(JSON.stringify(body)).not.toContain(keepName);
+      const refused = await actor.api.request('post', ADD_NEW_DATASET_PATH, { data: body });
+      await testInfo.attach('add-no-match', { body: JSON.stringify({ request: body, ...refused }),
+        contentType: 'application/json' });
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(refused.body)).toContain(NO_ROWS);
       const made = await probe.pg<CountRow>(
         'SELECT count(*)::int AS n FROM model_hub_dataset WHERE organization_id = $1 AND name = $2',
         [actor.organizationId, emptyDatasetName]);

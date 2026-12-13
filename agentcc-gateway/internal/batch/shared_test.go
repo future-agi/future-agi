@@ -2,728 +2,613 @@ package batch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
-// ---------------------------------------------------------------------------
-// Store factories. The in-memory store always runs; the Redis store runs when
-// TEST_REDIS_ADDR is set (the gateway CI job provides one), like the other
-// Redis-backed tests in this repository.
-// ---------------------------------------------------------------------------
+// sharedWait bounds every wait for something a test expects to see.
+const sharedWait = 5 * time.Second
 
-type storeFactory struct {
+const sharedOrg = "org-a"
+
+var sharedCaller = Caller{OrgID: sharedOrg, KeyID: "dlg_shared"}
+
+var errStoreDown = errors.New("this replica's store is unavailable")
+
+// storeEvent is one call a replica made to the shared store: a save
+// (status is what the record then holds), a renewal, or a cancel request.
+type storeEvent struct {
+	replica, op  string
+	status       string
+	final, kept  bool
+	held, cancel bool
+	err          error
+}
+
+// memStore is the store the replicas of a test cluster share. Each replica
+// reaches it through its own view (replica), which can be made unavailable
+// alone, and every save, renewal and cancel request is reported on events.
+// Its saves keep the outcome every replica reads once a lease is gone, as
+// SharedStore.Save says.
+type memStore struct {
+	mu      sync.Mutex
+	records map[string][]byte
+	orgs    map[string]string
+	results map[string]map[int][]byte
+	leases  map[string]string
+	cancels map[string]bool
+	down    map[string]bool
+	events  chan storeEvent
+}
+
+func newMemStore() *memStore {
+	return &memStore{
+		records: map[string][]byte{},
+		orgs:    map[string]string{},
+		results: map[string]map[int][]byte{},
+		leases:  map[string]string{},
+		cancels: map[string]bool{},
+		down:    map[string]bool{},
+		events:  make(chan storeEvent, 1024),
+	}
+}
+
+func (m *memStore) replica(name string) SharedStore { return &memReplica{m: m, name: name} }
+
+// setDown makes replica's store unavailable, or available again.
+func (m *memStore) setDown(replica string, down bool) {
+	m.mu.Lock()
+	m.down[replica] = down
+	m.mu.Unlock()
+}
+
+// expireLease ends the owner's lease on id, as its running out would.
+func (m *memStore) expireLease(id string) {
+	m.mu.Lock()
+	delete(m.leases, id)
+	m.mu.Unlock()
+}
+
+// report hands e to the test; the caller holds m.mu.
+func (m *memStore) report(e storeEvent) {
+	select {
+	case m.events <- e:
+	default:
+		panic("the test reads none of the store's events")
+	}
+}
+
+// await waits for the first event match accepts, passing over the others.
+func (m *memStore) await(t *testing.T, what string, match func(storeEvent) bool) storeEvent {
+	t.Helper()
+	timeout := time.After(sharedWait)
+	for {
+		select {
+		case e := <-m.events:
+			if match(e) {
+				return e
+			}
+		case <-timeout:
+			t.Fatalf("%s did not happen within %s", what, sharedWait)
+		}
+	}
+}
+
+func statusOf(record []byte) string {
+	var rec struct {
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(record, &rec)
+	return rec.Status
+}
+
+type memReplica struct {
+	m    *memStore
 	name string
-	new  func(t *testing.T) SharedStore
 }
 
-func storeFactories() []storeFactory {
-	factories := []storeFactory{{"memory", func(*testing.T) SharedStore { return newMemStore() }}}
-	if addr := os.Getenv("TEST_REDIS_ADDR"); addr != "" {
-		factories = append(factories, storeFactory{"redis", func(t *testing.T) SharedStore {
-			s, _ := newRedisTestStore(t, addr)
-			return s
-		}})
+func (r *memReplica) unavailable() bool { return r.m.down[r.name] }
+
+func (r *memReplica) Create(_ context.Context, id, orgID, owner string, record []byte, _, _ time.Duration) error {
+	m := r.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.unavailable() {
+		return errStoreDown
 	}
-	return factories
+	m.records[id], m.orgs[id], m.leases[id], m.results[id] = record, orgID, owner, map[int][]byte{}
+	return nil
 }
 
-func newRedisTestStore(t *testing.T, addr string) (*RedisStore, *redisstate.Client) {
+func (r *memReplica) Save(_ context.Context, w Write) (bool, error) {
+	m := r.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.unavailable() {
+		m.report(storeEvent{replica: r.name, op: "save", final: w.Final, err: errStoreDown})
+		return false, errStoreDown
+	}
+	stored, ok := m.records[w.ID]
+	if !ok {
+		m.report(storeEvent{replica: r.name, op: "save", final: w.Final})
+		return false, nil
+	}
+	record, kept := w.Record, true
+	if m.leases[w.ID] != w.Owner {
+		switch status := statusOf(stored); {
+		case status == "processing":
+			record, kept = w.Lost, w.Status == "failed"
+		case status != w.Status:
+			record, kept = nil, false
+		}
+	}
+	if record != nil {
+		m.records[w.ID] = record
+	}
+	for index, raw := range w.Results {
+		m.results[w.ID][index] = raw
+	}
+	if w.Final {
+		delete(m.leases, w.ID)
+		delete(m.cancels, w.ID)
+	}
+	m.report(storeEvent{replica: r.name, op: "save", status: statusOf(m.records[w.ID]), final: w.Final, kept: kept})
+	return kept, nil
+}
+
+func (r *memReplica) Renew(_ context.Context, id, _, owner string, _, _ time.Duration) (bool, bool, error) {
+	m := r.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.unavailable() {
+		m.report(storeEvent{replica: r.name, op: "renew", err: errStoreDown})
+		return false, false, errStoreDown
+	}
+	_, held := m.leases[id]
+	if held {
+		m.leases[id] = owner
+	}
+	m.report(storeEvent{replica: r.name, op: "renew", held: held, cancel: m.cancels[id]})
+	return held, m.cancels[id], nil
+}
+
+func (r *memReplica) Load(_ context.Context, id string) (StoredBatch, bool, error) {
+	m := r.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.unavailable() {
+		return StoredBatch{}, false, errStoreDown
+	}
+	record, ok := m.records[id]
+	if !ok {
+		return StoredBatch{}, false, nil
+	}
+	results := make(map[int][]byte, len(m.results[id]))
+	for index, raw := range m.results[id] {
+		results[index] = raw
+	}
+	_, held := m.leases[id]
+	return StoredBatch{Record: record, Results: results, LeaseHeld: held}, true, nil
+}
+
+func (r *memReplica) RequestCancel(_ context.Context, id string, _ time.Duration) error {
+	m := r.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.unavailable() {
+		return errStoreDown
+	}
+	m.cancels[id] = true
+	m.report(storeEvent{replica: r.name, op: "cancel"})
+	return nil
+}
+
+func (r *memReplica) List(_ context.Context, orgID string) ([]StoredBatch, error) {
+	return r.list(func(org string) bool { return org == orgID })
+}
+
+func (r *memReplica) ListAll(context.Context) ([]StoredBatch, error) {
+	return r.list(func(string) bool { return true })
+}
+
+func (r *memReplica) list(keep func(orgID string) bool) ([]StoredBatch, error) {
+	m := r.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.unavailable() {
+		return nil, errStoreDown
+	}
+	var out []StoredBatch
+	for id, record := range m.records {
+		if keep(m.orgs[id]) {
+			_, held := m.leases[id]
+			out = append(out, StoredBatch{Record: record, LeaseHeld: held})
+		}
+	}
+	return out, nil
+}
+
+// ownerTicks is a batch owner's clock in a test: its time moves, and its
+// lease loop gets a renewal tick, only when the test ticks it.
+type ownerTicks struct {
+	mu    sync.Mutex
+	now   time.Time
+	ticks chan time.Time
+}
+
+func newOwnerTicks() *ownerTicks {
+	return &ownerTicks{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ticks: make(chan time.Time)}
+}
+
+func (c *ownerTicks) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *ownerTicks) NewTicker(time.Duration) (<-chan time.Time, func()) { return c.ticks, func() {} }
+
+// tick moves the clock on by d and hands the lease loop one renewal tick,
+// returning once the loop has taken it.
+func (c *ownerTicks) tick(t *testing.T, d time.Duration) {
 	t.Helper()
-	client, prefix := batchtest.RedisNamespace(t, addr)
-	return NewRedisStore(client, prefix), client
-}
-
-func forEachStore(t *testing.T, fn func(t *testing.T, store SharedStore)) {
-	for _, f := range storeFactories() {
-		t.Run(f.name, func(t *testing.T) { fn(t, f.new(t)) })
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	now := c.now
+	c.mu.Unlock()
+	select {
+	case c.ticks <- now:
+	case <-time.After(sharedWait):
+		t.Fatalf("the owner's lease loop took no renewal tick within %s", sharedWait)
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-// fastReplica is a processor with short timings, standing for one gateway replica.
-func fastReplica(t *testing.T, handler BatchHandler, store SharedStore) *Processor {
-	t.Helper()
-	return replicaReapingEvery(t, handler, store, 50*time.Millisecond)
+// itemGate runs a batch's items as the test lets them through: arrived
+// reports each item that started, and next lets one finish. ran counts the
+// items it ran: what its replica charged.
+type itemGate struct {
+	arrived chan struct{}
+	next    chan struct{}
+	ran     atomic.Int32
 }
 
-func replicaReapingEvery(t *testing.T, handler BatchHandler, store SharedStore, reapEvery time.Duration) *Processor {
+func newItemGate() *itemGate {
+	return &itemGate{arrived: make(chan struct{}, 16), next: make(chan struct{})}
+}
+
+func (g *itemGate) run(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+	g.ran.Add(1)
+	g.arrived <- struct{}{}
+	select {
+	case <-g.next:
+		return &models.ChatCompletionResponse{ID: "item", Model: "gpt-4o-mini"}, map[string]string{"cost": "0.001", "cost_known": "true", "billable": "true"}, nil
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+}
+
+func (g *itemGate) awaitArrival(t *testing.T, what string) {
 	t.Helper()
-	p := newSharedProcessor(handler, store, time.Second, 50*time.Millisecond, reapEvery)
+	select {
+	case <-g.arrived:
+	case <-time.After(sharedWait):
+		t.Fatalf("%s did not start within %s", what, sharedWait)
+	}
+}
+
+func (g *itemGate) letOneThrough(t *testing.T) {
+	t.Helper()
+	select {
+	case g.next <- struct{}{}:
+	case <-time.After(sharedWait):
+		t.Fatalf("no item was waiting to finish within %s", sharedWait)
+	}
+}
+
+// newSharedReplica is one replica on store, named name, running its items
+// with run. A replica that owns batches in a test passes its clock; one
+// that does not passes nil and keeps real time.
+func newSharedReplica(t *testing.T, store *memStore, name string, run BatchHandler, clock ownerClock, opts ...Option) *Processor {
+	t.Helper()
+	opts = append([]Option{WithSharedStore(store.replica(name), name)}, opts...)
+	if clock != nil {
+		opts = append(opts, func(p *Processor) { p.clock = clock })
+	}
+	p := NewProcessor(run, opts...)
 	t.Cleanup(p.Stop)
 	return p
 }
 
-func namedRequests(n int) []*models.ChatCompletionRequest {
-	reqs := make([]*models.ChatCompletionRequest, n)
-	for i := range reqs {
-		reqs[i] = &models.ChatCompletionRequest{Model: fmt.Sprintf("m%d", i)}
+func submitShared(t *testing.T, p *Processor, n int) *Batch {
+	t.Helper()
+	b, err := p.SubmitFor(makeRequests(n), 1, "", sharedCaller)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
 	}
-	return reqs
-}
-
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
-// testOwner is the owner of the batches the tests create: a batch with no owner
-// is not readable.
-const testOwner = "org-test"
-
-func waitDone(t *testing.T, p *Processor, id string) *Batch {
-	t.Helper()
-	return waitDoneFor(t, p, testOwner, id)
-}
-
-func waitDoneFor(t *testing.T, p *Processor, owner, id string) *Batch {
-	t.Helper()
-	var b *Batch
-	waitFor(t, "batch "+id+" to finish", func() bool {
-		var err error
-		b, err = p.Lookup(context.Background(), owner, id)
-		return err == nil && b.GetCompletedAt() != nil
-	})
 	return b
 }
 
-// countingHandler records which models were sent upstream.
-type countingHandler struct {
-	mu    sync.Mutex
-	calls map[string]int
-}
-
-func newCountingHandler() *countingHandler { return &countingHandler{calls: map[string]int{}} }
-
-func (h *countingHandler) handle(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
-	h.mu.Lock()
-	h.calls[req.Model]++
-	h.mu.Unlock()
-	return successHandler(ctx, req)
-}
-
-func (h *countingHandler) count(model string) int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.calls[model]
-}
-
-func (h *countingHandler) total() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	n := 0
-	for _, c := range h.calls {
-		n += c
+func readShared(t *testing.T, p *Processor, id string) *Batch {
+	t.Helper()
+	b, err := p.GetFor(id, sharedOrg)
+	if err != nil {
+		t.Fatalf("get %s: %v", id, err)
 	}
-	return n
+	return b
 }
 
-// ---------------------------------------------------------------------------
-// Store contract
-// ---------------------------------------------------------------------------
-
-func TestSharedStoreContract(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
-		ctx := context.Background()
-		m := Meta{ID: "batch-contract", Owner: "org-contract", Status: "processing", Total: 3, MaxConc: 2, CreatedAt: time.Now()}
-		if _, err := store.Meta(ctx, m.ID); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Meta of an unknown batch = %v, want ErrNotFound", err)
-		}
-		if err := store.Create(ctx, m, namedRequests(3), time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		// Created but not registered: the reaper does not see it yet.
-		if ids, err := store.Unleased(ctx); err != nil || len(ids) != 0 {
-			t.Fatalf("Unleased before Register = %v, %v, want none", ids, err)
-		}
-		if err := store.Register(ctx, m.ID, time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		// Registered but not confirmed: not listed for takeover, and not claimable.
-		if ids, err := store.Unleased(ctx); err != nil || len(ids) != 0 {
-			t.Fatalf("Unleased before Confirm = %v, %v, want none", ids, err)
-		}
-		if _, err := store.Claim(ctx, m.ID, "replica-a", time.Minute); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Claim before Confirm = %v, want ErrNotFound", err)
-		}
-		if err := store.Confirm(ctx, m.ID); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Confirm(ctx, m.ID); err != nil {
-			t.Fatalf("a second Confirm = %v, want it idempotent", err)
-		}
-		got, err := store.Meta(ctx, m.ID)
-		if err != nil || got.Owner != "org-contract" || got.Status != "processing" || got.Total != 3 || got.MaxConc != 2 || got.CancelRequested || got.CompletedAt != nil {
-			t.Fatalf("Meta = %+v, %v", got, err)
-		}
-		if reqs, err := store.Requests(ctx, m.ID); err != nil || len(reqs) != 3 || reqs[2].Model != "m2" {
-			t.Fatalf("Requests = %v, %v", reqs, err)
-		}
-		if ids, err := store.Unleased(ctx); err != nil || len(ids) != 1 || ids[0] != m.ID {
-			t.Fatalf("Unleased = %v, %v, want the new batch", ids, err)
-		}
-
-		l1, err := store.Claim(ctx, m.ID, "replica-a", 600*time.Millisecond)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.Claim(ctx, m.ID, "replica-b", time.Minute); !errors.Is(err, ErrLeaseHeld) {
-			t.Fatalf("second Claim = %v, want ErrLeaseHeld", err)
-		}
-		if ids, _ := store.Unleased(ctx); len(ids) != 0 {
-			t.Fatalf("Unleased while leased = %v", ids)
-		}
-
-		if ok, err := store.MarkStarted(ctx, l1, 0, time.Hour); err != nil || !ok {
-			t.Fatalf("MarkStarted = %v, %v", ok, err)
-		}
-		if ok, err := store.MarkStarted(ctx, l1, 0, time.Hour); err != nil || ok {
-			t.Fatalf("second MarkStarted = %v, %v, want false", ok, err)
-		}
-		if err := store.SetResult(ctx, l1, 0, &Result{Index: 0, Status: "success"}, time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.SetResult(ctx, l1, 0, &Result{Index: 0, Status: "error", Error: "late"}, time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if res, _ := store.Results(ctx, m.ID); len(res) != 1 || res[0].Status != "success" {
-			t.Fatalf("first result must win, got %+v", res)
-		}
-		if started, _ := store.Started(ctx, m.ID); !started[0] || started[1] {
-			t.Fatalf("Started = %v", started)
-		}
-
-		// The lease expires; a new claim gets a new fence and the old holder is locked out.
-		waitFor(t, "the lease to expire", func() bool { return leaseGone(store, l1) })
-		l2, err := store.Claim(ctx, m.ID, "replica-b", time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if l2.Fence <= l1.Fence {
-			t.Fatalf("fence did not grow: %d then %d", l1.Fence, l2.Fence)
-		}
-		if err := store.Renew(ctx, l1, time.Minute, time.Hour); !errors.Is(err, ErrLeaseLost) {
-			t.Fatalf("Renew with a stale lease = %v, want ErrLeaseLost", err)
-		}
-		if _, err := store.MarkStarted(ctx, l1, 1, time.Hour); !errors.Is(err, ErrLeaseLost) {
-			t.Fatalf("MarkStarted with a stale lease = %v, want ErrLeaseLost", err)
-		}
-		if err := store.SetResult(ctx, l1, 1, &Result{Index: 1, Status: "success"}, time.Hour); !errors.Is(err, ErrLeaseLost) {
-			t.Fatalf("SetResult with a stale lease = %v, want ErrLeaseLost", err)
-		}
-		if err := store.Finish(ctx, l1, time.Now(), time.Hour); !errors.Is(err, ErrLeaseLost) {
-			t.Fatalf("Finish with a stale lease = %v, want ErrLeaseLost", err)
-		}
-
-		cm, err := store.Cancel(ctx, m.ID)
-		if err != nil || cm.Status != "cancelled" || !cm.CancelRequested {
-			t.Fatalf("Cancel = %+v, %v", cm, err)
-		}
-		if _, err := store.Cancel(ctx, "batch-unknown"); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Cancel of an unknown batch = %v, want ErrNotFound", err)
-		}
-
-		// Once cancelled, no further item may be marked started, whoever holds the lease.
-		if ok, err := store.MarkStarted(ctx, l2, 2, time.Hour); !errors.Is(err, ErrCancelled) || ok {
-			t.Fatalf("MarkStarted after a cancel = %v, %v, want ErrCancelled", ok, err)
-		}
-		if started, _ := store.Started(ctx, m.ID); started[2] {
-			t.Fatal("a cancelled batch marked an item as started")
-		}
-
-		if err := store.Finish(ctx, l2, time.Now(), time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		done, err := store.Meta(ctx, m.ID)
-		if err != nil || done.CompletedAt == nil || done.Status != "cancelled" {
-			t.Fatalf("Meta after Finish = %+v, %v (a cancelled batch stays cancelled)", done, err)
-		}
-		if _, err := store.Requests(ctx, m.ID); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Requests after Finish = %v, want ErrNotFound (bodies are deleted)", err)
-		}
-		if res, _ := store.Results(ctx, m.ID); len(res) != 1 {
-			t.Fatalf("results must be kept for the retention, got %+v", res)
-		}
-		if _, err := store.Claim(ctx, m.ID, "replica-c", time.Minute); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Claim of a finished batch = %v, want ErrNotFound", err)
-		}
-		if ids, _ := store.Unleased(ctx); len(ids) != 0 {
-			t.Fatalf("Unleased after Finish = %v", ids)
-		}
-	})
-}
-
-// leaseGone reports whether l can no longer be renewed (it expired).
-func leaseGone(store SharedStore, l Lease) bool {
-	return errors.Is(store.Renew(context.Background(), l, time.Millisecond, time.Hour), ErrLeaseLost)
-}
-
-func TestSharedStoreExactlyOneClaimant(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
-		ctx := context.Background()
-		if err := store.Create(ctx, Meta{ID: "batch-race", Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now()}, namedRequests(1), time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Confirm(ctx, "batch-race"); err != nil {
-			t.Fatal(err)
-		}
-		var wins, held atomic.Int32
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for i := 0; i < 16; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				_, err := store.Claim(ctx, "batch-race", fmt.Sprintf("replica-%d", i), time.Minute)
-				switch {
-				case err == nil:
-					wins.Add(1)
-				case errors.Is(err, ErrLeaseHeld):
-					held.Add(1)
-				default:
-					t.Errorf("Claim: %v", err)
-				}
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-		if wins.Load() != 1 || held.Load() != 15 {
-			t.Fatalf("claims won = %d, refused = %d; want exactly 1 and 15", wins.Load(), held.Load())
-		}
-	})
-}
-
-// ---------------------------------------------------------------------------
-// Two replicas on one store
-// ---------------------------------------------------------------------------
-
-func TestSharedBatchIsVisibleFromAnotherReplica(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
-		hA, hB := newCountingHandler(), newCountingHandler()
-		a, b := fastReplica(t, hA.handle, store), fastReplica(t, hB.handle, store)
-
-		created, err := a.SubmitCtx(context.Background(), testOwner, namedRequests(3), 2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Submitted on A, read on B: it must be there at once.
-		if got, err := b.Lookup(context.Background(), testOwner, created.ID); err != nil || got.Total != 3 {
-			t.Fatalf("Lookup on the other replica = %+v, %v", got, err)
-		}
-		done := waitDone(t, b, created.ID)
-		if done.GetStatus() != "completed" {
-			t.Fatalf("status = %q, want completed", done.GetStatus())
-		}
-		for i, r := range done.GetResults() {
-			if r.Status != "success" || r.Response == nil {
-				t.Fatalf("result[%d] = %+v", i, r)
-			}
-		}
-		if s := done.Summary(); s.Completed != 3 || s.TotalInputTokens != 300 {
-			t.Fatalf("summary = %+v", s)
-		}
-		if hA.total() != 3 || hB.total() != 0 {
-			t.Fatalf("upstream calls: replica A %d, replica B %d; want 3 and 0 (one executor)", hA.total(), hB.total())
-		}
-		if _, err := b.Lookup(context.Background(), testOwner, "batch-unknown"); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Lookup of an unknown batch = %v, want ErrNotFound", err)
-		}
-	})
-}
-
-func TestSharedBatchCancelledOnAnotherReplicaStopsTheExecutor(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
-		entered := make(chan struct{})
-		var once sync.Once
-		blocking := func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
-			once.Do(func() { close(entered) })
-			<-ctx.Done()
-			return nil, nil, ctx.Err()
-		}
-		hB := newCountingHandler()
-		a, b := fastReplica(t, blocking, store), fastReplica(t, hB.handle, store)
-
-		created, err := a.SubmitCtx(context.Background(), testOwner, namedRequests(5), 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-entered:
-		case <-time.After(10 * time.Second):
-			t.Fatal("the executor never started an item")
-		}
-
-		cancelled, err := b.CancelByID(context.Background(), testOwner, created.ID)
-		if err != nil || cancelled.GetStatus() != "cancelled" {
-			t.Fatalf("CancelByID on the other replica = %+v, %v", cancelled, err)
-		}
-		done := waitDone(t, b, created.ID)
-		if done.GetStatus() != "cancelled" {
-			t.Fatalf("status = %q, want cancelled", done.GetStatus())
-		}
-		failed, cancelledItems := 0, 0
-		for i, r := range done.GetResults() {
-			switch r.Status {
-			case "error":
-				failed++
-				if r.Error != context.Canceled.Error() {
-					t.Fatalf("result[%d].Error = %q", i, r.Error)
-				}
-			case "cancelled":
-				cancelledItems++
-			default:
-				t.Fatalf("result[%d].Status = %q, want error or cancelled", i, r.Status)
-			}
-		}
-		if failed != 1 || cancelledItems != 4 {
-			t.Fatalf("errors = %d, cancelled = %d, want 1 and 4", failed, cancelledItems)
-		}
-		if s := done.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 4 {
-			t.Fatalf("summary = %+v", s)
-		}
-		if hB.total() != 0 {
-			t.Fatalf("the cancelling replica sent %d items upstream", hB.total())
-		}
-	})
-}
-
-// The replica that was running a batch stops: another replica resumes it.
-// An item that was already sent but has no result is reported interrupted and is
-// never sent again; an item never started runs.
-func TestSharedBatchTakeoverNeverResendsAStartedItem(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
-		ctx := context.Background()
-		const id = "batch-takeover"
-		if err := store.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 4, MaxConc: 2, CreatedAt: time.Now()}, namedRequests(4), time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Register(ctx, id, time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Confirm(ctx, id); err != nil {
-			t.Fatal(err)
-		}
-		dead, err := store.Claim(ctx, id, "replica-dead", 200*time.Millisecond)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// m0 and m2 were sent upstream; m1 finished; m3 was never started.
-		for _, idx := range []int{0, 2} {
-			if ok, err := store.MarkStarted(ctx, dead, idx, time.Hour); err != nil || !ok {
-				t.Fatalf("MarkStarted(%d) = %v, %v", idx, ok, err)
-			}
-		}
-		if ok, err := store.MarkStarted(ctx, dead, 1, time.Hour); err != nil || !ok {
-			t.Fatal(ok, err)
-		}
-		if err := store.SetResult(ctx, dead, 1, &Result{Index: 1, Status: "success", InputTokens: 7}, time.Hour); err != nil {
-			t.Fatal(err)
-		}
-
-		h := newCountingHandler()
-		survivor := fastReplica(t, h.handle, store)
-		done := waitDone(t, survivor, id)
-
-		results := done.GetResults()
-		for _, idx := range []int{0, 2} {
-			if results[idx].Status != "error" || results[idx].Error != interruptedMessage {
-				t.Fatalf("result[%d] = %+v, want the interrupted error", idx, results[idx])
-			}
-		}
-		if results[1].Status != "success" || results[1].InputTokens != 7 {
-			t.Fatalf("result[1] = %+v, want the original result kept", results[1])
-		}
-		if results[3].Status != "success" {
-			t.Fatalf("result[3] = %+v, want the never-started item to run", results[3])
-		}
-		for _, model := range []string{"m0", "m1", "m2"} {
-			if n := h.count(model); n != 0 {
-				t.Fatalf("%s was sent upstream %d times by the survivor, want 0", model, n)
-			}
-		}
-		if n := h.count("m3"); n != 1 {
-			t.Fatalf("m3 was sent %d times, want exactly 1", n)
-		}
-		if done.GetStatus() != "completed" {
-			t.Fatalf("status = %q", done.GetStatus())
-		}
-	})
-}
-
-// Several replicas look for unclaimed work at once: one runs it, each item is
-// sent upstream once.
-func TestSharedBatchHasOneExecutorUnderConcurrentReaping(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
-		ctx := context.Background()
-		const id = "batch-reap-race"
-		if err := store.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 6, MaxConc: 3, CreatedAt: time.Now()}, namedRequests(6), time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Register(ctx, id, time.Hour); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Confirm(ctx, id); err != nil {
-			t.Fatal(err)
-		}
-		h := newCountingHandler()
-		var replicas []*Processor
-		for i := 0; i < 4; i++ {
-			// Only the explicit reapOnce below reaps.
-			replicas = append(replicas, replicaReapingEvery(t, h.handle, store, time.Hour))
-		}
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for _, p := range replicas {
-			wg.Add(1)
-			go func(p *Processor) {
-				defer wg.Done()
-				<-start
-				p.reapOnce(ctx)
-			}(p)
-		}
-		close(start)
-		wg.Wait()
-
-		done := waitDone(t, replicas[0], id)
-		if done.GetStatus() != "completed" {
-			t.Fatalf("status = %q", done.GetStatus())
-		}
-		for i := 0; i < 6; i++ {
-			if n := h.count(fmt.Sprintf("m%d", i)); n != 1 {
-				t.Fatalf("m%d was sent upstream %d times, want 1", i, n)
-			}
-		}
-	})
-}
-
-// ---------------------------------------------------------------------------
-// Store failures are errors, never "not found"
-// ---------------------------------------------------------------------------
-
-type brokenStore struct{ SharedStore }
-
-var errStoreDown = errors.New("store down")
-
-func (brokenStore) Create(context.Context, Meta, []*models.ChatCompletionRequest, time.Duration) error {
-	return errStoreDown
-}
-func (brokenStore) Meta(context.Context, string) (*Meta, error) { return nil, errStoreDown }
-func (brokenStore) Cancel(context.Context, string) (*Meta, error) {
-	return nil, errStoreDown
-}
-func (brokenStore) Unleased(context.Context) ([]string, error) { return nil, nil }
-func (brokenStore) Discard(context.Context, string, time.Time, time.Duration) error {
-	return nil
-}
-
-func TestSharedProcessorReportsStoreFailureNotNotFound(t *testing.T) {
-	p := fastReplica(t, successHandler, brokenStore{})
-	ctx := context.Background()
-
-	if _, err := p.Lookup(ctx, testOwner, "batch-x"); !errors.Is(err, errStoreDown) || errors.Is(err, ErrNotFound) {
-		t.Fatalf("Lookup = %v, want the store error and not ErrNotFound", err)
-	}
-	if _, err := p.CancelByID(ctx, testOwner, "batch-x"); !errors.Is(err, errStoreDown) || errors.Is(err, ErrNotFound) {
-		t.Fatalf("CancelByID = %v, want the store error and not ErrNotFound", err)
-	}
-	if b, err := p.SubmitCtx(ctx, testOwner, namedRequests(1), 1); !errors.Is(err, errStoreDown) || b != nil {
-		t.Fatalf("SubmitCtx = %+v, %v, want the store error and no batch", b, err)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Replica-local mode is unchanged
-// ---------------------------------------------------------------------------
-
-func TestLocalProcessorLookupAndCancelByID(t *testing.T) {
-	p := NewProcessor(successHandler)
-	b, err := p.SubmitCtx(context.Background(), testOwner, makeRequests(2), 2)
+func marshalledShared(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Shared() {
-		t.Fatal("a plain processor must not be shared")
+	return string(raw)
+}
+
+func isSave(replica string, final bool) func(storeEvent) bool {
+	return func(e storeEvent) bool { return e.replica == replica && e.op == "save" && e.final == final }
+}
+
+// A batch the owner completes reads on another replica as on the owner,
+// its progress, results and summary included, and only the owner runs its
+// items.
+func TestSharedBatchReadsTheSameOnAnotherReplica(t *testing.T) {
+	store, clock := newMemStore(), newOwnerTicks()
+	gate, idle := newItemGate(), newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, clock)
+	other := newSharedReplica(t, store, "b", idle.run, nil)
+
+	b := submitShared(t, owner, 2)
+	gate.awaitArrival(t, "the first item")
+	gate.letOneThrough(t)
+	gate.awaitArrival(t, "the second item, once the first one's progress is stored")
+	if read := readShared(t, other, b.ID); read.GetStatus() != "processing" || read.CompletedCount() != 1 {
+		t.Fatalf("another replica reads %s with %d done, want processing with 1", read.GetStatus(), read.CompletedCount())
 	}
-	got, err := p.Lookup(context.Background(), testOwner, b.ID)
-	if err != nil || got != b {
-		t.Fatalf("Lookup = %v, %v, want the same local batch", got, err)
+	if rows, err := other.ListFor(sharedOrg); err != nil || len(rows) != 1 || rows[0].Counts.Completed != 1 {
+		t.Fatalf("another replica lists %+v, %v; want the batch with 1 completed", rows, err)
 	}
-	if _, err := p.Lookup(context.Background(), testOwner, "nonexistent"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("Lookup of an unknown batch = %v", err)
+
+	gate.letOneThrough(t)
+	if e := store.await(t, "the owner's final write", isSave("a", true)); e.err != nil || e.status != "completed" || !e.kept {
+		t.Fatalf("the owner's final write: %+v", e)
 	}
-	if _, err := p.CancelByID(context.Background(), testOwner, "nonexistent"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("CancelByID of an unknown batch = %v", err)
+	read := readShared(t, other, b.ID)
+	if got, want := marshalledShared(t, read.Snapshot()), marshalledShared(t, b.Snapshot()); got != want {
+		t.Fatalf("another replica reads\n%s\nwant the owner's\n%s", got, want)
 	}
-	if c, err := p.CancelByID(context.Background(), testOwner, b.ID); err != nil || c != b {
-		t.Fatalf("CancelByID = %v, %v", c, err)
+	if got, want := marshalledShared(t, read.Summary()), marshalledShared(t, b.Summary()); got != want {
+		t.Fatalf("another replica's summary %s, want the owner's %s", got, want)
+	}
+	if ran, idled := gate.ran.Load(), idle.ran.Load(); ran != 2 || idled != 0 {
+		t.Fatalf("the owner ran %d items and another replica %d, want 2 and 0", ran, idled)
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Redis only: every key expires
-// ---------------------------------------------------------------------------
+// A cancel sent to another replica is a request until the owner has stopped
+// the batch: every replica reads it processing until then, the cancel
+// answers cancelled once the owner has stored its stop, and no item starts
+// after it.
+func TestSharedCancelReadsCancelledOnlyOnceTheOwnerStopped(t *testing.T) {
+	store, clock := newMemStore(), newOwnerTicks()
+	gate, idle := newItemGate(), newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, clock)
+	other := newSharedReplica(t, store, "b", idle.run, nil)
+	b := submitShared(t, owner, 2)
+	gate.awaitArrival(t, "the first item")
 
-func TestRedisRenewHonorsCreationDeadlineAndRefreshesPending(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("TEST_REDIS_ADDR unset")
+	type answer struct {
+		b   *Batch
+		err error
 	}
-	store, client := newRedisTestStore(t, addr)
-	ctx := context.Background()
-	rdb := client.Redis()
-	now, err := rdb.Time(ctx).Result()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const maxAge = 24 * time.Hour
-	deadline := now.Add(time.Minute)
-	m := Meta{ID: "batch-near-cap", Status: "processing", Total: 2, MaxConc: 1, CreatedAt: deadline.Add(-maxAge)}
-	if err := store.Create(ctx, m, namedRequests(2), maxAge); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Register(ctx, m.ID, maxAge); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Confirm(ctx, m.ID); err != nil {
-		t.Fatal(err)
-	}
-	l, err := store.Claim(ctx, m.ID, "executor", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeItem := func(i int) {
-		t.Helper()
-		if ok, err := store.MarkStarted(ctx, l, i, maxAge); err != nil || !ok {
-			t.Fatalf("MarkStarted = %t, %v", ok, err)
-		}
-		if err := store.SetResult(ctx, l, i, &Result{Index: i, Status: "success"}, maxAge); err != nil {
-			t.Fatal(err)
+	answered := make(chan answer, 1)
+	go func() {
+		got, err := other.CancelFor(b.ID, sharedOrg)
+		answered <- answer{got, err}
+	}()
+	store.await(t, "the cancel request", func(e storeEvent) bool { return e.replica == "b" && e.op == "cancel" })
+	for name, p := range map[string]*Processor{"the owner": owner, "another replica": other} {
+		if s := readShared(t, p, b.ID).GetStatus(); s != "processing" {
+			t.Fatalf("%s reads a batch whose owner has not stopped it %s, want processing", name, s)
 		}
 	}
-	writeItem(0)
-	// Simulate TTLs left by a previous executor; neither those nor the time of
-	// this heartbeat should determine the unfinished batch's deadline.
-	names := []string{"lease", "meta", "req", "started", "res"}
-	for _, name := range names {
-		if err := rdb.PExpire(ctx, store.key(m.ID, name), time.Hour).Err(); err != nil {
-			t.Fatal("could not set the previous executor's TTL")
+
+	clock.tick(t, time.Second)
+	if e := store.await(t, "the owner storing its stop", isSave("a", false)); e.err != nil || e.status != "cancelled" {
+		t.Fatalf("the owner's write after the cancel request: %+v", e)
+	}
+	select {
+	case got := <-answered:
+		if got.err != nil || got.b.GetStatus() != "cancelled" {
+			t.Fatalf("the cancel on another replica answered %v, %v; want cancelled", got.b, got.err)
 		}
+	case <-time.After(sharedWait):
+		t.Fatalf("the cancel on another replica did not answer within %s", sharedWait)
 	}
-	if err := rdb.PExpire(ctx, store.pendingKey(), time.Minute).Err(); err != nil {
-		t.Fatal("could not shorten the pending index TTL")
+	if e := store.await(t, "the owner's final write", isSave("a", true)); e.err != nil || e.status != "cancelled" {
+		t.Fatalf("the owner's final write: %+v", e)
 	}
-	if err := store.Renew(ctx, l, time.Hour, maxAge); err != nil {
-		t.Fatal(err)
-	}
-	checkDeadlines := func() {
-		t.Helper()
-		for _, name := range names {
-			expires, err := rdb.Do(ctx, "PEXPIRETIME", store.key(m.ID, name)).Int64()
-			if err != nil {
-				t.Fatal("could not read batch expiry")
-			}
-			if expires != deadline.UnixMilli() {
-				t.Errorf("%s expiry = %d; want creation deadline %d", name, expires, deadline.UnixMilli())
-			}
-		}
-	}
-	checkDeadlines()
-	writeItem(1) // writes between heartbeats must respect the same cap
-	checkDeadlines()
-	if ttl, err := rdb.PTTL(ctx, store.pendingKey()).Result(); err != nil || ttl < maxAge || ttl > 2*maxAge {
-		t.Errorf("pending index TTL = %v; want refreshed independently of the batch", ttl)
+	if ran, idled := gate.ran.Load(), idle.ran.Load(); ran != 1 || idled != 0 {
+		t.Fatalf("the owner ran %d items and another replica %d, want 1 and 0: no item starts after the stop", ran, idled)
 	}
 }
 
-func TestRedisStoreEveryKeyHasATTL(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("TEST_REDIS_ADDR unset")
-	}
-	store, client := newRedisTestStore(t, addr)
-	ctx := context.Background()
+// A cancel sent while only the owner's store is unavailable is never read
+// as cancelled: it answers processing, the owner stops starting items
+// before its lease can run out, and once it has the batch reads failed with
+// owner_lost on every replica.
+func TestSharedCancelWhileOnlyTheOwnersStoreIsDownIsNeverReadAsCancelled(t *testing.T) {
+	store, clock := newMemStore(), newOwnerTicks()
+	gate, idle := newItemGate(), newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, clock)
+	other := newSharedReplica(t, store, "b", idle.run, nil, WithOwnerLease(300*time.Millisecond, 100*time.Millisecond))
+	b := submitShared(t, owner, 2)
+	gate.awaitArrival(t, "the first item")
+	store.setDown("a", true)
 
-	assertTTLs := func(stage string) {
-		t.Helper()
-		var cursor uint64
-		seen := 0
-		for {
-			keys, next, err := client.Redis().Scan(ctx, cursor, store.prefix+"*", 1000).Result()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, key := range keys {
-				seen++
-				if ttl := client.Redis().PTTL(ctx, key).Val(); ttl <= 0 {
-					t.Errorf("%s: key %s has no TTL (PTTL = %v)", stage, key, ttl)
-				}
-			}
-			cursor = next
-			if cursor == 0 {
-				break
-			}
-		}
-		if seen == 0 {
-			t.Fatalf("%s: found no keys under the prefix", stage)
-		}
+	got, err := other.CancelFor(b.ID, sharedOrg)
+	if err != nil || got.GetStatus() != "processing" {
+		t.Fatalf("a cancel the owner cannot read answered %v, %v; want processing", got, err)
+	}
+	if s := readShared(t, other, b.ID).GetStatus(); s != "processing" {
+		t.Fatalf("another replica reads %s, want processing", s)
 	}
 
-	if err := store.Create(ctx, Meta{ID: "batch-ttl", Status: "processing", Total: 2, MaxConc: 1, CreatedAt: time.Now()}, namedRequests(2), time.Hour); err != nil {
+	clock.tick(t, defaultOwnerLease-2*defaultLeaseRenew)
+	store.await(t, "the owner's renewal", func(e storeEvent) bool { return e.replica == "a" && e.op == "renew" })
+	if s := b.Snapshot(); s.Status != "failed" || s.ErrorCode != OwnerLost {
+		t.Fatalf("the owner, unable to renew, holds the batch %s (%s), want failed (%s)", s.Status, s.ErrorCode, OwnerLost)
+	}
+	if _, err := owner.GetFor(b.ID, sharedOrg); !errors.Is(err, ErrStateUnavailable) {
+		t.Fatalf("the owner answers a stop it could not store with %v, want ErrStateUnavailable", err)
+	}
+
+	store.expireLease(b.ID)
+	if s := readShared(t, other, b.ID).Snapshot(); s.Status != "failed" || s.ErrorCode != OwnerLost {
+		t.Fatalf("another replica reads %s (%s) once the lease ran out, want failed (%s)", s.Status, s.ErrorCode, OwnerLost)
+	}
+	if rows, err := other.ListFor(sharedOrg); err != nil || len(rows) != 1 || rows[0].Status != "failed" || rows[0].ErrorCode != OwnerLost {
+		t.Fatalf("another replica lists %+v, %v; want the batch failed (%s)", rows, err, OwnerLost)
+	}
+	if idled := idle.ran.Load(); idled != 0 {
+		t.Fatalf("another replica ran %d items, want 0", idled)
+	}
+}
+
+// A batch that finishes while only its owner's store is unavailable is not
+// answered completed by its owner, and once its lease has run out it stays
+// failed with owner_lost on every replica, even after the owner's final
+// write gets through: that write fills in the results and counts only.
+func TestSharedBatchFinishedWhileItsOwnerIsCutOffStaysOwnerLost(t *testing.T) {
+	store, clock := newMemStore(), newOwnerTicks()
+	gate, idle := newItemGate(), newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, clock)
+	other := newSharedReplica(t, store, "b", idle.run, nil)
+	b := submitShared(t, owner, 1)
+	gate.awaitArrival(t, "the item")
+	store.setDown("a", true)
+
+	gate.letOneThrough(t)
+	if e := store.await(t, "the owner's final write failing", isSave("a", true)); e.err == nil {
+		t.Fatalf("the owner's final write while its store is down: %+v", e)
+	}
+	if s := b.GetStatus(); s != "completed" {
+		t.Fatalf("the owner's run ended %s, want completed", s)
+	}
+	if _, err := owner.GetFor(b.ID, sharedOrg); !errors.Is(err, ErrStateUnavailable) {
+		t.Fatalf("the owner answers an outcome it could not store with %v, want ErrStateUnavailable", err)
+	}
+
+	store.expireLease(b.ID)
+	if s := readShared(t, other, b.ID).Snapshot(); s.Status != "failed" || s.ErrorCode != OwnerLost {
+		t.Fatalf("another replica reads %s (%s) once the lease ran out, want failed (%s)", s.Status, s.ErrorCode, OwnerLost)
+	}
+	store.setDown("a", false)
+	clock.tick(t, defaultLeaseRenew)
+	if e := store.await(t, "the owner's late final write", isSave("a", true)); e.err != nil || e.status != "failed" || e.kept {
+		t.Fatalf("the owner's late final write: %+v, want the batch kept failed", e)
+	}
+
+	for name, p := range map[string]*Processor{"the owner": owner, "another replica": other} {
+		read := readShared(t, p, b.ID)
+		s := read.Snapshot()
+		if s.Status != "failed" || s.ErrorCode != OwnerLost || s.CompletedAt == nil {
+			t.Fatalf("%s reads %s (%s), ended %v; want failed (%s) and ended", name, s.Status, s.ErrorCode, s.CompletedAt, OwnerLost)
+		}
+		if len(s.Results) != 1 || s.Results[0].Status != "success" || read.CompletedCount() != 1 {
+			t.Fatalf("%s reads results %+v and %d completed, want the item's result", name, s.Results, read.CompletedCount())
+		}
+	}
+}
+
+// An answer the owner gives while its batch runs shows the batch as every
+// replica reads it at that moment: when the run then completes but its
+// outcome cannot be stored, that answer, serialized afterwards, still shows
+// the batch processing with its item pending and nothing completed.
+func TestSharedOwnersAnswerWhileItsBatchRunsNeverShowsAnOutcomeItCouldNotStore(t *testing.T) {
+	store, clock := newMemStore(), newOwnerTicks()
+	gate := newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, clock)
+	b := submitShared(t, owner, 1)
+	gate.awaitArrival(t, "the item")
+	read := readShared(t, owner, b.ID)
+
+	store.setDown("a", true)
+	gate.letOneThrough(t)
+	if e := store.await(t, "the owner's final write failing", isSave("a", true)); e.err == nil {
+		t.Fatalf("the owner's final write while its store is down: %+v", e)
+	}
+	if s := b.GetStatus(); s != "completed" {
+		t.Fatalf("the owner's run ended %s, want completed", s)
+	}
+
+	var answer struct {
+		Status      string     `json:"status"`
+		CompletedAt *time.Time `json:"completed_at"`
+		Results     []Result   `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(marshalledShared(t, read)), &answer); err != nil {
 		t.Fatal(err)
 	}
-	assertTTLs("after Create")
-	if err := store.Register(ctx, "batch-ttl", time.Hour); err != nil {
-		t.Fatal(err)
+	if answer.Status != "processing" || answer.CompletedAt != nil || len(answer.Results) != 1 || answer.Results[0].Status != "pending" {
+		t.Fatalf("the answer read while the batch ran, serialized after its unstored end, is %+v; want it processing with its item pending", answer)
 	}
-	assertTTLs("after Register")
-	if err := store.Confirm(ctx, "batch-ttl"); err != nil {
-		t.Fatal(err)
+	if s := read.Summary(); s.Completed != 0 {
+		t.Fatalf("the answer read while the batch ran counts %d completed after its unstored end, want 0", s.Completed)
 	}
-	assertTTLs("after Confirm")
-	l, err := store.Claim(ctx, "batch-ttl", "replica-a", time.Minute)
+}
+
+// A processor that stops ends the batches it runs as failed with
+// owner_lost, and every replica reads them so at once.
+func TestSharedStoppedOwnerEndsItsBatchAsOwnerLost(t *testing.T) {
+	store, clock := newMemStore(), newOwnerTicks()
+	gate, idle := newItemGate(), newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, clock)
+	other := newSharedReplica(t, store, "b", idle.run, nil)
+	b := submitShared(t, owner, 2)
+	gate.awaitArrival(t, "the first item")
+
+	owner.Stop()
+	if e := store.await(t, "the stopping owner's final write", isSave("a", true)); e.err != nil || e.status != "failed" || !e.kept {
+		t.Fatalf("the stopping owner's final write: %+v", e)
+	}
+	if s := readShared(t, other, b.ID).Snapshot(); s.Status != "failed" || s.ErrorCode != OwnerLost {
+		t.Fatalf("another replica reads %s (%s), want failed (%s)", s.Status, s.ErrorCode, OwnerLost)
+	}
+	if ran, idled := gate.ran.Load(), idle.ran.Load(); ran != 1 || idled != 0 {
+		t.Fatalf("the owner ran %d items and another replica %d, want 1 and 0", ran, idled)
+	}
+}
+
+// A listing reads each stored batch's record alone: listing a batch of many
+// items builds none of its item results.
+func TestSharedListingReadsRecordsWithoutBuildingItemResults(t *testing.T) {
+	store := newMemStore()
+	const id, total = "batch-0000000000aa", 100000
+	record, err := json.Marshal(sharedRecord{ID: id, Status: "processing", OrgID: sharedOrg, KeyID: "dlg_shared", Total: total, Owner: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertTTLs("after Claim")
-	if _, err := store.MarkStarted(ctx, l, 0, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetResult(ctx, l, 0, &Result{Index: 0, Status: "success"}, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	assertTTLs("after a started item and a result")
-	if err := store.Renew(ctx, l, time.Minute, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	assertTTLs("after Renew")
-	if err := store.Finish(ctx, l, time.Now(), 30*time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	assertTTLs("after Finish")
-	if ttl := client.Redis().PTTL(ctx, store.key("batch-ttl", "meta")).Val(); ttl > 30*time.Minute {
-		t.Errorf("meta TTL after Finish = %v, want at most the retention", ttl)
-	}
-	if n := client.Redis().Exists(ctx, store.key("batch-ttl", "req")).Val(); n != 0 {
-		t.Error("the request bodies must be deleted when the batch is terminal")
+	store.records[id], store.orgs[id], store.leases[id], store.results[id] = record, sharedOrg, "a", map[int][]byte{}
+	p := newSharedReplica(t, store, "b", successHandler, nil)
+
+	for name, list := range map[string]func() ([]ListRow, error){
+		"the org's listing": func() ([]ListRow, error) { return p.ListFor(sharedOrg) },
+		"the admin listing": p.ClusterInventory,
+	} {
+		rows, err := list()
+		if err != nil || len(rows) != 1 || rows[0].ID != id || rows[0].Total != total || rows[0].Status != "processing" {
+			t.Fatalf("%s: %+v, %v; want the one batch of %d items", name, rows, err, total)
+		}
+		if allocs := testing.AllocsPerRun(5, func() { _, _ = list() }); allocs > 1000 {
+			t.Fatalf("%s of one batch of %d items made %.0f allocations, want it to build no item results", name, total, allocs)
+		}
 	}
 }

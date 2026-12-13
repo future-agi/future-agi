@@ -36,6 +36,10 @@ vi.mock("ag-grid-react", async () => {
 vi.mock("src/styles/clean-data-table.css", () => ({}));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal()),
+  // The empty project state reads the project's provider; these tests have
+  // no QueryClientProvider, so that read settles with no provider.
+  // CallLogsGrid.voiceEmptyState.test.jsx covers what it shows.
+  useQuery: () => ({ data: undefined }),
   useQueryClient: () => queryClientMock,
 }));
 vi.mock("src/hooks/use-ag-theme", () => ({
@@ -312,7 +316,7 @@ describe("CallLogsGrid bounded-read state", () => {
   });
 
   it("keeps the page-size control usable once a cursor page settles", async () => {
-    // Dev QA read aria-disabled from the first "Results per page" in DOM
+    // Dev QA read aria-disabled from the first "Rows per page" in DOM
     // order, which on the Voice screen is the hidden, disabled TraceGrid pager.
     // The Voice grid's own control is never disabled.
     useCallLogsMock.mockReturnValue({

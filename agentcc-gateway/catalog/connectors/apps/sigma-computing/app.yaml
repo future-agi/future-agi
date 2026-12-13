@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sigma-computing"
+version: "1.0.0"
+name: "Sigma Computing"
+description: "Cloud spreadsheet BI workbooks, input tables, and embeds running directly on DW."
+vendor:
+  name: "Sigma Computing"
+  domains:
+    - "sigmacomputing.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "cloud-spreadsheets"
+  - "analytics"
+tags:
+  - "sigma"
+  - "workbooks"
+  - "warehouse-bi"
+  - "spreadsheets"
+docsUrl: "https://help.sigmacomputing.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.sigmacomputing.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -26,6 +26,7 @@ export default function AccountGeneral() {
     email: Yup.string(),
   });
 
+  /** @type {Yup.InferType<typeof UpdateUserSchema>} */
   const defaultValues = {
     displayName: user?.displayName || "",
     email: user?.email || "",

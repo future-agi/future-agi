@@ -531,14 +531,22 @@ def _launch_hosted(
             apply_policy=True,
         )
         retry = run.payload["retry"]
-        public_base = getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+        from simulate.services.hosted_harness_ingress import (
+            _PUBLIC_BASE_URL_MISSING_MESSAGE,
+            _trusted_self_hosted_https_fallback,
+        )
+
+        public_base = (
+            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+            or _trusted_self_hosted_https_fallback()
+        )
         if not public_base:
             if request is None or not hasattr(request, "build_absolute_uri"):
                 fail_unscheduled_run(run)
                 raise _refuse(
-                    "scheduler_unavailable",
-                    "HARNESS_PUBLIC_BASE_URL is not configured.",
-                    503,
+                    "public_base_url_missing",
+                    _PUBLIC_BASE_URL_MISSING_MESSAGE,
+                    400,
                 )
             public_base = request.build_absolute_uri("/")
         try:

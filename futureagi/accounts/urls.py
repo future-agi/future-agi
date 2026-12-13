@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
     aws_marketplace_launch_software,
     aws_marketplace_signup,
@@ -252,6 +253,11 @@ rbac_urls = [
         "organization/members/reactivate/",
         MemberReactivateAPIView.as_view(),
         name="rbac_member_reactivate",
+    ),
+    path(
+        "organization/audit-logs/",
+        OrganizationAuditLogListAPIView.as_view(),
+        name="rbac_audit_log_list",
     ),
 ]
 

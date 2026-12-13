@@ -1,0 +1,642 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.geckoboard.com",
+    "sha256": "17b7c35d75fa314c5b971456f710861933461df239749d85574d2641563f77c5"
+  },
+  "tools": [
+    {
+      "name": "list_gecko_datasets",
+      "title": "List Geckoboard gecko datasets",
+      "description": "Retrieve a paginated list of gecko datasets from Geckoboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gecko datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gecko_dataset",
+      "title": "Get Geckoboard gecko dataset",
+      "description": "Fetch full details for one Geckoboard gecko dataset by gecko_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/datasets/{gecko_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gecko_dataset_id": {
+            "type": "string",
+            "description": "Geckoboard gecko dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "gecko_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gecko_dataset",
+      "title": "Create Geckoboard gecko dataset",
+      "description": "Create a new gecko dataset record in Geckoboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Dataset slug ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Typed field schema map"
+          },
+          "unique_by": {
+            "type": "array",
+            "description": "Deduplication key fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gecko_dataset",
+      "title": "Update Geckoboard gecko dataset",
+      "description": "Update fields on an existing Geckoboard gecko dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/datasets/{gecko_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gecko_dataset_id": {
+            "type": "string",
+            "description": "Geckoboard gecko dataset identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Dataset slug ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Typed field schema map"
+          },
+          "unique_by": {
+            "type": "array",
+            "description": "Deduplication key fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "gecko_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gecko_dataset",
+      "title": "Delete Geckoboard gecko dataset",
+      "description": "Permanently delete a gecko dataset from Geckoboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/datasets/{gecko_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gecko_dataset_id": {
+            "type": "string",
+            "description": "Geckoboard gecko dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "gecko_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gecko_dashboards",
+      "title": "List Geckoboard gecko dashboards",
+      "description": "Retrieve a paginated list of gecko dashboards from Geckoboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gecko dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gecko_dashboards_item",
+      "title": "Get Geckoboard gecko dashboards item",
+      "description": "Fetch full details for one Geckoboard gecko dashboards item by gecko_dashboards_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboards/{gecko_dashboards_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gecko_dashboards_item_id": {
+            "type": "string",
+            "description": "Geckoboard gecko dashboards item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "gecko_dashboards_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gecko_dashboards_item",
+      "title": "Create Geckoboard gecko dashboards item",
+      "description": "Create a new gecko dashboards item record in Geckoboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dashboard display name"
+          },
+          "sharing_enabled": {
+            "type": "boolean",
+            "description": "Public share link enabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gecko_dashboards_item",
+      "title": "Update Geckoboard gecko dashboards item",
+      "description": "Update fields on an existing Geckoboard gecko dashboards item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dashboards/{gecko_dashboards_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gecko_dashboards_item_id": {
+            "type": "string",
+            "description": "Geckoboard gecko dashboards item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard display name"
+          },
+          "sharing_enabled": {
+            "type": "boolean",
+            "description": "Public share link enabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "gecko_dashboards_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gecko_snapshots",
+      "title": "List Geckoboard gecko snapshots",
+      "description": "Retrieve a paginated list of gecko snapshots from Geckoboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gecko snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gecko_snapshot",
+      "title": "Get Geckoboard gecko snapshot",
+      "description": "Fetch full details for one Geckoboard gecko snapshot by gecko_snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/snapshots/{gecko_snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gecko_snapshot_id": {
+            "type": "string",
+            "description": "Geckoboard gecko snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "gecko_snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gecko_snapshot",
+      "title": "Create Geckoboard gecko snapshot",
+      "description": "Create a new gecko snapshot record in Geckoboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "slack_channel": {
+            "type": "string",
+            "description": "Slack destination channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dataset_records",
+      "title": "List Geckoboard dataset records",
+      "description": "Retrieve a paginated list of dataset records from Geckoboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/datasets/{dataset_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dataset records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dataset_record",
+      "title": "Get Geckoboard dataset record",
+      "description": "Fetch full details for one Geckoboard dataset record by dataset_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/datasets/{dataset_id}/data/{dataset_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          },
+          "dataset_record_id": {
+            "type": "string",
+            "description": "Geckoboard dataset record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "dataset_id",
+          "dataset_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dataset_records",
+      "title": "Search Geckoboard dataset records",
+      "description": "Search and filter Geckoboard dataset records by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/datasets/{dataset_id}/data/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dataset records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "dataset_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "append_dataset_rows",
+      "title": "Append Geckoboard dataset rows",
+      "description": "Append new KPI rows into an existing Geckoboard dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/datasets/{dataset_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          },
+          "data": {
+            "type": "array",
+            "description": "Array of row records",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "dataset_id",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "replace_dataset_rows",
+      "title": "Replace Geckoboard dataset rows",
+      "description": "Overwrite all rows in a Geckoboard dataset atomically.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/datasets/{dataset_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          },
+          "data": {
+            "type": "array",
+            "description": "Complete replacement row array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.geckoboard.com",
+        "required": [
+          "dataset_id",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

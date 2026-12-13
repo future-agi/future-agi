@@ -1,10 +1,13 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import Evals from "../Evals";
-import { useEvalDrawerDirty } from "../evalDrawerContext";
+import {
+  useEvalDrawerDirty,
+  useEvalDrawerSuppressEscape,
+} from "../evalDrawerContext";
 
 vi.mock("src/sections/evals/components/EvalsListView", () => ({
   default: function MockEvalsListView() {
@@ -59,6 +62,33 @@ function DirtyCreateBody() {
   );
 }
 
+function NestedPanelEvalBody() {
+  const [panelOpen, setPanelOpen] = useState(false);
+  useEvalDrawerSuppressEscape(panelOpen);
+
+  useEffect(() => {
+    if (!panelOpen) return undefined;
+    const handler = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPanelOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [panelOpen]);
+
+  return (
+    <div data-testid="eval-detail-body">
+      Eval detail
+      <button type="button" onClick={() => setPanelOpen(true)}>
+        Open log
+      </button>
+      {panelOpen && <div data-testid="nested-log-panel">Log detail</div>}
+    </div>
+  );
+}
+
 function renderEvaluationsRoutes(initialEntry) {
   return render(
     <HelmetProvider>
@@ -74,10 +104,7 @@ function renderEvaluationsRoutes(initialEntry) {
                 <div data-testid="eval-create-draft-body">Create draft</div>
               }
             />
-            <Route
-              path=":evalId"
-              element={<div data-testid="eval-detail-body">Eval detail</div>}
-            />
+            <Route path=":evalId" element={<NestedPanelEvalBody />} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -177,6 +204,32 @@ describe("Evals right-side drawer layout", () => {
       code: "Escape",
     });
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByTestId("current-path")).toHaveTextContent(
+      "/dashboard/evaluations",
+    );
+  });
+
+  it("lets an open inner panel handle Escape before closing the outer evaluation drawer", () => {
+    renderEvaluationsRoutes("/dashboard/evaluations/eval-42");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open log" }));
+    expect(screen.getByTestId("nested-log-panel")).toBeInTheDocument();
+
+    // First Escape closes only the inner panel; outer drawer stays on the eval route.
+    fireEvent.keyDown(screen.getByTestId("evaluation-detail-drawer"), {
+      key: "Escape",
+      code: "Escape",
+    });
+    expect(screen.queryByTestId("nested-log-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("current-path")).toHaveTextContent(
+      "/dashboard/evaluations/eval-42",
+    );
+
+    // Second Escape closes the outer drawer back to the evaluations list.
+    fireEvent.keyDown(screen.getByTestId("evaluation-detail-drawer"), {
+      key: "Escape",
+      code: "Escape",
+    });
     expect(screen.getByTestId("current-path")).toHaveTextContent(
       "/dashboard/evaluations",
     );

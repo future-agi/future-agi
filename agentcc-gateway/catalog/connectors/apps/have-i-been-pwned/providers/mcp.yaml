@@ -1,0 +1,60 @@
+# Have I Been Pwned's MCP server. Public tools need no sign-in; account, domain
+# and stealer-log tools need OAuth with an active HIBP subscription. Its
+# authorization server registers clients by a client ID metadata document or
+# dynamically, so OSS and EE cannot use it.
+schema: "connector-manifest/v1#provider"
+app: have-i-been-pwned
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://haveibeenpwned.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://haveibeenpwned.com/connect/authorize
+    tokenUrl: https://haveibeenpwned.com/connect/token
+    scopes: [hibp.mcp]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [cimd, dcr]
+  help: "Account, domain and stealer-log tools need an active HIBP subscription; public breach tools work without one."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://haveibeenpwned.com/.well-known/mcp/server-card.json
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://haveibeenpwned.com/.well-known/mcp/server-card.json
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://haveibeenpwned.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://haveibeenpwned.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://haveibeenpwned.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://haveibeenpwned.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://haveibeenpwned.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://haveibeenpwned.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

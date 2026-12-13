@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-browser-mcp"
+version: "1.0.0"
+name: "Cloudflare Browser Rendering MCP"
+description: "Remote MCP server for running headless Chromium page captures on Cloudflare edge nodes."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edge-compute"
+  - "serverless"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "headless-browser"
+  - "rendering"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

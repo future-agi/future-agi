@@ -213,9 +213,12 @@ type CredentialPart struct {
 	// HostMatch says how a person names a host selector's host: "exact"
 	// picks one of Hosts as written (Mailgun's regions), "subdomain" types
 	// their own host under one of them, never the domain itself (an
-	// ActiveCampaign account, a Shopify shop). With none, the host is typed
-	// and is one of Hosts or under one, the rule the gateway holds every
-	// host selector to (credtemplate.CheckHostSelector).
+	// ActiveCampaign account, a Shopify shop), and "self_hosted" types any
+	// customer-owned HTTPS DNS host (a self-hosted Harbor, Prometheus,
+	// Backstage, Orthanc, Moodle, Akeneo, Jenkins, Discourse, Coder, or
+	// Forgejo deployment). With none, the host is typed and is one of Hosts
+	// or under one, the rule the gateway holds every vendor-hosted selector
+	// to (credtemplate.CheckHostSelector).
 	HostMatch string `json:"hostMatch,omitempty" schema:"ref=hostMatch"`
 	// Placeholder is an example of a customer-set part's value, shown in
 	// its empty field (https://your-store.myshopify.com).

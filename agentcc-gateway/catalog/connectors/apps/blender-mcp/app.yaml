@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "blender-mcp"
+version: "1.0.0"
+name: "Blender 3D Local MCP"
+description: "Control local Blender 3D scenes, Python bpy scripts, shaders, and Cycles renders over MCP."
+vendor:
+  name: "Blender Foundation"
+  domains:
+    - "blender.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "spatial-3d"
+  - "rendering"
+  - "mcp-local"
+tags:
+  - "blender"
+  - "cycles"
+  - "meshes"
+  - "stdio"
+docsUrl: "https://docs.blender.org/api/current/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.blender.org/api/current/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "kayako"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kayako/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Kayako API key"
+      help: "API credential from your Kayako developer settings."
+      helpUrl: "https://developer.kayako.com/api/v1/reference/introduction/"
+  verify:
+    tool: "list_kayako_cases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.kayako.com/api/v1/reference/introduction/"
+    format: "openapi-3"
+    sha256: "12f21a2ca0bed0cf8779d9c560d3715f3263be0d0b510e8ddac32a778e0c0fc0"
+    licence: "Vendor API specification at kayako.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.kayako.com/api/v1/reference/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

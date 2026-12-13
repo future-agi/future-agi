@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cortex-idp"
+version: "1.0.0"
+name: "Cortex"
+description: "Manage Cortex engineering catalog entities, readiness scorecards, initiatives, and deploys."
+vendor:
+  name: "Cortex"
+  domains:
+    - "cortex.io"
+    - "getcortexapp.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "platform-engineering"
+tags:
+  - "cortex"
+  - "idp"
+  - "scorecards"
+  - "initiatives"
+docsUrl: "https://docs.cortex.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cortex.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

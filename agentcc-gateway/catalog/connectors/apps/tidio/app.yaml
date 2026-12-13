@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tidio"
+version: "1.0.0"
+name: "Tidio"
+description: "Live chat, Lyro AI support agent, and helpdesk platform for SMB and ecommerce websites."
+vendor:
+  name: "Tidio"
+  domains:
+    - "tidio.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "live-chat"
+  - "ai-support"
+  - "helpdesk"
+tags:
+  - "live-chat"
+  - "lyro-ai"
+  - "flows"
+  - "helpdesk"
+docsUrl: "https://developers.tidio.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.tidio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

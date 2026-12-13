@@ -1,0 +1,67 @@
+# Read-only statistics for the global API host, not EU regional subusers.
+# No on-behalf-of delegation, sending, or account-management operations.
+# Generated from the vendor's pinned Statistics OpenAPI document and tools.yaml.
+# No live-account verification has been performed; this provider remains listed.
+schema: "connector-manifest/v1#provider"
+app: sendgrid
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/sendgrid/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "Create a key in Settings > API Keys with Custom Access for the Stats and Category Management endpoints you need. This connector uses the global API host, not the EU regional host."
+      helpUrl: https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys
+  verify: { tool: list_categories }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+  source: https://www.twilio.com/docs/sendgrid/ui/account-and-settings/upgrading-your-plan
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/twilio/sendgrid-oai/51a0dee5a218634f0775cdc589e3d728136674de/spec/json/tsg_stats_v3.json
+    format: openapi-3
+    sha256: d5076d2c898c89e92b9f92ca5c154ff3b7472dd184c7d6ea307ed2551892f7d6
+    licence: MIT
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://www.twilio.com/docs/sendgrid/api-reference/how-to-use-the-sendgrid-v3-api/authentication
+    fetchedAt: 2026-11-17
+  - fact: auth.credentialParts
+    url: https://www.twilio.com/docs/sendgrid/api-reference/how-to-use-the-sendgrid-v3-api/authentication
+    fetchedAt: 2026-11-17
+  - fact: auth.credentialParts
+    url: https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys
+    fetchedAt: 2026-11-17
+  - fact: auth.credentialParts
+    url: https://raw.githubusercontent.com/twilio/sendgrid-oai/51a0dee5a218634f0775cdc589e3d728136674de/spec/json/tsg_stats_v3.json
+    fetchedAt: 2026-11-17
+  - fact: tools
+    url: https://raw.githubusercontent.com/twilio/sendgrid-oai/51a0dee5a218634f0775cdc589e3d728136674de/spec/json/tsg_stats_v3.json
+    fetchedAt: 2026-11-17
+  - fact: upstream.spec
+    url: https://www.twilio.com/docs/sendgrid
+    fetchedAt: 2026-11-17
+  - fact: upstream.spec.licence
+    url: https://raw.githubusercontent.com/twilio/sendgrid-oai/51a0dee5a218634f0775cdc589e3d728136674de/spec/json/tsg_stats_v3.json
+    fetchedAt: 2026-11-17
+x-omega: { ee: exclude, oss: exclude }

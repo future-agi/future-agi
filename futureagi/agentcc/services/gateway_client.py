@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime
 
 import httpx
 import structlog
@@ -133,7 +134,11 @@ class GatewayClient:
         providers=None,
         metadata=None,
         metadata_enforcement="off",
+        expires_at=None,
     ):
+        """Create a gateway key. ``expires_at`` (a timezone-aware datetime or
+        an RFC 3339 string) makes the gateway refuse the key from that time
+        on, even if it is never revoked; None creates a key with no expiry."""
         body = CreateKeyRequest(
             name=name,
             owner=owner or None,
@@ -141,6 +146,7 @@ class GatewayClient:
             providers=providers or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
             metadata_enforcement=metadata_enforcement,
+            expires_at=_expires_at_for_gateway(expires_at),
         ).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys", json_body=body)
 
@@ -392,3 +398,22 @@ def _stringify_metadata(metadata):
         else:
             normalized[str(key)] = str(value)
     return normalized
+
+
+def _expires_at_for_gateway(expires_at):
+    """``expires_at`` as the gateway's key create takes it: an RFC 3339
+    string, or None for a key with no expiry.
+
+    A datetime must carry a timezone: without one its ISO form names no
+    instant, and the gateway refuses it. A string is sent as given; the
+    gateway refuses one that is not RFC 3339 or is already past.
+    """
+    if expires_at is None:
+        return None
+    if isinstance(expires_at, datetime):
+        if expires_at.utcoffset() is None:
+            raise ValueError("expires_at must be a timezone-aware datetime")
+        return expires_at.isoformat()
+    if isinstance(expires_at, str):
+        return expires_at
+    raise TypeError("expires_at must be a datetime or an ISO 8601 string")

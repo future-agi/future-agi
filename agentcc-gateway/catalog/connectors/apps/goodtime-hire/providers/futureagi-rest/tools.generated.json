@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.goodtime.io",
+    "sha256": "ed6d793c19156122f4e55c7680c44f3234729fd2990411617f9b9ca500359aea"
+  },
+  "tools": [
+    {
+      "name": "list_gt_interviews",
+      "title": "List GoodTime gt interviews",
+      "description": "Retrieve a paginated list of gt interviews from GoodTime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_interview",
+      "title": "Get GoodTime gt interview",
+      "description": "Fetch full details for one GoodTime gt interview by gt_interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/interviews/{gt_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gt_interview_id": {
+            "type": "string",
+            "description": "GoodTime gt interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "gt_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_interview",
+      "title": "Create GoodTime gt interview",
+      "description": "Create a new gt interview record in GoodTime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "ATS job ID"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Interview template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "candidate_email",
+          "job_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gt_interview",
+      "title": "Update GoodTime gt interview",
+      "description": "Update fields on an existing GoodTime gt interview.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/interviews/{gt_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gt_interview_id": {
+            "type": "string",
+            "description": "GoodTime gt interview identifier"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "ATS job ID"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Interview template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "gt_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gt_interview",
+      "title": "Delete GoodTime gt interview",
+      "description": "Permanently delete a gt interview from GoodTime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/interviews/{gt_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gt_interview_id": {
+            "type": "string",
+            "description": "GoodTime gt interview identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "gt_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_interviewer_pools",
+      "title": "List GoodTime interviewer pools",
+      "description": "Retrieve a paginated list of interviewer pools from GoodTime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum interviewer pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_interviewer_pool",
+      "title": "Get GoodTime interviewer pool",
+      "description": "Fetch full details for one GoodTime interviewer pool by interviewer_pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{interviewer_pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interviewer_pool_id": {
+            "type": "string",
+            "description": "GoodTime interviewer pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interviewer_pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_interviewer_pool",
+      "title": "Create GoodTime interviewer pool",
+      "description": "Create a new interviewer pool record in GoodTime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Interviewer skill tag name"
+          },
+          "interviewer_emails": {
+            "type": "array",
+            "description": "Trained interviewer emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "name",
+          "interviewer_emails"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_interviewer_pool",
+      "title": "Update GoodTime interviewer pool",
+      "description": "Update fields on an existing GoodTime interviewer pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tags/{interviewer_pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interviewer_pool_id": {
+            "type": "string",
+            "description": "GoodTime interviewer pool identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Interviewer skill tag name"
+          },
+          "interviewer_emails": {
+            "type": "array",
+            "description": "Trained interviewer emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interviewer_pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_interview_templates",
+      "title": "List GoodTime interview templates",
+      "description": "Retrieve a paginated list of interview templates from GoodTime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum interview templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_interview_template",
+      "title": "Get GoodTime interview template",
+      "description": "Fetch full details for one GoodTime interview template by interview_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{interview_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interview_template_id": {
+            "type": "string",
+            "description": "GoodTime interview template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interview_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_interview_template",
+      "title": "Create GoodTime interview template",
+      "description": "Create a new interview template record in GoodTime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Loop template name"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Loop length minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "name",
+          "duration_minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_interview_template",
+      "title": "Update GoodTime interview template",
+      "description": "Update fields on an existing GoodTime interview template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/templates/{interview_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interview_template_id": {
+            "type": "string",
+            "description": "GoodTime interview template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Loop template name"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Loop length minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interview_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_interviewer_loads",
+      "title": "List GoodTime interviewer loads",
+      "description": "Retrieve a paginated list of interviewer loads from GoodTime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/interviewer-load"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum interviewer loads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_interviewer_load",
+      "title": "Get GoodTime interviewer load",
+      "description": "Fetch full details for one GoodTime interviewer load by interviewer_load_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/interviewer-load/{interviewer_load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "interviewer_load_id": {
+            "type": "string",
+            "description": "GoodTime interviewer load identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interviewer_load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_interviewer_loads",
+      "title": "Search GoodTime interviewer loads",
+      "description": "Search and filter GoodTime interviewer loads by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/interviewer-load/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for interviewer loads"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_self_schedule_link",
+      "title": "Send GoodTime self-schedule link",
+      "description": "Email an automated candidate self-scheduling link matched to panel load.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/interviews/{interview_id}/send-link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interview_id": {
+            "type": "string",
+            "description": "Interview ID"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "description": "Link validity days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rebalance_interview_panel",
+      "title": "Swap GoodTime interviewer",
+      "description": "Automatically substitute a declined interviewer from the skill tag pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/interviews/{interview_id}/substitute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interview_id": {
+            "type": "string",
+            "description": "Interview ID"
+          },
+          "declined_email": {
+            "type": "string",
+            "description": "Unavailable interviewer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goodtime.io",
+        "required": [
+          "interview_id",
+          "declined_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

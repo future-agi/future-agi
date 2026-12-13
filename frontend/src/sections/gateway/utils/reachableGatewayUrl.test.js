@@ -133,6 +133,17 @@ describe("requestBaseUrl", () => {
     ).toEqual({ kind: "configured", url: "http://203.0.113.7:28090/v1" });
   });
 
+  it("offers the local install address as configured when browser host and published port match", () => {
+    expect(
+      requestBaseUrl("http://localhost:8090/v1", {
+        hosted: false,
+        deploymentModeConfirmed: true,
+        location: local,
+        publishedPort: "8090",
+      }),
+    ).toEqual({ kind: "configured", url: "http://localhost:8090/v1" });
+  });
+
   it("offers the placeholder when nothing can be derived on a confirmed self-hosted deployment", () => {
     expect(
       requestBaseUrl("http://agentcc-gateway:8080/v1", {

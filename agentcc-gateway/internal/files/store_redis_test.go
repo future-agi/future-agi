@@ -2,6 +2,8 @@ package files
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
@@ -115,5 +118,296 @@ func TestRedisStore_CrossReplicaCRUDOrgIsolationAndTTL(t *testing.T) {
 	}
 	if list, err := shortStore.ListErr("org-alpha", ""); err != nil || len(list) != 0 {
 		t.Fatalf("expired ListErr = (%+v, %v), want empty", list, err)
+	}
+}
+
+// A shared store refuses a file over its per-file limit before touching Redis,
+// so the default limit holds even with no Redis behind the store.
+func TestRedisStore_DefaultLimitRefusesLargeFileWithoutRedis(t *testing.T) {
+	store := NewRedisStore(nil, "test:files:limit:")
+	if got := store.Limits(); got != DefaultSharedLimits {
+		t.Fatalf("Limits() = %+v, want %+v", got, DefaultSharedLimits)
+	}
+	if DefaultSharedLimits.MaxFileBytes <= 0 || DefaultSharedLimits.MaxFileBytes > 16<<20 {
+		t.Fatalf("default per-file limit %d is not a few MB", DefaultSharedLimits.MaxFileBytes)
+	}
+	calls := 0
+	store.redis.exec = func(func(rdb redis.UniversalClient) error) error {
+		calls++
+		return nil
+	}
+	_, err := store.UploadErr("org-1", "big.bin", "batch", make([]byte, DefaultSharedLimits.MaxFileBytes+1))
+	if !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("UploadErr over the limit = %v, want ErrFileTooLarge", err)
+	}
+	if calls != 0 {
+		t.Fatalf("an oversized upload made %d Redis calls, want 0", calls)
+	}
+	if got := NewStore().Limits(); got != (SharedLimits{}) {
+		t.Fatalf("in-memory store Limits() = %+v, want none", got)
+	}
+}
+
+func TestRedisStore_SharedLimitsCapFileSizeAndOrgBytes(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	// A file counts its content and the metadata stored with it. Every file
+	// below has a 5-character name (6 in the expiry part) and purpose "batch".
+	s10, s5 := storedSize(t, 10, "a.bin"), storedSize(t, 5, "a.bin")
+	store := NewRedisStoreWithLimits(client, prefix+"files:v1:", time.Hour, SharedLimits{MaxFileBytes: 10, MaxOrgBytes: 2*s10 + s5})
+	listCount := func(org string) int {
+		t.Helper()
+		list, err := store.ListErr(org, "")
+		if err != nil {
+			t.Fatalf("ListErr(%s): %v", org, err)
+		}
+		return len(list)
+	}
+
+	if _, err := store.UploadErr("org-a", "big.bin", "batch", make([]byte, 11)); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("11-byte upload = %v, want ErrFileTooLarge", err)
+	}
+	first, err := store.UploadErr("org-a", "a.bin", "batch", make([]byte, 10))
+	if err != nil {
+		t.Fatalf("first upload: %v", err)
+	}
+	if _, err := store.UploadErr("org-a", "b.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("second upload: %v", err)
+	}
+	// Two 10-byte files counted: a third does not fit, and nothing is stored.
+	if _, err := store.UploadErr("org-a", "c.bin", "batch", make([]byte, 10)); !errors.Is(err, ErrOrgStorageFull) {
+		t.Fatalf("upload over the org quota = %v, want ErrOrgStorageFull", err)
+	}
+	if n := listCount("org-a"); n != 2 {
+		t.Fatalf("org-a has %d files after a refused upload, want 2", n)
+	}
+	// Each organization has its own quota.
+	if _, err := store.UploadErr("org-b", "c.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("org-b upload: %v", err)
+	}
+	// Exactly filling the quota is allowed.
+	if _, err := store.UploadErr("org-a", "d.bin", "batch", make([]byte, 5)); err != nil {
+		t.Fatalf("upload that fills the quota exactly: %v", err)
+	}
+	// Deleting a file gives its bytes back.
+	if deleted, err := store.DeleteErr(first.ID, "org-a"); err != nil || !deleted {
+		t.Fatalf("DeleteErr = (%v, %v), want (true, nil)", deleted, err)
+	}
+	if _, err := store.UploadErr("org-a", "e.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("upload after a delete: %v", err)
+	}
+
+	// An expired file stops counting even while the org's usage keys live on.
+	// t2 is uploaded half-way through t1's TTL, which keeps the usage keys
+	// alive past t1's expiry, so only pruning t1 can make room for t4.
+	const ttl = 3 * time.Second
+	short := NewRedisStoreWithLimits(client, prefix+"files-quota-ttl:v1:", ttl,
+		SharedLimits{MaxFileBytes: 10, MaxOrgBytes: storedSize(t, 10, "t1.bin") + storedSize(t, 5, "t1.bin")})
+	if _, err := short.UploadErr("org-a", "t1.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("t1 upload: %v", err)
+	}
+	time.Sleep(ttl / 2)
+	if _, err := short.UploadErr("org-a", "t2.bin", "batch", make([]byte, 5)); err != nil {
+		t.Fatalf("t2 upload: %v", err)
+	}
+	if _, err := short.UploadErr("org-a", "t3.bin", "batch", make([]byte, 10)); !errors.Is(err, ErrOrgStorageFull) {
+		t.Fatalf("t3 upload with t1 and t2 counted = %v, want ErrOrgStorageFull", err)
+	}
+	time.Sleep(ttl * 3 / 4) // t1 has expired; t2 and the usage keys have not.
+	if _, err := short.UploadErr("org-a", "t4.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("t4 upload after t1 expired = %v, want room from t1's bytes", err)
+	}
+}
+
+// storedSize is what a shared store counts for a file of n bytes named
+// filename with purpose "batch": its content and its metadata as stored.
+func storedSize(t *testing.T, n int, filename string) int64 {
+	t.Helper()
+	now := time.Now()
+	exp := now.Add(time.Hour).Unix()
+	meta, err := json.Marshal(models.FileObject{
+		ID: "file-" + strings.Repeat("0", 24), Object: "file", Bytes: n,
+		CreatedAt: now.Unix(), ExpiresAt: &exp, Filename: filename, Purpose: "batch", Status: "uploaded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int64(n + len(meta))
+}
+
+// The metadata stored with a file reaches Redis only within its bound, and
+// the quota counts it: an upload whose filename and purpose are too long is
+// refused before any Redis call, and a file whose metadata alone is over the
+// quota is not stored.
+func TestRedisStore_MetadataIsBoundedAndCounted(t *testing.T) {
+	store := NewRedisStore(nil, "test:files:meta:")
+	calls := 0
+	store.redis.exec = func(func(rdb redis.UniversalClient) error) error {
+		calls++
+		return nil
+	}
+	if _, err := store.UploadErr("org-1", strings.Repeat("n", maxSharedMetadataBytes), "batch", nil); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("upload with an oversized filename = %v, want ErrFileTooLarge", err)
+	}
+	if _, err := store.UploadErr("org-1", "a.bin", strings.Repeat("p", maxSharedMetadataBytes), nil); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("upload with an oversized purpose = %v, want ErrFileTooLarge", err)
+	}
+	if calls != 0 {
+		t.Fatalf("oversized metadata made %d Redis calls, want 0", calls)
+	}
+
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	// A quota one byte short of an empty file's metadata: counting content
+	// alone would store it.
+	quota := storedSize(t, 0, "empty.bin") - 1
+	shared := NewRedisStoreWithLimits(client, prefix+"files-meta:v1:", time.Hour, SharedLimits{MaxFileBytes: 10, MaxOrgBytes: quota})
+	if _, err := shared.UploadErr("org-a", "empty.bin", "batch", nil); !errors.Is(err, ErrOrgStorageFull) {
+		t.Fatalf("empty file whose metadata exceeds the quota = %v, want ErrOrgStorageFull", err)
+	}
+	if list, err := shared.ListErr("org-a", ""); err != nil || len(list) != 0 {
+		t.Fatalf("ListErr after the refused upload = (%v, %v), want empty", list, err)
+	}
+}
+
+// A write that fails after its bytes were reserved gives them back: with a
+// quota for exactly one file, a failed upload leaves room for the next one.
+func TestRedisStore_FailedWriteReleasesItsReservation(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStoreWithLimits(client, prefix+"files-fail:v1:", time.Hour, SharedLimits{MaxFileBytes: 10, MaxOrgBytes: storedSize(t, 10, "a.bin")})
+
+	// Fail the write that follows the reservation; everything else (the
+	// reservation, the release and the rollback) reaches Redis.
+	calls := 0
+	store.redis.exec = func(fn func(rdb redis.UniversalClient) error) error {
+		calls++
+		if calls == 2 {
+			return errors.New("injected write failure")
+		}
+		return client.Do(fn)
+	}
+	if _, err := store.UploadErr("org-a", "a.bin", "batch", make([]byte, 10)); err == nil {
+		t.Fatal("upload with a failing write succeeded")
+	}
+	store.redis.exec = client.Do
+	if _, err := store.UploadErr("org-a", "b.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("upload after a failed one = %v, want the failed upload's bytes given back", err)
+	}
+
+	// A reservation whose reply is lost: the script runs in Redis but the
+	// call reports an error. Its bytes are given back too.
+	lost := NewRedisStoreWithLimits(client, prefix+"files-lost:v1:", time.Hour, SharedLimits{MaxFileBytes: 10, MaxOrgBytes: storedSize(t, 10, "a.bin")})
+	calls = 0
+	lost.redis.exec = func(fn func(rdb redis.UniversalClient) error) error {
+		calls++
+		if calls == 1 {
+			_ = client.Do(fn)
+			return errors.New("injected lost reply")
+		}
+		return client.Do(fn)
+	}
+	if _, err := lost.UploadErr("org-a", "a.bin", "batch", make([]byte, 10)); err == nil {
+		t.Fatal("upload with a lost reservation reply succeeded")
+	}
+	lost.redis.exec = client.Do
+	if _, err := lost.UploadErr("org-a", "b.bin", "batch", make([]byte, 10)); err != nil {
+		t.Fatalf("upload after a lost reservation reply = %v, want its bytes given back", err)
+	}
+}
+
+func TestRedisStore_ContentEvictionHiddenFromListAndCount(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStoreWithTTL(client, prefix+"files-evict:v1:", 2*time.Hour)
+
+	meta, err := store.UploadErr("org-alpha", "evict.txt", "batch", []byte("payload"))
+	if err != nil || meta == nil {
+		t.Fatalf("UploadErr = (%v, %v)", meta, err)
+	}
+	if meta.ExpiresAt == nil {
+		t.Fatal("expected ExpiresAt to be populated for Redis-backed file")
+	}
+	delta := *meta.ExpiresAt - meta.CreatedAt
+	if delta < int64((2*time.Hour-5*time.Second)/time.Second) || delta > int64((2*time.Hour+5*time.Second)/time.Second) {
+		t.Fatalf("ExpiresAt delta = %ds, want ~7200s", delta)
+	}
+	rawJSON, err := json.Marshal(meta)
+	if err != nil || !strings.Contains(string(rawJSON), `"expires_at":`) {
+		t.Fatalf("serialized FileObject missing expires_at: %s (err=%v)", rawJSON, err)
+	}
+
+	// Evict only the content key while leaving metadata intact.
+	ctx := context.Background()
+	if err := client.Redis().Del(ctx, store.redis.dataKey(meta.ID)).Err(); err != nil {
+		t.Fatalf("Del dataKey: %v", err)
+	}
+
+	if got, err := store.GetErr(meta.ID, "org-alpha"); err != nil || got != nil {
+		t.Fatalf("GetErr after content eviction = (%v, %v), want (nil, nil)", got, err)
+	}
+	if list, err := store.ListErr("org-alpha", ""); err != nil || len(list) != 0 {
+		t.Fatalf("ListErr after content eviction = (%+v, %v), want empty", list, err)
+	}
+	if c := store.Count(); c != 0 {
+		t.Fatalf("Count after content eviction = %d, want 0", c)
+	}
+	if exists, err := client.Redis().Exists(ctx, store.redis.metaKey(meta.ID)).Result(); err != nil || exists != 0 {
+		t.Fatalf("orphaned metaKey still exists (%d, %v), want 0", exists, err)
+	}
+}
+
+func TestRedisStore_IndexBoundedAcrossTTLCyclesWithoutListOrCount(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStoreWithTTL(client, prefix+"files-prune:v1:", 35*time.Millisecond)
+
+	const cycles = 4
+	const perCycle = 10
+	for cycle := 0; cycle < cycles; cycle++ {
+		for i := 0; i < perCycle; i++ {
+			if _, err := store.UploadErr("org-alpha", "chunk.bin", "batch", []byte("x")); err != nil {
+				t.Fatalf("UploadErr cycle %d/%d: %v", cycle, i, err)
+			}
+		}
+		if cycle < cycles-1 {
+			time.Sleep(60 * time.Millisecond)
+		}
+	}
+
+	ctx := context.Background()
+	allCard, err := client.Redis().ZCard(ctx, store.redis.allIndexKey()).Result()
+	if err != nil {
+		t.Fatalf("ZCard allIndexKey: %v", err)
+	}
+	orgCard, err := client.Redis().ZCard(ctx, store.redis.orgIndexKey("org-alpha")).Result()
+	if err != nil {
+		t.Fatalf("ZCard orgIndexKey: %v", err)
+	}
+	expCard, err := client.Redis().ZCard(ctx, store.redis.expIndexKey()).Result()
+	if err != nil {
+		t.Fatalf("ZCard expIndexKey: %v", err)
+	}
+	// Only the latest cycle (10 files) should remain in the indexes despite 40 uploads and zero List/Count calls.
+	if allCard > perCycle || orgCard > perCycle || expCard > perCycle {
+		t.Fatalf("index cards grew unbounded: all=%d org=%d exp=%d, want <= %d", allCard, orgCard, expCard, perCycle)
 	}
 }

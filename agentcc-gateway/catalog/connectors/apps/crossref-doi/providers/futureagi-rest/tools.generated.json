@@ -1,0 +1,537 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.crossref.org/swagger-ui/index.html",
+    "sha256": "11e28a89e67a2a014e49a096bd8b03f770774fd4f3cf1273e0c8cc93e56ca612"
+  },
+  "tools": [
+    {
+      "name": "list_doi_works",
+      "title": "List Crossref DOI doi works",
+      "description": "Retrieve a paginated list of doi works from Crossref DOI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doi works per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doi_work",
+      "title": "Get Crossref DOI doi work",
+      "description": "Fetch full details for one Crossref DOI doi work by doi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/{doi}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doi": {
+            "type": "string",
+            "description": "Crossref DOI doi work identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "doi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_doi_works",
+      "title": "Search Crossref DOI doi works",
+      "description": "Search and filter Crossref DOI doi works by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for doi works"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_academic_journals",
+      "title": "List Crossref DOI academic journals",
+      "description": "Retrieve a paginated list of academic journals from Crossref DOI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum academic journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_academic_journal",
+      "title": "Get Crossref DOI academic journal",
+      "description": "Fetch full details for one Crossref DOI academic journal by issn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/journals/{issn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issn": {
+            "type": "string",
+            "description": "Crossref DOI academic journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "issn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_academic_journals",
+      "title": "Search Crossref DOI academic journals",
+      "description": "Search and filter Crossref DOI academic journals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/journals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for academic journals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grant_funders",
+      "title": "List Crossref DOI grant funders",
+      "description": "Retrieve a paginated list of grant funders from Crossref DOI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/funders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grant funders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grant_funder",
+      "title": "Get Crossref DOI grant funder",
+      "description": "Fetch full details for one Crossref DOI grant funder by funder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/funders/{funder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "funder_id": {
+            "type": "string",
+            "description": "Crossref DOI grant funder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "funder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_grant_funders",
+      "title": "Search Crossref DOI grant funders",
+      "description": "Search and filter Crossref DOI grant funders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/funders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for grant funders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_publisher_members",
+      "title": "List Crossref DOI publisher members",
+      "description": "Retrieve a paginated list of publisher members from Crossref DOI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publisher members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publisher_member",
+      "title": "Get Crossref DOI publisher member",
+      "description": "Fetch full details for one Crossref DOI publisher member by member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Crossref DOI publisher member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_publisher_members",
+      "title": "Search Crossref DOI publisher members",
+      "description": "Search and filter Crossref DOI publisher members by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/members/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for publisher members"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_doi_metadata",
+      "title": "Resolve scholarly DOI metadata",
+      "description": "Retrieve full authors, reference list, license, and abstract for a DOI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/{doi}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doi": {
+            "type": "string",
+            "description": "URL-encoded DOI e.g. 10.1038/nature12373"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "doi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_journal_articles",
+      "title": "List articles in academic journal",
+      "description": "Fetch latest published DOIs inside a specific peer-reviewed journal ISSN.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/journals/{issn}/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issn": {
+            "type": "string",
+            "description": "Journal 8-digit ISSN"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Max records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "issn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_doi_agency",
+      "title": "Check DOI registration agency",
+      "description": "Verify whether a DOI is registered with Crossref, DataCite, or mEDRA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/{doi}/agency"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doi": {
+            "type": "string",
+            "description": "Target DOI identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "doi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_funder_publications",
+      "title": "List works funded by grant agency",
+      "description": "Retrieve scholarly DOIs acknowledging a specific Crossref Funder Registry ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/funders/{funder_id}/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "funder_id": {
+            "type": "string",
+            "description": "Crossref Funder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crossref.org",
+        "required": [
+          "funder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

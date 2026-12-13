@@ -19,8 +19,9 @@ const (
 	DefaultCodexTokenURL = "https://auth.openai.com/oauth/token"
 	// DefaultCodexResponsesURL is OpenAI's ChatGPT Codex Responses backend endpoint.
 	DefaultCodexResponsesURL = "https://chatgpt.com/backend-api/codex/responses"
-	codexOriginatorHeader    = "codex_cli_rs"
-	codexOpenAIBetaHeader    = "responses=experimental"
+	// DefaultCodexOriginator identifies this gateway transparently rather than impersonating a first-party CLI.
+	DefaultCodexOriginator = "futureagi-gateway"
+	codexOpenAIBetaHeader  = "responses=experimental"
 )
 
 // DefaultCodexScopes returns the default OAuth scopes for Codex accounts.
@@ -28,9 +29,10 @@ func DefaultCodexScopes() []string {
 	return []string{"openid", "profile", "email", "offline_access"}
 }
 
-// DefaultCodexModels returns the default models available on Codex OAuth accounts.
+// DefaultCodexModels returns nil because Codex models must be discovered live
+// rather than seeded from a hard-coded static catalog.
 func DefaultCodexModels() []string {
-	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex"}
+	return nil
 }
 
 // PKCEPair holds a RFC 7636 S256 code verifier and challenge.
@@ -58,12 +60,13 @@ func GeneratePKCE() (PKCEPair, error) {
 
 // CodexAuthorizeParams configures an OpenAI Codex OAuth PKCE authorization URL.
 type CodexAuthorizeParams struct {
-	AuthorizeURL  string
-	ClientID      string
-	RedirectURI   string
-	State         string
-	CodeChallenge string
-	Scopes        []string
+	AuthorizeURL   string
+	ClientID       string
+	RedirectURI    string
+	State          string
+	CodeChallenge  string
+	Scopes         []string
+	SimplifiedFlow bool
 }
 
 // BuildCodexAuthorizeURL builds an RFC 7636 OAuth 2.0 authorization URL for Codex.
@@ -98,7 +101,9 @@ func BuildCodexAuthorizeURL(p CodexAuthorizeParams) (string, error) {
 	q.Set("code_challenge", strings.TrimSpace(p.CodeChallenge))
 	q.Set("code_challenge_method", "S256")
 	q.Set("id_token_add_organizations", "true")
-	q.Set("codex_cli_simplified_flow", "true")
+	if p.SimplifiedFlow {
+		q.Set("codex_cli_simplified_flow", "true")
+	}
 	parsed.RawQuery = q.Encode()
 	return parsed.String(), nil
 }
@@ -143,15 +148,26 @@ func ExtractChatGPTAccountID(jwtToken string) string {
 	return ""
 }
 
-// ApplyCodexUpstreamHeaders sets the required Authorization and ChatGPT Codex headers on req.
+// ApplyCodexUpstreamHeaders sets the required Authorization and ChatGPT Codex headers on req
+// using DefaultCodexOriginator.
 func ApplyCodexUpstreamHeaders(req *http.Request, accessToken, chatGPTAccountID string) {
+	ApplyCodexUpstreamHeadersWithOriginator(req, accessToken, chatGPTAccountID, DefaultCodexOriginator)
+}
+
+// ApplyCodexUpstreamHeadersWithOriginator sets Authorization, originator, OpenAI-Beta,
+// and optional chatgpt-account-id headers on req.
+func ApplyCodexUpstreamHeadersWithOriginator(req *http.Request, accessToken, chatGPTAccountID, originator string) {
 	if req == nil {
 		return
 	}
 	if tok := strings.TrimSpace(accessToken); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	req.Header.Set("originator", codexOriginatorHeader)
+	orig := strings.TrimSpace(originator)
+	if orig == "" {
+		orig = DefaultCodexOriginator
+	}
+	req.Header.Set("originator", orig)
 	req.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
 	if acctID := strings.TrimSpace(chatGPTAccountID); acctID != "" {
 		req.Header.Set("chatgpt-account-id", acctID)

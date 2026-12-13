@@ -101,7 +101,7 @@ describe("KeyCard provider validation error surfacing", () => {
       onKeySaved,
     });
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("API Key");
     fireEvent.focus(input);
     fireEvent.change(input, {
       target: { value: "invalid-openai-key-sample" },
@@ -120,5 +120,25 @@ describe("KeyCard provider validation error surfacing", () => {
     expect(await screen.findByText(rejectionMessage)).toBeTruthy();
     expect(onKeySaved).not.toHaveBeenCalled();
     expect(screen.queryByTestId("icon-gg-check-o")).toBeNull();
+  });
+
+  it("renders 'Not verified' without a green checkmark when verification_status is not_verified", () => {
+    renderCard({
+      data: {
+        provider: "openai",
+        display_name: "OpenAI",
+        hasKey: true,
+        maskedKey: "sk-****1234",
+        verification_status: "not_verified",
+        type: "string",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    expect(screen.getByTestId("key-not-verified-badge")).toHaveTextContent(
+      "Not verified",
+    );
+    expect(screen.queryByTestId("key-verified-check")).toBeNull();
   });
 });

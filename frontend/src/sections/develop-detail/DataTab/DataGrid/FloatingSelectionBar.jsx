@@ -180,7 +180,7 @@ function CompactSelectionBar({ children, docked }) {
         aria-label="More selection actions"
         aria-haspopup="menu"
         aria-expanded={menu ? "true" : undefined}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         onClick={openMenu}
         sx={{ order: 1, flexShrink: 0, ml: "auto", color: "text.secondary" }}
       >

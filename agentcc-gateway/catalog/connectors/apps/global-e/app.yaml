@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "global-e"
+version: "1.0.0"
+name: "Global-e"
+description: "Cross-border DTC ecommerce platform managing localized pricing, landed duties, and global orders."
+vendor:
+  name: "Global-e"
+  domains:
+    - "global-e.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "cross-border-commerce"
+  - "international-retail"
+  - "ecommerce"
+tags:
+  - "cross-border"
+  - "duties-taxes"
+  - "localized-checkout"
+  - "ecommerce"
+docsUrl: "https://developer.global-e.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.global-e.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

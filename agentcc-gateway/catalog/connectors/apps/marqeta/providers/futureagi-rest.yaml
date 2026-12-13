@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "marqeta"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/marqeta/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Marqeta API key"
+      help: "API credential from your Marqeta developer settings."
+      helpUrl: "https://www.marqeta.com/docs/core-api/introduction"
+    - in: "header"
+      name: "X-Marqeta-API-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "marqeta.com"
+      hostMatch: "subdomain"
+      placeholder: "https://api.marqeta.com"
+      label: "Marqeta API URL"
+      help: "Your Marqeta API base URL, e.g. https://api.marqeta.com."
+      helpUrl: "https://www.marqeta.com/docs/core-api/introduction"
+  verify:
+    tool: "list_marqeta_cardholders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.marqeta.com/docs/core-api/introduction"
+    format: "openapi-3"
+    sha256: "52882815db659c1d2979e8809e08f8d5d211e3a68d483bdcdb6aa9864bca397a"
+    licence: "Vendor API specification at marqeta.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.marqeta.com/docs/core-api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

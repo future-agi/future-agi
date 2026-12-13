@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tidb-cloud"
+version: "1.0.0"
+name: "TiDB Cloud"
+description: "Manage TiDB Cloud distributed SQL clusters, serverless branches, changefeeds, and backup tasks."
+vendor:
+  name: "PingCAP"
+  domains:
+    - "pingcap.com"
+    - "tidbcloud.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "distributed-sql"
+  - "mysql-compatible"
+  - "databases"
+tags:
+  - "tidb"
+  - "htap"
+  - "serverless"
+  - "sql"
+docsUrl: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

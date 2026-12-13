@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kapwing-mcp"
+version: "1.0.0"
+name: "Kapwing MCP"
+description: "Auto-caption, resize, dub, and export collaborative social video edits on Kapwing MCP."
+vendor:
+  name: "Kapwing"
+  domains:
+    - "kapwing.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "video-editing"
+  - "subtitles"
+  - "mcp"
+tags:
+  - "kapwing"
+  - "clips"
+  - "social-video"
+  - "mcp"
+docsUrl: "https://www.kapwing.com/developers"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.kapwing.com/developers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

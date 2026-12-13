@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "pardot"
+version: "1.0.0"
+name: "Account Engagement (Pardot)"
+description: "B2B marketing automation managing prospects, drip lists, form handlers, and email sends."
+vendor:
+  name: "Salesforce"
+  domains:
+    - "pardot.com"
+    - "salesforce.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketing-automation"
+  - "b2b-marketing"
+  - "lead-nurture"
+tags:
+  - "pardot"
+  - "prospects"
+  - "engagement-studio"
+  - "forms"
+docsUrl: "https://developer.salesforce.com/docs/marketing/pardot/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.salesforce.com/docs/marketing/pardot/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

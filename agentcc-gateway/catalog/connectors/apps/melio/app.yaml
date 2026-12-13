@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "melio"
+version: "1.0.0"
+name: "Melio"
+description: "SMB accounts payable and B2B bill payment platform allowing ACH, check, and card vendor payouts."
+vendor:
+  name: "Melio"
+  domains:
+    - "meliopayments.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "b2b-payments"
+  - "smb"
+tags:
+  - "melio"
+  - "vendor-bills"
+  - "ach"
+  - "checks"
+docsUrl: "https://docs.meliopayments.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.meliopayments.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

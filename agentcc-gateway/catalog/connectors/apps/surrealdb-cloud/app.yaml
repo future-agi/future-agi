@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "surrealdb-cloud"
+version: "1.0.0"
+name: "SurrealDB Cloud"
+description: "Provision SurrealDB Cloud multi-model database instances, backups, namespaces, and SurrealQL."
+vendor:
+  name: "SurrealDB"
+  domains:
+    - "surrealdb.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "multi-model"
+  - "graph-db"
+  - "databases"
+tags:
+  - "surrealdb"
+  - "surrealql"
+  - "document"
+  - "graph"
+docsUrl: "https://surrealdb.com/docs/cloud"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://surrealdb.com/docs/cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

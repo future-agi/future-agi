@@ -1,0 +1,71 @@
+schema: "connector-manifest/v1#provider"
+app: "coder-workspaces"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/coder-workspaces/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Coder-Session-Token"
+      secret: true
+      label: "Coder API key"
+      help: "API credential from your Coder developer settings."
+      helpUrl: "https://coder.com/docs/reference/api"
+    - in: "header"
+      name: "X-Coder-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "coder.com"
+      hostMatch: "self_hosted"
+      placeholder: "https://coder.your-company.com"
+      label: "Coder deployment URL"
+      help: "Your self-hosted Coder deployment URL, e.g. https://coder.your-company.com."
+      helpUrl: "https://coder.com/docs/reference/api"
+  verify:
+    tool: "list_coder_workspaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://coder.com/docs/reference/api"
+    format: "openapi-3"
+    sha256: "9f1484f5a005d19d7eb8cf344f74b23a7d4dd192efdf8b2e6436749422003a77"
+    licence: "Vendor API specification at coder.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://coder.com/docs/reference/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -438,7 +438,20 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
       { colId: "trace_id", hide: true },
     ];
     expect(viewConfig().display.columnState).toEqual(expected);
-    await editCustomRange();
+    fireEvent.click(screen.getByRole("button", { name: "More view actions" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Custom range" }),
+    );
+    fireEvent.change(screen.getByLabelText("Start Date"), {
+      target: { value: "2026-09-02" },
+    });
+    fireEvent.change(screen.getByLabelText("End Date"), {
+      target: { value: "2026-09-12" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(viewConfig().display.dateFilter.dateFilter).toEqual(newRange),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
     expect(
       harness.updateSavedView.mock.calls.at(-1)[0].config.display.columnState,

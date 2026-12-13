@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flowroute"
+version: "1.0.0"
+name: "Flowroute"
+description: "Direct-to-carrier SIP trunking, E911, and programmable MMS/SMS messaging API."
+vendor:
+  name: "BCM One"
+  domains:
+    - "flowroute.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "sip-trunking"
+  - "telecom"
+  - "messaging"
+tags:
+  - "sip-trunks"
+  - "e911"
+  - "sms"
+  - "dids"
+docsUrl: "https://developer.flowroute.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.flowroute.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

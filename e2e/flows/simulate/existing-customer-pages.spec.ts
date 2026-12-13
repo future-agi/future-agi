@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { backdateToExistingCustomer } from '../../lib/existing-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { test as signInTest, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { test as signInTest, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import type { UserInfo } from '../../lib/provisioning';
 import { seedAgentTypeLists, type SimulateListRow } from '../../lib/simulate-seed';
 import { exactPath } from '../../lib/url';
@@ -25,7 +25,7 @@ const SIMULATE_MENU = ['Environment', 'Epochs', 'Scenarios', 'Run Simulation'];
 // Menu destinations and titles from Scenarios.jsx and RunTests.jsx; list paths from utils/axios.js.
 const LEGACY_PAGES = [
   { item: 'Scenarios', path: `${SIMULATE}/scenarios`, title: 'Scenarios', list: '/simulate/scenarios/', key: 'scenario' },
-  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Tests | Dashboard', list: '/simulate/run-tests/', key: 'run' },
+  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Simulation | Future AGI', list: '/simulate/run-tests/', key: 'run' },
 ] as const;
 
 async function checkAgentTypeFilters(

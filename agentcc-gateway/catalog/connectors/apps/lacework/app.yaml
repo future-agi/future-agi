@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lacework"
+version: "1.0.0"
+name: "Lacework FortiCNAPP"
+description: "Cloud security platform using Polygraph anomaly detection and agent-based runtime defense."
+vendor:
+  name: "Fortinet"
+  domains:
+    - "lacework.com"
+    - "lacework.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cnapp"
+  - "cspm"
+  - "security"
+tags:
+  - "lacework"
+  - "forticnapp"
+  - "polygraph"
+  - "runtime"
+docsUrl: "https://docs.lacework.net/api/v2/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.lacework.net/api/v2/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

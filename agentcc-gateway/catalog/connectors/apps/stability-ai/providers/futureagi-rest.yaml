@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "stability-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/stability-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Stability AI API key"
+      help: "API credential from your Stability AI developer settings."
+      helpUrl: "https://platform.stability.ai/docs/api-reference"
+  verify:
+    tool: "list_sd_generations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://platform.stability.ai/docs/api-reference"
+    format: "openapi-3"
+    sha256: "90e2d8b17e227db84f562fe78687f297d06851012e230f32b21230e5db6dbeed"
+    licence: "Vendor API specification at stability.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://platform.stability.ai/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

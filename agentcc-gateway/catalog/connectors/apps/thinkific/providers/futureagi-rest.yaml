@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "thinkific"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/thinkific/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Thinkific API key"
+      help: "API credential from your Thinkific developer settings."
+      helpUrl: "https://developers.thinkific.com/api/api-documentation/"
+  verify:
+    tool: "list_th_courses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.thinkific.com/api/api-documentation/"
+    format: "openapi-3"
+    sha256: "ff8f2a91bee9c440f7cc463f2a922d799c464eb02a6c7860e8f24d8836c0f4fc"
+    licence: "Vendor API specification at thinkific.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.thinkific.com/api/api-documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

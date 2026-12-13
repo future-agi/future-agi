@@ -61,7 +61,7 @@ export default function AccountPoolsAnalyticsTab({ onInspectLogs }) {
           <TableBody>
             {byAccount.map((row) => (
               <TableRow key={row.account_pool_id}>
-                <TableCell>{row.label || row.account_pool_id}</TableCell>
+                <TableCell>{row.label || "Connected account"}</TableCell>
                 <TableCell>{row.provider}</TableCell>
                 <TableCell align="right">{row.requests}</TableCell>
                 <TableCell align="right">{row.tokens}</TableCell>
@@ -84,7 +84,7 @@ export default function AccountPoolsAnalyticsTab({ onInspectLogs }) {
           <TableBody>
             {byUser.map((row) => (
               <TableRow key={row.user_id}>
-                <TableCell>{row.email || row.name || row.user_id}</TableCell>
+                <TableCell>{row.email || row.name || (row.user_id === "unattributed" ? "Unattributed" : "Workspace member")}</TableCell>
                 <TableCell align="right">{row.requests}</TableCell>
                 <TableCell align="right">{row.tokens}</TableCell>
                 <TableCell align="right">${Number(row.cost_usd || 0).toFixed(4)}</TableCell>
@@ -103,7 +103,7 @@ export default function AccountPoolsAnalyticsTab({ onInspectLogs }) {
           <TableBody>
             {byApiKey.map((row) => (
               <TableRow key={row.api_key_id}>
-                <TableCell>{row.name || row.api_key_id}</TableCell>
+                <TableCell>{row.name || row.key_prefix || (row.api_key_id === "unattributed" ? "Unattributed" : "API key")}</TableCell>
                 <TableCell align="right">{row.requests}</TableCell>
                 <TableCell align="right">{row.tokens}</TableCell>
                 <TableCell align="right">${Number(row.cost_usd || 0).toFixed(4)}</TableCell>

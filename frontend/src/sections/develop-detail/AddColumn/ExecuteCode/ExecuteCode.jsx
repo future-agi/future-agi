@@ -1,9 +1,9 @@
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import React from "react";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
 import { useExecuteCodeStore } from "../../states";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { CODE_COLUMNS_DISABLED_REASON } from "./codeDisabled";
 
 const RIGHT_DRAWER_CONTENT_FITS_PHONE = {
@@ -67,13 +67,12 @@ const ExecuteCode = () => {
     setOpenExecuteCode(false);
   };
 
-  const covered = useDrawerCovered(Boolean(openExecuteCode));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={Boolean(openExecuteCode)}
       // On a phone no wider than the screen and starting at its left edge.
-      sx={{ ...RIGHT_DRAWER_CONTENT_FITS_PHONE, ...coveredDrawerSx(covered) }}
+      sx={RIGHT_DRAWER_CONTENT_FITS_PHONE}
       onClose={onClose}
       variant="persistent"
       PaperProps={{
@@ -82,8 +81,6 @@ const ExecuteCode = () => {
           position: "fixed",
           // Below md above the app's top bar, so the title and Close show.
           zIndex: (theme) => ({ xs: theme.zIndex.appBar + 2, md: 2 }),
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -93,7 +90,7 @@ const ExecuteCode = () => {
       }}
     >
       <ExecuteCodeChild onClose={onClose} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

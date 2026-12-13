@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "adroll"
+version: "1.0.0"
+name: "AdRoll"
+description: "Ecommerce retargeting and brand display advertising platform managing campaigns and segments."
+vendor:
+  name: "NextRoll"
+  domains:
+    - "adroll.com"
+    - "nextroll.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retargeting"
+  - "display-ads"
+  - "ecommerce-marketing"
+tags:
+  - "retargeting"
+  - "nextroll"
+  - "adgroups"
+  - "display"
+docsUrl: "https://developers.nextroll.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.nextroll.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

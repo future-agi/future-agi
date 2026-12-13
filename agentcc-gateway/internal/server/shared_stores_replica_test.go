@@ -22,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/tenancy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -65,6 +66,7 @@ func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.
 
 	keys := auth.NewKeyStore(cfg.Auth)
 	orgs := tenant.NewStore()
+	orgs.Set("alpha", &tenant.OrgConfig{})
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +79,11 @@ func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.
 		srv = New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), orgs, nil)
 	}
 	srv.ready.Store(true)
+	if m := srv.MCP(); m != nil {
+		mgr := tenancy.New(tenancy.Options{Store: srv.TenantStore, MCP: cfg.MCP, Deps: m.Deps, Adopt: m.StaticClients, Publish: m.SetStaticClient})
+		m.SetTenancy(mgr)
+		t.Cleanup(func() { _ = mgr.Close(context.Background()) })
+	}
 
 	var stopOnce sync.Once
 	var stopErr error
@@ -185,7 +192,7 @@ func TestSharedStoresHTTP_UnavailableReturns503AndNotFoundUsesFixedText(t *testi
 	unavailSrv, _ := newSharedStoreReplica(t, upstream.URL, nil, "test:unavail:")
 	unavailAsync := async.NewRedisStore(nil, "test:unavail:async:")
 	unavailSrv.handlers.asyncStore = unavailAsync
-	unavailSrv.handlers.asyncWorker = async.NewWorker(unavailAsync, nil, 1)
+	unavailSrv.handlers.asyncWorker = async.NewWorker(unavailAsync, async.WorkerConfig{MaxWorkers: 1})
 	unavailSrv.handlers.fileStore = files.NewRedisStore(nil, "test:unavail:files:")
 	unavailSrv.handlers.responsesStore = responses.NewRedisStore(nil, "test:unavail:responses:", time.Hour)
 
@@ -461,9 +468,9 @@ func TestSharedStores_CrossReplicaAndRestartHTTP(t *testing.T) {
 	if wMCPListB.Code != http.StatusOK {
 		t.Fatalf("MCP tools/list on B: %d %s", wMCPListB.Code, wMCPListB.Body.String())
 	}
-	wMCPStatusB := doReplicaHTTP(replicaB, http.MethodGet, "/-/mcp/status", replicaAdminToken, nil, nil)
-	if wMCPStatusB.Code != http.StatusOK || !strings.Contains(wMCPStatusB.Body.String(), `"sessions":1`) {
-		t.Fatalf("MCP status on B: %d %s", wMCPStatusB.Code, wMCPStatusB.Body.String())
+	wMCPStatusB := doReplicaHTTP(replicaB, http.MethodGet, "/-/mcp/status?org_id=alpha", replicaAdminToken, nil, nil)
+	if wMCPStatusB.Code != http.StatusOK || replicaB.mcp.SessionCount() != 1 {
+		t.Fatalf("MCP status on B: %d %s (sessions=%d)", wMCPStatusB.Code, wMCPStatusB.Body.String(), replicaB.mcp.SessionCount())
 	}
 
 	// --- 6. Queued async takeover after replica A's worker stops (non-bearer auth re-binding on B) ---
@@ -575,7 +582,7 @@ func TestSharedStores_CrossReplicaAndRestartHTTP(t *testing.T) {
 	}
 }
 
-func TestSharedStores_BootDuringRedisOutageFailsClosedAndReportsNotReady(t *testing.T) {
+func TestSharedStores_BootDuringRedisOutageFailsClosedAndStaysReadyWithRedisDegraded(t *testing.T) {
 	resilient, connected, err := redisstate.NewResilientClient(redisstate.Config{
 		Address: "127.0.0.1:1",
 		Timeout: 100 * time.Millisecond,
@@ -590,10 +597,26 @@ func TestSharedStores_BootDuringRedisOutageFailsClosedAndReportsNotReady(t *test
 
 	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", resilient, "agentcc:outage-test:")
 
-	// /readyz must fail closed with 503 while Redis is unavailable.
+	// Right after boot /readyz answers 503 while the delegated nonce epoch warms
+	// up, Redis or not; that 503 still wins over the Redis report.
+	if w := doReplicaHTTP(srv, http.MethodGet, "/readyz", "", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "delegated nonce epoch warming") {
+		t.Fatalf("/readyz while warming during a Redis outage = %d %s, want 503 delegated nonce epoch warming", w.Code, w.Body.String())
+	}
+	srv.delegated = auth.NewEnvelopeVerifier(srv.cfg.Admin.Token, time.Now().Add(-time.Minute))
+
+	// /readyz is the readiness probe for every replica, and they all share this
+	// Redis: an outage must not take the pods out of service. Once warm it
+	// stays 200 and reports Redis as degraded while the circuit breaker is open.
 	wReady := doReplicaHTTP(srv, http.MethodGet, "/readyz", "", nil, nil)
-	if wReady.Code != http.StatusServiceUnavailable || !strings.Contains(wReady.Body.String(), "redis_unavailable") {
-		t.Fatalf("/readyz during Redis outage = %d %s, want 503 redis_unavailable", wReady.Code, wReady.Body.String())
+	var ready struct {
+		Status string `json:"status"`
+		Redis  string `json:"redis"`
+	}
+	if err := json.Unmarshal(wReady.Body.Bytes(), &ready); err != nil {
+		t.Fatalf("/readyz during Redis outage: body %q is not JSON: %v", wReady.Body.String(), err)
+	}
+	if wReady.Code != http.StatusOK || ready.Status != "ready" || ready.Redis != "degraded" {
+		t.Fatalf("/readyz during Redis outage = %d %s, want 200 with status ready and redis degraded", wReady.Code, wReady.Body.String())
 	}
 
 	// File upload must fail closed with 503 rather than writing to private memory.

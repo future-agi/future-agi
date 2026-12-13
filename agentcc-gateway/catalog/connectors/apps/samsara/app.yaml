@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "samsara"
+version: "1.0.0"
+name: "Samsara"
+description: "Monitor commercial fleet GPS telematics, ELD HOS logs, AI dashcams, and reefer sensors on Samsara."
+vendor:
+  name: "Samsara"
+  domains:
+    - "samsara.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fleet"
+  - "telematics"
+  - "iot-logistics"
+tags:
+  - "samsara"
+  - "eld"
+  - "dashcams"
+  - "hos"
+docsUrl: "https://developers.samsara.com/reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.samsara.com/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

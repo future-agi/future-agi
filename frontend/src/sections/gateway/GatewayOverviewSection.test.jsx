@@ -88,4 +88,20 @@ describe("GatewayOverviewSection", () => {
     );
     expect(QUICKSTART_GATEWAY.snippets[0].code).toContain("sk-agentcc-");
   });
+
+  it("honors AGENTCC_GATEWAY_PORT from runtime config for self-hosted quickstart URLs", () => {
+    vi.stubGlobal("__FUTURE_AGI_CONFIG__", { AGENTCC_GATEWAY_PORT: "28090" });
+    try {
+      expect(resolveGatewayQuickstartUrl("", { isCloud: false })).toMatch(
+        /^https?:\/\/.+:28090\/v1$/,
+      );
+      expect(
+        resolveGatewayQuickstartUrl("http://localhost:8090/v1", {
+          isCloud: false,
+        }),
+      ).toMatch(/^https?:\/\/.+:28090\/v1$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

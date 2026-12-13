@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-rds"
+version: "1.0.0"
+name: "Amazon RDS"
+description: "Manage Amazon RDS managed relational DB instances, snapshots, parameter groups, and RDS Proxies."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "relational-db"
+  - "aws"
+  - "databases"
+tags:
+  - "aws"
+  - "rds"
+  - "postgres"
+  - "mysql"
+docsUrl: "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

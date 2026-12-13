@@ -158,6 +158,7 @@ export default function CheckForm({
           {fields.map((field) => (
             <CheckField
               key={field.key}
+              checkName={checkName || meta?.name}
               field={field}
               value={values.fields?.[field.key]}
               stored={Boolean(values.storedSecrets?.[field.key])}

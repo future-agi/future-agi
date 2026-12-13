@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.malbek.io/",
+    "sha256": "b5a1396af35e1d557412b0217bff214ba603198184933cbc64144cddeb5cf642"
+  },
+  "tools": [
+    {
+      "name": "list_malbek_contracts",
+      "title": "List Malbek CLM malbek contracts",
+      "description": "Retrieve a paginated list of malbek contracts from Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Review/Signature/Executed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum malbek contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_malbek_contract",
+      "title": "Get Malbek CLM malbek contract",
+      "description": "Fetch full details for one Malbek CLM malbek contract by malbek_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/{malbek_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Review/Signature/Executed"
+          },
+          "malbek_contract_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_malbek_contracts",
+      "title": "Search Malbek CLM malbek contracts",
+      "description": "Search and filter Malbek CLM malbek contracts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Review/Signature/Executed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for malbek contracts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_malbek_contract",
+      "title": "Create Malbek CLM malbek contract",
+      "description": "Create a new malbek contract record in Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Review/Signature/Executed"
+          },
+          "title": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "contract_type": {
+            "type": "string",
+            "description": "NDA/MSA/Vendor/Partner"
+          },
+          "counterparty_name": {
+            "type": "string",
+            "description": "Counterparty entity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "title",
+          "contract_type",
+          "counterparty_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_malbek_contract",
+      "title": "Update Malbek CLM malbek contract",
+      "description": "Update fields on an existing Malbek CLM malbek contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contracts/{malbek_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Review/Signature/Executed"
+          },
+          "malbek_contract_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek contract identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "contract_type": {
+            "type": "string",
+            "description": "NDA/MSA/Vendor/Partner"
+          },
+          "counterparty_name": {
+            "type": "string",
+            "description": "Counterparty entity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_malbek_requests",
+      "title": "List Malbek CLM malbek requests",
+      "description": "Retrieve a paginated list of malbek requests from Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/InProgress/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum malbek requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_malbek_request",
+      "title": "Get Malbek CLM malbek request",
+      "description": "Fetch full details for one Malbek CLM malbek request by malbek_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests/{malbek_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/InProgress/Completed"
+          },
+          "malbek_request_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_malbek_request",
+      "title": "Create Malbek CLM malbek request",
+      "description": "Create a new malbek request record in Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/InProgress/Completed"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "NewContract/Amendment/Renewal"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Requester email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "request_type",
+          "requester_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_malbek_request",
+      "title": "Update Malbek CLM malbek request",
+      "description": "Update fields on an existing Malbek CLM malbek request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/requests/{malbek_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/InProgress/Completed"
+          },
+          "malbek_request_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek request identifier"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "NewContract/Amendment/Renewal"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Requester email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_malbek_clauses",
+      "title": "List Malbek CLM malbek clauses",
+      "description": "Retrieve a paginated list of malbek clauses from Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum malbek clauses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_malbek_clause",
+      "title": "Get Malbek CLM malbek clause",
+      "description": "Fetch full details for one Malbek CLM malbek clause by malbek_clause_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clauses/{malbek_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "malbek_clause_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek clause identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_malbek_clause",
+      "title": "Create Malbek CLM malbek clause",
+      "description": "Create a new malbek clause record in Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Clause name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Legal topic"
+          },
+          "content": {
+            "type": "string",
+            "description": "Standard clause body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "name",
+          "category",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_malbek_clause",
+      "title": "Delete Malbek CLM malbek clause",
+      "description": "Permanently delete a malbek clause from Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clauses/{malbek_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "malbek_clause_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek clause identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_malbek_amendments",
+      "title": "List Malbek CLM malbek amendments",
+      "description": "Retrieve a paginated list of malbek amendments from Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/amendments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum malbek amendments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_malbek_amendment",
+      "title": "Get Malbek CLM malbek amendment",
+      "description": "Fetch full details for one Malbek CLM malbek amendment by malbek_amendment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/amendments/{malbek_amendment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "malbek_amendment_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek amendment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_amendment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_malbek_amendment",
+      "title": "Create Malbek CLM malbek amendment",
+      "description": "Create a new malbek amendment record in Malbek CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/amendments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_contract_id": {
+            "type": "string",
+            "description": "Parent contract UUID"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Amendment summary"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "parent_contract_id",
+          "summary",
+          "effective_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_malbek_amendment",
+      "title": "Update Malbek CLM malbek amendment",
+      "description": "Update fields on an existing Malbek CLM malbek amendment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/amendments/{malbek_amendment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "malbek_amendment_id": {
+            "type": "string",
+            "description": "Malbek CLM malbek amendment identifier"
+          },
+          "parent_contract_id": {
+            "type": "string",
+            "description": "Parent contract UUID"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Amendment summary"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "malbek_amendment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_malbek_bek_ai",
+      "title": "Run Malbek Bek AI Clause Review",
+      "description": "Extract risk score and non-standard clause alerts from a contract draft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts/{contract_id}/ai-insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Malbek contract UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "route_malbek_approval",
+      "title": "Submit Malbek Contract Approval",
+      "description": "Route a negotiated Malbek contract to finance and legal approvers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts/{contract_id}/approvals/route"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Malbek contract UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.malbek.io",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

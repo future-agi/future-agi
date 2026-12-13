@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "censys"
+version: "1.0.0"
+name: "Censys"
+description: "External attack surface intelligence indexing global internet hosts and X.509 certificates."
+vendor:
+  name: "Censys"
+  domains:
+    - "censys.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "asm"
+  - "threat-intel"
+  - "security"
+tags:
+  - "censys"
+  - "internet-scan"
+  - "certificates"
+  - "easm"
+docsUrl: "https://search.censys.io/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://search.censys.io/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

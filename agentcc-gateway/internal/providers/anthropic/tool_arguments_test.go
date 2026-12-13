@@ -72,7 +72,7 @@ func TestChatCompletion_ReplayToolArguments(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(anthropicResponse{
 					ID: "msg_replay", Type: "message", Role: "assistant", Model: "test-model",
 					Content:    []anthropicContentBlock{{Type: "text", Text: "Both tools completed."}},
-					StopReason: "end_turn", Usage: anthropicUsage{InputTokens: 20, OutputTokens: 5},
+					StopReason: "end_turn", Usage: &anthropicUsage{InputTokens: usageCount(20), OutputTokens: usageCount(5)},
 				})
 			}))
 			defer server.Close()

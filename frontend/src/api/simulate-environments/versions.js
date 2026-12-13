@@ -1315,6 +1315,13 @@ export function useDecideChanges(envId) {
       if (!isDesignEnvId(envId))
         queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
     },
+    onError: (error) => {
+      if (isDesignEnvId(envId)) return;
+      // The write may have landed even though the reply didn't; show what the server holds.
+      queryClient.invalidateQueries({ queryKey: draftReviewKey(envId) });
+      if (["draft_changed", "draft_busy"].includes(error?.error))
+        queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+    },
   });
 }
 

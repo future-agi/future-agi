@@ -1,0 +1,90 @@
+# FutureAGI's own Spotify connector: the agentcc-connectors runtime serves
+# these tools over MCP and calls the Spotify Web API (https://api.spotify.com/v1,
+# the spec's server) with each user's OAuth token, sent as a Bearer token.
+# The tools are generated from Spotify's own OpenAPI file, pinned by sha256,
+# and the curated overlay beside this file (providers/futureagi-rest/tools.yaml).
+#
+# Spotify's token endpoint accepts the Authorization Code with PKCE flow with
+# a client id and no secret. Apps in development mode serve at most five
+# Spotify users until Spotify approves an extension request.
+#
+# Spotify documents no revocation endpoint, so none is declared. It documents
+# no numeric rate limit (a rolling 30 second window), so none is declared.
+schema: "connector-manifest/v1#provider"
+app: spotify
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://developer.spotify.com/documentation/web-api
+transport:
+  kind: http
+  url: "https://{connectorsHost}/spotify/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://accounts.spotify.com/authorize
+    tokenUrl: https://accounts.spotify.com/api/token
+    scopes:
+      - user-read-private
+      - user-library-read
+      - user-top-read
+      - playlist-read-private
+      - user-read-playback-state
+      - user-read-currently-playing
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    refresh: { supported: true, rotates: true }
+    registration: [preregistered]
+    review:
+      program: spotify_extended_quota
+      leadTime: P6W
+      source: https://developer.spotify.com/documentation/web-api/concepts/quota-modes
+  verify: { tool: get_profile }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+retry: { "on": [429], honorRetryAfter: true }
+pricing: { model: free }
+upstream:
+  spec:
+    url: https://developer.spotify.com/reference/web-api/open-api-schema.yaml
+    format: openapi-3
+    sha256: 2d888d731358ae8a97126ffd4117d257305943f06721734abe9af24962bf38c3
+    licence: Spotify Developer Terms (spec published for use with the Web API)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.oauth2.authorizeUrl
+    url: https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://developer.spotify.com/documentation/web-api/concepts/scopes
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.refresh
+    url: https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://developer.spotify.com/documentation/web-api/concepts/apps
+    fetchedAt: 2026-11-20
+  - fact: retry
+    url: https://developer.spotify.com/documentation/web-api/concepts/rate-limits
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude, oss: exclude }

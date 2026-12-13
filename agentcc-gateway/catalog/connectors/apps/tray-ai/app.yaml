@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tray-ai"
+version: "1.0.0"
+name: "Tray.ai"
+description: "Composable enterprise iPaaS orchestrating workflows, projects, and solutions."
+vendor:
+  name: "Tray.ai"
+  domains:
+    - "tray.ai"
+    - "tray.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ipaas"
+  - "workflow-automation"
+  - "ai-automation"
+tags:
+  - "tray"
+  - "merlin"
+  - "ipaas"
+  - "workflows"
+docsUrl: "https://tray.ai/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tray.ai/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

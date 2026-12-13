@@ -427,7 +427,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind,
         label: `Session ${name} ↗`,
-        icon: "mdi:forum-outline",
+        icon: "solar:chat-round-line-linear",
         link: true,
         tooltip: `${source.project_name ?? "Session"} · ${name}${
           source.expired
@@ -442,7 +442,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind: "trace",
         label: `Trace ${short(source.trace_id)} ↗`,
-        icon: "mdi:transit-connection-variant",
+        icon: "solar:branching-paths-up-linear",
         link: Boolean(source.trace_id),
         tooltip: `${source.trace_id ?? "Trace"}${
           source.expired
@@ -457,7 +457,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind,
         label: `File ${file}${line ? ` · line ${line}` : ""}`,
-        icon: "mdi:file-delimited-outline",
+        icon: "solar:document-linear",
         link: false,
         tooltip: `${file}${line ? ` · line ${line}` : ""}`,
         copy: file,
@@ -478,7 +478,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind,
         label: source.label || "Copied",
-        icon: "mdi:content-copy",
+        icon: "solar:copy-linear",
         link: Boolean(source.dataset_id),
         tooltip: "Open the source row",
         copy: source.label ?? null,
@@ -487,7 +487,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind,
         label: "Manual",
-        icon: "mdi:account-edit-outline",
+        icon: "solar:user-check-linear",
         link: false,
         tooltip: "Added by hand",
         copy: null,
@@ -496,7 +496,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind,
         label: "SDK",
-        icon: "mdi:code-braces",
+        icon: "solar:code-linear",
         link: false,
         tooltip: "Added from the SDK",
         copy: null,
@@ -505,7 +505,7 @@ export function sourceChip(source, { rowNumber } = {}) {
       return {
         kind,
         label: source.label || kind,
-        icon: "mdi:circle-small",
+        icon: "solar:record-circle-linear",
         link: false,
         tooltip: source.label || kind,
         copy: null,

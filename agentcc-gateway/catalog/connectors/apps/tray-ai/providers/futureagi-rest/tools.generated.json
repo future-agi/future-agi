@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://tray.ai/documentation",
+    "sha256": "9a51adcb59076bc28f441530df0442fda2d9fbcb28b72ff930b03ce8aad99b98"
+  },
+  "tools": [
+    {
+      "name": "list_tray_workflows",
+      "title": "List Tray.ai tray workflows",
+      "description": "Retrieve a paginated list of tray workflows from Tray.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tray workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tray_workflow",
+      "title": "Get Tray.ai tray workflow",
+      "description": "Fetch full details for one Tray.ai tray workflow by tray_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/workflows/{tray_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_workflow_id": {
+            "type": "string",
+            "description": "Tray.ai tray workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tray_workflow",
+      "title": "Create Tray.ai tray workflow",
+      "description": "Create a new tray workflow record in Tray.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Workflow title"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "title",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tray_workflow",
+      "title": "Update Tray.ai tray workflow",
+      "description": "Update fields on an existing Tray.ai tray workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/v1/workflows/{tray_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_workflow_id": {
+            "type": "string",
+            "description": "Tray.ai tray workflow identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Workflow title"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tray_workflow",
+      "title": "Delete Tray.ai tray workflow",
+      "description": "Permanently delete a tray workflow from Tray.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/core/v1/workflows/{tray_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_workflow_id": {
+            "type": "string",
+            "description": "Tray.ai tray workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tray_solutions",
+      "title": "List Tray.ai tray solutions",
+      "description": "Retrieve a paginated list of tray solutions from Tray.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tray solutions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tray_solution",
+      "title": "Get Tray.ai tray solution",
+      "description": "Fetch full details for one Tray.ai tray solution by tray_solution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/solutions/{tray_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_solution_id": {
+            "type": "string",
+            "description": "Tray.ai tray solution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tray_solution",
+      "title": "Create Tray.ai tray solution",
+      "description": "Create a new tray solution record in Tray.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v1/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Embedded solution title"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "title",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tray_solution",
+      "title": "Update Tray.ai tray solution",
+      "description": "Update fields on an existing Tray.ai tray solution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/v1/solutions/{tray_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_solution_id": {
+            "type": "string",
+            "description": "Tray.ai tray solution identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Embedded solution title"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tray_authentications",
+      "title": "List Tray.ai tray authentications",
+      "description": "Retrieve a paginated list of tray authentications from Tray.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/authentications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tray authentications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tray_authentication",
+      "title": "Get Tray.ai tray authentication",
+      "description": "Fetch full details for one Tray.ai tray authentication by tray_authentication_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/authentications/{tray_authentication_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_authentication_id": {
+            "type": "string",
+            "description": "Tray.ai tray authentication identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_authentication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tray_authentication",
+      "title": "Create Tray.ai tray authentication",
+      "description": "Create a new tray authentication record in Tray.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v1/authentications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Auth credential label"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Connector service slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "name",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tray_authentication",
+      "title": "Delete Tray.ai tray authentication",
+      "description": "Permanently delete a tray authentication from Tray.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/core/v1/authentications/{tray_authentication_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tray_authentication_id": {
+            "type": "string",
+            "description": "Tray.ai tray authentication identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "tray_authentication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_workflow_logs_tray",
+      "title": "List Tray.ai workflow logs tray",
+      "description": "Retrieve a paginated list of workflow logs tray from Tray.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/workflows/{workflow_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workflow logs tray per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workflow_log_tray",
+      "title": "Get Tray.ai workflow log tray",
+      "description": "Fetch full details for one Tray.ai workflow log tray by workflow_log_tray_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/workflows/{workflow_id}/logs/{workflow_log_tray_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "workflow_log_tray_id": {
+            "type": "string",
+            "description": "Tray.ai workflow log tray identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "workflow_id",
+          "workflow_log_tray_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_workflow_logs_tray",
+      "title": "Search Tray.ai workflow logs tray",
+      "description": "Search and filter Tray.ai workflow logs tray by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/workflows/{workflow_id}/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for workflow logs tray"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "workflow_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_tray_workflow",
+      "title": "Trigger Tray.ai workflow",
+      "description": "Invoke a webhook-triggered Tray.ai workflow with JSON payload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/v1/workflows/{workflow_id}/invoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Input JSON body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "workflow_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_tray_workflow",
+      "title": "Enable or disable Tray workflow",
+      "description": "Switch a Tray.ai workflow active state on or off.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/v1/workflows/{workflow_id}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tray.io",
+        "required": [
+          "workflow_id",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

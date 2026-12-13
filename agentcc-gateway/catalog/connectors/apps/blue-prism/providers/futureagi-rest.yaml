@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "blue-prism"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/blue-prism/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SS&C Blue Prism API key"
+      help: "API credential from your SS&C Blue Prism developer settings."
+      helpUrl: "https://bpdocs.blueprism.com"
+  verify:
+    tool: "list_bp_queues"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://bpdocs.blueprism.com"
+    format: "openapi-3"
+    sha256: "5ca88f4bce401bf751a2dba70f37b64e937b3db03a04a1fa63d3457716663032"
+    licence: "Vendor API specification at blueprism.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://bpdocs.blueprism.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import RerunScopeField from "../RerunScopeField";
 import { withRerunScope } from "../rerunScope";
@@ -34,7 +35,6 @@ import { transformDynamicColumnConfig } from "../common";
 import { savedApiCallForm } from "./savedApiCallForm";
 import { rerunResultToast } from "../rerunResult";
 import { apiCallFormOf, responsePathOffered } from "./responsePath";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const getDefaultValue = () => {
   return {
@@ -473,12 +473,10 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
     );
   }, [columnConfig, allColumns, initialData]);
 
-  const covered = useDrawerCovered(openAddColumnApiCall);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openAddColumnApiCall}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="temporary"
       PaperProps={{
@@ -489,8 +487,6 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 1300,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -512,7 +508,7 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

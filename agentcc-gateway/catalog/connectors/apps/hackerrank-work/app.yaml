@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hackerrank-work"
+version: "1.0.0"
+name: "HackerRank for Work"
+description: "Developer technical screening tests, live CodePair interviews, and scorecards."
+vendor:
+  name: "HackerRank"
+  domains:
+    - "hackerrank.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "technical-assessments"
+  - "developer-hiring"
+  - "coding-interviews"
+tags:
+  - "hackerrank"
+  - "assessments"
+  - "interviews"
+  - "coding"
+docsUrl: "https://www.hackerrank.com/work/apidocs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.hackerrank.com/work/apidocs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
