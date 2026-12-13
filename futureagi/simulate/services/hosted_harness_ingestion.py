@@ -318,7 +318,7 @@ def ingest_event_batch(
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
         attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            HostedHarnessAttempt.no_workspace_objects.select_for_update(of=("self",))
             .select_related("job")
             .get(id=attempt.id)
         )
@@ -378,7 +378,7 @@ def ingest_result_receipt(
         receipt_call_times(body["call"])
     with transaction.atomic():
         attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            HostedHarnessAttempt.no_workspace_objects.select_for_update(of=("self",))
             .select_related("job")
             .get(id=attempt.id)
         )
@@ -502,13 +502,27 @@ def ingest_result_receipt(
         _apply_receipt_to_call(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
-        update_execution_counts(attempt.job)
-        if replay_usage:
-            transaction.on_commit(lambda: replay_harness_usage(attempt))
         job = attempt.job
-    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+    update_execution_counts(job)
+    if replay_usage:
+        transaction.on_commit(lambda: replay_harness_usage(attempt))
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not metadata.get("policy_routed_seen"):
+        from simulate.models.hosted_harness import TaskSplit
+        from simulate.services.rl_runs import (
+            fail_fast_if_policy_not_routed,
+            mark_policy_routed_seen,
+            receipt_shows_policy_routed,
+        )
 
-    fail_fast_if_policy_not_routed(job)
+        if (
+            job.split == TaskSplit.TRAIN
+            and "policy_endpoint" in metadata
+            and receipt_shows_policy_routed(body)
+        ):
+            mark_policy_routed_seen(job)
+        else:
+            fail_fast_if_policy_not_routed(job, remember_routed=True)
     return receipt, True
 
 
