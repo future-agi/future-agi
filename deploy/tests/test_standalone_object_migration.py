@@ -7,6 +7,7 @@ store or a container."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -171,6 +172,11 @@ class QuietTestCase(unittest.TestCase):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.stderr = io.StringIO()
         self.enterContext(contextlib.redirect_stderr(self.stderr))
+        # The copy and the swap check the free space; a test that needs a
+        # full volume patches it again.
+        self.free = self.enterContext(
+            mock.patch.object(mo, "disk_free", return_value=1 << 50)
+        )
 
     def manifest_rows(self) -> list[dict]:
         path = self.data / mo.WORKDIR / mo.MANIFEST
@@ -211,6 +217,7 @@ class CopyTests(QuietTestCase):
                 "sha256": hashlib.sha256(b"hello").hexdigest(),
                 "size": 5,
                 "src_etag": etag(b"hello"),
+                "src_modified": "",
             },
         )
         state = mo.read_state(self.data)
@@ -241,7 +248,12 @@ class CopyTests(QuietTestCase):
         log = self.stderr.getvalue()
         self.assertIn("bucket futureagi: its access policy was not copied", log)
         self.assertIn("(MalformedPolicy)", log)
-        self.assertIn("The app sets the bucket's policy itself", log)
+        self.assertIn(
+            "The bucket has no policy until the app's next upload to it: on the"
+            " bundled store the app then writes its whole policy to a bucket that"
+            " has none.",
+            log,
+        )
 
     def test_a_rerun_copies_nothing_again(self):
         src, dst = source_store(), FakeStore()
@@ -305,7 +317,10 @@ class CopyTests(QuietTestCase):
         self.assertNotIn(("futureagi", "small.txt"), keys)
         self.assertFalse(any(bucket == "other" for bucket, _ in keys))
         self.assertEqual(mo.read_state(self.data)["phase"], "copied")
-        self.assertIn("no longer holds were removed", self.stderr.getvalue())
+        self.assertIn(
+            "copy records of objects the old store does not hold now were removed",
+            self.stderr.getvalue(),
+        )
 
     def test_a_copy_that_reads_back_differently_fails_and_is_not_recorded(self):
         src, dst = source_store(), FakeStore()
@@ -460,6 +475,25 @@ class PureLogicTests(unittest.TestCase):
         self.assertEqual(mo.required_free_bytes(100), 105 + mo.GIB)
         self.assertEqual(mo.required_free_bytes(100 * mo.GIB, 50 * mo.GIB), 56 * mo.GIB)
         self.assertEqual(mo.required_free_bytes(10, 2 * mo.GIB), 0)
+        self.assertEqual(
+            mo.required_free_bytes(0, files=3), 3 * mo.SIDECAR_ALLOWANCE + mo.GIB
+        )
+
+    def test_disk_usage_counts_blocks_and_at_least_the_size(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "a").write_bytes(b"x")
+        (root / "d").mkdir()
+        (root / "d" / "b").write_bytes(b"y" * 10000)
+
+        used, files = mo.disk_usage(root)
+
+        self.assertEqual(files, 2)
+        expected = sum(
+            max(path.lstat().st_blocks * 512, path.lstat().st_size)
+            for path in (root / "a", root / "d" / "b")
+        )
+        self.assertEqual(used, expected)
+        self.assertGreaterEqual(used, 10001)
 
 
 def make_minio_tree(data: Path) -> None:
@@ -470,11 +504,20 @@ def make_minio_tree(data: Path) -> None:
     (objects / "futureagi" / "small.txt" / "xl.meta").write_bytes(b"x" * 1000)
 
 
-def make_copy(data: Path) -> None:
+def make_copy(data: Path, run: str = "") -> None:
+    """A verified copy, as the copy step of run leaves it: phase copied, with
+    the fingerprint of MinIO's files it checked."""
     (data / mo.NEW / "futureagi").mkdir(parents=True)
     (data / mo.NEW / "futureagi" / "small.txt").write_bytes(b"hello")
     (data / mo.NEW_META / "futureagi").mkdir(parents=True)
-    mo.write_state(data, {"phase": "copied", "buckets": {"futureagi": 1}})
+    state = {
+        "phase": "copied",
+        "buckets": {"futureagi": 1},
+        "source_tree": mo.source_fingerprint(data),
+    }
+    if run:
+        state["copied_run"] = run
+    mo.write_state(data, state)
 
 
 class DataTreeTests(QuietTestCase):
@@ -496,8 +539,15 @@ class DataTreeTests(QuietTestCase):
 
     def test_a_tree_with_minio_data_needs_a_copy_and_the_space_for_it(self):
         make_minio_tree(self.data)
-        used = 1000 + len('{"version":"1"}')
-        needed = mo.required_free_bytes(used)
+        # What the files take on disk: their blocks, at least their size.
+        used, files = mo.disk_usage(self.data / mo.OBJECTS)
+        self.assertEqual(files, 2)
+        self.assertGreaterEqual(used, 1000 + len('{"version":"1"}'))
+        needed = mo.required_free_bytes(used, files=files)
+        self.assertEqual(
+            needed,
+            -(-used * 105 // 100) + 2 * mo.SIDECAR_ALLOWANCE + mo.GIB,
+        )
 
         found = self.preflight(free=needed)
 
@@ -515,7 +565,8 @@ class DataTreeTests(QuietTestCase):
 
     def test_too_little_free_space_is_refused_with_both_numbers(self):
         make_minio_tree(self.data)
-        needed = mo.required_free_bytes(1000 + len('{"version":"1"}'))
+        used, files = mo.disk_usage(self.data / mo.OBJECTS)
+        needed = mo.required_free_bytes(used, files=files)
 
         with self.assertRaises(mo.Refusal) as refused:
             self.preflight(free=needed - 1)
@@ -574,7 +625,6 @@ class DataTreeTests(QuietTestCase):
     def test_swap_puts_the_copy_in_place_and_keeps_the_minio_tree(self):
         make_minio_tree(self.data)
         make_copy(self.data)
-        self.assertEqual(self.preflight(), {"status": "swap"})
 
         mo.swap(self.data)
 
@@ -696,6 +746,468 @@ class DataTreeTests(QuietTestCase):
             mo.restore_legacy(self.data)
 
 
+class RerunAndDriftTests(QuietTestCase):
+    """A copy that is complete but not swapped in is checked against the old
+    store again by every run, and the swap refuses when MinIO's files changed
+    after that check."""
+
+    def setUp(self):
+        super().setUp()
+        stub = Path(self.enterContext(tempfile.TemporaryDirectory())) / "versitygw"
+        stub.write_text("#!/bin/sh\n")
+        stub.chmod(0o755)
+        self.versitygw = str(stub)
+
+    def status(self, data: Path | None = None) -> str:
+        return mo.preflight(data or self.data, versitygw=self.versitygw)["status"]
+
+    def test_a_rerun_copies_what_changed_and_drops_what_was_deleted(self):
+        src, dst = source_store(), FakeStore()
+        mo.run_copy(src, dst, self.data, run="run-1")
+        puts = dst.puts
+        # The release you came from ran between the two runs.
+        src.add("futureagi", "small.txt", b"HELLO", "text/plain")
+        src.add("futureagi", "added.txt", b"new object", "text/plain")
+        del src.objects["futureagi"]["empty.bin"]
+
+        counts = mo.run_copy(src, dst, self.data, run="run-2")
+
+        self.assertEqual(counts, {"futureagi": 6, "other": 1})
+        self.assertEqual(dst.puts, puts + 2)
+        self.assertEqual(dst.objects["futureagi"]["small.txt"][0], b"HELLO")
+        self.assertEqual(dst.objects["futureagi"]["added.txt"][0], b"new object")
+        self.assertNotIn("empty.bin", dst.objects["futureagi"])
+        rows = {(row["bucket"], row["key"]): row for row in self.manifest_rows()}
+        self.assertEqual(rows[("futureagi", "small.txt")]["src_etag"], etag(b"HELLO"))
+        self.assertIn(("futureagi", "added.txt"), rows)
+        self.assertNotIn(("futureagi", "empty.bin"), rows)
+        state = mo.read_state(self.data)
+        self.assertEqual((state["phase"], state["copied_run"]), ("copied", "run-2"))
+
+    def test_a_change_during_the_copy_keeps_the_copy_from_the_swap(self):
+        src, dst = source_store(), FakeStore()
+        plans = mo.scan(src, latest_only=False)
+        # Written after the listing the copy works from.
+        src.add("futureagi", "small.txt", b"HELLO", "text/plain")
+
+        with self.assertRaises(mo.MigrationError) as stopped:
+            mo.run_copy(src, dst, self.data, plans=plans, run="run-1")
+
+        message = str(stopped.exception)
+        self.assertIn("the old store changed while it was copied", message)
+        self.assertIn("bucket futureagi: 1 objects written: 'small.txt'", message)
+        self.assertIn("lifecycle rule", message)
+        state = mo.read_state(self.data)
+        self.assertEqual(state["phase"], "copy-failed")
+        self.assertNotIn("copied_run", state)
+        with self.assertRaises(mo.Refusal):
+            mo.swap(self.data, run="run-1")
+
+    def test_the_swap_refuses_minio_files_changed_after_the_check(self):
+        def added(data):
+            (data / "objects/futureagi/added.txt").mkdir()
+            (data / "objects/futureagi/added.txt/xl.meta").write_bytes(b"x" * 10)
+
+        def deleted(data):
+            shutil.rmtree(data / "objects/futureagi/small.txt")
+
+        def rewritten(data):
+            meta = data / "objects/futureagi/small.txt/xl.meta"
+            meta.write_bytes(b"y" * 1000)
+            os.utime(meta, ns=(1, 1))
+
+        for change in (added, deleted, rewritten):
+            with self.subTest(change.__name__):
+                data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                make_minio_tree(data)
+                make_copy(data, run="run-1")
+                change(data)
+
+                with self.assertRaises(mo.Refusal) as refused:
+                    mo.swap(data, run="run-1")
+
+                self.assertIn(
+                    "changed after the copy was last checked", str(refused.exception)
+                )
+                self.assertTrue((data / mo.OBJECTS / mo.MINIO_FORMAT).is_file())
+                self.assertTrue((data / mo.NEW / "futureagi/small.txt").is_file())
+                self.assertFalse(os.path.lexists(data / mo.LEGACY))
+                self.assertEqual(mo.read_state(data)["phase"], "copied")
+                self.assertEqual(self.status(data), "copy")
+
+    def test_minio_records_under_minio_sys_do_not_stop_the_swap(self):
+        make_minio_tree(self.data)
+        make_copy(self.data, run="run-1")
+        (self.data / mo.OBJECTS / ".minio.sys" / "usage.bin").write_bytes(b"usage")
+
+        mo.swap(self.data, run="run-1")
+
+        self.assertTrue((self.data / mo.WORKDIR / mo.DONE).is_file())
+
+    def test_a_copy_not_swapped_in_is_copied_again_until_a_rename_happened(self):
+        make_minio_tree(self.data)
+        make_copy(self.data, run="run-1")
+        self.assertEqual(self.status(), "copy")
+        # A swap that recorded its phase but renamed nothing.
+        state = mo.read_state(self.data)
+        state.update(phase="swapping", swap_steps=0)
+        mo.write_state(self.data, state)
+        self.assertEqual(self.status(), "copy")
+        with self.assertRaises(mo.Refusal) as refused:
+            mo.swap(self.data, run="run-2")
+        self.assertIn("checked by an earlier run", str(refused.exception))
+        self.assertTrue((self.data / mo.OBJECTS / mo.MINIO_FORMAT).is_file())
+        # Once MinIO's tree is renamed, the swap goes on where it stopped.
+        os.rename(self.data / mo.OBJECTS, self.data / mo.LEGACY)
+        self.assertEqual(self.status(), "swap")
+
+    def test_the_copy_runs_again_after_a_swap_that_renamed_nothing(self):
+        src, dst = source_store(), FakeStore()
+        mo.run_copy(src, dst, self.data, run="run-1")
+        state = mo.read_state(self.data)
+        state.update(phase="swapping", swap_steps=0)
+        mo.write_state(self.data, state)
+        src.add("futureagi", "added.txt", b"new object")
+
+        counts = mo.run_copy(src, dst, self.data, run="run-2")
+
+        self.assertEqual(counts["futureagi"], 7)
+        state = mo.read_state(self.data)
+        self.assertEqual((state["phase"], state["copied_run"]), ("copied", "run-2"))
+        self.assertNotIn("swap_steps", state)
+        # A swap that renamed something is finished, never copied over.
+        (self.data / mo.LEGACY).mkdir()
+        state.update(phase="swapping", swap_steps=1)
+        mo.write_state(self.data, state)
+        with self.assertRaises(mo.Refusal):
+            mo.run_copy(src, dst, self.data, run="run-3")
+
+    def test_the_swap_checks_the_free_space_again(self):
+        make_minio_tree(self.data)
+        make_copy(self.data, run="run-1")
+        self.free.return_value = mo.SWAP_FREE - 1
+
+        with self.assertRaises(mo.MigrationError) as stopped:
+            mo.swap(self.data, run="run-1")
+
+        self.assertIn(
+            "not enough free space to put the copy in place", str(stopped.exception)
+        )
+        self.assertTrue((self.data / mo.OBJECTS / mo.MINIO_FORMAT).is_file())
+        self.assertFalse(os.path.lexists(self.data / mo.LEGACY))
+        self.assertEqual(mo.read_state(self.data)["phase"], "copied")
+
+    def test_a_full_volume_stops_the_copy_and_a_rerun_continues(self):
+        src, dst = source_store(), FakeStore()
+        put = dst.put
+
+        def put_until_full(bucket, key, reader, size, content_type, metadata):
+            if dst.puts >= 2:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            put(bucket, key, reader, size, content_type, metadata)
+
+        dst.put = put_until_full
+
+        with self.assertRaises(mo.OutOfSpace) as stopped:
+            mo.run_copy(src, dst, self.data, run="run-1")
+
+        message = str(stopped.exception)
+        self.assertIn("too little free space to go on with the copy", message)
+        self.assertIn("nothing was swapped in", message)
+        self.assertIn("it continues where it stopped", message)
+        state = mo.read_state(self.data)
+        self.assertEqual(state["phase"], "copy-failed")
+        self.assertNotIn("copied_run", state)
+        self.assertEqual(len(self.manifest_rows()), 2)
+        dst.put = put
+
+        counts = mo.run_copy(src, dst, self.data, run="run-2")
+
+        self.assertEqual(counts, {"futureagi": 6, "other": 1})
+        self.assertEqual(dst.puts, 7)
+        self.assertEqual(mo.read_state(self.data)["phase"], "copied")
+
+    def test_too_little_room_for_the_next_object_stops_before_it_is_written(self):
+        src, dst = source_store(), FakeStore()
+        self.free.return_value = mo.SWAP_FREE
+
+        with self.assertRaises(mo.OutOfSpace):
+            mo.run_copy(src, dst, self.data, run="run-1")
+
+        self.assertEqual(dst.puts, 0)
+        self.assertEqual(mo.read_state(self.data)["phase"], "copy-failed")
+
+    def test_a_symbolic_link_in_place_of_a_new_tree_is_refused_before_writing(self):
+        for name in (mo.NEW, mo.NEW_META, mo.WORKDIR):
+            with self.subTest(name):
+                data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                make_minio_tree(data)
+                (data / name).symlink_to(elsewhere)
+
+                with self.assertRaises(mo.Refusal) as refused:
+                    mo.preflight(data, versitygw=self.versitygw)
+                self.assertIn("is a symbolic link", str(refused.exception))
+                with self.assertRaises(mo.Refusal):
+                    if name == mo.WORKDIR:
+                        mo.take_lock(data, "run-1", "host", 1)
+                    else:
+                        mo.prepare_target(
+                            data, "a", "b", uid=os.getuid(), gid=os.getgid()
+                        )
+
+                self.assertEqual(list(elsewhere.iterdir()), [])
+                for other in {mo.NEW, mo.NEW_META, mo.WORKDIR} - {name}:
+                    self.assertFalse(os.path.lexists(data / other))
+
+    def test_restore_legacy_undoes_a_swap_that_stopped_part_way(self):
+        # (renames done, whether the state file has the last one)
+        cases = ((1, True), (1, False), (2, True), (3, False), (4, True))
+        for steps, recorded in cases:
+            with self.subTest(steps=steps, recorded=recorded):
+                data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                make_minio_tree(data)
+                (data / mo.META).mkdir()
+                make_copy(data, run="run-1")
+                state = mo.read_state(data)
+                state["phase"] = "swapping"
+                mo.write_state(data, state)
+                done = steps if recorded else steps - 1
+                mo.run_renames(data, mo.SWAP_STEPS[:done], state, "swap_steps")
+                if not recorded:
+                    source, target, _ = mo.SWAP_STEPS[steps - 1]
+                    os.rename(data / source, data / target)
+
+                mo.restore_legacy(data)
+
+                self.assertTrue((data / mo.OBJECTS / mo.MINIO_FORMAT).is_file())
+                self.assertTrue((data / mo.NEW / "futureagi/small.txt").is_file())
+                self.assertTrue((data / mo.NEW_META / "futureagi").is_dir())
+                self.assertTrue((data / mo.META).is_dir())
+                for gone in (mo.LEGACY, mo.META_PRE):
+                    self.assertFalse(os.path.lexists(data / gone))
+                state = mo.read_state(data)
+                self.assertEqual(state["phase"], "stopped")
+                self.assertNotIn("swap_steps", state)
+                self.assertEqual(self.status(data), "copy")
+        self.assertIn(
+            "the swap that stopped part way is undone", self.stderr.getvalue()
+        )
+
+
+class LockTests(QuietTestCase):
+    def lock_path(self) -> Path:
+        return self.data / mo.WORKDIR / mo.LOCK
+
+    def main(self, *argv: str) -> tuple[int, str]:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = mo.main([*argv[:1], "--data", str(self.data), *argv[1:]])
+        return code, stdout.getvalue()
+
+    def test_one_run_at_a_time(self):
+        mo.take_lock(self.data, "run-1", "host-a", 111)
+
+        with self.assertRaises(mo.LockHeld) as held:
+            mo.take_lock(self.data, "run-2", "host-b", 222)
+
+        holder = held.exception.holder
+        self.assertEqual(
+            (holder["run"], holder["host"], holder["pid"]), ("run-1", "host-a", 111)
+        )
+        self.assertEqual(self.lock_path().stat().st_mode & 0o777, 0o600)
+        mo.check_lock(self.data, "run-1")
+        with self.assertRaises(mo.Refusal):
+            mo.check_lock(self.data, "run-2")
+        mo.release_lock(self.data, "run-2")  # not its lock: it stays
+        self.assertTrue(self.lock_path().is_file())
+        mo.release_lock(self.data, "run-1")
+        self.assertFalse(os.path.lexists(self.data / mo.WORKDIR))
+        mo.take_lock(self.data, "run-2", "host-b", 222)
+        mo.check_lock(self.data, "run-2")
+
+    def test_a_stale_lock_is_taken_over_only_from_the_run_named(self):
+        mo.take_lock(self.data, "run-1", "host-a", 111)
+
+        with self.assertRaises(mo.Refusal):
+            mo.take_lock(self.data, "run-3", "host-a", 333, replace="run-2")
+        self.assertEqual(mo.read_lock(self.data)["run"], "run-1")
+        mo.take_lock(self.data, "run-3", "host-a", 333, replace="run-1")
+
+        self.assertEqual(mo.read_lock(self.data)["run"], "run-3")
+        self.assertIn("took over the lock of run run-1", self.stderr.getvalue())
+
+    def test_a_refused_lock_names_its_holder_for_the_script(self):
+        mo.take_lock(self.data, "run-1", "host-a", 111)
+
+        code, out = self.main("lock", "--run", "run-2", "--host", "h", "--pid", "5")
+
+        self.assertEqual(code, 3)
+        for line in ("holder_run=run-1", "holder_host=host-a", "holder_pid=111"):
+            self.assertIn(f"{line}\n", out)
+        # A lock file that is not readable still names a holder.
+        self.lock_path().write_text("{", encoding="utf-8")
+        code, out = self.main("lock", "--run", "run-2", "--host", "h", "--pid", "5")
+        self.assertEqual((code, out), (3, "holder_run=unknown\n"))
+
+    def test_writing_subcommands_need_the_lock(self):
+        make_minio_tree(self.data)
+
+        code, _ = self.main("prepare-target", "--run", "run-1")
+
+        self.assertEqual(code, 3)
+        self.assertIn("does not hold", self.stderr.getvalue())
+        self.assertFalse(os.path.lexists(self.data / mo.NEW))
+        mo.take_lock(self.data, "run-1", "host-a", 111)
+        mo.release_lock(self.data, force=True)
+        self.assertFalse(self.lock_path().exists())
+
+
+# A stand-in for docker in the script's functions: it records its arguments to
+# $FAKE_DOCKER_LOG and answers as the test sets it up.
+FAKE_DOCKER = r"""#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+case "$*" in
+  "compose stop app") exit 0 ;;
+  "compose ps --status running -q app")
+    [ -z "${FAKE_APP_ID:-}" ] || echo "$FAKE_APP_ID"
+    exit 0 ;;
+  "ps -q --filter volume="*)
+    [ -z "${FAKE_VOLUME_USERS:-}" ] || echo "$FAKE_VOLUME_USERS"
+    exit 0 ;;
+  "ps -q --filter label="*) exit 0 ;;
+  "logs "*)
+    printf '%s\n' "API: http://minio:9000" "MINIO_ROOT_PASSWORD=fake-password-value" \
+      "Access Key: FAKEACCESSKEY01" "secret_key=fake-secret-value" "Status: ready"
+    exit 0 ;;
+  "run "*" lock "*"--replace "*) exit 0 ;;
+  "run "*" lock "*)
+    printf 'holder_run=old-run\nholder_host=%s\nholder_pid=%s\n' \
+      "${FAKE_HOLDER_HOST:-}" "${FAKE_HOLDER_PID:-}"
+    exit 3 ;;
+esac
+exit 1
+"""
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash unavailable")
+class ScriptFunctionTests(unittest.TestCase):
+    """deploy/standalone/migrate-object-store sourced (it returns before its
+    main section), with docker replaced by FAKE_DOCKER."""
+
+    def run_functions(self, body: str, **env: str) -> subprocess.CompletedProcess:
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stubs = work / "bin"
+        stubs.mkdir()
+        (stubs / "docker").write_text(FAKE_DOCKER, encoding="utf-8")
+        (stubs / "docker").chmod(0o755)
+        self.docker_log = work / "docker.log"
+        environ = {
+            **os.environ,
+            "PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+            "FAKE_DOCKER_LOG": str(self.docker_log),
+            **env,
+        }
+        probe = (
+            'source "$1"; project_dir=$2; WORK=$2; VOLUME=fagi_app-data;'
+            " HOST=testhost; RUN_ID=run-new; " + body
+        )
+        return subprocess.run(
+            ["bash", "-c", probe, "bash", str(SCRIPT), str(work)],
+            env=environ,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def docker_calls(self) -> str:
+        return self.docker_log.read_text(encoding="utf-8")
+
+    def test_a_running_app_or_volume_user_is_refused(self):
+        body = 'check_idle "before the swap" 3 "Stop them."; echo idle'
+        for env in ({"FAKE_APP_ID": "abc123"}, {"FAKE_VOLUME_USERS": "def456"}):
+            with self.subTest(env):
+                result = self.run_functions(body, **env)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(result.stdout, "")
+                running = next(iter(env.values()))
+                self.assertIn(
+                    f"before the swap: the app container or other containers run on"
+                    f" fagi_app-data ({running})",
+                    result.stderr,
+                )
+                self.assertIn("Stop them.", result.stderr)
+        result = self.run_functions(body)
+        self.assertEqual((result.returncode, result.stdout), (0, "idle\n"))
+
+    def test_an_app_that_keeps_running_after_the_stop_is_refused(self):
+        result = self.run_functions("stop_app; echo stopped", FAKE_APP_ID="abc123")
+
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("after stopping the app:", result.stderr)
+        self.assertIn("compose stop app\n", self.docker_calls())
+
+    def test_the_migration_checks_the_app_again_right_before_the_swap(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        migrate = script.split("\nmigrate() {\n", 1)[1].split("\n}\n", 1)[0]
+        stop = migrate.index('docker stop -t 30 "$SOURCE" "$TARGET"')
+        check = migrate.index('check_idle "before the swap" 3 ')
+        swap = migrate.index("rw swap --data /data", check)
+        self.assertLess(stop, check)
+        self.assertLess(check, swap)
+        self.assertEqual(migrate.count("rw swap --data /data"), 2)
+        self.assertLess(
+            migrate.index("stop_app"), migrate.index("rw swap --data /data")
+        )
+
+    def test_the_lock_of_a_run_that_is_gone_is_taken_over(self):
+        body = (
+            'sh -c "exit 0" & gone=$!; wait "$gone" || true;'
+            " export FAKE_HOLDER_PID=$gone;"
+            ' take_lock image; echo "locked $LOCK_IMAGE"'
+        )
+
+        result = self.run_functions(body, FAKE_HOLDER_HOST="testhost")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "locked image\n")
+        self.assertIn("taking its lock over", result.stderr)
+        self.assertIn("--replace old-run", self.docker_calls())
+
+    def test_a_lock_held_by_a_live_run_or_another_host_is_refused(self):
+        cases = {
+            "live process": ("export FAKE_HOLDER_PID=$$;", "testhost"),
+            "another host": (
+                'sh -c "exit 0" & gone=$!; wait "$gone" || true;'
+                " export FAKE_HOLDER_PID=$gone;",
+                "otherhost",
+            ),
+        }
+        for name, (setup, host) in cases.items():
+            with self.subTest(name):
+                result = self.run_functions(
+                    setup + " take_lock image; echo locked", FAKE_HOLDER_HOST=host
+                )
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--break-lock --image image", result.stderr)
+                self.assertNotIn("--replace", self.docker_calls())
+
+    def test_container_logs_are_shown_without_credentials(self):
+        result = self.run_functions("show_logs fagi-objmig-1-source")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("  API: http://minio:9000\n", result.stderr)
+        self.assertIn("  Status: ready\n", result.stderr)
+        for value in ("fake-password-value", "FAKEACCESSKEY01", "fake-secret-value"):
+            self.assertNotIn(value, result.stderr)
+        self.assertEqual(
+            result.stderr.count("[a line naming a key or password is not shown]"), 3
+        )
+
+
 def compose_config() -> dict:
     return {
         "name": "futureagi",
@@ -728,9 +1240,18 @@ def compose_config() -> dict:
     }
 
 
+def old_keys(user="futureagi", password="store-password-value") -> dict:
+    """docker compose config of the script's old-keys file, resolved."""
+    environment = {"MINIO_ROOT_USER": user, "MINIO_ROOT_PASSWORD": password}
+    return {
+        "name": "keys",
+        "services": {"keys": {"image": "scratch", "environment": environment}},
+    }
+
+
 class ComposeFactsTests(unittest.TestCase):
     def test_the_volume_and_the_store_credentials(self):
-        facts, credentials = mo.compose_facts(compose_config())
+        facts, credentials = mo.compose_facts(compose_config(), old_keys())
 
         self.assertEqual(
             facts,
@@ -750,10 +1271,61 @@ class ComposeFactsTests(unittest.TestCase):
             },
         )
 
+    def test_the_old_store_keeps_the_keys_it_was_created_with(self):
+        # The app service of this release may carry other keys (generated for
+        # the new store); the old MinIO gets the old release's resolved ones.
+        config = compose_config()
+        config["services"]["app"]["environment"].update(
+            MINIO_ROOT_USER="GENERATEDACCESSKEY0123",
+            MINIO_ROOT_PASSWORD="generatedsecretkey0123456789",
+            S3_ACCESS_KEY="GENERATEDACCESSKEY0123",
+            S3_SECRET_KEY="generatedsecretkey0123456789",
+        )
+        cases = {
+            "set in .env": (old_keys("olduser", "oldpass"), ("olduser", "oldpass")),
+            "placeholder": (
+                old_keys(password="CHANGEME-set-by-bin-install"),
+                ("futureagi", "CHANGEME-set-by-bin-install"),
+            ),
+            "compose defaults": (
+                old_keys("futureagi", "futureagi"),
+                ("futureagi", "futureagi"),
+            ),
+            "nothing resolved": ({"services": {}}, ("futureagi", "futureagi")),
+        }
+        for name, (keys, (user, password)) in cases.items():
+            with self.subTest(name):
+                credentials = mo.compose_facts(config, keys)[1]
+                self.assertEqual(
+                    credentials,
+                    {
+                        "MINIO_ROOT_USER": user,
+                        "MINIO_ROOT_PASSWORD": password,
+                        "ROOT_ACCESS_KEY_ID": user,
+                        "ROOT_SECRET_ACCESS_KEY": password,
+                    },
+                )
+
+    def test_the_script_resolves_the_old_releases_credential_lines(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        body = script.split("\nold_store_keys() {\n", 1)[1].split("\n}\n", 1)[0]
+        for line in (
+            "'      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-futureagi}'",
+            "'      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-futureagi}'",
+        ):
+            self.assertIn(line, body)
+        self.assertIn('--project-directory "$project_dir"', body)
+        self.assertIn('--old-keys "$WORK/old-keys.json"', script)
+        # Never the app container's environment.
+        for reader in ("docker exec", "compose exec", "Config.Env"):
+            self.assertNotIn(reader, script)
+
     def test_a_volume_without_a_name_is_named_after_the_project(self):
         config = compose_config()
         config["volumes"]["app-data"] = None
-        self.assertEqual(mo.compose_facts(config)[0]["volume"], "futureagi_app-data")
+        self.assertEqual(
+            mo.compose_facts(config, old_keys())[0]["volume"], "futureagi_app-data"
+        )
 
     def test_what_is_not_the_bundled_store_on_the_default_volume_is_refused(self):
         def app(config):
@@ -778,16 +1350,15 @@ class ComposeFactsTests(unittest.TestCase):
             "bind mount": lambda c: app(c)["volumes"][0].update(
                 type="bind", source="/srv/data"
             ),
-            "line break": lambda c: app(c)["environment"].update(
-                MINIO_ROOT_PASSWORD="two\nlines"
-            ),
         }
         for name, change in cases.items():
             with self.subTest(name):
                 config = compose_config()
                 change(config)
                 with self.assertRaises(mo.Refusal):
-                    mo.compose_facts(config)
+                    mo.compose_facts(config, old_keys())
+        with self.subTest("line break"), self.assertRaises(mo.Refusal):
+            mo.compose_facts(compose_config(), old_keys(password="two\nlines"))
 
     def test_the_env_file_is_private_and_never_overwritten(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "store.env"
@@ -799,8 +1370,14 @@ class ComposeFactsTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             mo.write_env_file(path, {"A": "2"})
 
+    def compose_facts_args(self, work: Path, env_out: Path) -> list[str]:
+        keys = work / "old-keys.json"
+        keys.write_text(json.dumps(old_keys()), encoding="utf-8")
+        return ["compose-facts", "--env-out", str(env_out), "--old-keys", str(keys)]
+
     def test_the_command_prints_the_volume_but_never_a_credential(self):
-        env_out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "store.env"
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env_out = work / "store.env"
         stdout, stderr = io.StringIO(), io.StringIO()
         stdin = io.StringIO(json.dumps(compose_config()))
         with (
@@ -808,7 +1385,7 @@ class ComposeFactsTests(unittest.TestCase):
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            code = mo.main(["compose-facts", "--env-out", str(env_out)])
+            code = mo.main(self.compose_facts_args(work, env_out))
 
         self.assertEqual(code, 0)
         self.assertIn("volume=futureagi_app-data\n", stdout.getvalue())
@@ -818,14 +1395,15 @@ class ComposeFactsTests(unittest.TestCase):
     def test_a_refusal_exits_3(self):
         config = compose_config()
         config["services"]["app"]["environment"]["STORAGE_BACKEND"] = "s3"
-        env_out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "store.env"
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env_out = work / "store.env"
         stderr = io.StringIO()
         with (
             mock.patch.object(sys, "stdin", io.StringIO(json.dumps(config))),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(stderr),
         ):
-            code = mo.main(["compose-facts", "--env-out", str(env_out)])
+            code = mo.main(self.compose_facts_args(work, env_out))
 
         self.assertEqual(code, 3)
         self.assertIn("there is nothing to migrate", stderr.getvalue())

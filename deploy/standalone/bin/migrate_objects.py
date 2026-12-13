@@ -8,33 +8,57 @@ matches the VersityGW it writes to. Subcommands:
 
   compose-facts   on the Docker host: reads `docker compose config --format
                   json` on stdin and prints the project and its app-data
-                  volume. The object store's credentials go to the 0600 env
-                  file named by --env-out and are never printed.
+                  volume. The keys the MinIO store was created with come from
+                  --old-keys: the app's credential lines of the releases with
+                  that store, resolved by docker compose on the install's
+                  .env (see the script). They go to the 0600 env file named
+                  by --env-out and are never printed.
+  lock            takes /data/objects-migration/lock for one run of
+                  migrate-object-store (--run, with the Docker host's name and
+                  the script's PID): created with O_EXCL, so a second run is
+                  refused while the first holds it. --replace RUN takes over
+                  the lock of a run the script found gone (see the script).
+  unlock          releases the lock this run holds (--run), or any lock
+                  (--force, for migrate-object-store --break-lock).
   preflight       read-only look at /data: nothing to do, a migration that is
-                  done, a verified copy waiting for its swap, or a copy to make
-                  (with the free space it needs: 1.05 x the objects + 1 GiB).
+                  done, a swap that stopped part way, or a copy to make (with
+                  the free space it needs, see required_free_bytes).
+  scan            lists every bucket and object of the old store (--src) and
+                  refuses what this migration cannot move, before anything is
+                  written; records the listing as
+                  /data/objects-migration/plan.json for this run.
   prepare-target  creates /data/objects-v2 and /data/objects-v2-meta for the
                   objects user (uid 18061), as bin/start does for /data/objects.
-  copy            copies the latest version of every object from the old store
-                  (--src) into the new one (--dst) with its content type and
-                  metadata, reads each copy back to check its size and sha256,
-                  and records it in /data/objects-migration/manifest.jsonl. A
-                  rerun skips what the manifest records and continues.
-  swap            renames /data/objects to /data/objects.minio-legacy and the
-                  new tree into its place, then writes
-                  /data/objects-migration/DONE.
+  copy            copies the latest version of every object the plan lists
+                  from the old store (--src) into the new one (--dst) with its
+                  content type and metadata, reads each copy back to check its
+                  size and sha256, and records it in
+                  /data/objects-migration/manifest.jsonl. A record counts only
+                  while the old store lists its object at the same size, ETag
+                  and modification time; anything else is copied again. Then
+                  it lists the old store again and stops if anything changed,
+                  and records a fingerprint of MinIO's files.
+  swap            checks MinIO's files against that fingerprint, then renames
+                  /data/objects to /data/objects.minio-legacy and the new tree
+                  into its place, and writes /data/objects-migration/DONE.
   restore-legacy  puts the MinIO tree back as /data/objects and keeps the new
-                  tree aside as /data/objects.versity-post-migration.
+                  tree aside as /data/objects.versity-post-migration; after a
+                  swap that stopped part way, undoes its renames instead.
   remove-legacy   deletes /data/objects.minio-legacy after a migration.
 
-Exit codes: 0 done or nothing to do, 1 failed, 2 usage, 3 refused before
-anything changed. Standard library only, except `copy`, which uses the minio
-client the app depends on. Python 3.9 or newer (the host runs compose-facts).
+Every subcommand that writes to /data except lock and unlock needs the --run
+that holds the lock.
+
+Exit codes: 0 done or nothing to do, 1 failed, 2 usage, 3 refused before this
+subcommand changed anything under /data. Standard library only, except `scan`
+and `copy`, which use the minio client the app depends on. Python 3.9 or newer
+(the host runs compose-facts).
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import math
@@ -57,9 +81,17 @@ PART_SIZE = 64 * MIB
 # S3 allows 10000 parts; larger objects get larger parts.
 MAX_PARTS = 9000
 NAME_MAX = 255
-# The copy needs SPACE_PERCENT % of the objects' size free, plus SPACE_MARGIN.
+# The copy needs SPACE_PERCENT % of what the objects take on disk free, plus
+# SIDECAR_ALLOWANCE per file of the old tree for the new store's metadata
+# files (objects-v2-meta, a few small files per object), plus SPACE_MARGIN.
 SPACE_PERCENT = 105
+SIDECAR_ALLOWANCE = 16 * 1024
 SPACE_MARGIN = GIB
+# Free space left aside while copying and checked again before the swap: the
+# renames, the state files and the app's first start need it.
+SWAP_FREE = 512 * MIB
+# Write errors that mean the volume is full.
+OUT_OF_SPACE = (errno.ENOSPC, errno.EDQUOT)
 HEALTH_PATH = "/minio/health/live"
 HEALTH_TIMEOUT = 180
 # Errors listed before the copy stops; samples of keys shown per finding.
@@ -79,7 +111,19 @@ WORKDIR = "objects-migration"
 RESTORED = "objects-migration.restored"
 MANIFEST = "manifest.jsonl"
 STATE = "state.json"
+PLAN = "plan.json"
+LOCK = "lock"
 DONE = "DONE"
+# Subcommands that take --run; all but lock refuse unless that run holds it.
+LOCKED = (
+    "lock",
+    "scan",
+    "prepare-target",
+    "copy",
+    "swap",
+    "restore-legacy",
+    "remove-legacy",
+)
 MINIO_FORMAT = ".minio.sys/format.json"
 VERSITYGW = "/usr/local/bin/versitygw"
 
@@ -113,11 +157,23 @@ PROBLEMS = {
 
 
 class Refusal(Exception):
-    """Stops before anything changed (exit 3)."""
+    """Stops before this subcommand changed anything under /data (exit 3)."""
+
+
+class LockHeld(Refusal):
+    """Another run holds the lock; holder is what its lock file says."""
+
+    def __init__(self, message: str, holder: dict):
+        super().__init__(message)
+        self.holder = holder
 
 
 class MigrationError(Exception):
     """Stops with the reason (exit 1)."""
+
+
+class OutOfSpace(MigrationError):
+    """The volume has too little free space left to go on copying."""
 
 
 class StoreError(Exception):
@@ -133,6 +189,9 @@ class Listed:
     key: str
     size: int
     etag: str
+    # When the store last wrote the object, as its listing gives it ("" when
+    # the listing gives none).
+    modified: str = ""
 
 
 @dataclass(frozen=True)
@@ -151,7 +210,17 @@ class BucketPlan:
     name: str
     sizes: dict[str, int] = field(default_factory=dict)
     etags: dict[str, str] = field(default_factory=dict)
+    modified: dict[str, str] = field(default_factory=dict)
     incomplete_uploads: int | None = None
+
+    def add(self, item: Listed) -> None:
+        self.sizes[item.key] = item.size
+        self.etags[item.key] = item.etag
+        self.modified[item.key] = item.modified
+
+    def version(self, key: str) -> tuple[int, str, str]:
+        """What the listing says of the object: size, ETag, modified."""
+        return self.sizes[key], self.etags[key], self.modified.get(key, "")
 
 
 def log(message: str) -> None:
@@ -185,10 +254,28 @@ def _environment(service: dict) -> dict[str, str]:
     return {str(k): "" if v is None else str(v) for k, v in raw.items()}
 
 
-def compose_facts(config: dict) -> tuple[dict[str, str], dict[str, str]]:
-    """The project and its app-data volume, and the object store's credentials,
-    from `docker compose config --format json`. Refuses what is not the bundled
-    store of a Standalone install on a default local volume."""
+def old_store_keys(old_keys: dict) -> tuple[str, str]:
+    """The keys the MinIO store was created with: MINIO_ROOT_USER and
+    MINIO_ROOT_PASSWORD of the `keys` service in old_keys, the `docker compose
+    config --format json` of a file that holds only the app's credential lines
+    of the releases with that store, `${MINIO_ROOT_USER:-futureagi}` and
+    `${MINIO_ROOT_PASSWORD:-futureagi}`, resolved on the install's .env as
+    those releases resolved them. Never the app container's environment: the
+    new store's start may put keys of its own there."""
+    service = (old_keys.get("services") or {}).get("keys")
+    env = _environment(service) if isinstance(service, dict) else {}
+    user = env.get("MINIO_ROOT_USER") or "futureagi"
+    password = env.get("MINIO_ROOT_PASSWORD") or "futureagi"
+    return user, password
+
+
+def compose_facts(
+    config: dict, old_keys: dict
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The project and its app-data volume from `docker compose config --format
+    json`, and the keys the MinIO store was created with (old_store_keys).
+    Refuses what is not the bundled store of a Standalone install on a default
+    local volume."""
     app = (config.get("services") or {}).get("app")
     if not isinstance(app, dict):
         raise Refusal(
@@ -244,10 +331,7 @@ def compose_facts(config: dict) -> tuple[dict[str, str], dict[str, str]]:
     if not project:
         raise Refusal("docker compose config names no project.")
     volume = str(declared.get("name") or f"{project}_app-data")
-    user = env.get("MINIO_ROOT_USER") or env.get("S3_ACCESS_KEY") or "futureagi"
-    password = (
-        env.get("MINIO_ROOT_PASSWORD") or env.get("S3_SECRET_KEY") or "futureagi"
-    )
+    user, password = old_store_keys(old_keys)
     if any(c in value for value in (user, password) for c in "\r\n\0"):
         raise Refusal(
             "the object store's credentials contain a line break, which a"
@@ -319,23 +403,199 @@ def tree_bytes(root: Path) -> int:
     return total
 
 
+def disk_usage(root: Path) -> tuple[int, int]:
+    """What the files under root take on disk, and how many there are. A file
+    counts its allocated blocks (st_blocks x 512), or its apparent size where
+    that is larger or the file system reports no blocks."""
+    total = files = 0
+    for directory, _, names in os.walk(root):
+        for name in names:
+            try:
+                info = os.lstat(os.path.join(directory, name))
+            except FileNotFoundError:
+                continue
+            total += max(getattr(info, "st_blocks", 0) * 512, info.st_size)
+            files += 1
+    return total, files
+
+
 def disk_free(path: Path) -> int:
     stat = os.statvfs(path)
     return stat.f_bavail * stat.f_frsize
 
 
-def required_free_bytes(used: int, already_copied: int = 0) -> int:
-    """Free space the copy needs: 1.05 x the objects plus 1 GiB, less what an
-    earlier run has copied already."""
+def required_free_bytes(used: int, already_copied: int = 0, files: int = 0) -> int:
+    """Free space the copy needs: 1.05 x what the objects take on disk, plus
+    SIDECAR_ALLOWANCE per file for the new store's metadata, plus 1 GiB, less
+    what an earlier run has copied already."""
     with_overhead = -(-used * SPACE_PERCENT // 100)  # rounded up
-    return max(0, with_overhead + SPACE_MARGIN - already_copied)
+    allowance = files * SIDECAR_ALLOWANCE
+    return max(0, with_overhead + allowance + SPACE_MARGIN - already_copied)
+
+
+def refuse_links(data: Path, names: Iterable[str] = (NEW, NEW_META, WORKDIR)) -> None:
+    """The migration writes only into directories it made: refuses a symbolic
+    link, or anything but a directory, in the place of one."""
+    for name in names:
+        path = data / name
+        if path.is_symlink():
+            raise Refusal(
+                f"/data/{name} is a symbolic link; the migration writes only into"
+                " a directory of its own there. Move it aside and run this again."
+            )
+        if os.path.lexists(path) and not path.is_dir():
+            raise Refusal(
+                f"/data/{name} is there and is not a directory. Move it aside and"
+                " run this again."
+            )
+
+
+def swap_started(data: Path, state: dict) -> bool:
+    """A swap has renamed something: a step is recorded, or MinIO's tree is
+    renamed already (the stop came before the state file had the step)."""
+    if int(state.get("swap_steps", 0)) >= 1:
+        return True
+    return (
+        os.path.lexists(data / LEGACY)
+        and not (data / OBJECTS / MINIO_FORMAT).is_file()
+    )
+
+
+def source_fingerprint(data: Path) -> str:
+    """MinIO's files under /data/objects outside .minio.sys, as a count and one
+    sha256 over every path, with each file's size and modification time: an
+    object MinIO writes, deletes or expires changes it, while MinIO's own
+    records under .minio.sys do not."""
+    root = data / OBJECTS
+    rows = []
+    for directory, dirs, files in os.walk(root):
+        if directory == str(root):
+            dirs[:] = [name for name in dirs if name != ".minio.sys"]
+        for name in dirs:
+            rows.append(f"d\0{os.path.relpath(os.path.join(directory, name), root)}")
+        for name in files:
+            path = os.path.join(directory, name)
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            relative = os.path.relpath(path, root)
+            rows.append(f"f\0{relative}\0{info.st_size}\0{info.st_mtime_ns}")
+    digest = hashlib.sha256()
+    for row in sorted(rows):
+        digest.update(row.encode("utf-8", "surrogateescape") + b"\n")
+    return f"{len(rows)}:{digest.hexdigest()}"
+
+
+# ---- the lock: one run at a time ---------------------------------------------
+
+
+def read_lock(data: Path) -> dict | None:
+    """The lock file's holder, None without a lock file, {} for a lock file
+    that is not readable (a run stopped while it wrote it)."""
+    try:
+        holder = json.loads((data / WORKDIR / LOCK).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {}
+    return holder if isinstance(holder, dict) else {}
+
+
+def describe_holder(holder: dict) -> str:
+    fields = [f"run {holder.get('run') or 'unknown'}"]
+    if holder.get("pid") or holder.get("host"):
+        fields.append(f"pid {holder.get('pid', '?')} on host {holder.get('host', '?')}")
+    if holder.get("started"):
+        fields.append(f"since {holder['started']}")
+    return ", ".join(fields)
+
+
+def take_lock(data: Path, run: str, host: str, pid: int, replace: str = "") -> None:
+    """Creates /data/objects-migration/lock for this run (O_EXCL, so only one
+    run can). With replace, first sets aside the lock of that run, which the
+    caller found gone. Raises LockHeld while another run holds it."""
+    refuse_links(data, (WORKDIR,))
+    work = data / WORKDIR
+    work.mkdir(mode=0o700, exist_ok=True)
+    path = work / LOCK
+    if replace:
+        holder = read_lock(data)
+        if holder is None or holder.get("run") != replace:
+            raise Refusal(
+                f"the lock is not run {replace}'s any more"
+                f" ({describe_holder(holder or {})}); nothing was replaced."
+            )
+        stale = work / f"{LOCK}.stale"
+        os.replace(path, stale)
+        try:
+            moved = json.loads(stale.read_text(encoding="utf-8"))
+        except ValueError:
+            moved = {}
+        if not isinstance(moved, dict) or moved.get("run") != replace:
+            # Another run took it over in between: its lock goes back.
+            os.rename(stale, path)
+            raise Refusal(f"run {replace}'s lock was taken over by another run.")
+        os.unlink(stale)
+        log(f"took over the lock of {describe_holder(holder)}, which is gone.")
+    holder = {
+        "run": run,
+        "host": host,
+        "pid": pid,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        current = read_lock(data) or {}
+        raise LockHeld(
+            f"another migrate-object-store run holds /data/{WORKDIR}/{LOCK}"
+            f" ({describe_holder(current)}).",
+            current,
+        ) from None
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(holder, sort_keys=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    fsync_dir(work)
+
+
+def check_lock(data: Path, run: str) -> None:
+    """Refuses unless this run holds the lock."""
+    holder = read_lock(data)
+    if holder is None or holder.get("run") != run:
+        held = "nobody" if holder is None else describe_holder(holder)
+        raise Refusal(
+            f"this run ({run}) does not hold /data/{WORKDIR}/{LOCK} (held by"
+            f" {held}); nothing was changed."
+        )
+
+
+def release_lock(data: Path, run: str = "", force: bool = False) -> None:
+    """Removes the lock if this run holds it (any lock with force), and the
+    work directory if nothing else is in it."""
+    holder = read_lock(data)
+    if holder is None:
+        return
+    if not force and holder.get("run") != run:
+        log(f"the lock is held by {describe_holder(holder)}; it stays in place.")
+        return
+    (data / WORKDIR / LOCK).unlink()
+    fsync_dir(data / WORKDIR)
+    if force:
+        log(f"removed the lock of {describe_holder(holder)}.")
+    try:
+        (data / WORKDIR).rmdir()
+    except OSError:  # not empty: the migration's records stay
+        pass
 
 
 def preflight(data: Path, versitygw: str = VERSITYGW) -> dict[str, str]:
     """What /data needs. Reads only."""
     # A restore that did not finish comes first: the DONE marker of the
     # migration it undoes may still be there.
-    phase = read_state(data).get("phase")
+    state = read_state(data)
+    phase = state.get("phase")
     if phase == "restoring":
         raise Refusal(
             "putting the MinIO tree back did not finish: run"
@@ -343,7 +603,10 @@ def preflight(data: Path, versitygw: str = VERSITYGW) -> dict[str, str]:
         )
     if (data / WORKDIR / DONE).exists():
         return {"status": "done"}
-    if phase in ("copied", "swapping"):
+    # Only a swap that renamed something already goes on from where it
+    # stopped. A copy that is complete but not swapped in is checked against
+    # the old store again, and copied again where that changed, first.
+    if phase == "swapping" and swap_started(data, state):
         return {"status": "swap"}
     objects = data / OBJECTS
     if not (objects / MINIO_FORMAT).is_file():
@@ -358,21 +621,24 @@ def preflight(data: Path, versitygw: str = VERSITYGW) -> dict[str, str]:
                 " Nothing was changed."
             )
         return {"status": "nothing"}
+    refuse_links(data)
     if not os.access(versitygw, os.X_OK):
         raise Refusal(
             f"this image has no {versitygw}: pass the futureagi/standalone image"
             " of the release you are upgrading to as --to-image."
         )
-    used = tree_bytes(objects)
-    copied = tree_bytes(data / NEW) if (data / NEW).is_dir() else 0
-    needed = required_free_bytes(used, copied)
+    used, files = disk_usage(objects)
+    copied = sum(disk_usage(data / name)[0] for name in (NEW, NEW_META))
+    needed = required_free_bytes(used, copied, files)
     free = disk_free(data)
     if free < needed:
         less = f", less {size_text(copied)} copied already" if copied else ""
         raise Refusal(
             f"not enough free space on the volume: {size_text(free)} free,"
-            f" {size_text(needed)} needed (1.05 x {size_text(used)} of objects"
-            f" + 1 GiB{less}). Nothing was changed."
+            f" {size_text(needed)} needed (1.05 x {size_text(used)} the objects"
+            f" take on disk + {size_text(files * SIDECAR_ALLOWANCE)} for the new"
+            f" store's metadata of {files} files + 1 GiB{less}). Nothing was"
+            " changed."
         )
     info = objects.stat()
     return {
@@ -392,7 +658,10 @@ def prepare_target(
     gid: int = OBJECTS_UID,
 ) -> None:
     """The new tree and its metadata directory, owned by the objects user, and
-    /data traversable by its group (root:objects 0710, as bin/start sets it)."""
+    /data traversable by its group (root:objects 0710, as bin/start sets it).
+    Refuses a symbolic link or a file in the place of either, before any
+    change."""
+    refuse_links(data, (NEW, NEW_META))
     for name in (NEW, NEW_META):
         path = data / name
         path.mkdir(mode=0o700, exist_ok=True)
@@ -449,8 +718,13 @@ SWAP_STEPS = (
 )
 
 
-def swap(data: Path) -> None:
-    """Puts the verified copy in place of the MinIO tree."""
+def swap(data: Path, run: str = "") -> None:
+    """Puts the verified copy in place of the MinIO tree. Before the first
+    rename: the copy must be this run's (when run is given), MinIO's files must
+    be as they were when the copy was last checked against the old store
+    (source_fingerprint), the new trees must be directories of their own,
+    every name the renames make must be free, and the volume must have
+    SWAP_FREE left."""
     if (data / WORKDIR / DONE).exists():
         log("the migration is done already.")
         return
@@ -460,6 +734,38 @@ def swap(data: Path) -> None:
             f"there is no verified copy to swap in (phase {state.get('phase')!r});"
             " run the migration."
         )
+    if not swap_started(data, state):
+        if run and state.get("copied_run") != run:
+            raise Refusal(
+                "the copy was checked by an earlier run, not this one: run the"
+                " migration, which checks the old store again before the swap."
+                " Nothing was renamed."
+            )
+        refuse_links(data, (NEW, NEW_META))
+        recorded = state.get("source_tree")
+        if not recorded or source_fingerprint(data) != recorded:
+            raise Refusal(
+                f"MinIO's files under /data/{OBJECTS} changed after the copy was"
+                " last checked against the old store, so the copy is not swapped"
+                " in. Nothing was renamed. Keep the app stopped and run the"
+                " migration again: it checks every object of the old store again"
+                " and copies what changed."
+            )
+        for source, target in ((OBJECTS, LEGACY), (META, META_PRE)):
+            if os.path.lexists(data / source) and os.path.lexists(data / target):
+                raise MigrationError(
+                    f"cannot rename /data/{source} to /data/{target}: both exist."
+                    " Nothing was renamed or deleted; move"
+                    f" /data/{target} aside and run the migration again."
+                )
+        free = disk_free(data)
+        if free < SWAP_FREE:
+            raise MigrationError(
+                f"not enough free space to put the copy in place: {size_text(free)}"
+                f" free, {size_text(SWAP_FREE)} needed. Nothing was renamed:"
+                f" /data/{OBJECTS} is unchanged. Make room on the volume and run"
+                " the migration again."
+            )
     state["phase"] = "swapping"
     write_state(data, state)
     run_renames(data, SWAP_STEPS, state, "swap_steps")
@@ -477,10 +783,48 @@ def swap(data: Path) -> None:
     )
 
 
+def undo_swap(data: Path, state: dict) -> None:
+    """Undoes the renames of a swap that stopped part way, the last one first:
+    MinIO's tree goes back to /data/objects and the copy to /data/objects-v2.
+    A step the state file records is done; the step after it may be done too
+    (the stop came before the state file had it), which its names tell."""
+    done = int(state.get("swap_steps", 0))
+    for index in reversed(range(min(done + 1, len(SWAP_STEPS)))):
+        source, target, _ = SWAP_STEPS[index]
+        have_src = os.path.lexists(data / source)
+        have_dst = os.path.lexists(data / target)
+        if have_dst and not have_src:
+            os.rename(data / target, data / source)
+            fsync_dir(data)
+        elif have_dst and have_src and index < done:
+            raise MigrationError(
+                f"cannot rename /data/{target} back to /data/{source}: both"
+                " exist. Nothing was deleted; move one of them aside and run"
+                " --restore-legacy again."
+            )
+    for name in ("swap_steps", "copied_run", "source_tree"):
+        state.pop(name, None)
+    state["phase"] = "stopped"
+    write_state(data, state)
+    log(
+        f"the swap that stopped part way is undone: /data/{OBJECTS} is MinIO's"
+        f" tree again and the copy is back as /data/{NEW}. A later migration"
+        " checks every object of the old store again."
+    )
+
+
 def restore_legacy(data: Path) -> None:
     """Puts the MinIO tree back as /data/objects. The migrated tree, with any
-    object uploaded since, is kept aside, never deleted."""
+    object uploaded since, is kept aside, never deleted. A swap that stopped
+    part way is undone instead (undo_swap)."""
     state = read_state(data)
+    if (
+        state.get("phase") == "swapping"
+        and not (data / WORKDIR / DONE).exists()
+        and swap_started(data, state)
+    ):
+        undo_swap(data, state)
+        return
     if state.get("phase") != "restoring":
         if not (data / WORKDIR / DONE).exists():
             raise Refusal(
@@ -509,6 +853,11 @@ def restore_legacy(data: Path) -> None:
     kept = free_name(data, RESTORED)
     os.rename(data / WORKDIR, data / kept)
     fsync_dir(data)
+    if os.path.lexists(data / kept / LOCK):
+        # The lock of this run stays where the run releases it.
+        (data / WORKDIR).mkdir(mode=0o700)
+        os.rename(data / kept / LOCK, data / WORKDIR / LOCK)
+        fsync_dir(data / WORKDIR)
     log(
         f"/data/{OBJECTS} is MinIO's tree again. The migrated tree is kept as"
         f" /data/{state['aside']}, and the migration's records as /data/{kept}."
@@ -628,8 +977,7 @@ def scan(src, latest_only: bool) -> list[BucketPlan]:
             findings.append(f"bucket {bucket}: default encryption is set.")
         listed = list(src.list_objects(bucket))
         for item in listed:
-            plan.sizes[item.key] = item.size
-            plan.etags[item.key] = item.etag
+            plan.add(item)
         problems = posix_problems((item.key, item.size) for item in listed)
         invalid = set(problems.get("invalid_path", ()))
         for item in listed:
@@ -657,6 +1005,94 @@ def scan(src, latest_only: bool) -> list[BucketPlan]:
             " nothing was copied:\n  " + "\n  ".join(findings)
         )
     return plans
+
+
+def write_plan(data: Path, plans: list[BucketPlan], run: str) -> None:
+    """The scan's listing, for this run's copy: /data/objects-migration/plan.json."""
+    work = data / WORKDIR
+    work.mkdir(mode=0o700, exist_ok=True)
+    record = {
+        "run": run,
+        "buckets": [
+            {
+                "name": plan.name,
+                "incomplete_uploads": plan.incomplete_uploads,
+                "objects": [[key, *plan.version(key)] for key in sorted(plan.sizes)],
+            }
+            for plan in plans
+        ],
+    }
+    atomic_write(work / PLAN, json.dumps(record, sort_keys=True) + "\n")
+
+
+def read_plan(data: Path, run: str) -> list[BucketPlan]:
+    """The listing this run's scan recorded."""
+    path = data / WORKDIR / PLAN
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record.get("run") != run:
+            raise MigrationError(
+                f"{path} is from another run ({record.get('run')}): run the"
+                " migration again; it lists the old store first."
+            )
+        plans = []
+        for bucket in record["buckets"]:
+            plan = BucketPlan(bucket["name"])
+            plan.incomplete_uploads = bucket.get("incomplete_uploads")
+            for key, size, etag, modified in bucket["objects"]:
+                plan.add(Listed(key, size, etag, modified))
+            plans.append(plan)
+    except FileNotFoundError:
+        raise MigrationError(
+            f"{path} is missing: run the migration again; it lists the old store"
+            " first."
+        ) from None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise MigrationError(f"{path} is not a listing this tool wrote.") from None
+    return plans
+
+
+def scan_to_plan(src, data: Path, run: str, latest_only: bool = False) -> None:
+    """scan, then the plan for this run's copy. A refusal writes nothing."""
+    plans = scan(src, latest_only)
+    write_plan(data, plans, run)
+    count = sum(len(plan.sizes) for plan in plans)
+    log(f"the old store holds {count} objects in {len(plans)} buckets.")
+
+
+def changes_since(plans: list[BucketPlan], src) -> list[str]:
+    """What the old store lists now that differs from the plan: buckets and
+    objects added, removed or written since (size, ETag or modified)."""
+    errors = []
+    planned = {plan.name: plan for plan in plans}
+    buckets = set(src.buckets())
+    for what, names in (
+        ("added", buckets - set(planned)),
+        ("removed", set(planned) - buckets),
+    ):
+        if names:
+            errors.append(f"buckets {what}: {sample(sorted(names))}")
+    for plan in plans:
+        if plan.name not in buckets:
+            continue
+        now = {item.key: item for item in src.list_objects(plan.name)}
+        keys = set(plan.sizes)
+        written = {
+            key
+            for key in keys & set(now)
+            if (now[key].size, now[key].etag, now[key].modified) != plan.version(key)
+        }
+        for what, changed in (
+            ("added", set(now) - keys),
+            ("removed", keys - set(now)),
+            ("written", written),
+        ):
+            if changed:
+                errors.append(
+                    f"bucket {plan.name}: {len(changed)} objects {what}:"
+                    f" {sample(sorted(changed))}"
+                )
+    return errors
 
 
 class Manifest:
@@ -713,7 +1149,9 @@ class Manifest:
 
 def copy_policy(src, dst, bucket: str) -> str:
     """Copies the bucket's access policy when the new store accepts it. One it
-    refuses is left out: the app writes its own policy for the bucket."""
+    refuses is left out, and the bucket has no policy until the app's next
+    upload to it: on the bundled VersityGW store the app writes its whole
+    policy to an existing bucket that has none (NoSuchBucketPolicy)."""
     policy = src.policy(bucket)
     if policy is None:
         return "none"
@@ -722,8 +1160,9 @@ def copy_policy(src, dst, bucket: str) -> str:
     except StoreError as exc:
         log(
             f"bucket {bucket}: its access policy was not copied, the new store does"
-            f" not accept it ({exc.code}). The app sets the bucket's policy itself"
-            " when it next uses the bucket."
+            f" not accept it ({exc.code}). The bucket has no policy until the"
+            " app's next upload to it: on the bundled store the app then writes"
+            " its whole policy to a bucket that has none."
         )
         return "not copied"
     return "copied"
@@ -766,6 +1205,12 @@ def copy_object(src, dst, bucket: str, key: str) -> dict:
     }
 
 
+def row_matches(row: dict, plan: BucketPlan, key: str) -> bool:
+    """The manifest row records the version of the object the plan lists."""
+    recorded = (row.get("size"), row.get("src_etag"), row.get("src_modified", ""))
+    return recorded == plan.version(key)
+
+
 def verify(plans: list[BucketPlan], dst, manifest: Manifest) -> list[str]:
     """Per bucket, the new store and the manifest hold exactly the old store's
     keys, at the old store's sizes."""
@@ -785,8 +1230,8 @@ def verify(plans: list[BucketPlan], dst, manifest: Manifest) -> list[str]:
             ("without a verified copy in the manifest", source - set(rows)),
             ("in the manifest but not in the old store", set(rows) - source),
             (
-                "recorded at another size",
-                {k for k in source & set(rows) if rows[k]["size"] != plan.sizes[k]},
+                "recorded at another size, ETag or modification time",
+                {k for k in source & set(rows) if not row_matches(rows[k], plan, k)},
             ),
         )
         for what, keys in checks:
@@ -800,9 +1245,9 @@ def verify(plans: list[BucketPlan], dst, manifest: Manifest) -> list[str]:
 
 def prune_removed(plans: list[BucketPlan], dst, manifest: Manifest) -> None:
     """Takes out of the new store, and out of the manifest, what an earlier run
-    copied that the old store no longer holds: objects or buckets deleted since
-    (the old release may run between two migration runs). Writes only to the
-    new store."""
+    copied that the old store does not hold now: objects or buckets deleted
+    since (when the release you came from ran again between two runs of the
+    migration). Writes only to the new store."""
     wanted = {plan.name: set(plan.sizes) for plan in plans}
     removed = 0
     for bucket in dst.buckets():
@@ -813,7 +1258,7 @@ def prune_removed(plans: list[BucketPlan], dst, manifest: Manifest) -> None:
                 removed += 1
         if keys is None:
             dst.remove_bucket(bucket)
-            log(f"bucket {bucket}: no longer in the old store, removed from the copy.")
+            log(f"bucket {bucket}: not in the old store now, removed from the copy.")
     stale = [
         (bucket, key)
         for bucket, key in manifest.rows
@@ -823,75 +1268,159 @@ def prune_removed(plans: list[BucketPlan], dst, manifest: Manifest) -> None:
         manifest.drop(stale)
     if removed or stale:
         log(
-            f"{removed} copied objects and {len(stale)} copy records the old store"
-            " no longer holds were removed."
+            f"{removed} copied objects and {len(stale)} copy records of objects"
+            " the old store does not hold now were removed."
         )
 
 
-def run_copy(src, dst, data: Path, latest_only: bool = False) -> dict:
-    """Copies, verifies and records every object; the bucket counts."""
-    plans = scan(src, latest_only)
+def space_for(size: int) -> int:
+    """Free space to have before copying an object of this size: the object,
+    its metadata files and SWAP_FREE, which stays free for the swap."""
+    return size + SIDECAR_ALLOWANCE + SWAP_FREE
+
+
+def out_of_space(data: Path, size: int, copied: int) -> OutOfSpace:
+    free = disk_free(data)
+    return OutOfSpace(
+        "the volume has too little free space to go on with the copy:"
+        f" {size_text(free)} free, {size_text(space_for(size))} needed for the next"
+        f" object and the swap, after {copied} objects copied in this run."
+        f" /data/{OBJECTS} is unchanged and nothing was swapped in. Make room on"
+        " the volume (or move it to a larger disk) and run the migration again:"
+        " it continues where it stopped."
+    )
+
+
+def record_stop(data: Path, state: dict, errors: list[str]) -> None:
+    """phase copy-failed with the errors; a full disk may refuse even that, and
+    the next run then finds phase copying, which it treats the same."""
+    state.update(phase="copy-failed", errors=errors[:MAX_ERRORS])
+    try:
+        write_state(data, state)
+    except OSError as exc:
+        log(f"could not record the stop in /data/{WORKDIR}/{STATE} ({exc}).")
+
+
+def copy_bucket(src, dst, data, plan, manifest, errors) -> tuple[int, int]:
+    """Copies what the manifest does not record for the version the plan
+    lists; (copied, skipped). Stops at once when the volume is full."""
+    copied = skipped = 0
+    for key in sorted(plan.sizes):
+        row = manifest.rows.get((plan.name, key))
+        if (
+            row
+            and row_matches(row, plan, key)
+            and dst.size_of(plan.name, key) == row["size"]
+        ):
+            skipped += 1
+            continue
+        size = plan.sizes[key]
+        if disk_free(data) < space_for(size):
+            raise out_of_space(data, size, copied)
+        try:
+            verified = copy_object(src, dst, plan.name, key)
+            # The record names the version the listing gave, which the next
+            # run's listing is compared with.
+            verified["src_etag"] = plan.etags[key]
+            verified["src_modified"] = plan.modified.get(key, "")
+            manifest.add(verified)
+        except OSError as exc:
+            if exc.errno in OUT_OF_SPACE:
+                raise out_of_space(data, size, copied) from None
+            errors.append(f"{plan.name}/{key}: {type(exc).__name__}: {exc}")
+        except (MigrationError, StoreError) as exc:
+            # The new store answers a full disk with an S3 error of its own.
+            if disk_free(data) < space_for(size):
+                raise out_of_space(data, size, copied) from None
+            errors.append(f"{plan.name}/{key}: {exc}")
+        except Exception as exc:  # a dropped connection, a short read
+            if disk_free(data) < space_for(size):
+                raise out_of_space(data, size, copied) from None
+            errors.append(f"{plan.name}/{key}: {type(exc).__name__}: {exc}")
+        else:
+            copied += 1
+            if copied % 500 == 0:
+                log(f"bucket {plan.name}: {copied} objects copied so far")
+            continue
+        if len(errors) >= MAX_ERRORS:
+            break
+    return copied, skipped
+
+
+def run_copy(
+    src,
+    dst,
+    data: Path,
+    latest_only: bool = False,
+    plans: list[BucketPlan] | None = None,
+    run: str = "",
+) -> dict:
+    """Copies, verifies and records every object of the plan (by default, a
+    scan made now), then lists the old store again and stops if anything
+    changed since the plan; the bucket counts."""
+    state = read_state(data)
+    if state.get("phase") == "swapping" and swap_started(data, state):
+        raise Refusal("a swap is under way: run the migration to finish it.")
+    if plans is None:
+        plans = scan(src, latest_only)
     work = data / WORKDIR
     work.mkdir(mode=0o700, exist_ok=True)
     manifest = Manifest(work / MANIFEST)
     manifest.load()
     prune_removed(plans, dst, manifest)
-    state = read_state(data)
-    state.pop("errors", None)
+    for name in ("errors", "copied_run", "swap_steps", "source_tree"):
+        state.pop(name, None)
     state["phase"] = "copying"
     write_state(data, state)
     errors: list[str] = []
     policies: dict[str, str] = {}
-    for plan in plans:
-        if len(errors) >= MAX_ERRORS:
-            break
-        if not dst.bucket_exists(plan.name):
-            dst.make_bucket(plan.name)
-        policies[plan.name] = copy_policy(src, dst, plan.name)
-        copied = skipped = 0
-        for key in sorted(plan.sizes):
-            row = manifest.rows.get((plan.name, key))
-            if (
-                row
-                and row["size"] == plan.sizes[key]
-                and row["src_etag"] == plan.etags[key]
-                and dst.size_of(plan.name, key) == row["size"]
-            ):
-                skipped += 1
-                continue
-            try:
-                verified = copy_object(src, dst, plan.name, key)
-            except (MigrationError, StoreError) as exc:
-                errors.append(f"{plan.name}/{key}: {exc}")
-            except Exception as exc:  # a dropped connection, a short read
-                errors.append(f"{plan.name}/{key}: {type(exc).__name__}: {exc}")
-            else:
-                manifest.add(verified)
-                copied += 1
-                if copied % 500 == 0:
-                    log(f"bucket {plan.name}: {copied} objects copied so far")
-                continue
+    try:
+        for plan in plans:
             if len(errors) >= MAX_ERRORS:
                 break
-        uploads = plan.incomplete_uploads
-        log(
-            f"bucket {plan.name}: {len(plan.sizes)} objects ({copied} copied now,"
-            f" {skipped} by an earlier run); access policy: {policies[plan.name]};"
-            f" unfinished multipart uploads left out:"
-            f" {'unknown' if uploads is None else uploads}"
-        )
+            if not dst.bucket_exists(plan.name):
+                dst.make_bucket(plan.name)
+            policies[plan.name] = copy_policy(src, dst, plan.name)
+            copied, skipped = copy_bucket(src, dst, data, plan, manifest, errors)
+            uploads = plan.incomplete_uploads
+            log(
+                f"bucket {plan.name}: {len(plan.sizes)} objects ({copied} copied"
+                f" now, {skipped} by an earlier run); access policy:"
+                f" {policies[plan.name]}; unfinished multipart uploads left out:"
+                f" {'unknown' if uploads is None else uploads}"
+            )
+    except OutOfSpace as exc:
+        record_stop(data, state, [str(exc)])
+        raise
     if not errors:
         errors = verify(plans, dst, manifest)
     if errors:
-        state.update(phase="copy-failed", errors=errors[:MAX_ERRORS])
-        write_state(data, state)
+        record_stop(data, state, errors)
         raise MigrationError(
             f"the copy is not complete; /data/{OBJECTS} is unchanged. Run the"
             " migration again to continue:\n  " + "\n  ".join(errors[:MAX_ERRORS])
         )
+    # The app stays stopped from the scan through the swap: anything the old
+    # store lists differently now was written by something else, or by MinIO
+    # acting on a lifecycle rule, and the copy is not swapped in. The
+    # fingerprint is taken first, so the swap catches any change after it.
+    tree = source_fingerprint(data)
+    changed = changes_since(plans, src)
+    if changed:
+        record_stop(data, state, changed)
+        raise MigrationError(
+            "the old store changed while it was copied, so the copy is not"
+            f" swapped in; /data/{OBJECTS} is unchanged. Check that nothing else"
+            " uses the volume (the app container stays stopped until the"
+            " migration is done; MinIO also deletes objects that a lifecycle"
+            " rule expires), then run the migration again: it copies what"
+            " changed.\n  " + "\n  ".join(changed[:MAX_ERRORS])
+        )
     counts = {plan.name: len(plan.sizes) for plan in plans}
     state.update(
         phase="copied",
+        copied_run=run,
+        source_tree=tree,
         buckets=counts,
         policies=policies,
         incomplete_uploads={p.name: p.incomplete_uploads for p in plans},
@@ -975,7 +1504,13 @@ class MinioStore:
         objects = self._client.list_objects(bucket, recursive=True)
         try:
             for item in objects:
-                yield Listed(item.object_name, item.size or 0, item.etag or "")
+                modified = item.last_modified
+                yield Listed(
+                    item.object_name,
+                    item.size or 0,
+                    item.etag or "",
+                    modified.isoformat() if modified else "",
+                )
         except self._error as exc:
             raise StoreError(exc.code or "S3Error", exc.message or "") from None
 
@@ -1059,9 +1594,13 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     facts = commands.add_parser("compose-facts")
     facts.add_argument("--env-out", type=Path, required=True)
+    facts.add_argument("--old-keys", type=Path, required=True)
     sub = {}
     for name in (
+        "lock",
+        "unlock",
         "preflight",
+        "scan",
         "prepare-target",
         "copy",
         "swap",
@@ -1070,24 +1609,48 @@ def main(argv: list[str] | None = None) -> int:
     ):
         sub[name] = commands.add_parser(name)
         sub[name].add_argument("--data", type=Path, default=Path(DATA))
+    # Every subcommand that writes needs the run that holds the lock.
+    for name in LOCKED:
+        sub[name].add_argument("--run", required=True)
+    sub["lock"].add_argument("--host", required=True)
+    sub["lock"].add_argument("--pid", type=int, required=True)
+    sub["lock"].add_argument("--replace", default="", metavar="RUN")
+    release = sub["unlock"].add_mutually_exclusive_group(required=True)
+    release.add_argument("--run")
+    release.add_argument("--force", action="store_true")
     sub["prepare-target"].add_argument("--from", dest="source", default="")
     sub["prepare-target"].add_argument("--to", dest="target", default="")
-    sub["copy"].add_argument("--src", required=True, help="old store, host:port")
+    for name in ("scan", "copy"):
+        sub[name].add_argument("--src", required=True, help="old store, host:port")
+    sub["scan"].add_argument("--latest-only", action="store_true")
     sub["copy"].add_argument("--dst", required=True, help="new store, host:port")
-    sub["copy"].add_argument("--latest-only", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command in LOCKED and args.command != "lock":
+            check_lock(args.data, args.run)
         if args.command == "compose-facts":
-            found, secrets = compose_facts(json.load(sys.stdin))
+            old_keys = json.loads(args.old_keys.read_text(encoding="utf-8"))
+            found, secrets = compose_facts(json.load(sys.stdin), old_keys)
             write_env_file(args.env_out, secrets)
             for name, value in found.items():
                 print(f"{name}={value}")
+        elif args.command == "lock":
+            take_lock(args.data, args.run, args.host, args.pid, args.replace)
+        elif args.command == "unlock":
+            release_lock(args.data, args.run or "", force=args.force)
         elif args.command == "preflight":
             for name, value in preflight(args.data).items():
                 print(f"{name}={value}")
+        elif args.command == "scan":
+            wait_ready(args.src)
+            src = MinioStore(
+                args.src, *credentials("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD")
+            )
+            scan_to_plan(src, args.data, args.run, latest_only=args.latest_only)
         elif args.command == "prepare-target":
             prepare_target(args.data, args.source, args.target)
         elif args.command == "copy":
+            plans = read_plan(args.data, args.run)
             wait_ready(args.src)
             wait_ready(args.dst)
             src = MinioStore(
@@ -1097,18 +1660,38 @@ def main(argv: list[str] | None = None) -> int:
                 args.dst,
                 *credentials("ROOT_ACCESS_KEY_ID", "ROOT_SECRET_ACCESS_KEY"),
             )
-            run_copy(src, dst, args.data, latest_only=args.latest_only)
+            run_copy(src, dst, args.data, plans=plans, run=args.run)
         elif args.command == "swap":
-            swap(args.data)
+            swap(args.data, run=args.run)
         elif args.command == "restore-legacy":
             restore_legacy(args.data)
         elif args.command == "remove-legacy":
             remove_legacy(args.data)
+    except LockHeld as exc:
+        # A lock file that is not readable still names a holder, so the script
+        # shows how to remove it.
+        holder = {**exc.holder, "run": exc.holder.get("run") or "unknown"}
+        for name in ("run", "host", "pid", "started"):
+            value = str(holder.get(name) or "")
+            if value and not any(c in value for c in "\r\n\0"):
+                print(f"holder_{name}={value}")
+        log(str(exc))
+        return 3
     except Refusal as exc:
         log(str(exc))
         return 3
     except (MigrationError, StoreError) as exc:
         log(str(exc))
+        return 1
+    except OSError as exc:
+        if exc.errno in OUT_OF_SPACE:
+            log(
+                f"the volume is full ({exc}). /data/{OBJECTS} is unchanged unless"
+                " a swap was under way; make room on the volume and run the"
+                " migration again."
+            )
+        else:
+            log(f"stopped: {exc}")
         return 1
     return 0
 
