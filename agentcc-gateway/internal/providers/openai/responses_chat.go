@@ -115,7 +115,8 @@ func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.C
 	if resp.Status == "failed" {
 		msg := "response failed"
 		if resp.Error != nil && resp.Error.Message != "" {
-			msg = privacy.RedactCredentials(resp.Error.Message, common.ProviderRedacted)
+			// The provider's own key goes first, exactly, then the patterns.
+			msg = privacy.RedactCredentials(models.RemoveNamedSecrets(resp.Error.Message, p.apiKey, p.credential(ctx)), common.ProviderRedacted)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 	}
@@ -158,7 +159,7 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 		}
 		defer stream.Close()
 
-		conv := responsesStreamConverter{model: req.Model, created: time.Now().Unix()}
+		conv := responsesStreamConverter{model: req.Model, created: time.Now().Unix(), secrets: []string{p.apiKey, p.credential(ctx)}}
 		send := func(chunk models.StreamChunk) bool {
 			chunk.ReceivedAt = time.Now()
 			select {
@@ -909,6 +910,10 @@ type responsesStreamConverter struct {
 	// tool_calls deltas are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
+	// secrets (the provider's own key and the credential the request sent)
+	// are removed exactly from a failed response's message, before the
+	// pattern redaction.
+	secrets []string
 }
 
 func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) models.StreamChunk {
@@ -1018,13 +1023,13 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		c.done = true
 		msg := "response failed"
 		if ev.Response != nil && ev.Response.Error != nil {
-			msg = privacy.RedactCredentials(ev.Response.Error.Message, common.ProviderRedacted)
+			msg = privacy.RedactCredentials(models.RemoveNamedSecrets(ev.Response.Error.Message, c.secrets...), common.ProviderRedacted)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 
 	case "error":
 		c.done = true
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, privacy.RedactCredentials(ev.Message, common.ProviderRedacted))
+		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, privacy.RedactCredentials(models.RemoveNamedSecrets(ev.Message, c.secrets...), common.ProviderRedacted))
 	}
 	return nil, nil
 }

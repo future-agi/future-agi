@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import datetime
 
 import httpx
@@ -67,6 +68,23 @@ class GatewayClientError(Exception):
         self.error_code = error_code or "gateway_error"
 
 
+_GATEWAY_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def _gateway_error_code(resp):
+    """The gateway's structured error code (``{"error": {"code": ...}}``), or None
+    when the body has none. Only a short lowercase code is kept, never other text."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, str) and _GATEWAY_ERROR_CODE.fullmatch(code):
+        return code
+    return None
+
+
 class GatewayClient:
     """HTTP client for communicating with the Agentcc Go gateway admin API."""
 
@@ -95,6 +113,7 @@ class GatewayClient:
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=_gateway_error_code(resp),
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -132,6 +151,7 @@ class GatewayClient:
         owner="",
         models=None,
         providers=None,
+        allowed_ips=None,
         metadata=None,
         metadata_enforcement="off",
         expires_at=None,
@@ -144,6 +164,7 @@ class GatewayClient:
             owner=owner or None,
             models=models or None,
             providers=providers or None,
+            allowed_ips=allowed_ips or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
             metadata_enforcement=metadata_enforcement,
             expires_at=_expires_at_for_gateway(expires_at),
@@ -168,6 +189,7 @@ class GatewayClient:
             "owner",
             "models",
             "providers",
+            "allowed_ips",
             "metadata",
             "metadata_enforcement",
         ):

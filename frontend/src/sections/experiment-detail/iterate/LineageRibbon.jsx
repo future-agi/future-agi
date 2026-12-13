@@ -205,7 +205,7 @@ const LineageRibbon = ({ datasetId, runIds, baselineId, compact }) => {
               .map((id) => runLabel(byId.get(id) ?? { run_id: id }))
               .join(" → ")}
           </Box>
-          <Iconify icon="mdi:chevron-right" width={14} />
+          <Iconify icon="solar:alt-arrow-right-linear" width={14} />
         </ButtonBase>
       </CustomTooltip>
     );
@@ -231,7 +231,7 @@ const LineageRibbon = ({ datasetId, runIds, baselineId, compact }) => {
           }}
         >
           Iterations
-          <Iconify icon="mdi:chevron-down" width={14} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={14} />
         </ButtonBase>
       ) : (
         <Typography typography="s2" color="text.secondary" sx={{ mr: 0.5 }}>
@@ -320,7 +320,7 @@ const LineageRibbon = ({ datasetId, runIds, baselineId, compact }) => {
                     ─
                   </Box>
                   {hopLabel(run, next)}
-                  <Iconify icon="mdi:arrow-right" width={14} />
+                  <Iconify icon="solar:arrow-right-linear" width={14} />
                 </ButtonBase>
               </CustomTooltip>
             ) : null}
@@ -332,7 +332,7 @@ const LineageRibbon = ({ datasetId, runIds, baselineId, compact }) => {
           <Button
             size="small"
             color="inherit"
-            endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
             onClick={(e) => setBranchAnchor(e.currentTarget)}
             sx={{
               typography: "s2",

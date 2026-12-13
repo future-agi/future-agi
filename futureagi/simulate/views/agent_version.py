@@ -38,9 +38,12 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
+    clear_superseded_keys,
+    keys_typed_in,
     lock_request_agent,
     merge_definition_identity,
     plan_write,
+    provider_change_clears,
     writer_source,
 )
 from simulate.utils.eval_summary import (
@@ -194,7 +197,42 @@ class CreateAgentVersionView(APIView):
                 data = ProviderCredentialsInput.from_request(
                     validated, request.data, source.provider or agent.provider or ""
                 )
+                raw_lk_url = (data.livekit_url or "").strip()
+                if raw_lk_url:
+                    from rest_framework import serializers as drf_serializers
+
+                    from simulate.serializers.requests.agent_definition import (
+                        stored_livekit_url,
+                        validate_livekit_url_value,
+                    )
+
+                    existing_lk_url = stored_livekit_url(source) or stored_livekit_url(
+                        agent
+                    )
+                    try:
+                        validate_livekit_url_value(
+                            raw_lk_url,
+                            allow_legacy_schemes=bool(
+                                existing_lk_url and raw_lk_url == existing_lk_url
+                            ),
+                        )
+                    except drf_serializers.ValidationError as exc:
+                        detail = (
+                            exc.detail[0]
+                            if isinstance(exc.detail, list) and exc.detail
+                            else exc.detail
+                        )
+                        return Response(
+                            build_error_envelope(
+                                "Invalid data for agent update",
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                details={"livekit_url": [str(detail)]},
+                            ),
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
                 plan = plan_write(source, data, copying=True)
+                typed_keys = keys_typed_in(validated)
+                provider_before = agent.provider
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -261,6 +299,18 @@ class CreateAgentVersionView(APIView):
 
                 copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
+                if plan.leaving_voice or provider_change_clears(
+                    provider_before, agent.provider
+                ):
+                    # No version keeps a key saved for another provider, drafts
+                    # included; only a key typed here stays.
+                    clear_superseded_keys(
+                        agent,
+                        plan,
+                        validated,
+                        typed_keys,
+                        providers=(provider_before, agent.provider),
+                    )
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
                 )
@@ -462,6 +512,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except HostedHarnessError as e:
             return _error_response(e.message, e.status_code, code=e.code)
+        except CredentialsNeedReentry as error:
+            return _error_response(
+                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+            )
         except ValueError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:

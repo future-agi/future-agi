@@ -205,30 +205,28 @@ def convert_trace_to_chat_messages(traces: List[Trace]):
     return chat_messages
 
 
+def _call_duration_seconds(call_execution: CallExecution) -> float:
+    """The call's whole length: its recorded duration, else its start-to-end span."""
+    if call_execution.duration_seconds:
+        return float(call_execution.duration_seconds)
+    started_at, completed_at = call_execution.started_at, call_execution.completed_at
+    if started_at and completed_at:
+        return max((completed_at - started_at).total_seconds(), 0.0)
+    return 0.0
+
+
 def fetch_call_execution_metrics(call_execution: CallExecution):
-
-    call_execution_metrics = (
-        call_execution.conversation_metrics_data
-        if call_execution.conversation_metrics_data
-        else {}
-    )
-    latency_ms = call_execution_metrics.get("avg_latency_ms", 0)
-    tokens = call_execution_metrics.get("output_tokens", 0)
-    turn_count = call_execution_metrics.get("turn_count", 0)
-
+    """The replay call's metrics, each measuring what the session's does: the
+    call's whole length and all its tokens, so the comparison is like for like."""
+    conversation_metrics = call_execution.conversation_metrics_data or {}
     tool_call_metrics = fetch_tool_calls(call_execution, ChatRole.ASSISTANT)
 
-    if latency_ms > 0:
-        latency_ms = latency_ms / 1000
-
-    call_execution_metrics = {
-        "duration": latency_ms,
-        "turn_count": turn_count,
-        "tokens": tokens,
+    return {
+        "duration": _call_duration_seconds(call_execution),
+        "turn_count": conversation_metrics.get("turn_count", 0),
+        "tokens": conversation_metrics.get("total_tokens", 0),
         "tools_count": tool_call_metrics.get("no_of_tool_calls", 0),
     }
-
-    return call_execution_metrics
 
 
 def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):

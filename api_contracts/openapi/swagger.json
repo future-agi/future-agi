@@ -17122,6 +17122,35 @@
                 }
             ]
         },
+        "/falcon-ai/files/download/{token}/": {
+            "get": {
+                "operationId": "falcon-ai_files_download_read",
+                "description": "Serve a private Falcon upload via short-lived signed token with safe headers.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "token",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/falcon-ai/files/upload/": {
             "post": {
                 "operationId": "falcon-ai_files_upload_create",
@@ -142490,6 +142519,8 @@
                         "FEATURE_NOT_IN_GRACE",
                         "EE_CODE_UNAVAILABLE",
                         "RESOLVER_UNAVAILABLE",
+                        "PRODUCT_NOT_ADMITTED",
+                        "PRODUCT_PAUSED",
                         "QUOTA_EXCEEDED",
                         "SERVICE_UNAVAILABLE",
                         "NETWORK_REQUIRED",

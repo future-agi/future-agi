@@ -38,7 +38,7 @@ export default function PathSentence({
     <Stack gap={0.25} sx={{ minWidth: 0 }} data-testid="path-sentence">
       <Stack direction="row" alignItems="flex-start" gap={1}>
         <Iconify
-          icon={failing ? "mdi:alert-circle-outline" : "mdi:source-branch"}
+          icon={failing ? "solar:danger-circle-linear" : "solar:git-branch-linear"}
           width={18}
           sx={{
             mt: "2px",

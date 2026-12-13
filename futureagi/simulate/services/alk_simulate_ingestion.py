@@ -64,6 +64,7 @@ from simulate.services.test_executor import (
 from simulate.types import worker_subject_id
 from simulate.utils.ended_reason import to_canonical_ended_reason
 from simulate.utils.eval_summary import INCONCLUSIVE_OUTPUT, NOT_APPLICABLE_OUTPUT
+from simulate.utils.recording_visibility import call_recordings_kept
 from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -207,7 +208,13 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
     missing execution."""
 
 
+class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
+    """A recording reached a call whose run keeps no recordings."""
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+# Names no artifact level, so the refusal says nothing about the environment.
+RECORDING_NOT_KEPT_REFUSAL = "This call takes no recordings"
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -365,6 +372,11 @@ def store_alk_recording(
     With ``sdk_caller``, a call an SDK caller may not write (see
     ``sdk_writable_calls``) raises ``ALKSimulateCallNotFoundError``; checked
     with the row locked, before anything else.
+
+    A call whose run keeps no recordings (``call_recordings_kept``) takes none
+    from any caller and raises ``ALKSimulateRecordingsNotKeptError``; checked
+    with the row locked, after the ``sdk_caller`` check and before anything is
+    stored or a stored link is returned. A lookup that fails raises too.
     """
     if call_execution.simulation_call_type != CallExecution.SimulationCallType.VOICE:
         raise ALKSimulateInvalidCallTypeError(
@@ -395,6 +407,11 @@ def store_alk_recording(
         )
         if sdk_caller:
             _refuse_unless_sdk_writable(call_execution)
+        # A run that keeps no recordings takes none. Asked after the scope check,
+        # so only a caller who may write the call learns it, and before the
+        # stored-link reply, so such a run is never handed a stored link.
+        if not call_recordings_kept(call_execution):
+            raise ALKSimulateRecordingsNotKeptError(RECORDING_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
@@ -1394,6 +1411,11 @@ def ingest_alk_sim_result(
     ``sdk_writable_calls``) raises ``ALKSimulateCallNotFoundError``; checked
     with the row locked, before anything else. The call's final duration is
     then also held to ``_refuse_unbillable_duration``.
+
+    A call whose run keeps no recordings (``call_recordings_kept``) stores no
+    ``recording_url`` or ``stereo_recording_url`` from a result, and the rest
+    of the result is applied as sent (``_without_unkept_recordings``). Checked
+    with the row locked; a lookup that fails raises.
     """
     from simulate.services.harness_evals import _tool_evaluation_on
 
@@ -1418,7 +1440,11 @@ def ingest_alk_sim_result(
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
             return sealed_retry_outcome(call_execution)
         _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+        _apply_payload(
+            call_execution,
+            _without_unkept_recordings(call_execution, payload),
+            sdk_caller=sdk_caller,
+        )
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
@@ -1951,6 +1977,29 @@ def _build_call_execution(
     )
 
 
+_RESULT_RECORDING_FIELDS = ("recording_url", "stereo_recording_url")
+
+
+def _without_unkept_recordings(
+    call_execution: CallExecution, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """``payload``, or a copy without its recording links where the call's run
+    keeps no recordings (``call_recordings_kept``).
+
+    The run is asked only when the result carries a link, so a result with none
+    costs no lookup. The payload itself is never changed.
+    """
+    if not any(payload.get(field) for field in _RESULT_RECORDING_FIELDS):
+        return payload
+    if call_recordings_kept(call_execution):
+        return payload
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in _RESULT_RECORDING_FIELDS
+    }
+
+
 def _apply_payload(
     call_execution: CallExecution, payload: dict[str, Any], *, sdk_caller: bool = False
 ) -> None:
@@ -2158,10 +2207,13 @@ def _reconcile_template_row_attribution(
         if payload.get("persona") not in (None, "")
         else incoming_meta.get("persona") or incoming_meta.get("persona_name")
     )
+    # Do not treat a lone chat-engine ``call_metadata.scenario_name`` as
+    # submitted row identity: chat results emit the target scenario name
+    # without persona/situation/ideal_outcome, which must still be refused on
+    # template run tests rather than silently mis-attributed.
     submitted_scenario = (
         payload.get("scenario")
         or incoming_meta.get("scenario")
-        or incoming_meta.get("scenario_name")
         or incoming_meta.get("situation")
     )
     submitted_outcome = (
@@ -2231,6 +2283,14 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = replaced
         merged["persona_name"] = submitted_name or "Unknown persona"
         merged["persona_attribution"] = "mapped"
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
+        if existing_row_id and "template_row_id_replaced" not in merged:
+            merged["template_row_id_replaced"] = str(existing_row_id)
+        merged.pop("row_id", None)
+        if hasattr(call_execution, "row_id"):
+            call_execution.row_id = None
         call_execution.call_metadata = merged
         return
 
@@ -2249,6 +2309,14 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = {"persona": "Unknown persona"}
         merged["persona_name"] = "Unknown persona"
         merged["persona_attribution"] = "unknown"
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
+        if existing_row_id and "template_row_id_replaced" not in merged:
+            merged["template_row_id_replaced"] = str(existing_row_id)
+        merged.pop("row_id", None)
+        if hasattr(call_execution, "row_id"):
+            call_execution.row_id = None
         call_execution.call_metadata = merged
 
 

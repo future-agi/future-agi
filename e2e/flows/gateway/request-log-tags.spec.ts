@@ -180,17 +180,17 @@ test(
           r.url().includes(`application=${checkout}`),
         { timeout: UI_READY },
       );
-      // The shared Filter panel applies as values change; there is no Apply.
-      await page.getByRole('button', { name: 'Filter', exact: true }).click();
-      await page.getByRole('button', { name: 'Property', exact: true }).click();
-      await page.getByPlaceholder('Search properties...').fill('Application');
-      await page.locator('[data-filter-property-option="application"]').click();
-      await page.locator('[data-filter-value-trigger="application"]').click();
-      // The value options are the metadata-values endpoint's answer.
-      await page.getByPlaceholder('Search values...').fill(checkout);
-      await page.locator(`[data-filter-value-option="${checkout}"][role="checkbox"]`).click();
+      // Request Logs filters in the gateway Filters drawer (logs/FilterPanel.jsx): pick
+      // values, then Apply. Its Application options are the metadata-values endpoint's answer.
+      await page.getByRole('button', { name: 'Filters', exact: true }).click();
+      const drawer = page.locator('.MuiDrawer-paper')
+        .filter({ has: page.getByRole('button', { name: 'Close filters' }) });
+      await drawer.getByPlaceholder('Select applications...').click();
+      await page.getByRole('option', { name: checkout, exact: true }).click();
+      await expect(drawer.locator('.MuiChip-label')).toHaveText([checkout], { timeout: UI_READY });
+      // The option list stays open after a pick; Escape closes only the list, not the drawer.
       await page.keyboard.press('Escape');
-      await page.keyboard.press('Escape');
+      await drawer.getByRole('button', { name: 'Apply', exact: true }).click();
       await filtered;
 
       await expect(applicationCells).toHaveText([checkout, checkout], { timeout: UI_READY });

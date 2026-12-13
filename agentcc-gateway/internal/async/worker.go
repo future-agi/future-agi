@@ -572,17 +572,23 @@ func GenerateJobID() string {
 }
 
 // redactedJobError is apiErr as GET /v1/async/{id} may return it: its message
-// with credentials removed. The result is encoded as it is, not through
-// models.WriteError, and an APIError a provider builds from an upstream body
-// (not through a redacting constructor) can carry the URL it called, key
-// included. The caller's error is not modified.
+// with credentials removed, and its type and code with credentials and values
+// registered with models.AddConfigSecrets removed. The result is encoded as it
+// is, not through models.WriteError, and an APIError a provider builds from an
+// upstream body (not through a redacting constructor) can carry the URL it
+// called, key included, and a type or code the upstream wrote. The caller's
+// error is not modified.
 func redactedJobError(apiErr *models.APIError) *models.APIError {
 	message := models.RedactSecrets(apiErr.Message)
-	if message == apiErr.Message {
+	errType := models.RedactForCaller(apiErr.Type)
+	code := models.RedactForCaller(apiErr.Code)
+	if message == apiErr.Message && errType == apiErr.Type && code == apiErr.Code {
 		return apiErr
 	}
 	redacted := *apiErr
 	redacted.Message = message
+	redacted.Type = errType
+	redacted.Code = code
 	return &redacted
 }
 
