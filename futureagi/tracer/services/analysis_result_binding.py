@@ -7,6 +7,7 @@ never the lifecycle row needed by cancellation.
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from django.db import models
@@ -17,7 +18,32 @@ from tfc.utils.base_model import (
     NoWorkspaceFilterManager,
 )
 
-_attempt = ContextVar("trace_analysis_attempt", default=None)
+if TYPE_CHECKING:
+    from tfc.utils.base_model import BaseModel
+
+    class _ManagerMixinBase(models.Manager[Any]):
+        pass
+
+    class _BaseResultManager(BaseModelManager):
+        pass
+
+    class _AllResultManager(AllObjectsManager):
+        pass
+
+    class _UnscopedResultManager(NoWorkspaceFilterManager):
+        pass
+
+    class _AttemptModelBase(BaseModel):
+        project_id: Any
+        trace_id: Any
+        analysis_id: Any
+else:
+    _ManagerMixinBase = object
+    _AttemptModelBase = object
+
+_attempt: ContextVar[tuple[str, ...] | None] = ContextVar(
+    "trace_analysis_attempt", default=None
+)
 
 
 class ResultOwnershipError(RuntimeError):
@@ -89,7 +115,7 @@ class ResultQuerySet(models.QuerySet):
         legacy = self.filter(~models.Exists(lifecycle_for_result(self.model)))
         return models.QuerySet.delete(legacy)
 
-    def bulk_create(self, objs, **kwargs):
+    def bulk_create(self, objs, **kwargs):  # type: ignore[override]
         # Background writers use instance saves under the candidate lock.
         if current_attempt() is not None:
             raise ResultOwnershipError("use_generation_locked_instance_save")
@@ -98,7 +124,7 @@ class ResultQuerySet(models.QuerySet):
             obj.require_legacy()
         return super().bulk_create(objs, **kwargs)
 
-    def bulk_update(self, objs, fields, **kwargs):
+    def bulk_update(self, objs, fields, **kwargs):  # type: ignore[override]
         if current_attempt() is not None:
             raise ResultOwnershipError("use_generation_locked_instance_save")
         objs = list(objs)
@@ -107,7 +133,7 @@ class ResultQuerySet(models.QuerySet):
         return super().bulk_update(objs, fields, **kwargs)
 
 
-class ResultVisibilityMixin:
+class ResultVisibilityMixin(_ManagerMixinBase):
     """Legacy rows OR the completed binding; applies to reverse managers too."""
 
     def get_queryset(self):
@@ -139,25 +165,25 @@ class ResultVisibilityMixin:
         return query
 
 
-class CompletedAnalysisManager(
-    ResultVisibilityMixin, BaseModelManager.from_queryset(ResultQuerySet)
-):
+if not TYPE_CHECKING:
+    _BaseResultManager = BaseModelManager.from_queryset(ResultQuerySet)
+    _AllResultManager = AllObjectsManager.from_queryset(ResultQuerySet)
+    _UnscopedResultManager = NoWorkspaceFilterManager.from_queryset(ResultQuerySet)
+
+
+class CompletedAnalysisManager(ResultVisibilityMixin, _BaseResultManager):
     pass
 
 
-class CompletedAllObjectsManager(
-    ResultVisibilityMixin, AllObjectsManager.from_queryset(ResultQuerySet)
-):
+class CompletedAllObjectsManager(ResultVisibilityMixin, _AllResultManager):
     pass
 
 
-class CompletedUnscopedManager(
-    ResultVisibilityMixin, NoWorkspaceFilterManager.from_queryset(ResultQuerySet)
-):
+class CompletedUnscopedManager(ResultVisibilityMixin, _UnscopedResultManager):
     pass
 
 
-class AttemptDraftManager(BaseModelManager.from_queryset(ResultQuerySet)):
+class AttemptDraftManager(_BaseResultManager):
     """Own background candidate, or the original legacy read/write surface."""
 
     def get_queryset(self):
@@ -171,7 +197,7 @@ class AttemptDraftManager(BaseModelManager.from_queryset(ResultQuerySet)):
         return query.filter(analysis_id=generation)
 
 
-class AttemptResultMixin:
+class AttemptResultMixin(_AttemptModelBase):
     def require_legacy(self):
         from tracer.models.trace_error_analysis import TraceErrorAnalysis
         from tracer.queries import background_analysis_state as state

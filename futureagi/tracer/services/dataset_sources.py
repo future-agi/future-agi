@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import UTC, timedelta
+from typing import TYPE_CHECKING, cast
 
 from django.db.models import Q
 from django.utils import timezone
@@ -17,6 +18,9 @@ from tracer.services.eval_tiles import _verdict_value
 from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 MAX_SOURCES = 200
 # Completed eval results read, newest first, to find a capped preview's
@@ -196,7 +200,10 @@ def preview_sources(project, options, *, request=None):
             return {"items": [], "limited": selection_limited, "limit": MAX_SOURCES}
         key = "span_ids" if kind == "spans" else "trace_ids"
         options = {**options, key: selection.ids}
-        since, now = BaseQueryBuilder.parse_time_range(options["filters"], strict=True)
+        since, now = cast(
+            "tuple[datetime, datetime]",
+            BaseQueryBuilder.parse_time_range(options["filters"], strict=True),
+        )
         since, now = since.replace(tzinfo=UTC), now.replace(tzinfo=UTC)
     elif not any(key in options for key in _SOURCE_ID_COLUMNS):
         # Only discovery gets an implicit window. Pinned rows are bounded by
@@ -212,7 +219,10 @@ def preview_sources(project, options, *, request=None):
     where = ["project_id = %(project)s", "org_id = %(org)s"]
     if not pinned:
         where.append("is_deleted = 0")
-    params = {"project": str(project.id), "org": str(project.organization_id)}
+    params: dict[str, str | datetime | tuple[str, ...]] = {
+        "project": str(project.id),
+        "org": str(project.organization_id),
+    }
     if since is not None:
         where.append("start_time >= %(since)s")
         where.append("start_time < %(now)s" if scoped else "start_time <= %(now)s")
@@ -221,6 +231,7 @@ def preview_sources(project, options, *, request=None):
         where.append("parent_span_id = ''")
     if kind == "sessions":
         where.append("trace_session_id IS NOT NULL")
+    column: str | int | None
     for key, column in _SOURCE_ID_COLUMNS.items():
         if key in options:
             if not options[key]:

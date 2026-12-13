@@ -3,6 +3,7 @@ import json
 import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -10,7 +11,6 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
-from accounts.authentication import allows_no_workspace
 from accounts.models.user import User
 from accounts.permissions import (
     RefusesSupportSession,
@@ -45,7 +45,11 @@ from accounts.services.recovery_service import (
     get_remaining_count,
     verify_recovery_code,
 )
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import (
+    CredentialStateChanged,
+    issue_tokens,
+    lock_current_user,
+)
 from accounts.services.totp_service import (
     confirm_totp_device,
     create_totp_device,
@@ -62,7 +66,7 @@ from accounts.services.webauthn_service import (
     verify_authentication,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_client_ip
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -83,11 +87,9 @@ class TOTPRateThrottle(UserRateThrottle):
     rate = "5/min"
 
     def get_ident(self, request):
-        # Anonymous requests are keyed on the client address: through the
-        # configured proxies when AUTH_TRUSTED_PROXY_CIDRS is set.
-        if trusted_proxies_configured():
-            return get_client_ip(request)[0]
-        return super().get_ident(request)
+        # Anonymous requests are keyed on the client address: the connection's
+        # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
+        return get_client_ip(request)[0]
 
 
 class TwoFactorStatusView(APIView):
@@ -140,6 +142,7 @@ class TOTPSetupView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
@@ -149,7 +152,6 @@ class TOTPSetupView(APIView):
         responses={200: TOTPSetupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         try:
             device, provisioning_uri, secret = create_totp_device(request.user)
@@ -181,6 +183,7 @@ class TOTPConfirmView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
@@ -190,7 +193,6 @@ class TOTPConfirmView(APIView):
         responses={200: TOTPConfirmResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         code = request.validated_data["code"]
         if not confirm_totp_device(request.user, code):
@@ -229,6 +231,7 @@ class TOTPDisableView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -237,7 +240,6 @@ class TOTPDisableView(APIView):
         responses={200: TOTPDisableResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("DELETE")
     def delete(self, request):
         code = request.validated_data["code"]
 
@@ -304,8 +306,10 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user, interactive=True)
-
+        try:
+            tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            return self._gm.bad_request("Credentials changed; sign in again.")
         return Response(tokens)
 
 
@@ -337,11 +341,18 @@ class TwoFactorVerifyRecoveryView(APIView):
         except User.DoesNotExist:
             return self._gm.bad_request("Invalid verification session.")
 
-        if not verify_recovery_code(user, code):
-            return self._gm.bad_request("Invalid or already used recovery code.")
-
-        consume_challenge(challenge_id)
-        tokens = issue_tokens(user, interactive=True)
+        try:
+            with transaction.atomic():
+                user = lock_current_user(user)
+                if not verify_recovery_code(user, code):
+                    return self._gm.bad_request(
+                        "Invalid or already used recovery code."
+                    )
+                consume_challenge(challenge_id)
+                tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            consume_challenge(challenge_id)
+            return self._gm.bad_request("Credentials changed; sign in again.")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
@@ -451,8 +462,10 @@ class TwoFactorVerifyPasskeyView(APIView):
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user, interactive=True)
-
+        try:
+            tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            return self._gm.bad_request("Credentials changed; sign in again.")
         return Response(tokens)
 
 
@@ -479,6 +492,7 @@ class RecoveryCodesRegenerateView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -490,7 +504,6 @@ class RecoveryCodesRegenerateView(APIView):
         },
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         user = request.user
         has_totp = False

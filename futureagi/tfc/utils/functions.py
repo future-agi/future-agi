@@ -8,15 +8,14 @@ import numpy as np
 import structlog
 from django.db.models import Count, F, Q, Sum
 
+logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.models.choices import CellStatus, SourceChoices
-from model_hub.models.develop_dataset import Cell, Column, Dataset
+from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.utils.SQL_queries import SQLQueryHandler
-from tfc.constants.api_calls import APICallStatusChoices
 from tfc.utils.clickhouse import ClickHouseClientSingleton
-
-logger = structlog.get_logger(__name__)
+from tfc.constants.api_calls import APICallStatusChoices
 
 
 def add_one_day_in_date(date_str):
@@ -40,34 +39,15 @@ def sql_query_to_get_count(query):
     return total_count
 
 
-def _parse_finite_float(value):
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(parsed):
-        return None
-    return parsed
-
-
 def calculate_percentiles(values):
     if not values:
-        return {}
-
-    finite_values = [
-        parsed for v in values if (parsed := _parse_finite_float(v)) is not None
-    ]
-    if not finite_values:
         return {}
 
     percentiles = {}
     for p in range(5, 101, 5):
         try:
-            percentile_value = float(np.percentile(finite_values, p))
-            if math.isfinite(percentile_value):
-                percentiles[f"p{p}"] = round(percentile_value, 2)
+            percentile_value = np.percentile(values, p)
+            percentiles[f"p{p}"] = round(percentile_value, 2)
         except Exception:
             continue
     return percentiles
@@ -147,14 +127,8 @@ def _calculate_numeric_choices_average(cells, multi_choice, numeric_choices):
             0 <= choice <= 1 for choice in numeric_choices
         )
 
-        from tfc.temporal.experiments.run_policy import is_policy_zero
-
         for cell in cells:
             try:
-                # An errored row the run counts as 0 scores 0, choice or not.
-                if is_policy_zero(cell):
-                    numeric_values.append(0.0)
-                    continue
                 cell_numeric_values = _extract_numeric_choices(
                     cell.value,
                     numeric_choice_set,
@@ -401,7 +375,7 @@ def get_numeric_choices_score_format(
 
                 # Convert counts to percentages
                 total_count = len(metric_numeric_values)
-                distribution_percentages = {  # noqa: F841
+                distribution_percentages = {
                     key: round((count / total_count), 2)
                     for key, count in distribution.items()
                 }
@@ -435,61 +409,6 @@ def get_numeric_choices_score_format(
         logger.error(f"Error calculating numeric choices score format: {str(e)}")
         traceback.print_exc()
         return None
-
-
-def _calculate_scored_choices_average(cells, eval_template):
-    """Average persisted choice scores, not labels or execution status.
-
-    The envelope already reflects the run's version and runtime score mapping.
-    Return None for legacy unscored choices so their existing handling remains.
-    Policy zeros alone must not bypass the legacy numeric-choice scale.
-    """
-    from ast import literal_eval
-
-    from tfc.temporal.experiments.run_policy import is_policy_zero
-
-    scores = []
-    has_scored_choices = False
-    for cell in cells:
-        if is_policy_zero(cell):
-            scores.append(0.0)
-            continue
-
-        value = cell.value
-        if isinstance(value, str):
-            try:
-                value = json.loads(value)
-            except json.JSONDecodeError:
-                # Cell.value is a TextField; dict values can be Python reprs.
-                # Parse rather than replacing quotes (labels can contain them).
-                try:
-                    value = literal_eval(value)
-                except (ValueError, SyntaxError):
-                    continue
-        if not isinstance(value, dict) or "score" not in value:
-            continue
-
-        has_scored_choices = True
-        try:
-            score = float(value["score"])
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if 0 <= score <= 1:
-            scores.append(score)
-
-    if not has_scored_choices:
-        # Policy zeros remain scores for categorical choices, but do not
-        # turn legacy numeric choices into normalized-score envelopes.
-        if not scores or _is_template_numeric_choices(eval_template)[0]:
-            return None
-
-    total_rows = cells.count()
-    return {
-        "average": round(sum(scores) / len(scores) * 100, 2) if scores else None,
-        "valid_rows": len(scores),
-        "success_rate": round(len(scores) / total_rows * 100, 2) if total_rows else 0,
-        "percentiles": calculate_percentiles(scores),
-    }
 
 
 def calculate_column_average(column_id, row_ids=None):
@@ -617,10 +536,9 @@ def calculate_column_average(column_id, row_ids=None):
 
                                     if isinstance(scores, dict):
                                         cell_scores = [
-                                            parsed
+                                            float(score)
                                             for score in scores.values()
-                                            if (parsed := _parse_finite_float(score))
-                                            is not None
+                                            if str(score).replace(".", "").isdigit()
                                         ]
                                         if cell_scores:
                                             valid_scores.append(
@@ -630,14 +548,9 @@ def calculate_column_average(column_id, row_ids=None):
                                 logger.warning(f"Error processing cell: {str(e)}")
                                 continue
                         if valid_scores:
-                            raw_avg = sum(valid_scores) / len(valid_scores)
-                            # Scale [0, 1] ratio scores to percentages (0-100);
-                            # arbitrary numeric scales (e.g. Likert 1-5 or
-                            # negative deltas) keep their native scale (DSX P1-4).
-                            if all(0.0 <= s <= 1.0 for s in valid_scores):
-                                stats["average"] = round(raw_avg * 100, 2)
-                            else:
-                                stats["average"] = round(raw_avg, 2)
+                            stats["average"] = round(
+                                (sum(valid_scores) / total_rows) * 100, 2
+                            )
                             stats["valid_rows"] = len(valid_scores)
                             stats["success_rate"] = round(
                                 (len(valid_scores) / total_rows) * 100, 2
@@ -647,21 +560,13 @@ def calculate_column_average(column_id, row_ids=None):
                             stats["percentiles"] = percentiles
 
                     elif output_type in ["reason", "choices"]:
-                        # Saved scores take precedence over numeric-looking labels
-                        # and live template mappings, which may have changed.
-                        choice_stats = (
-                            _calculate_scored_choices_average(
-                                cells, eval_metric.template
-                            )
-                            if output_type == "choices"
-                            else None
-                        )
-                        choices_handled = choice_stats is not None
-                        if choices_handled:
-                            stats.update(choice_stats)
+                        # TEMPORARY FIX: Check if this is a user-created numeric choices eval
+                        # If yes, calculate actual numeric average instead of just counting valid responses
+                        numeric_eval_handled = False
 
-                        # Preserve the legacy unscored numeric-choice path.
-                        if output_type == "choices" and not choices_handled:
+                        if (
+                            output_type == "choices"
+                        ):  # Only apply to choices, not reason
                             is_numeric, numeric_choices = _is_template_numeric_choices(
                                 eval_metric.template
                             )
@@ -676,10 +581,10 @@ def calculate_column_average(column_id, row_ids=None):
                                 stats.update(numeric_stats)
                                 # Update stats with numeric_stats values, but also update "is_numeric_eval" to True
                                 stats["is_numeric_eval"] = True
-                                choices_handled = True
+                                numeric_eval_handled = True
 
-                        # Unscored categorical/reason outputs keep completion stats.
-                        if not choices_handled:
+                        # EXISTING CATEGORICAL LOGIC (for non-numeric or system evals)
+                        if not numeric_eval_handled:
                             valid_responses = cells.filter(status="pass").count()
                             stats["valid_rows"] = valid_responses
                             stats["average"] = round(
@@ -732,16 +637,14 @@ def calculate_column_average(column_id, row_ids=None):
         }
 
 
-def calculate_eval_average(eval_template, api_logs, *, empty_value=0):
+def calculate_eval_average(eval_template, api_logs):
     """
     Calculate average and related metrics for evaluations based on the eval template and logs.
     Args:
         eval_template: The evaluation template object.
         api_logs: Queryset/List of APICallLog objects
-        empty_value: Result when no valid logs can be scored. Defaults to 0 for
-            legacy callers; pass None to distinguish unscored graph intervals.
     Returns:
-        float | None: Average score, or empty_value if no valid logs.
+        float: Average score or 0 if no valid logs.
     """
     try:
         output_type = eval_template.config.get("output")
@@ -802,19 +705,19 @@ def calculate_eval_average(eval_template, api_logs, *, empty_value=0):
                                 valid_logs += 1
                             case _:
                                 valid_logs += 1
-                    elif choices_map:
-                        selected_choices = output.get("output")
-                        if (
-                            not isinstance(selected_choices, list)
-                            or not selected_choices
-                        ):
+                    elif eval_template.multi_choice:
+                        if isinstance(result, str) and result:
+                            result = [result]  # one unscored pick
+                        if not isinstance(result, list) or not result:
                             continue
-                        choice_weights = {"pass": 1, "neutral": 0.5}
-                        # Average within each log so every log has equal weight.
-                        success_count += sum(
-                            choice_weights.get(choices_map.get(choice), 0)
-                            for choice in selected_choices
-                        ) / len(selected_choices)
+                        if choices_map:
+                            weights = {"pass": 1, "neutral": 0.5}
+                            success_count += sum(
+                                weights.get(choices_map.get(pick), 0) for pick in result
+                            ) / len(result)
+                        else:
+                            # Preserve the fallback for unmapped legacy selections.
+                            success_count += 1
                         valid_logs += 1
                     else:
                         success_count += 1
@@ -823,14 +726,12 @@ def calculate_eval_average(eval_template, api_logs, *, empty_value=0):
             except Exception:
                 continue
 
-        return (
-            round((success_count / valid_logs) * 100, 2) if valid_logs else empty_value
-        )
+        return round((success_count / valid_logs) * 100, 2) if valid_logs else 0
 
     except Exception as e:
         logger.error(f"Error calculating eval average: {str(e)}")
         traceback.print_exc()
-        return empty_value
+        return 0
 
 
 def get_eval_stats(eval_template, dataset_id, user_eval_metric_ids=None, row_ids=None):
@@ -865,14 +766,10 @@ def get_eval_stats(eval_template, dataset_id, user_eval_metric_ids=None, row_ids
         # If yes, format as "score" type so frontend renders tables instead of pie charts
         numeric_response = None
         if output_type == "choices":
-            is_numeric, numeric_choices = _is_template_numeric_choices(eval_template)
+            is_numeric, _ = _is_template_numeric_choices(eval_template)
             if is_numeric:
-                numeric_response = get_choices_stats(
-                    eval_template,
-                    dataset_id,
-                    user_eval_metric_ids,
-                    row_ids,
-                    numeric_choices=numeric_choices,
+                numeric_response = get_numeric_choices_score_format(
+                    eval_template, dataset_id, user_eval_metric_ids, row_ids
                 )
 
         if numeric_response is not None:
@@ -1020,87 +917,8 @@ def get_score_stats(eval_template, dataset_id, user_eval_metric_ids=None, row_id
 
 
 def get_choices_stats(
-    eval_template,
-    dataset_id,
-    user_eval_metric_ids=None,
-    row_ids=None,
-    *,
-    numeric_choices=None,
+    eval_template, dataset_id, user_eval_metric_ids=None, row_ids=None
 ):
-    if numeric_choices is not None:
-        # Keep the legacy numeric-choice output, but use the same live-parent
-        # population as the SQL summaries (including an explicitly empty split).
-        metrics = UserEvalMetric.objects.filter(
-            template=eval_template, dataset_id=dataset_id, deleted=False
-        )
-        if user_eval_metric_ids:
-            metrics = metrics.filter(pk__in=user_eval_metric_ids)
-        metrics_by_id = {str(metric.id): metric for metric in metrics}
-        cells = Cell.objects.filter(
-            dataset_id=dataset_id,
-            row__dataset_id=dataset_id,
-            column__dataset_id=dataset_id,
-            row__deleted=False,
-            column__deleted=False,
-            deleted=False,
-            status=CellStatus.PASS.value,
-            column__source=SourceChoices.EVALUATION.value,
-            column__source_id__in=metrics_by_id,
-        )
-        if row_ids is not None:
-            cells = cells.filter(row_id__in=row_ids)
-        populations = {}
-        for cell in cells.values("id", "value", "column_id", "column__source_id"):
-            key = (cell["column_id"], cell["column__source_id"])
-            count, values = populations.setdefault(key, [0, []])
-            populations[key][0] = count + 1
-            try:
-                selected = _extract_numeric_choices(
-                    cell["value"], set(numeric_choices), cell_id=cell["id"]
-                )
-            except (TypeError, ValueError):
-                # A malformed stored result must not hide other cells' evidence.
-                continue
-            if selected:
-                values.append(
-                    sum(selected) / len(selected)
-                    if eval_template.multi_choice
-                    else selected[0]
-                )
-        result = []
-        all_values = []
-        for (_, metric_id), (count, values) in populations.items():
-            if not values:
-                continue
-            distribution = {
-                str(int(choice) if choice.is_integer() else choice): 0
-                for choice in numeric_choices
-            }
-            for value in values:
-                key = str(int(value) if value == int(value) else value)
-                if key in distribution:
-                    distribution[key] += 1
-            result.append(
-                {
-                    "id": metric_id,
-                    "name": metrics_by_id[metric_id].name,
-                    "total_cells": count,
-                    "output": distribution,
-                }
-            )
-            all_values.extend(values)
-        is_percentage = bool(numeric_choices) and all(
-            0 <= value <= 1 for value in numeric_choices
-        )
-        total_avg = round(sum(all_values) / len(all_values), 2) if all_values else None
-        if total_avg is not None and is_percentage:
-            total_avg = round(total_avg * 100, 2)
-        return {
-            "result": result,
-            "total_avg": total_avg,
-            "is_numeric_eval_percentage": is_percentage,
-        }
-
     sql_result = SQLQueryHandler.get_cells_choices_analysis(
         dataset_id=dataset_id,
         eval_template_id=str(eval_template.id),
@@ -1128,22 +946,21 @@ def get_choices_stats(
             overall_choice_percentage,
         ) = row
 
-        key = (column_id, user_eval_metric_id)
-        response = result_metric_map.setdefault(
-            key,
-            {
-                "name": metric_name,
-                "id": user_eval_metric_id,
-                "total_cells": total_cells,
-                "output": {},
-            },
-        )
-        response["output"][choice] = choice_percentage
+        if metric_name not in result_metric_map:
+            result_metric_map[metric_name] = {}
+
+        result_metric_map[metric_name][choice] = choice_percentage
 
         if choice not in total_avg:
             total_avg[choice] = overall_choice_percentage
 
-    result = list(result_metric_map.values())
+    for metric_name in result_metric_map.keys():
+        response = {
+            "name": metric_name,
+            "total_cells": total_cells,
+            "output": result_metric_map[metric_name],
+        }
+        result.append(response)
 
     return {"result": result, "total_avg": total_avg}
 
@@ -1155,28 +972,16 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
     total_time = 0.0
     total_timed_cells = 0
     total_cells = 0
-    # The cells' organization, so a custom model's summary cost uses its saved
-    # price as its cells do (a run prompter saved without one uses the
-    # dataset's).
-    dataset_org_id = (
-        Dataset.objects.filter(id=dataset_id)
-        .values_list("organization_id", flat=True)
-        .first()
-    )
 
     def process_run_prompter(run_prompter):
         filter_kwargs = {}
-        if row_ids is not None:
+        if row_ids:
             filter_kwargs["row_id__in"] = row_ids
 
         cells_stats = Cell.objects.filter(
             column__source=SourceChoices.RUN_PROMPT.value,
             column__source_id=str(run_prompter.id),
             dataset_id=dataset_id,
-            row__dataset_id=dataset_id,
-            column__dataset_id=dataset_id,
-            row__deleted=False,
-            column__deleted=False,
             deleted=False,
             **filter_kwargs,
         ).aggregate(
@@ -1230,7 +1035,6 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
                 "prompt_tokens": total_prompt_tokens,
                 "completion_tokens": total_completion_tokens,
             },
-            organization_id=run_prompter.organization_id or dataset_org_id,
         )
 
         return {

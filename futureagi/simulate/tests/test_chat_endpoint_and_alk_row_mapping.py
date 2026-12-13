@@ -193,3 +193,20 @@ class TestAlkTemplateRowAttribution:
             sdk_caller=True,
         )
         assert call.call_metadata["row_data"]["persona"]["name"] == "Marie Dubois"
+
+
+def test_call_read_serializers_expose_persona_attribution():
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+    from simulate.services.run_results_v3 import CALL_ROW_METADATA_KEYS
+    from simulate.views.run_results_v3 import RunCallSerializer
+
+    assert "persona_attribution" in CALL_ROW_METADATA_KEYS
+    assert "persona_attribution" in RunCallSerializer().fields
+
+    call_mapped = SimpleNamespace(call_metadata={"persona_attribution": "mapped"})
+    call_unknown = SimpleNamespace(call_metadata={"persona_attribution": "unknown"})
+    call_empty = SimpleNamespace(call_metadata={})
+    ser = CallExecutionDetailSerializer()
+    assert ser.get_persona_attribution(call_mapped) == "mapped"
+    assert ser.get_persona_attribution(call_unknown) == "unknown"
+    assert ser.get_persona_attribution(call_empty) is None

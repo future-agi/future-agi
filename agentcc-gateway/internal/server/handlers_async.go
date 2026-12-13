@@ -169,7 +169,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 
 	return func(ctx context.Context) (*async.Execution, error) {
 		jobRC.StartTime = time.Now()
-		jobCtx := routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries)
+		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)

@@ -66,14 +66,39 @@ def _install_fake_v2_billing(
     billing_pkg = sys.modules.get("ee.cloud.billing") or types.ModuleType(
         "ee.cloud.billing"
     )
-    billing_pkg.pricing_v2 = pv2_mod
-    billing_pkg.billing_v2_views = views_mod
-    cloud_pkg.billing = billing_pkg
+    # The packages may be the real ones (an EE checkout imports them), so their
+    # attributes are set through monkeypatch too: a later test in the same worker
+    # then imports the real pricing, never this fake catalog.
+    monkeypatch.setattr(billing_pkg, "pricing_v2", pv2_mod, raising=False)
+    monkeypatch.setattr(billing_pkg, "billing_v2_views", views_mod, raising=False)
+    monkeypatch.setattr(cloud_pkg, "billing", billing_pkg, raising=False)
 
     monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.billing_v2_views", views_mod)
+
+
+def test_the_fake_billing_leaves_an_installed_billing_package_as_it_was(monkeypatch):
+    """With the billing packages already imported, as in an EE checkout, the fake
+    is gone once its test ends: the packages keep their own pricing modules."""
+    real_pricing = types.ModuleType("ee.cloud.billing.pricing_v2")
+    real_views = types.ModuleType("ee.cloud.billing.billing_v2_views")
+    real_billing = types.ModuleType("ee.cloud.billing")
+    real_billing.pricing_v2 = real_pricing
+    real_billing.billing_v2_views = real_views
+    real_cloud = types.ModuleType("ee.cloud")
+    real_cloud.billing = real_billing
+    monkeypatch.setitem(sys.modules, "ee.cloud", real_cloud)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", real_billing)
+
+    with pytest.MonkeyPatch.context() as inner:
+        _install_fake_v2_billing(inner, org_plans={}, voice_plan_usd={})
+        assert real_billing.pricing_v2 is not real_pricing
+
+    assert real_billing.pricing_v2 is real_pricing
+    assert real_billing.billing_v2_views is real_views
+    assert real_cloud.billing is real_billing
 
 
 @pytest.mark.django_db

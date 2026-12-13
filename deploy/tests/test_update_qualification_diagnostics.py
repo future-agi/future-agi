@@ -210,6 +210,22 @@ class QualificationDiagnosticsTests(unittest.TestCase):
         self.assertEqual((forged.refusal_code, forged.phase, forged.location), ('suite_failed', None, None))
         self.assertNotIn('PRIVATE', str(forged))
 
+    def test_package_refusal_outside_the_fixed_vocabulary_is_never_reported(self):
+        unknown = p.CommandError(
+            'python', 2,
+            b'local-test package refused: surprise_code (surprise_phase)\n'
+            b'local-test package check: surprise_file.py:12\n')
+        self.assertEqual((unknown.refusal_code, unknown.phase, unknown.location),
+                         ('suite_failed', None, None))
+        written = json.dumps(p.failure_diagnostics(unknown)) + str(unknown)
+        for value in ('surprise_code', 'surprise_phase', 'surprise_file'):
+            self.assertNotIn(value, written)
+        # A fixed code with an unknown phase is ignored as a pair.
+        mixed = p.CommandError(
+            'python', 2, b'local-test package refused: suite_failed (surprise_phase)\n')
+        self.assertIsNone(mixed.phase)
+        self.assertNotIn('surprise_phase', json.dumps(p.failure_diagnostics(mixed)))
+
     def test_spool_error_vocabulary_is_closed_and_covers_all_fixed_refusals(self):
         tree = ast.parse(Path(spool.__file__).read_text())
         messages = set()

@@ -91,12 +91,14 @@ def hub_exception_handler(exc, context):
     try:
         from omega_rollout.enforce import ProductUnavailable
     except ImportError:
-        ProductUnavailable = None
-
-    if ProductUnavailable is not None and isinstance(exc, ProductUnavailable):
-        # The rollout codes are the same on every wall: no OMEGA_HUB_ prefix.
-        headers = {"Retry-After": "30"} if exc.status_code == 503 else {}
-        return Response(error_body(exc.reason), status=exc.status_code, headers=headers)
+        pass
+    else:
+        if isinstance(exc, ProductUnavailable):
+            # The rollout codes are the same on every wall: no OMEGA_HUB_ prefix.
+            headers = {"Retry-After": "30"} if exc.status_code == 503 else {}
+            return Response(
+                error_body(exc.reason), status=exc.status_code, headers=headers
+            )
     if isinstance(exc, Http404):
         return Response(error_body("OMEGA_HUB_NOT_FOUND"), status=404)
     if isinstance(exc, drf.APIException):

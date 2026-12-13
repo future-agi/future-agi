@@ -21,13 +21,11 @@ name) set the defaults up once.
   (``omega_agent_observe_alerts_deferred`` for an agent link).
 """
 
+from typing import Any
+
 import structlog
 from django.db.models import F
 from django.utils import timezone
-from tracer.services.omega_deployments.ensure.quota import (
-    AlertsDeferred,
-    defaults_deferred,
-)
 
 from accounts.models import User
 from tracer.models.monitor import UserAlertMonitor
@@ -42,6 +40,10 @@ from tracer.services.omega_deployments.ensure.defaults import (
     MonitorSpec,
     default_monitors_for,
     filters_for,
+)
+from tracer.services.omega_deployments.ensure.quota import (
+    AlertsDeferred,
+    defaults_deferred,
 )
 
 logger = structlog.get_logger(__name__)
@@ -99,8 +101,9 @@ def ensure_default_monitors(
         setattr(link, f"{field}_id", monitor_id)
     link.alerts_created_at = timezone.now()
     link.save(update_fields=[*_LINK_FIELDS, "alerts_created_at", "updated_at"])
+    ready_event = f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_monitors_ready"
     logger.info(
-        f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_monitors_ready",
+        ready_event,
         **_ee_id_field(link),
         project_id=str(link.project_id),
         adopted_from=str(lender.pk) if lender is not None else None,
@@ -119,8 +122,9 @@ def _record_deferral(
         updated_at=now,
     )
     link.refresh_from_db(fields=["alerts_deferred_count", "alerts_last_deferred_at"])
+    deferred_event = f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_alerts_deferred"
     logger.info(
-        f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_alerts_deferred",
+        deferred_event,
         organization_id=str(link.organization_id),
         workspace_id=str(link.workspace_id),
         **_ee_id_field(link),
@@ -194,7 +198,8 @@ def _create_monitor(
     # No request backs this internal creator, so the serializer's request-scoped
     # project relation would grant no rows and refuse the link's own project as
     # "Invalid pk". Bind it to exactly this link's live Observe project instead.
-    serializer.fields["project"].queryset = Project.no_workspace_objects.filter(
+    project_field: Any = serializer.fields["project"]
+    project_field.queryset = Project.no_workspace_objects.filter(
         pk=link.project_id,
         organization_id=link.organization_id,
         workspace_id=link.workspace_id,

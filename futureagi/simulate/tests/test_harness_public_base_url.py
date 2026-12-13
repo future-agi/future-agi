@@ -441,7 +441,7 @@ def test_preview_run_marks_unrunnable_without_public_https_callback_url(
     assert all("HARNESS_PUBLIC_BASE_URL" not in w["message"] for w in plan["warnings"])
 
 
-def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings):
+def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings, monkeypatch):
     """Self-hosted installs with an HTTPS FI_API_PUBLIC_URL and configured sandbox report runnable=True."""
     from simulate.services.harness_versioning.run_warnings import preview_run
 
@@ -452,6 +452,7 @@ def test_preview_run_is_runnable_with_self_hosted_https_fallback(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.DAYTONA_API_KEY = "test-sandbox-key"
     settings.ALK_DAYTONA_SNAPSHOT = "alk-snapshot-v1"
+    monkeypatch.setenv("OPENAI_API_KEY", "test-simulator-key")
 
     fake_env = SimpleNamespace(
         id="11111111-1111-1111-1111-111111111111",
@@ -609,3 +610,98 @@ def test_hosted_harness_gateway_sandbox_errors_omit_raw_env_vars(settings):
     assert exc_info.value.code == "sandbox_sdk_missing"
     assert "EXTRAS=sandbox" not in exc_info.value.message
     assert "Dockerfile.oss" not in exc_info.value.message
+
+
+def test_hosted_runner_preflight_blockers_flags_missing_simulator_model(
+    settings, monkeypatch
+):
+    """Preflight blocks when neither AI Gateway nor simulator model credentials exist,
+    and HarnessRunWarningSerializer preserves details.docs_path for the UI."""
+    from simulate.serializers.harness_job import HarnessRunWarningSerializer
+    from simulate.services.harness_versioning.run_warnings import preview_run
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://api.selfhost.example"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.DAYTONA_API_KEY = "test-sandbox-key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-snapshot-v1"
+    for name in (
+        "ALK_HOSTED_AGENTCC_BASE_URL",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_HARNESS_API_KEY",
+        "AGENTCC_INTERNAL_API_KEY",
+        "SIMULATOR_LLM_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "VERTEX_PROJECT",
+        "GOOGLE_CLOUD_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+        if hasattr(settings, name):
+            setattr(settings, name, "")
+
+    fake_env = SimpleNamespace(
+        id="11111111-1111-1111-1111-111111111111",
+        scenario_registrations=SimpleNamespace(
+            exclude=lambda **_kw: SimpleNamespace(count=lambda: 1)
+        ),
+    )
+
+    with (
+        patch("importlib.util.find_spec", return_value=object()),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.resolve_run_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.refuse_unpaired_pins",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_releases.composition_of",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_tool_reach.run_verdict",
+            return_value={
+                "blocked_tools": [],
+                "runnable": True,
+                "blocked_code": None,
+                "held_back": 0,
+            },
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings._readiness_blocked",
+            return_value=0,
+        ),
+        patch(
+            "simulate.services.harness_versioning.run_warnings.run_warnings",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            return_value="chat",
+        ),
+        patch(
+            "simulate.selectors.run_cost.estimate_run",
+            return_value={"available": False, "reason": "no_history"},
+        ),
+    ):
+        plan = preview_run(fake_env, scenario_keys=["s1"])
+
+    assert plan["runnable"] is False
+    codes = [w["code"] for w in plan["warnings"]]
+    assert "simulator_model_not_configured" in codes
+
+    serialized = HarnessRunWarningSerializer(plan["warnings"], many=True).data
+    sim_warning = next(
+        w for w in serialized if w["code"] == "simulator_model_not_configured"
+    )
+    assert sim_warning["details"] == {
+        "docs_path": "/docs/self-hosting/configuration/reference"
+    }
+    assert "OPENAI_API_KEY" not in sim_warning["message"]
+    assert "AGENTCC_" not in sim_warning["message"]

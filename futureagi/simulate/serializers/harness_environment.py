@@ -18,14 +18,18 @@ from simulate.constants.harness_environment import (
     ARCHIVE_KEYS_MAX,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_DESIGNING,
     STATUS_FAILED,
     STATUS_NEEDS_INPUT,
+    STATUS_NEEDS_REVIEW,
     STATUS_READING,
+    STATUS_READING_SOURCES,
     STATUS_RUNNING,
+    STATUS_SOURCE_FAILED,
     WORKER_REASON_CODES,
     BulkArchiveSkipCode,
     HistoryKindChoice,
@@ -123,6 +127,10 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
         required=False,
         choices=(
             STATUS_READING,
+            STATUS_READING_SOURCES,
+            STATUS_APPLYING_SOURCES,
+            STATUS_SOURCE_FAILED,
+            STATUS_NEEDS_REVIEW,
             STATUS_AWAITING_APPROVAL,
             STATUS_NEEDS_INPUT,
             STATUS_BUILDING,
@@ -323,6 +331,10 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=(
             STATUS_READING,
+            STATUS_READING_SOURCES,
+            STATUS_APPLYING_SOURCES,
+            STATUS_SOURCE_FAILED,
+            STATUS_NEEDS_REVIEW,
             STATUS_BUILDING,
             STATUS_DESIGNING,
             STATUS_AWAITING_APPROVAL,
@@ -430,6 +442,10 @@ class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
 
 class HarnessEnvironmentStatusCountsSerializer(serializers.Serializer):
     reading = serializers.IntegerField()
+    reading_sources = serializers.IntegerField()
+    applying_sources = serializers.IntegerField()
+    source_failed = serializers.IntegerField()
+    needs_review = serializers.IntegerField()
     awaiting_approval = serializers.IntegerField()
     needs_input = serializers.IntegerField()
     building = serializers.IntegerField()
@@ -2292,7 +2308,13 @@ _RELEASE_RESULTS = ("passed", "failed", "pending")
 
 class HarnessReleaseCheckResultsSerializer(serializers.Serializer):
     starts = serializers.ChoiceField(choices=_RELEASE_RESULTS)
-    resets = serializers.ChoiceField(choices=_RELEASE_RESULTS)
+    resets = serializers.ChoiceField(
+        choices=(*_RELEASE_RESULTS, "not_applicable"),
+        help_text=(
+            "not_applicable when the world's reset cannot be checked"
+            " (compose and external-provider worlds); counts as passed for status."
+        ),
+    )
     reference_passes = serializers.ChoiceField(choices=_RELEASE_RESULTS)
     wrong_answer_fails = serializers.ChoiceField(choices=_RELEASE_RESULTS)
     hidden_checks_kept = serializers.ChoiceField(choices=_RELEASE_RESULTS)
@@ -2301,7 +2323,10 @@ class HarnessReleaseCheckResultsSerializer(serializers.Serializer):
 class HarnessReleaseChecksSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=("ready", "checks_pending", "failed"),
-        help_text="checks_pending until every release check has passed.",
+        help_text=(
+            "checks_pending until every release check has passed"
+            " (a not-applicable reset counts)."
+        ),
     )
     checks = HarnessReleaseCheckResultsSerializer()
 
@@ -2399,7 +2424,8 @@ class HarnessVersionSerializer(serializers.Serializer):
         required=False,
         help_text=(
             "An environment version's five release checks; null for other versions."
-            " Ready only once all five passed; a pairing still needs its own readiness."
+            " Ready only once all five passed (resets may be not_applicable);"
+            " a pairing still needs its own readiness."
         ),
     )
     candidate_state = serializers.ChoiceField(

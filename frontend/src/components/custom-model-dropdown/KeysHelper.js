@@ -1,5 +1,7 @@
 import { localProviderLogo } from "src/utils/localProviderLogo";
 import { providerDisplayName } from "src/utils/providerDisplayName";
+
+export { providerDisplayName };
 export const editorOptions = {
   selectOnLineNumbers: true,
   roundedSelection: false,

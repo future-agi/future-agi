@@ -13,7 +13,7 @@ import Scrollbar from "src/components/scrollbar";
 import { NavSectionHorizontal } from "src/components/nav-section";
 
 import { HEADER } from "../config-layout";
-import { useShellNavData } from "./useShellNavData";
+import { useNavData } from "./config-navigation";
 import HeaderShadow from "../common/header-shadow";
 
 // ----------------------------------------------------------------------
@@ -23,7 +23,7 @@ function NavHorizontal() {
 
   const { user } = useAuthContext();
 
-  const navData = useShellNavData();
+  const navData = useNavData();
 
   return (
     <AppBar
@@ -39,8 +39,6 @@ function NavHorizontal() {
           }),
         }}
       >
-        {/* No side navigation in this layout: the command palette's own
-            button leads the bar instead. */}
         <Scrollbar
           sx={{
             "& .simplebar-content": {

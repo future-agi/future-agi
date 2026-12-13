@@ -91,6 +91,8 @@ def _chspan_to_legacy_dict(span) -> dict[str, Any]:
 def _legacy_spans_from_postgres(
     trace_id: str, *, project_id: str
 ) -> list[dict[str, Any]]:
+    # Pinned like the ClickHouse read: the trace's project was resolved within
+    # the caller's scope, and the same trace id can exist in another project.
     return list(
         ObservationSpan.no_workspace_objects.filter(
             trace_id=trace_id, project_id=project_id, deleted=False
@@ -118,7 +120,9 @@ def _legacy_spans_from_clickhouse(
     with get_reader() as reader:
         # list_by_trace orders by start_time, id — matching the prior
         # `.order_by("start_time")` (ties on start_time previously broke
-        # by row order; here they break by id, which is stable).
+        # by row order; here they break by id, which is stable). Pinned to
+        # the trace's project: the same trace id can exist in another
+        # project or organization.
         chspans = reader.list_by_trace(trace_id, project_id=project_id)
     return [_chspan_to_legacy_dict(s) for s in chspans]
 
@@ -138,12 +142,10 @@ def convert_trace_to_graph(
     Returns the created (Graph, GraphVersion) tuple.
     """
     trace_id = str(trace.id)
-    str(trace.project_id)
+    project_id = str(trace.project_id)
 
     try:
-        spans = _legacy_spans_from_clickhouse(
-            trace_id, project_id=str(trace.project_id)
-        )
+        spans = _legacy_spans_from_clickhouse(trace_id, project_id=project_id)
     except Exception:
         logger.warning(
             "trace_to_graph_clickhouse_failed, falling back to postgres",
@@ -152,7 +154,7 @@ def convert_trace_to_graph(
         )
         spans = []
     if not spans:
-        spans = _legacy_spans_from_postgres(trace_id, project_id=str(trace.project_id))
+        spans = _legacy_spans_from_postgres(trace_id, project_id=project_id)
 
     llm_spans = [s for s in spans if s["observation_type"] == "llm"]
     if not llm_spans:

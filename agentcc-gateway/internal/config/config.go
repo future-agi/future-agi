@@ -451,7 +451,8 @@ type RedisStateConfig struct {
 	DB       int           `yaml:"db" json:"db"`
 	PoolSize int           `yaml:"pool_size" json:"pool_size"`
 	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
-	Prefix   string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	Prefix   string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
+	FileTTL  time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -2497,6 +2498,7 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
 
 	loadCatalogueFamiliesEnv(cfg)
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {

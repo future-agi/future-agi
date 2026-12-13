@@ -109,9 +109,9 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
         const pushed = wire.data[actor.organizationId]?.guardrails;
         expect(pushed).toBeDefined();
         return pushed.fail_open;
-      // tenant.GuardrailConfig.FailOpen is a bool with json:",omitempty":
-      // the admin response omits false, rather than serializing false.
-      }, POLL.ASYNC_JOB).toBe(expected ? true : undefined);
+      // tenant.GuardrailConfig.FailOpen is *bool with json:"fail_open,omitempty":
+      // Django pushes an explicit boolean (false by default), so FailOpen is non-nil.
+      }, POLL.ASYNC_JOB).toBe(expected);
     };
     const send = () => gateway.post('/v1/chat/completions', {
       headers: { Authorization: `Bearer ${key.result.key}` },

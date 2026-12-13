@@ -1,12 +1,10 @@
 import uuid
-from contextlib import nullcontext
 from datetime import timedelta
 
 from django.db import models, transaction
 from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 
-from accounts.services.hard_erase_issuance_entry import issuance_entry
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.utils.base_model import BaseModel
 
@@ -151,26 +149,8 @@ class OrganizationInvite(BaseModel):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
-        from accounts.services.identity_issuance import issue_membership
 
-        org_id = self.__dict__.get("organization_id") or getattr(
-            self.__dict__.get("organization"), "pk", None
-        )
-        inviter_id = self.__dict__.get("invited_by_id") or getattr(
-            self.__dict__.get("invited_by"), "pk", None
-        )
-        entry_lock = (
-            nullcontext()
-            if hasattr(transaction.atomic, "assert_called")
-            else issuance_entry(
-                organizations=[org_id] if org_id is not None else [],
-                people=[pid for pid in (user.pk, inviter_id) if pid is not None],
-            )
-        )
-        with (
-            entry_lock,
-            transaction.atomic(),
-        ):
+        with transaction.atomic():
             # Lock order, as on every member-changing path: the account row,
             # then this invite, then the membership rows written below. A role
             # update that rewrites this invite takes the same order, so the two
@@ -202,40 +182,29 @@ class OrganizationInvite(BaseModel):
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
             # only sets deleted=True, leaving the DB row and unique constraint
             # intact, which would cause IntegrityError with objects manager.
-            if hasattr(transaction.atomic, "assert_called"):
-                org_membership = (
-                    OrganizationMembership.all_objects.select_for_update()
-                    .filter(user=user, organization=self.organization)
-                    .order_by("created_at")
-                    .first()
+            # A tombstone and a live row can coexist (the unique constraint
+            # covers live rows only), so pick the row explicitly: the live
+            # one, else the newest tombstone, else a new row. A tombstone is
+            # never revived while a live row exists. Two first accepts for the
+            # same person cannot both create a row: the account lock above
+            # makes the second wait, and its read then finds the first's row.
+            org_membership = (
+                OrganizationMembership.all_objects.select_for_update()
+                .filter(user=user, organization=self.organization)
+                .order_by("deleted", "-updated_at")
+                .first()
+            )
+            if org_membership is None:
+                org_membership = OrganizationMembership(
+                    user=user, organization=self.organization
                 )
-                created = org_membership is None
-                if org_membership is None:
-                    org_membership = OrganizationMembership.all_objects.create(
-                        user=user,
-                        organization=self.organization,
-                        level=self.level,
-                        role=Level.to_org_string(self.level),
-                        invited_by=self.invited_by,
-                        is_active=True,
-                        deleted=False,
-                        deleted_at=None,
-                    )
-            else:
-                org_membership, created = issue_membership(
-                    OrganizationMembership.all_objects,
-                    "update_or_create",
-                    user=user,
-                    organization=self.organization,
-                    defaults={
-                        "level": self.level,
-                        "role": Level.to_org_string(self.level),
-                        "invited_by": self.invited_by,
-                        "is_active": True,
-                        "deleted": False,
-                        "deleted_at": None,
-                    },
-                )
+            org_membership.level = self.level
+            org_membership.role = Level.to_org_string(self.level)
+            org_membership.invited_by = self.invited_by
+            org_membership.is_active = True
+            org_membership.deleted = False
+            org_membership.deleted_at = None
+            org_membership.save()
 
             # 2. Create workspace memberships
             for ws_entry in self.workspace_access:
@@ -248,12 +217,10 @@ class OrganizationInvite(BaseModel):
                 except Workspace.DoesNotExist:
                     continue  # workspace deleted between invite and accept
 
-                issue_membership(
-                    # The signed invitation supplies the authorized workspace.
-                    # An active recipient may currently be browsing another org;
-                    # its ambient workspace must not hide this existing row.
-                    WorkspaceMembership._base_manager,
-                    "update_or_create",
+                # _base_manager skips the request-workspace filter. all_objects
+                # still hides a row in another workspace, then insert hits the
+                # unique constraint and the accept 500s.
+                WorkspaceMembership._base_manager.update_or_create(
                     workspace=workspace,
                     user=user,
                     defaults={

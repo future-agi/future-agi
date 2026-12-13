@@ -34,6 +34,9 @@ from tfc.utils.general_methods import GeneralMethods
 _DEFAULT_BUNDLE_PATH = (
     Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
 )
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
 _GATEWAY_FALLBACK_BUNDLE_PATH = (
     Path(__file__).resolve().parents[3]
     / "agentcc-gateway"
@@ -55,6 +58,8 @@ def _bundle_path() -> Path:
         return Path(override)
     if _DEFAULT_BUNDLE_PATH.exists():
         return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
     if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
         return _GATEWAY_FALLBACK_BUNDLE_PATH
     return _DEFAULT_BUNDLE_PATH
@@ -64,12 +69,13 @@ def _read_bundle_json(path: Path) -> dict[str, Any]:
     raw_bytes = path.read_bytes()
     if path.suffix == ".gz":
         raw_bytes = gzip.decompress(raw_bytes)
-    return json.loads(raw_bytes.decode("utf-8"))
+    data: dict[str, Any] = json.loads(raw_bytes.decode("utf-8"))
+    return data
 
 
 def _load_catalog_bundle() -> dict[str, Any]:
     """Load and cache the connector catalog JSON bundle if present on disk."""
-    global _CACHED_BUNDLE, _CACHED_KEY
+    global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
 
     path = _bundle_path()
     try:
@@ -144,13 +150,11 @@ def _connected_app_ids(organization) -> set[str]:
             .order_by("-version")
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort org config lookup; catalog falls back to unconnected
         return set()
-    if config_row is None or not isinstance(config_row.config_json, dict):
+    if config_row is None or not isinstance(config_row.mcp, dict):
         return set()
-    mcp_cfg = config_row.config_json.get("mcp")
-    if not isinstance(mcp_cfg, dict):
-        return set()
+    mcp_cfg = config_row.mcp
     servers = mcp_cfg.get("servers")
     if not isinstance(servers, dict):
         return set()

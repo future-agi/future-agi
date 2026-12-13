@@ -26,7 +26,6 @@ class ApiErrorCode(StrEnum):
     NOT_AUTHENTICATED = "not_authenticated"
     PAYMENT_REQUIRED = "payment_required"
     PERMISSION_DENIED = "permission_denied"
-    VIEWER_READ_ONLY = "viewer_read_only"
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
     GONE = "gone"
@@ -47,9 +46,7 @@ class ApiErrorCode(StrEnum):
     SCORE_PROJECT_MISMATCH = "score_project_mismatch"
     DATASET_LIMIT_CHECK_FAILED = "dataset_limit_check_failed"
     FILTER_VALUE_INVENTORY_TOO_BROAD = "filter_value_inventory_too_broad"
-    # An API key setting the gateway does not enforce yet; refused rather than
-    # stored, so a key never looks limited when it is not.
-    KEY_LIMIT_NOT_ENFORCED = "key_limit_not_enforced"
+    VIEWER_READ_ONLY = "viewer_read_only"
     API_KEY_EXPIRED = "api_key_expired"
     # Workspace settings as code (workspace_config) domain error codes.
     PLAN_STALE = "plan_stale"

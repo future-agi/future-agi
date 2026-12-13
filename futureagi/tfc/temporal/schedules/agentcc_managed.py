@@ -45,9 +45,6 @@ def drain_managed_settlements_activity():
     try:
         from ee.usage.services.managed_settlement import drain_managed_settlements
     except ImportError:
-        drain_managed_settlements = None
-
-    if drain_managed_settlements is None:
         # A build without the ledger has no managed spend to settle; say so
         # loudly (PLAN 161.1), since a build that bills must never get here.
         logger.warning(

@@ -10,30 +10,31 @@ import tempfile
 import time
 import traceback
 import uuid
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urlparse
 
 import numpy as np
+from tfc.utils.lazy_extras import av
+from tfc.utils.lazy_extras import soundfile as sf
 import structlog
 from PIL import Image
+from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 
 # from pydub import AudioSegment
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
 
+logger = structlog.get_logger(__name__)
 from tfc.settings.settings import MINIO_URL, UPLOAD_BUCKET_NAME
 from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
-from tfc.utils.lazy_extras import soundfile as sf
-from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage_client import (
     ensure_bucket,
     extract_object_key,
     get_object_url,
+    get_presigned_object_url,
     get_storage_client,
 )
-
-logger = structlog.get_logger(__name__)
 
 MAX_VIDEO_FILE_SIZE = 200 * 1024 * 1024
 # safe_fetch default max_bytes is 25 MiB (a general safety cap); real
@@ -596,167 +597,136 @@ def upload_document_to_s3(
         ) from e
 
 
-_SUPPORTED_IMAGE_FORMATS = {
-    "jpeg": "image/jpeg",
-    "jpg": "image/jpg",
-    "png": "image/png",
-    "gif": "image/gif",
-    "webp": "image/webp",
-}
-
-
-def _image_upload_errors(func):
-    """Raise every upload failure as ValueError, as upload_image_to_s3 does."""
-
-    def wrapped(*args, **kwargs):
-        try:
-            return func(*args, **kwargs)
-        except ValueError:
-            raise
-        except Exception as e:
-            logger.error(f"Error uploading image to S3: {str(e)}")
-            traceback.print_exc()
-            raise ValueError(
-                get_error_message("ERROR_IMAGE_UPLOAD").format(str(e))
-            ) from e
-
-    return wrapped
-
-
-@_image_upload_errors
-def prepare_image_upload(img_base64_str):
-    """Decode an image input without storing it.
-
-    Returns ``(img_bytes, format)``, or ``(None, url)`` when the input is
-    already one of our storage URLs and must be kept as it is.
-    """
-    if not img_base64_str:
-        raise ValueError(get_error_message("EMPTY_DATA"))
-
-    bucket_name = UPLOAD_BUCKET_NAME
-
-    if isinstance(img_base64_str, Image.Image):
-        in_mem_file = io.BytesIO()
-        img_base64_str.save(in_mem_file, format=img_base64_str.format)
-        img_bytes = in_mem_file.getvalue()
-
-    else:
-        if is_own_storage_url(img_base64_str, bucket_name):
-            return None, img_base64_str
-
-        # Check if the input is already a URL
-        parsed_url = urlparse(img_base64_str)
-        if parsed_url.scheme in ("http", "https"):
-            # Check if the provided URL is valid
-            if is_valid_url(img_base64_str):
-                img_bytes = download_image_from_url(img_base64_str)
-            else:
-                raise ValueError(get_storage_error_message("INVALID_URL"))
-        else:
-            # Handle base64 input
-            try:
-                # If it's a data URI, extract the base64 part
-                if img_base64_str.startswith("data:"):
-                    img_base64_str = img_base64_str.split(",")[1]
-
-                # Decode the base64 string back to bytes
-                img_bytes = base64.b64decode(img_base64_str)
-
-            except binascii.Error as e:
-                raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-            except Exception as e:
-                traceback.print_exc()
-                raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-
-    try:
-        img = Image.open(BytesIO(img_bytes))
-    except Image.UnidentifiedImageError as e:
-        logger.warning(
-            f"Skipping image upload: payload is not a valid image file: {str(e)}"
-        )
-        raise ValueError(get_error_message("INVALID_IMAGE")) from e
-    format_detected = img.format
-    if format_detected:
-        format_detected = format_detected.lower()
-
-    if not format_detected or format_detected not in _SUPPORTED_IMAGE_FORMATS:
-        in_mem_file = io.BytesIO()
-        img.convert("RGB").save(in_mem_file, format="JPEG")
-        in_mem_file.seek(0)
-        img_bytes = in_mem_file.getvalue()
-        format_detected = "jpeg"
-
-    return img_bytes, format_detected
-
-
-@_image_upload_errors
-def put_image_bytes(img_bytes, format_detected, object_key=None):
-    """Store prepared image bytes and return their public URL. A given
-    object_key is written as is, so repeating a put replaces one object."""
-    bucket_name = UPLOAD_BUCKET_NAME
-    if object_key is None:
-        # Generated keys carry an extension (.png/.jpg/...). Frontend
-        # renderers detect media by extension, so a key like
-        # "tempcust/{uuid}" without one would render as a plain link.
-        object_key = f"tempcust/{uuid.uuid4()}.{format_detected}"
-
-    minio_client = get_storage_client()
-    ensure_bucket(minio_client, bucket_name)
-    minio_client.put_object(
-        bucket_name=bucket_name,
-        object_name=object_key,
-        data=BytesIO(img_bytes),
-        length=len(img_bytes),
-        content_type=_SUPPORTED_IMAGE_FORMATS[format_detected],
-    )
-    return get_object_url(bucket_name, object_key)
-
-
-@_image_upload_errors
-def emit_image_usage(org_id, amount, usage_event_id=None):
-    """Publish the usage event for one stored image, if usage is available."""
-    if not org_id:
-        return
-    try:
-        from ee.usage.schemas.event_types import BillingEventType
-    except ImportError:
-        BillingEventType = None
-    try:
-        from ee.usage.schemas.events import UsageEvent
-    except ImportError:
-        UsageEvent = None
-    try:
-        from ee.usage.services.emitter import emit
-    except ImportError:
-        emit = None
-
-    if emit is not None and UsageEvent is not None and BillingEventType is not None:
-        emit(
-            UsageEvent(
-                **({"event_id": usage_event_id} if usage_event_id else {}),
-                org_id=str(org_id),
-                event_type=BillingEventType.OBSERVE_ADD,
-                amount=amount,
-                properties={"source": "trace_image"},
-            )
-        )
-
-
 def upload_image_to_s3(
     img_base64_str,
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     object_key=None,
     org_id=None,
-    *,
-    usage_event_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
-    """Upload an image, optionally identifying its usage across retries."""
-    img_bytes, prepared = prepare_image_upload(img_base64_str)
-    if img_bytes is None:
-        return prepared
-    url = put_image_bytes(img_bytes, prepared, object_key)
-    emit_image_usage(org_id, len(img_bytes), usage_event_id)
-    return url
+    try:
+        # Supported image formats
+        supported_formats = {
+            "jpeg": "image/jpeg",
+            "jpg": "image/jpg",
+            "png": "image/png",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }
+        if not img_base64_str:
+            raise ValueError(get_error_message("EMPTY_DATA"))
+
+        # Defer object_key generation until we know the format so the
+        # URL carries an extension (.png/.jpg/...). Frontend renderers
+        # detect media by extension, so a key like "tempcust/{uuid}"
+        # without one would render as a plain link.
+        _generated_object_key = object_key is None
+
+        bucket_name = UPLOAD_BUCKET_NAME
+
+        if isinstance(img_base64_str, Image.Image):
+            in_mem_file = io.BytesIO()
+            img_base64_str.save(in_mem_file, format=img_base64_str.format)
+            img_bytes = in_mem_file.getvalue()
+
+        else:
+            if is_own_storage_url(img_base64_str, bucket_name):
+                return img_base64_str
+
+            # Check if the input is already a URL
+            parsed_url = urlparse(img_base64_str)
+            if parsed_url.scheme in ("http", "https"):
+                # Check if the provided URL is valid
+                if is_valid_url(img_base64_str):
+                    img_bytes = download_image_from_url(img_base64_str)
+                else:
+                    raise ValueError(get_storage_error_message("INVALID_URL"))
+            else:
+                # Handle base64 input
+                try:
+                    # If it's a data URI, extract the base64 part
+                    if img_base64_str.startswith("data:"):
+                        img_base64_str = img_base64_str.split(",")[1]
+
+                    # Decode the base64 string back to bytes
+                    img_bytes = base64.b64decode(img_base64_str)
+
+                except binascii.Error as e:
+                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
+                except Exception as e:
+                    traceback.print_exc()
+                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
+
+        try:
+            img = Image.open(BytesIO(img_bytes))
+        except Image.UnidentifiedImageError as e:
+            logger.warning(
+                f"Skipping image upload: payload is not a valid image file: {str(e)}"
+            )
+            raise ValueError(get_error_message("INVALID_IMAGE")) from e
+        format_detected = img.format
+        if format_detected:
+            format_detected = format_detected.lower()
+
+        if not format_detected or format_detected not in supported_formats:
+            in_mem_file = io.BytesIO()
+            img.convert("RGB").save(in_mem_file, format="JPEG")
+            in_mem_file.seek(0)
+            img_bytes = in_mem_file.getvalue()
+            format_detected = "jpeg"
+
+        if _generated_object_key:
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{format_detected}"
+
+        minio_client = get_storage_client()
+        ensure_bucket(minio_client, bucket_name)
+        # Upload the image bytes to S3
+        minio_client.put_object(
+            bucket_name=bucket_name,
+            object_name=object_key,
+            data=BytesIO(img_bytes),
+            length=len(img_bytes),
+            content_type=supported_formats[format_detected],
+        )
+
+        if org_id:
+            try:
+                from ee.usage.schemas.event_types import BillingEventType
+            except ImportError:
+                BillingEventType = None
+            try:
+                from ee.usage.schemas.events import UsageEvent
+            except ImportError:
+                UsageEvent = None
+            try:
+                from ee.usage.services.emitter import emit
+            except ImportError:
+                emit = None
+
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
+                emit(
+                    UsageEvent(
+                        org_id=str(org_id),
+                        event_type=BillingEventType.OBSERVE_ADD,
+                        amount=len(img_bytes),
+                        properties={"source": "trace_image"},
+                    )
+                )
+
+        # Generate and return the public URL of the uploaded image
+        url = get_object_url(bucket_name, object_key)
+
+        return url
+    except ValueError as e:
+        raise e
+    except Exception as e:
+        logger.error(f"Error uploading image to S3: {str(e)}")
+        traceback.print_exc()
+        raise ValueError(get_error_message("ERROR_IMAGE_UPLOAD").format(str(e))) from e
 
 
 def detect_audio_format(audio_bytes):
@@ -1381,7 +1351,8 @@ def upload_file_to_s3(
                     )
                 )
 
-        # Generate and return the public URL of the uploaded file
+        # Return the object URL of the uploaded file; models and users read
+        # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
         return url
 
@@ -1480,13 +1451,24 @@ def resolve_owned_kb_id(
     return kb_uuid
 
 
-def get_file_from_s3(
-    kb_id,
-    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
-    *,
-    organization_id=None,
-    workspace_id=None,
-):
+# Knowledge base files are private: models read them through signed links that
+# stay valid for an hour, long enough for a multi-stage evaluation; users read
+# them through the authenticated download route.
+KB_FILE_URL_EXPIRY = timedelta(hours=1)
+
+
+def kb_file_url(key):
+    """A short-lived signed read link for one knowledge base object key."""
+    return get_presigned_object_url(UPLOAD_BUCKET_NAME, key, expires=KB_FILE_URL_EXPIRY)
+
+
+def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
+    """Object keys of a knowledge base's files, when the caller owns the KB.
+
+    Returns an empty list when the KB does not resolve for ``organization_id``
+    (and ``workspace_id``, see :func:`resolve_owned_kb_id`). Raises
+    ``ValueError`` when the bucket is missing or the listing fails.
+    """
     owned_kb_id = resolve_owned_kb_id(
         kb_id,
         organization_id=organization_id,
@@ -1507,16 +1489,33 @@ def get_file_from_s3(
         objects = minio_client.list_objects(
             bucket_name, prefix=object_prefix, recursive=True
         )
-
-        file_urls = []
-
-        for obj in objects:
-            url = get_object_url(bucket_name, obj.object_name)
-            file_urls.append(url)
-
-        return file_urls
+        return [obj.object_name for obj in objects]
     except Exception as e:
         logger.exception(f"Error retrieving files from S3: {str(e)}")
+        raise ValueError("Error retrieving files from S3")
+
+
+def get_file_from_s3(
+    kb_id,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    *,
+    organization_id=None,
+    workspace_id=None,
+):
+    """``(object_key, signed_url)`` for each file of a KB the caller owns.
+
+    The key identifies the file (for de-duplication and its format); the
+    signed URL is what a model is given to read it.
+    """
+    keys = list_kb_object_keys(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    try:
+        return [(key, kb_file_url(key)) for key in keys]
+    except Exception as e:
+        logger.exception("kb_file_url_signing_failed")
         raise ValueError("Error retrieving files from S3") from e
 
 
@@ -1902,10 +1901,8 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
         sf.write(wav_buf, y_padded, sr, format="WAV", subtype="PCM_16")
         wav_bytes = wav_buf.getvalue()
 
-        # Explicitly release large arrays before conversion to free memory
-        y = None
-        y_padded = None
-        silence = None
+        # Explicitly delete large arrays before conversion to free memory
+        del y, y_padded, silence
 
         mp3_bytes, _ = convert_to_mp3(wav_bytes)
         return mp3_bytes
@@ -1928,10 +1925,16 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
             except Exception:
                 pass
 
-        # Explicitly release numpy arrays if they still exist
-        y = None
-        y_padded = None
-        silence = None
+        # Explicitly delete numpy arrays if they still exist
+        try:
+            if y is not None:
+                del y
+            if y_padded is not None:
+                del y_padded
+            if silence is not None:
+                del silence
+        except Exception:
+            pass
 
 
 def upload_audio_to_s3(
