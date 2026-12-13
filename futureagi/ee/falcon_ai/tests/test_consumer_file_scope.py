@@ -364,7 +364,11 @@ def test_unreadable_image_leaves_a_visible_note(
 
     assert contents["images"] == []
     assert f"[Attachment {image.name} could not be loaded]" in contents["text"]
-    assert [entry["id"] for entry in metadata] == [str(image.id)]
+    assert contents.get("file_notices") == {str(image.id): {"load_error": True}}
+    saved_metadata = consumer._apply_file_notices(metadata, contents["file_notices"])
+    assert saved_metadata[0]["id"] == str(image.id)
+    assert saved_metadata[0]["load_error"] is True
+    assert "skipped" not in saved_metadata[0]
     if stored is not None:
         assert stored.closed and stored.released
         # No more than the recorded size, plus one byte, is read.
@@ -485,6 +489,14 @@ def test_images_over_the_message_caps_are_skipped_with_a_note(
         if f"[Attachment {image.name} skipped:" in contents["text"]
     ]
     assert len(skipped) == 1
+    assert contents.get("file_notices") == {str(skipped[0].id): {"skipped": True}}
+    metadata = async_to_sync(consumer._get_files_metadata)([str(i.id) for i in images])
+    saved_metadata = consumer._apply_file_notices(metadata, contents["file_notices"])
+    by_id = {entry["id"]: entry for entry in saved_metadata}
+    assert by_id[str(skipped[0].id)]["skipped"] is True
+    for loaded in images:
+        if loaded.id != skipped[0].id:
+            assert "skipped" not in by_id[str(loaded.id)]
     # The skipped image is never read from storage.
     assert len(storage.calls) == 2
     assert (UPLOAD_BUCKET_NAME, skipped[0].storage_key) not in storage.calls

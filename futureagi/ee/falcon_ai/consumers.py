@@ -529,7 +529,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             file_images = (
                 file_data.get("images", []) if isinstance(file_data, dict) else []
             )
+            file_notices = (
+                file_data.get("file_notices", {}) if isinstance(file_data, dict) else {}
+            )
             files_metadata = await self._get_files_metadata(file_ids)
+            if file_notices:
+                files_metadata = self._apply_file_notices(files_metadata, file_notices)
 
         # Fetch URLs from message
         url_context = ""
@@ -1333,6 +1338,18 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             filters["workspace"] = self.workspace
         return filters
 
+    @staticmethod
+    def _apply_file_notices(files_metadata, file_notices):
+        """Attach per-file user-facing notice flags (skipped / load_error) to metadata."""
+        if not file_notices:
+            return files_metadata
+        return [
+            {**entry, **file_notices[entry["id"]]}
+            if entry.get("id") in file_notices
+            else entry
+            for entry in files_metadata
+        ]
+
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
         """Get file metadata for storing on messages (not content, just display info)."""
@@ -1510,6 +1527,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         text_parts = []
         images = []
+        file_notices: dict[str, dict[str, bool]] = {}
 
         for f in files:
             if f.text_content:
@@ -1518,6 +1536,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     f"```\n{f.text_content[:20000]}\n```"
                 )
             elif f.id in over_limit:
+                file_notices[str(f.id)] = {"skipped": True}
                 text_parts.append(
                     f"[Attachment {f.name} skipped: over the attachment limit "
                     "for one message]"
@@ -1525,6 +1544,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             elif f.id in encoded:
                 img_b64 = encoded[f.id]
                 if img_b64 is None:
+                    file_notices[str(f.id)] = {"load_error": True}
                     text_parts.append(f"[Attachment {f.name} could not be loaded]")
                 else:
                     images.append(
@@ -1544,7 +1564,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     f"— Binary file, content not readable as text. URL: {f.storage_url}"
                 )
 
-        return {"text": "\n\n".join(text_parts), "images": images}
+        result = {"text": "\n\n".join(text_parts), "images": images}
+        if file_notices:
+            result["file_notices"] = file_notices
+        return result
 
     @database_sync_to_async
     def _update_conversation_mode(self, conversation_id, mode):
