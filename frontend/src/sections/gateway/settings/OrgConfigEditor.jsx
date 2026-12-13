@@ -692,7 +692,6 @@ const ScopedOrgConfigEditor = ({
                 </Typography>
               )}
               <CacheConfigTab
-          gatewayCacheEnabled={gatewayCacheEnabled}
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
                 gatewayCacheEnabled={gatewayCacheEnabled}
