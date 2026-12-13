@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -71,7 +72,7 @@ func TestRequestLimitRefusal_RetryAfterReachesTheNextWindow(t *testing.T) {
 	if res := p.ProcessRequest(context.Background(), newRCWithKey(keyID)); res.Error != nil {
 		t.Fatalf("first request refused: %v", res.Error)
 	}
-	passTime(t, rl, keyID, lateInWindow)
+	passTime(t, rl, "key:"+keyID, lateInWindow)
 
 	refused := p.ProcessRequest(context.Background(), newRCWithKey(keyID))
 	wait := retryAfterSeconds(t, refused.Error)
@@ -80,10 +81,50 @@ func TestRequestLimitRefusal_RetryAfterReachesTheNextWindow(t *testing.T) {
 	}
 
 	// The caller waits exactly as long as it was told, then retries once.
-	passTime(t, rl, keyID, time.Duration(wait)*time.Second)
+	passTime(t, rl, "key:"+keyID, time.Duration(wait)*time.Second)
 	if res := p.ProcessRequest(context.Background(), newRCWithKey(keyID)); res.Error != nil {
 		t.Fatalf("retry after Retry-After: %d was refused: %v", wait, res.Error)
 	}
+}
+
+func TestRequestLimitRefusal_StaggeredKeyAndOrgWindows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New(config.RateLimitConfig{Enabled: true}, nil, nil)
+		defer p.limiter.Stop()
+		request := func(key string, wantWait, wantLimit int) {
+			t.Helper()
+			rc := newRCWithKey(key)
+			rc.Metadata["org_id"] = "shared"
+			rc.Metadata["org_rate_limit_rpm"] = "2"
+			rc.Metadata["org_rate_limit_per_key_rpm"] = "1"
+			res := p.ProcessRequest(context.Background(), rc)
+			if wantWait == 0 {
+				if res.Error != nil {
+					t.Fatalf("%s: unexpected refusal: %v", key, res.Error)
+				}
+				return
+			}
+			if got := retryAfterSeconds(t, res.Error); got != wantWait {
+				t.Fatalf("%s: Retry-After = %d, want %d", key, got, wantWait)
+			}
+			assertMetadata(t, rc, "ratelimit_limit", strconv.Itoa(wantLimit))
+			assertMetadata(t, rc, "ratelimit_remaining", "0")
+			assertMetadata(t, rc, "ratelimit_reset", strconv.Itoa(wantWait))
+		}
+
+		request("first", 0, 0)
+		time.Sleep(50 * time.Second)
+		request("second", 0, 0) // fills the org; this key reopens at t=110
+		time.Sleep(9 * time.Second)
+		request("fresh", 1, 2)   // only the org is exhausted
+		request("second", 51, 1) // both exhausted; key reopens last
+		time.Sleep(time.Second)
+		request("fresh", 0, 0) // the refusal did not spend this key's only RPM
+		request("fourth", 0, 0)
+		request("second", 60, 2) // both exhausted; now the org reopens last
+		time.Sleep(time.Minute)
+		request("second", 0, 0)
+	})
 }
 
 func TestTokenLimitRefusal_RetryAfterReachesTheNextWindow(t *testing.T) {

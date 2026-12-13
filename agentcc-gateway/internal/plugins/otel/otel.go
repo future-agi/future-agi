@@ -52,10 +52,11 @@ func New(cfg config.OTelConfig) *Plugin {
 		exp = otelpkg.NewStdoutExporter(os.Stdout)
 	case "otlp":
 		otlp, err := otelpkg.NewOTLPExporter(otelpkg.OTLPOptions{
-			Endpoint:    cfg.Endpoint,
-			ServiceName: cfg.ServiceName,
-			Resource:    cfg.Attributes,
-			Headers:     cfg.Headers,
+			Endpoint:      cfg.Endpoint,
+			ServiceName:   cfg.ServiceName,
+			Resource:      cfg.Attributes,
+			Headers:       cfg.Headers,
+			FlushInterval: cfg.FlushInterval,
 		})
 		if err != nil {
 			// Config.Validate rejects a bad endpoint at startup, so reaching

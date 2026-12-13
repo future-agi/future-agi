@@ -315,6 +315,56 @@ describe("PlatformConnectFlow", () => {
     expect(body).not.toHaveProperty("description");
   });
 
+  it.each(["livekit", "phone"])(
+    "won't connect a %s agent whose prompt is blank or past the limit",
+    (platform) => {
+      renderFlow(platform);
+      type("Agent name", "Returns line");
+      if (platform === "livekit") {
+        type("LiveKit agent name", "returns-agent");
+        typeSecret("LiveKit API key", "key");
+        type("LiveKit URL", "wss://acme.livekit.cloud");
+        typeSecret("LiveKit API secret", "secret");
+      } else {
+        fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+          target: { value: "4155551234" },
+        });
+      }
+
+      type("System prompt", "   ");
+      expect(connect()).toBeDisabled();
+      expect(screen.getByText("Add the system prompt")).toBeInTheDocument();
+
+      type("System prompt", "p".repeat(65537));
+      expect(connect()).toBeDisabled();
+      expect(
+        screen.getAllByText("The prompt can be at most 65,536 characters")
+          .length,
+      ).toBeGreaterThan(0);
+
+      type("System prompt", "p".repeat(65536));
+      expect(connect()).toBeEnabled();
+    },
+  );
+
+  it("counts the prompt in characters, as the server does", () => {
+    // Each emoji is one character but two UTF-16 units.
+    renderFlow("phone");
+    type("Agent name", "Returns line");
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "4155551234" },
+    });
+
+    type("System prompt", "😀".repeat(65536));
+    expect(connect()).toBeEnabled();
+    expect(
+      screen.queryByText("The prompt can be at most 65,536 characters"),
+    ).toBeNull();
+
+    type("System prompt", "😀".repeat(65537));
+    expect(connect()).toBeDisabled();
+  });
+
   it("needs a name, a number and the system prompt for a phone agent", async () => {
     mockPost.mockResolvedValue({ data: { agent: { id: "agent-8" } } });
     renderFlow("phone");

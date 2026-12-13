@@ -150,19 +150,11 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Enforce provider ACL.
-	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-		allowed := false
-		for _, p := range splitCSV(allowedCSV) {
-			if p == rc.Provider {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-			return
-		}
+	// Enforce the key's provider list. The auth plugin has not run yet, so the
+	// list is read from the key store.
+	if rc.Provider != "" && !h.keyProviderAllowed(rc, rc.Provider) {
+		models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
+		return
 	}
 
 	// Native passthrough: OpenAI-compat providers get the legacy /v1/completions
@@ -391,16 +383,21 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 
 	// Track last usage from stream chunks for post-plugin cost/credits tracking.
-	var lastUsage *models.Usage
+	var seen streamUsage
 	capture := newStreamCapture(h.captureStreamContent)
 
 	// finalizeStream populates rc.Response with accumulated usage and runs
 	// post-plugins (cost, credits, logging). Must be called before every return.
 	finalizeStream := func(detach bool) {
+		// Keep the legacy no-report case distinct from an unfinished report.
+		usage := seen.usage
+		if usage == nil && seen.provisional != nil {
+			usage = seen.accounted(rc)
+		}
 		rc.Response = &models.ChatCompletionResponse{
 			Object: "chat.completion",
 			Model:  rc.ResolvedModel,
-			Usage:  lastUsage,
+			Usage:  usage,
 		}
 		capture.applyTo(rc.Response)
 		pluginCtx := ctx
@@ -419,9 +416,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
 			rc.ResolvedModel = chunk.Model
 		}
-		if chunk.Usage != nil {
-			lastUsage = chunk.Usage
-		}
+		seen.observe(chunk)
 		capture.observe(chunk)
 		if len(chunk.Choices) == 0 && chunk.Usage != nil && !clientWantsUsage {
 			return true
@@ -487,7 +482,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				if wantsStreamMetadata(rc) {
 					// Finalise first: the last chunk carries the cost.
 					finalizeStream(false)
-					metadataChunk := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, "", 0, lastUsage))
+					metadataChunk := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, "", 0, seen.usage))
 					if data, err := json.Marshal(metadataChunk); err == nil {
 						sseWriter.WriteRaw(data)
 					}

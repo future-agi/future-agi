@@ -37,6 +37,24 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+DEFAULT_REQUEST_ATTEMPTS = 30
+# Temporal owns retries for the stored call-result read: one GET per attempt.
+CALL_RESULT_READ_ATTEMPTS = 1
+
+
+def _is_rate_limited(response: requests.Response) -> bool:
+    """HTTP 429, or a non-2xx body that reports an exceeded limit.
+
+    A successful body is the provider's answer, so its text (a call transcript,
+    for example) is never read as a rate-limit signal.
+    """
+    status = response.status_code
+    if status == 429:
+        return True
+    if 200 <= status < 300:
+        return False
+    return "limit exceeded" in response.text
+
 
 class VoiceServiceBlueprint(ABC):
     """Abstract base for voice service engines.
@@ -152,7 +170,8 @@ class VoiceServiceBlueprint(ABC):
         digits_only = "".join(filter(str.isdigit, phone_number))
 
         if len(digits_only) == 10:
-            return f"+1{digits_only}"
+            prefix = "+" if phone_number.lstrip().startswith("+") else "+1"
+            return f"{prefix}{digits_only}"
         elif len(digits_only) == 11 and digits_only.startswith("1"):
             return f"+{digits_only}"
         elif phone_number.startswith("+"):
@@ -167,14 +186,19 @@ class VoiceServiceBlueprint(ABC):
         return self._LANGUAGE_MAP.get(language.lower().strip(), "en-US")
 
     def _make_api_request_with_retry(
-        self, request_func, *args, max_retries=30, retry_delay=5, **kwargs
+        self,
+        request_func,
+        *args,
+        max_retries=DEFAULT_REQUEST_ATTEMPTS,
+        retry_delay=5,
+        **kwargs,
     ):
         """Make API requests with retry logic for rate-limited responses."""
         for attempt in range(max_retries):
             try:
                 response = request_func(*args, **kwargs)
 
-                if response.status_code == 429 or "limit exceeded" in response.text:
+                if _is_rate_limited(response):
                     if attempt < max_retries - 1:
                         logger.info(
                             f"Rate limit exceeded. Retrying in {retry_delay} seconds... (Attempt {attempt + 1}/{max_retries})"

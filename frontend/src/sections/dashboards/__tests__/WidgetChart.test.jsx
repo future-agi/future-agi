@@ -2045,3 +2045,152 @@ describe("WidgetChart — breakdown and metric color encoding", () => {
     expect(legendColors).toEqual(chartColors);
   });
 });
+
+// A distribution query answers with score buckets, not time buckets, and the
+// widget draws them as a histogram of evaluations per score range.
+describe("WidgetChart — eval score distribution", () => {
+  const RETRY_MESSAGE = "We couldn't load this data. Please retry in a moment.";
+
+  const distributionWidget = {
+    id: "w-scores",
+    query_config: {
+      query_mode: "distribution",
+      metrics: [
+        {
+          name: "quality-template",
+          type: "eval_metric",
+          output_type: "SCORE",
+          aggregation: "count",
+        },
+      ],
+    },
+    chart_config: { chart_type: "distribution" },
+  };
+
+  // Shaped like the backend's distribution response: bucket bounds instead of
+  // timestamps, and rows without a numeric score counted apart.
+  const distributionResult = (data, unscoredCount = 0) => ({
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-08-03T02:00:00Z",
+        metrics: [
+          {
+            id: "quality",
+            name: "Quality",
+            aggregation: "count",
+            unit: "",
+            unscored_count: unscoredCount,
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [{ name: "total", data }],
+          },
+        ],
+      },
+    },
+  });
+
+  const buckets = [
+    { bucket_start: 0, bucket_end: 0.1, value: 2 },
+    { bucket_start: 0.1, bucket_end: 0.2, value: 0 },
+    // Edges arrive unrounded.
+    { bucket_start: 0.2, bucket_end: 0.30000000000000004, value: 5 },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Earlier suites leave response implementations on the shared mock.
+    h.query.mutate.mockReset();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = null;
+  });
+
+  it("draws each score bucket as a bar labelled by its range", () => {
+    h.query.data = distributionResult(buckets, 1);
+
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    expect(screen.getByTestId("apex-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("apex-line")).not.toBeInTheDocument();
+    const { options, series } = h.apex.mock.calls.at(-1)[0];
+    expect(options.xaxis.type).toBe("category");
+    expect(options.xaxis.categories).toEqual(["0–0.1", "0.1–0.2", "0.2–0.3"]);
+    expect(series).toEqual([{ name: "Quality (count)", data: [2, 0, 5] }]);
+    expect(
+      screen.getByText("1 evaluation without a numeric score is not shown."),
+    ).toBeInTheDocument();
+    expect(h.query.mutate.mock.calls[0][0].queryConfig).toEqual(
+      distributionWidget.query_config,
+    );
+  });
+
+  it("gives the histogram a text alternative naming each bucket's count", () => {
+    h.query.data = distributionResult(buckets, 1);
+
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    // Read from the same bars the chart draws: the series, then each range.
+    const chart = screen.getByRole("img", {
+      name: "Quality (count) score distribution: 0–0.1, 2 evaluations; 0.1–0.2, 0 evaluations; 0.2–0.3, 5 evaluations",
+    });
+    expect(chart).toContainElement(screen.getByTestId("apex-bar"));
+    // The unscored note stays readable text outside the image.
+    expect(chart).not.toContainElement(
+      screen.getByText("1 evaluation without a numeric score is not shown."),
+    );
+  });
+
+  it("explains an empty histogram, naming evaluations that had no numeric score", () => {
+    h.query.data = distributionResult([], 3);
+    const { unmount } = render(
+      <WidgetChart widget={distributionWidget} globalDateRange={null} />,
+    );
+
+    expect(
+      screen.getByText("No numeric scores in this period."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("3 evaluations without a numeric score are not shown."),
+    ).toBeInTheDocument();
+    expect(h.apex).not.toHaveBeenCalled();
+    unmount();
+
+    // With nothing unscored either, it is the ordinary empty range.
+    h.query.data = distributionResult([], 0);
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    expect(screen.getByText(NO_DATA_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(/without a numeric score/)).toBeNull();
+    expect(h.apex).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last histogram beside the retry message when a read fails", () => {
+    h.query.data = distributionResult(buckets);
+    h.query.mutate.mockImplementation((_request, options) =>
+      options?.onError?.(new Error("transport failed")),
+    );
+    const { unmount } = render(
+      <WidgetChart widget={distributionWidget} globalDateRange={null} />,
+    );
+
+    expect(screen.getByText(RETRY_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByTestId("apex-bar")).toBeInTheDocument();
+    expect(h.apex.mock.calls.at(-1)[0].series[0].data).toEqual([2, 0, 5]);
+    unmount();
+
+    // With no earlier histogram, the retry message stands alone; it is never
+    // presented as an empty distribution.
+    h.apex.mockClear();
+    h.query.data = null;
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    expect(screen.getByText(RETRY_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(NO_DATA_MESSAGE)).toBeNull();
+    expect(screen.queryByText("No numeric scores in this period.")).toBeNull();
+    expect(h.apex).not.toHaveBeenCalled();
+  });
+});

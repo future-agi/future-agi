@@ -267,9 +267,11 @@ class AgentVersion(BaseModel):
         )
 
         snake = schema.model_dump(exclude_none=True)
-        from simulate.services.voice_binding import MARKER
+        from simulate.services.voice_binding import MARKER, RETELL_COPY_BASE
 
         existing = self.configuration_snapshot or {}
+        if RETELL_COPY_BASE in existing:
+            snake[RETELL_COPY_BASE] = existing[RETELL_COPY_BASE]
         if MARKER in existing:
             # The definition is mutable. Preserve this version's authored identity.
             for key in (

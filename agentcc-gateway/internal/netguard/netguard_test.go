@@ -19,6 +19,9 @@ func TestCheck(t *testing.T) {
 		{"10.1.2.3:8080", true, false},
 		{"100.64.0.1:80", true, false},
 		{"[fd12:3456::1]:8000", true, false},
+		{"[fec0::1]:8000", true, false},
+		{"[feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:80", true, false},
+		{"[febf:ffff::1]:80", true, true},
 		{"127.0.0.1:8080", true, true},
 		{"[::1]:8080", true, true},
 		{"[::ffff:127.0.0.1]:80", true, true},
@@ -28,6 +31,10 @@ func TestCheck(t *testing.T) {
 		{"100.100.100.200:80", true, true},
 		{"168.63.129.16:80", true, true},
 		{"[fd00:ec2::254]:80", true, true},
+		{"[fd00:ec2::23]:80", true, true},
+		{"[fd00:ec2:ffff::1]:80", true, true},
+		{"[fd00:c1::a9fe:a9fe]:80", true, true},
+		{"[fd00:ec3::1]:80", true, false},
 		{"[fd20:ce::254]:80", true, true},
 		{"[64:ff9b::cb00:7107]:443", false, false}, // NAT64 of 203.0.113.7
 		{"[64:ff9b::a01:203]:80", true, false},     // NAT64 of 10.1.2.3

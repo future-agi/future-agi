@@ -86,15 +86,16 @@ func (a *Authenticator) projectVersionKeyLimit() int {
 // project. Invalid keys are ignored first; the rest are taken in key order,
 // and those past projectVersionKeyLimit stay unversioned unread. When more than MaxNewProjectVersionsPerRequest are new,
 // the first of them are created and ErrTooManyNewProjectVersions is returned.
-// A key left unversioned maps to "".
-func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey string, result *ResolveResult, rss ptrace.ResourceSpansSlice) (map[projectVersionKey]string, error) {
+// A key left unversioned maps to "". Each resource's key is read against the
+// project the stamp gives it (resourceProjectID with the request's requests).
+func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey string, result *ResolveResult, rss ptrace.ResourceSpansSlice, requests map[string]projectRequest) (map[projectVersionKey]string, error) {
 	if a == nil {
 		return nil, nil
 	}
 	set := make(map[projectVersionKey]struct{})
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
-		projectID, ok := result.GetProjectInWorkspace(result.WorkspaceID, getStrAttr(attrs, "project_name"))
+		projectID, ok := resourceProjectID(result, attrs, requests)
 		if !ok || projectID == "" {
 			continue
 		}

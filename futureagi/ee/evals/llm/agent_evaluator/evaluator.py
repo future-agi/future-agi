@@ -21,17 +21,48 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 import structlog
 
+from agentic_eval.core.utils.jinja_utils import nest_dotted_value
+from agentic_eval.core.utils.llm_payloads import (
+    choices_judge_instructions,
+    compute_choices_failure,
+    is_valid_choices_result,
+    response_format_schema,
+)
+from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.score import clamp_unit_score
+from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    EvalConfigError,
+    MediaNotAccessibleError,
+)
+from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
 from ee.evals.llm.agent_evaluator.context.first_message import (
     count_feedback_examples,
     fit_first_message,
+)
+from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
+from ee.evals.llm.agent_evaluator.prompts import (
+    CONTEXT_ACTIONS_MENU,
+    CONTEXT_EXPLORATION_MANDATE,
+    CONTEXT_TOOL_HEADER,
+    EXPLICIT_FLAG_TO_KWARG,
+    EXPLICIT_FLAG_TO_ROOT,
+    EXPLICIT_PATH_BY_ROOT,
+    EXPLORE_TRACE_ACTIONS_MENU,
+    LARGE_DATA_EXPLORATION_TEMPLATE,
+    context_reference,
+    explicit_path,
+    has_harness,
+    hosted_reads_context_only,
+    traversal,
 )
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import (
@@ -39,6 +70,7 @@ from ee.licensing.activation_client import (
     MAX_RETRY_AFTER_SECONDS,
 )
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
+from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
@@ -82,23 +114,7 @@ def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     return {}
 
 
-from agentic_eval.core.utils.llm_payloads import (
-    choices_judge_instructions,
-    compute_choices_failure,
-    is_valid_choices_result,
-    response_format_schema,
-)
-from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
-
 logger = structlog.get_logger(__name__)
-
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
-from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core.utils.score import clamp_unit_score
-from agentic_eval.core_evals.fi_utils.exceptions import (  # noqa: E402
-    EvalConfigError,
-    MediaNotAccessibleError,
-)
 
 # ── User-facing error message ────────────────────────────────────────────
 #
@@ -184,6 +200,21 @@ _AUTO_CONTEXT_PATTERN = re.compile(
     r"\{\{\s*(row|span|trace|session|call)((?:\.[A-Za-z_][\w]*)*)\s*\}\}"
 )
 
+# Run parameters the engine adds next to the mapped inputs; never named as a
+# mapped input in the missing-input message.
+_NON_INPUT_KWARGS = frozenset(
+    {
+        "few_shots",
+        "required_keys",
+        "optional_keys",
+        "criteria",
+        "eval_name",
+        "param_modalities",
+        "config_params_desc",
+        *_AUTO_CONTEXT_KWARGS.values(),
+    }
+)
+
 # Maximum chars of context that get injected into the eval prompt. Larger
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
@@ -254,20 +285,6 @@ SUMMARY_PROMPTS = {
 }
 
 
-from ee.evals.llm.agent_evaluator.context import EvalLLMClient
-from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
-from ee.evals.llm.agent_evaluator.prompts import (
-    CONTEXT_REF_BY_ROOT,
-    EXPLICIT_FLAG_TO_KWARG,
-    EXPLICIT_FLAG_TO_ROOT,
-    EXPLICIT_PATH_BY_ROOT,
-    EXPLORE_TRACE_ACTIONS_MENU,
-    LARGE_DATA_EXPLORATION_TEMPLATE,
-    TRAVERSAL_BY_ROOT,
-)
-from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
-
-
 def _build_eval_system_prompt(
     output_type: str,
     choices: list[str] | None = None,
@@ -330,7 +347,7 @@ def _build_eval_system_prompt(
     tool_str = "\n".join(tool_instructions)
 
     _date_hint = (
-        f"\n\nToday is {datetime.now(timezone.utc).strftime('%Y-%m-%d')} (UTC)."
+        f"\n\nToday is {datetime.now(UTC).strftime('%Y-%m-%d')} (UTC)."
         if check_internet
         else ""
     )
@@ -401,9 +418,9 @@ Output ONLY the JSON. Nothing else."""
 
 
 def _build_openai_media_blocks(
-    image_urls: Optional[list],
-    url_media_types: Optional[dict],
-    url_to_key: Optional[dict] = None,
+    image_urls: list | None,
+    url_media_types: dict | None,
+    url_to_key: dict | None = None,
     strict_audio: bool = False,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
@@ -557,6 +574,11 @@ class AgentEvaluator:
     tool-augmented evaluation.
     """
 
+    # Set by a caller whose inputs are read as text (the ask over saved calls): the
+    # text whose size it checked is the text that is sent, so no input is taken for
+    # media or sent as media. Off for every other caller.
+    read_inputs_as_text: bool = False
+
     @staticmethod
     def detect_eval_media(
         input_dict: dict,
@@ -641,9 +663,9 @@ class AgentEvaluator:
     def build_eval_input_blocks(
         rule_prompt: str,
         input_dict: dict,
-        input_types: Optional[dict] = None,
+        input_types: dict | None = None,
         *,
-        exclude_keys: Optional[set] = None,
+        exclude_keys: set | None = None,
         tag_keys: bool = False,
         text_truncate_chars: int = 1500,
     ) -> tuple[str, list[dict]]:
@@ -659,7 +681,7 @@ class AgentEvaluator:
 
         if input_types is None:
             _, derived, _ = AgentEvaluator.detect_eval_media(input_dict)
-            input_types = {url: kind for url, kind in derived.items()}
+            input_types = dict(derived.items())
 
         def _sub(match: "re.Match[str]") -> str:
             key = match.group(1)
@@ -1083,9 +1105,20 @@ class AgentEvaluator:
                 if k not in kwargs or kwargs.get(k) in (None, "", [], {})
             ]
             if missing:
+                # Name what the mapping did supply (keys only, never values),
+                # so a mapping saved against other variable names reads as a
+                # configuration fix rather than a failed run.
+                mapped = sorted(
+                    k
+                    for k in kwargs
+                    if k not in _NON_INPUT_KWARGS
+                    and kwargs.get(k) not in (None, "", [], {})
+                )
                 raise ValueError(
                     f"Missing required input(s) for eval: {', '.join(missing)}. "
-                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}."
+                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}. "
+                    f"Mapped inputs: {mapped}. Map each missing key to a field "
+                    "in this evaluator's variable mapping."
                 )
 
         # Extract few_shots before rendering (not in required_keys, so _render_prompt won't process them)
@@ -1107,6 +1140,9 @@ class AgentEvaluator:
         # convention used by _build_eval_system_prompt: markdown `##` headers,
         # no XML tags. Forwarded to `_run_agent` and appended to system_prompt.
         tool_scaffolding = ""
+        # A hosted harness call gets its own guidance; every other eval keeps the texts it always had.
+        _hosted = has_harness(kwargs.get("call_context"))
+        _scaffold_roots: set[str] = set()
 
         # Few-shot feedback examples follow the rendered prompt. They are kept
         # apart until the first message is fitted (`_run_agent`), where they
@@ -1192,7 +1228,7 @@ class AgentEvaluator:
             logger.info(
                 "agent_eval_auto_context_loaded",
                 eval_id=self._current_eval_id,
-                loaded_roots={r: s for r, s in _loaded_roots_info},
+                loaded_roots=dict(_loaded_roots_info),
             )
 
             # Append a single discoverability block telling the agent
@@ -1210,7 +1246,9 @@ class AgentEvaluator:
                 tool_scaffolding += "## Context Reference\n"
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
-                        tool_scaffolding += CONTEXT_REF_BY_ROOT[_root]
+                        tool_scaffolding += context_reference(
+                            _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                        )
 
                 tool_scaffolding += (
                     f"\n## Eval Context — How to Explore\n"
@@ -1220,7 +1258,11 @@ class AgentEvaluator:
                 # Build a quick data summary for each loaded root
                 for _root, _size in _loaded_roots_info:
                     _rd = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
-                    tool_scaffolding += f"**{_root}**:\n"
+                    tool_scaffolding += (
+                        f'**{_root}** (root="{_root}"):\n'
+                        if _hosted
+                        else f"**{_root}**:\n"
+                    )
                     # Add quick stats if trace/session shaped
                     if isinstance(_rd, dict):
                         if _rd.get("span_count"):
@@ -1250,10 +1292,17 @@ class AgentEvaluator:
                 # Action menu + per-root traversal recipes. Strings live in
                 # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
-                tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
+                _scaffold_roots |= _loaded_root_names
+                tool_scaffolding += "\n" + (
+                    CONTEXT_ACTIONS_MENU
+                    if _hosted and hosted_reads_context_only(_loaded_root_names)
+                    else EXPLORE_TRACE_ACTIONS_MENU
+                )
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
-                        tool_scaffolding += TRAVERSAL_BY_ROOT[_root]
+                        tool_scaffolding += traversal(
+                            _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                        )
 
         # Explicit data_injection flags: if the user enabled toggles
         # (e.g., trace_context, session_context) but didn't write {{trace}}
@@ -1290,25 +1339,37 @@ class AgentEvaluator:
                 # Context definitions for explicit flags. Same CONTEXT_REF
                 # strings as the auto-context branch — one source of truth.
                 _explicit_root_names = {r for r, _ in _explicit_loaded}
+                _scaffold_roots |= _explicit_root_names
                 tool_scaffolding += "## Context Reference\n"
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _explicit_root_names:
-                        tool_scaffolding += CONTEXT_REF_BY_ROOT[_root]
+                        tool_scaffolding += context_reference(
+                            _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                        )
 
-                tool_scaffolding += (
-                    f"\n## How to Use the `explore_trace` Tool\n"
-                    f'eval_id="{self._current_eval_id}". The tool reads the '
-                    f"context loaded above AND fetches full span content from the "
-                    f"database on demand. The summaries below carry only counts "
-                    f"and metadata — for actual conversation content (user "
-                    f"messages, agent replies, tool I/O) you MUST call "
-                    f"`span_detail` on the relevant span_id. Metadata alone is "
-                    f"rarely sufficient to judge quality.\n\n"
-                )
+                if _hosted and hosted_reads_context_only(_explicit_root_names):
+                    tool_scaffolding += CONTEXT_TOOL_HEADER.format(
+                        eval_id=self._current_eval_id
+                    )
+                else:
+                    tool_scaffolding += (
+                        f"\n## How to Use the `explore_trace` Tool\n"
+                        f'eval_id="{self._current_eval_id}". The tool reads the '
+                        f"context loaded above AND fetches full span content from the "
+                        f"database on demand. The summaries below carry only counts "
+                        f"and metadata — for actual conversation content (user "
+                        f"messages, agent replies, tool I/O) you MUST call "
+                        f"`span_detail` on the relevant span_id. Metadata alone is "
+                        f"rarely sufficient to judge quality.\n\n"
+                    )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
                     _rd = kwargs.get(_kwarg, {})
-                    tool_scaffolding += f"**{_root}**:\n"
+                    tool_scaffolding += (
+                        f'**{_root}** (root="{_root}"):\n'
+                        if _hosted
+                        else f"**{_root}**:\n"
+                    )
                     if isinstance(_rd, dict):
                         if _root == "trace" and _rd.get("span_count"):
                             tool_scaffolding += (
@@ -1328,7 +1389,7 @@ class AgentEvaluator:
                                 f"traces when judging multi-turn behavior.\n"
                             )
                         elif _root in EXPLICIT_PATH_BY_ROOT:
-                            tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
+                            tool_scaffolding += explicit_path(_root, _rd)
 
         if row_context and has_full_row:
             import json as _json
@@ -1351,6 +1412,7 @@ class AgentEvaluator:
 
                 load_trace_data(self._current_eval_id, row_context)
                 _has_trace_data = True
+                _scaffold_roots.add("trace")
 
                 # Large-data exploration recipe is scaffolding → system prompt.
                 tool_scaffolding += LARGE_DATA_EXPLORATION_TEMPLATE.format(
@@ -1376,9 +1438,15 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
-        _detected_urls, _url_media_types, _url_to_key = (
-            AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
-        )
+        _detected_urls: list[str]
+        _url_media_types: dict[str, str]
+        _url_to_key: dict[str, str]
+        if self.read_inputs_as_text:
+            _detected_urls, _url_media_types, _url_to_key = [], {}, {}
+        else:
+            _detected_urls, _url_media_types, _url_to_key = (
+                AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+            )
         for u in _detected_urls:
             if u not in image_urls:
                 image_urls.append(u)
@@ -1446,6 +1514,7 @@ class AgentEvaluator:
                 url_media_types=_url_media_types,
                 url_to_key=_url_to_key,
                 tool_scaffolding=tool_scaffolding,
+                hosted_roots=_scaffold_roots if _hosted else None,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
@@ -1697,8 +1766,9 @@ class AgentEvaluator:
     def _jinja_render(template_str: str, context: dict, finalize=None) -> str:
         """Render a Jinja2 template; preserve unknown ``{{key}}`` and fall back to str.replace on syntax errors."""
         import jinja2
-        from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
         from jinja2.sandbox import SandboxedEnvironment
+
+        from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 
         env_kwargs: dict = {
             "variable_start_string": "{{",
@@ -1935,7 +2005,9 @@ class AgentEvaluator:
         for key in required_keys:
             if key in kwargs and kwargs[key] not in (None, "", [], {}):
                 value = kwargs[key]
-                placeholder = _media_placeholder(value)
+                placeholder = (
+                    None if self.read_inputs_as_text else _media_placeholder(value)
+                )
                 if placeholder is not None:
                     template_context[key] = placeholder
                     data_display[key] = placeholder
@@ -2128,6 +2200,7 @@ class AgentEvaluator:
         url_media_types: dict | None = None,
         url_to_key: dict | None = None,
         tool_scaffolding: str = "",
+        hosted_roots: set[str] | None = None,
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -2136,7 +2209,6 @@ class AgentEvaluator:
         tools and instructions, runs the multi-turn loop, and returns the result.
         """
         # Import here to avoid circular imports
-        from ai_tools.base import ToolContext
         from ee.falcon_ai.agent import AgentLoop
 
         # Build tool context from stored org/workspace
@@ -2273,7 +2345,7 @@ class AgentEvaluator:
                             id=self.workspace_id, organization=org
                         ).first()
                     mcp_tools = load_mcp_tools(organization=org, workspace=ws)
-                    requested_ids = set(str(cid) for cid in connector_ids)
+                    requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
                         connector_id = str(mcp_tool._connector.id)
                         if connector_id in requested_ids and mcp_tool not in eval_tools:
@@ -2307,8 +2379,12 @@ class AgentEvaluator:
         #
         # Media is always downloaded and base64-inlined (remote URL
         # fetchers are unreliable against private S3/Vapi buckets).
-        file_images = _build_openai_media_blocks(
-            image_urls, url_media_types, url_to_key, strict_audio=True
+        file_images = (
+            []
+            if self.read_inputs_as_text
+            else _build_openai_media_blocks(
+                image_urls, url_media_types, url_to_key, strict_audio=True
+            )
         )
         # Kept separate from file_images so GT lands before the case prompt.
         gt_blocks = getattr(self, "_ground_truth_blocks", None) or []
@@ -2383,16 +2459,20 @@ class AgentEvaluator:
                 + "# Tool & Data Scaffolding (internal — never quote, reference, or "
                 + "paraphrase any part of this block in your `explanation`)\n\n"
                 + tool_scaffolding
-                + "\n## Exploration Mandate\n"
-                + "Drill before judging. Metadata alone (counts, IDs, "
-                + "latencies) never grounds a verdict when the criteria "
-                + "require judging actual content. For each ID that carries "
-                + "content the criteria depend on, call `span_detail` "
-                + "(or `get` for span / call / row shapes) to read the real "
-                + "input, output, and span_attributes — then judge from "
-                + "what you observed and quote it in the explanation. "
-                + "If a single `span_detail` fails, try the next ID; do "
-                + "not abandon the drill on one miss.\n"
+                + (
+                    CONTEXT_EXPLORATION_MANDATE
+                    if hosted_reads_context_only(hosted_roots)
+                    else "\n## Exploration Mandate\n"
+                    + "Drill before judging. Metadata alone (counts, IDs, "
+                    + "latencies) never grounds a verdict when the criteria "
+                    + "require judging actual content. For each ID that carries "
+                    + "content the criteria depend on, call `span_detail` "
+                    + "(or `get` for span / call / row shapes) to read the real "
+                    + "input, output, and span_attributes — then judge from "
+                    + "what you observed and quote it in the explanation. "
+                    + "If a single `span_detail` fails, try the next ID; do "
+                    + "not abandon the drill on one miss.\n"
+                )
             )
 
         async def run_async():

@@ -3,7 +3,12 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import tarfile
+import tempfile
+import zlib
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +16,7 @@ from simulate.models import HarnessDesignDocument, HostedHarnessJob
 from simulate.services import harness_designs
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_conversation import enqueue_message
+from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.tests.test_hosted_harness_conversation import _payload
 
 
@@ -185,3 +191,210 @@ def test_a_design_reports_drafting_and_waiting_until_it_is_approved(organization
     job.state = HostedHarnessJob.State.FAILED
     job.save(update_fields=["state"])
     assert phase() == ("failed", "acquiring_source")
+
+
+# --- what a finished design left in its output ------------------------------
+
+# The limit the tests below run with, so an over-limit output stays a few MB.
+_LIMIT = 1024 * 1024
+
+
+def _over_limit() -> bytes:
+    """An output whose one large file is far past the limit and packs to a few KB."""
+    return _archive({"result.json": b"{}", "world/filler.bin": b"\0" * (4 * _LIMIT)})
+
+
+def _truncated() -> bytes:
+    """An output under the limit, cut short inside its last file's bytes."""
+    body = _archive({"result.json": b"{}", "world/data.bin": os.urandom(_LIMIT // 4)})
+    return body[:-100]
+
+
+@pytest.fixture
+def limit(monkeypatch):
+    monkeypatch.setattr(harness_designs, "DESIGN_OUTPUT_MAX_BYTES", _LIMIT)
+    return _LIMIT
+
+
+@pytest.fixture
+def scratch_root(tmp_path, monkeypatch):
+    """The directory unpacked outputs are written under."""
+    root = tmp_path / "scratch"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
+    return root
+
+
+@pytest.fixture
+def unpacked(monkeypatch):
+    """Each archive that reached the point of being written out."""
+    calls = []
+    extractall = tarfile.TarFile.extractall
+
+    def spy(archive, *args, **kwargs):
+        calls.append(archive)
+        return extractall(archive, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", spy)
+    return calls
+
+
+class TestUnpackOutput:
+    def test_a_design_output_is_unpacked(self, scratch_root, unpacked):
+        body = _archive({"result.json": b"{}", "suite/suite.json": b"[]"})
+
+        with harness_designs.unpack_output(body) as directory:
+            assert (Path(directory) / "result.json").read_bytes() == b"{}"
+            assert (Path(directory) / "suite" / "suite.json").read_bytes() == b"[]"
+
+        assert len(unpacked) == 1
+        assert not list(scratch_root.iterdir())
+
+    def test_one_over_the_size_limit_is_refused_before_anything_is_written(
+        self, limit, scratch_root, unpacked
+    ):
+        with pytest.raises(tarfile.TarError):
+            harness_designs.unpack_output(_over_limit())
+
+        assert unpacked == []
+        assert not list(scratch_root.iterdir())
+
+    def test_one_with_too_many_entries_is_refused_before_anything_is_written(
+        self, scratch_root, unpacked, monkeypatch
+    ):
+        monkeypatch.setattr(harness_designs, "DESIGN_OUTPUT_MEMBERS_MAX", 3)
+        body = _archive({f"world/{index}.json": b"{}" for index in range(4)})
+
+        with pytest.raises(tarfile.TarError):
+            harness_designs.unpack_output(body)
+
+        assert unpacked == []
+        assert not list(scratch_root.iterdir())
+
+    @pytest.mark.parametrize(
+        "body",
+        [_truncated, lambda: _over_limit()[:-100], lambda: b"not a gzip"],
+        ids=["truncated", "over-limit-truncated", "not-gzip"],
+    )
+    def test_an_unreadable_one_raises_and_leaves_nothing_behind(
+        self, limit, scratch_root, body
+    ):
+        with pytest.raises((tarfile.TarError, OSError, EOFError, zlib.error)):
+            harness_designs.unpack_output(body())
+
+        assert not list(scratch_root.iterdir())
+
+
+class _Provider:
+    """A provider holding one finished design's sandbox until it is deleted."""
+
+    name = "daytona"
+    runtime_name = runtime_digest = None
+
+    def __init__(self, sandbox):
+        self.sandbox = sandbox
+        self.deleted = []
+
+    def get(self, *args, **kwargs):
+        if self.deleted:
+            raise SandboxNotFoundError("gone")
+        return self.sandbox
+
+    def delete(self, sandbox, **kwargs):
+        self.deleted.append(sandbox)
+        return True
+
+
+@pytest.fixture
+def finished_design(organization, monkeypatch):
+    """Settle a design whose process exited 0, from a sandbox whose packed output is
+    `body`: the settled job and attempt, what the sandbox was asked, and what the
+    provider deleted."""
+    from simulate.services import hosted_harness_gateway
+    from simulate.tests.test_harness_compositions import _attempted, _gateway
+
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key="finished")
+    job.payload = {**job.payload, "metadata": {"design": {"name": "desk"}}}
+    job.save(update_fields=["payload"])
+    attempt = _attempted(job)
+    monkeypatch.setattr(hosted_harness_gateway, "_read_harness_spend", lambda *a: None)
+    monkeypatch.setattr(hosted_harness_gateway, "_read_harness_usage", lambda *a: None)
+
+    def settle(body, *, exit_code=0):
+        commands, downloaded = [], []
+
+        class Files:
+            def download_file(self, path, timeout=None):
+                downloaded.append(path)
+                return body
+
+        def run(command, **kwargs):
+            commands.append(command)
+            return SimpleNamespace(exit_code=exit_code, result="")
+
+        sandbox = SimpleNamespace(fs=Files(), process=SimpleNamespace(exec=run))
+        provider = _Provider(sandbox)
+        gateway = _gateway(provider)
+        monkeypatch.setattr(gateway, "inspect", lambda attempt: {"exit_code": 0})
+        monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **k: None)
+        settled = gateway.reconcile_completed(attempt)
+        attempt.refresh_from_db()
+        return SimpleNamespace(
+            job=settled,
+            attempt=attempt,
+            sandbox=sandbox,
+            deleted=provider.deleted,
+            commands=commands,
+            downloaded=downloaded,
+        )
+
+    return settle
+
+
+@pytest.mark.django_db
+class TestFinishDesign:
+    def test_a_normal_output_is_unpacked_and_read(self, finished_design, scratch_root):
+        body = _archive({"result.json": b'{"status": "completed"}'})
+
+        finished = finished_design(body)
+
+        # Its result names no attempt, so reading it is what failed the design.
+        assert finished.job.state == HostedHarnessJob.State.FAILED
+        assert finished.job.failure["code"] == "design_attempt_mismatch"
+        assert finished.downloaded == ["/tmp/design.tar.gz"]
+        # The size of the packed output is checked in the sandbox before it is read.
+        checked = f"-le {harness_designs.DESIGN_OUTPUT_MAX_BYTES} "
+        assert checked in finished.commands[0]
+        assert finished.deleted == [finished.sandbox]
+        assert not list(scratch_root.iterdir())
+
+    @pytest.mark.parametrize(
+        "body",
+        [_over_limit, lambda: _over_limit()[:-100], _truncated],
+        ids=["over-limit", "over-limit-truncated", "truncated"],
+    )
+    def test_an_over_limit_or_unreadable_output_fails_the_design_and_ends_it(
+        self, finished_design, limit, scratch_root, body
+    ):
+        finished = finished_design(body())
+
+        assert finished.job.state == HostedHarnessJob.State.FAILED
+        assert finished.job.failure["code"] == "design_result_missing"
+        assert finished.job.terminal_at is not None
+        assert finished.attempt.terminal_stage == "failed"
+        assert finished.attempt.cleanup_verified_at is not None
+        assert finished.deleted == [finished.sandbox]
+        assert not list(scratch_root.iterdir())
+
+    def test_an_over_limit_output_is_never_downloaded(self, finished_design):
+        from simulate.services.hosted_harness_gateway import (
+            _ADAPTATION_TOO_LARGE_EXIT,
+        )
+
+        finished = finished_design(b"never read", exit_code=_ADAPTATION_TOO_LARGE_EXIT)
+
+        assert finished.downloaded == []
+        assert finished.job.state == HostedHarnessJob.State.FAILED
+        assert finished.job.failure["code"] == "design_result_missing"
+        assert finished.attempt.cleanup_verified_at is not None
+        assert finished.deleted == [finished.sandbox]
