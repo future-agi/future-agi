@@ -6,6 +6,7 @@ import json
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.project_tags import tag_validation_error
 from tracer.utils.skill_attributes import LANGFUSE_SKILLS, NATIVE_AVAILABILITY
 
@@ -38,12 +39,14 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
     """Call before the Langfuse adapter strips its source namespace.
 
     Retain external identities and availability as external metadata, including
-    Langfuse's native ``langfuse.observation.skills_available`` value as sent. No
-    Hub ID is inferred from a name, and no skill.load span or receipt is
-    synthesized here.
+    Langfuse's native ``langfuse.observation.skills_available`` value (with any
+    non-finite floats sanitized to null). No Hub ID is inferred from a name, and
+    no skill.load span or receipt is synthesized here.
     """
     kept = {}
     for key, value in attributes.items():
+        if not isinstance(key, str):
+            continue
         if key in {
             "langfuse.project.id",
             "langfuse.trace.id",
@@ -58,6 +61,8 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
             raw = None
     if isinstance(raw, dict):
         for key, value in raw.items():
+            if not isinstance(key, str):
+                continue
             if key.startswith(("fi.context.", "fi.skill.")) or key in {
                 "skills",
                 "available_skills",
@@ -65,6 +70,8 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
             }:
                 kept[key] = value
     for key, value in attributes.items():
+        if not isinstance(key, str):
+            continue
         prefix = "langfuse.observation.metadata."
         if key.startswith(prefix):
             name = key[len(prefix) :]
@@ -76,11 +83,12 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
                 kept[name] = value
     if not kept and NATIVE_AVAILABILITY not in attributes:
         return {}
+    kept = {key: sanitize_nonfinite_floats(value) for key, value in kept.items()}
     status = _metadata_status(kept)
     if status != "retained":
         return {"fi.external.langfuse.skills_status": status}
     if NATIVE_AVAILABILITY in attributes:
-        native = attributes[NATIVE_AVAILABILITY]
+        native = sanitize_nonfinite_floats(attributes[NATIVE_AVAILABILITY])
         kept[NATIVE_AVAILABILITY] = native
         status = _metadata_status(kept)
         if status == "retained" and not _valid_availability(native):
