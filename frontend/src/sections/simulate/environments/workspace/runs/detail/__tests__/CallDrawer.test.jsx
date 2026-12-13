@@ -45,9 +45,11 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
     onLeftPanelTabChange,
     wide,
     isLoading,
+    headerLeading,
   }) => (
     <div
       data-testid="voice-drawer"
+      data-status={data?.status}
       data-loading={String(!!isLoading)}
       data-wide={String(!!wide)}
       data-left-tabs={(leftPanelTabs ?? []).map((tab) => tab.label).join(",")}
@@ -63,6 +65,7 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
         ),
       )}
     >
+      {headerLeading}
       voice:{data?.id}:{data?.transcript?.map((turn) => turn.content).join("|")}
       <button type="button" onClick={() => onLeftPanelTabChange("workers")}>
         choose participants
@@ -713,6 +716,29 @@ describe("CallDrawer — voice branch", () => {
     );
     expect(screen.getByText(reason)).toBeInTheDocument();
     expect(screen.getByTestId("voice-drawer")).toBeInTheDocument();
+  });
+
+  it("shows a call the usage limit refused as Not started, not Error or failed", () => {
+    useCallExecutionV3Detail.mockReturnValue({
+      data: { id: "voice-refused", status: "failed", transcript: [] },
+      isPending: false,
+    });
+    render(
+      <CallDrawer
+        task={{
+          id: "voice-refused",
+          simulationCallType: "voice",
+          status: "error",
+          failureCode: "usage_exhausted",
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    const drawer = screen.getByTestId("voice-drawer");
+    expect(drawer).toHaveAttribute("data-status", "Not started");
+    expect(drawer).toHaveTextContent("Not started · Not charged");
+    expect(drawer).not.toHaveTextContent("Error");
   });
 
   it("hands the voice drawer each unscored eval's status", () => {
