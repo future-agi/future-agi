@@ -577,9 +577,8 @@ def _build_run_entries(
         if lock is not None and not (tr_sessions or tr_jobs):
             continue
         # The lock its first attempt was played on, session or hosted job; none before any attempt.
-        first_attempt = min(
-            [*tr_sessions, *tr_jobs], key=lambda a: a.created_at, default=None
-        )
+        attempts: list[RlSession | HostedHarnessJob] = [*tr_sessions, *tr_jobs]
+        first_attempt = min(attempts, key=lambda a: a.created_at, default=None)
         first_lock = first_attempt.locked_version if first_attempt else None
         points = [_session_point(s) for s in tr_sessions]
         for j in tr_jobs:
