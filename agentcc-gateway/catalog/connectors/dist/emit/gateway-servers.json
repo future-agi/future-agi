@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.11.0",
-    "sha256": "1e23408a2e039c00a85abc9c323f7bc59d100100e57c1e38b77b8d63a70e254e"
+    "version": "2026.12.13.0",
+    "sha256": "f8c986e0d1774edce3441b796ce3b5a49926610fd409d1139fdb7b5e5eebb59a"
   },
   "servers": [
     {
@@ -3851,6 +3851,28 @@
         "url": "https://mcp.axiom.co/mcp",
         "transport": "http",
         "catalog_ref": "axiom/api-key@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "axiom/vendor-mcp@1.0.0",
+      "app": "axiom",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://mcp.axiom.co/mcp",
+        "transport": "http",
+        "catalog_ref": "axiom/vendor-mcp@1.0.0"
       }
     },
     {
@@ -8364,6 +8386,28 @@
         "url": "https://mcp.clickhouse.cloud/mcp",
         "transport": "http",
         "catalog_ref": "clickhouse/mcp@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "clickhouse/vendor-mcp@1.0.0",
+      "app": "clickhouse",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://mcp.clickhouse.cloud/mcp",
+        "transport": "http",
+        "catalog_ref": "clickhouse/vendor-mcp@1.0.0"
       }
     },
     {
@@ -12887,6 +12931,28 @@
         "url": "https://mcp.digitalocean.com/mcp",
         "transport": "http",
         "catalog_ref": "digitalocean/api-key@1.1.0"
+      }
+    },
+    {
+      "catalogRef": "digitalocean/vendor-mcp@1.0.0",
+      "app": "digitalocean",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://mcp.digitalocean.com/mcp",
+        "transport": "http",
+        "catalog_ref": "digitalocean/vendor-mcp@1.0.0"
       }
     },
     {
@@ -18610,6 +18676,28 @@
       }
     },
     {
+      "catalogRef": "github/vendor-mcp@1.0.0",
+      "app": "github",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://api.githubcopilot.com/mcp/",
+        "transport": "http",
+        "catalog_ref": "github/vendor-mcp@1.0.0"
+      }
+    },
+    {
       "catalogRef": "github-remote-mcp/vendor-mcp@1.0.0",
       "app": "github-remote-mcp",
       "provider": "vendor-mcp",
@@ -18665,6 +18753,28 @@
         "url": "https://gitlab.com/api/v4/mcp",
         "transport": "http",
         "catalog_ref": "gitlab/pat@1.1.0"
+      }
+    },
+    {
+      "catalogRef": "gitlab/vendor-mcp@1.0.0",
+      "app": "gitlab",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://gitlab.com/api/v4/mcp",
+        "transport": "http",
+        "catalog_ref": "gitlab/vendor-mcp@1.0.0"
       }
     },
     {
@@ -18844,7 +18954,7 @@
       }
     },
     {
-      "catalogRef": "gmail/futureagi-rest@1.1.0",
+      "catalogRef": "gmail/futureagi-rest@2.0.0",
       "app": "gmail",
       "provider": "futureagi-rest",
       "default": true,
@@ -18863,7 +18973,7 @@
       "server": {
         "url": "https://{connectorsHost}/gmail/mcp",
         "transport": "http",
-        "catalog_ref": "gmail/futureagi-rest@1.1.0"
+        "catalog_ref": "gmail/futureagi-rest@2.0.0"
       }
     },
     {
@@ -19469,6 +19579,28 @@
         "url": "https://mcp.grafana.com/mcp",
         "transport": "http",
         "catalog_ref": "grafana/cloud-mcp@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "grafana/vendor-mcp@1.0.0",
+      "app": "grafana",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://mcp.grafana.com/mcp",
+        "transport": "http",
+        "catalog_ref": "grafana/vendor-mcp@1.0.0"
       }
     },
     {
@@ -22165,6 +22297,28 @@
         "url": "https://mcp.incident.io/mcp",
         "transport": "http",
         "catalog_ref": "incident-io/mcp@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "incident-io/vendor-mcp@1.0.0",
+      "app": "incident-io",
+      "provider": "vendor-mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://mcp.incident.io/mcp",
+        "transport": "http",
+        "catalog_ref": "incident-io/vendor-mcp@1.0.0"
       }
     },
     {
@@ -46401,7 +46555,7 @@
       }
     },
     {
-      "catalogRef": "twilio/futureagi-rest@1.0.0",
+      "catalogRef": "twilio/futureagi-rest@1.1.0",
       "app": "twilio",
       "provider": "futureagi-rest",
       "default": true,
@@ -46419,7 +46573,7 @@
       "server": {
         "url": "https://{connectorsHost}/twilio/mcp",
         "transport": "http",
-        "catalog_ref": "twilio/futureagi-rest@1.0.0"
+        "catalog_ref": "twilio/futureagi-rest@1.1.0"
       }
     },
     {
