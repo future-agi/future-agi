@@ -362,6 +362,10 @@ def test_review_then_dispatch_one_design(
         ]
     launches, usage = [], []
     monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
         "simulate.temporal.client.start_hosted_harness_gateway_workflow",
         lambda *args, **kwargs: launches.append(args[0]),
     )
@@ -642,6 +646,10 @@ def test_dispatch_failure_can_retry_without_duplicate_start(
             raise ConnectionError()
 
     monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
         "simulate.temporal.client.start_hosted_harness_gateway_workflow", start
     )
     with pytest.raises(HostedHarnessError) as exc:
@@ -652,8 +660,8 @@ def test_dispatch_failure_can_retry_without_duplicate_start(
     for _ in range(2):
         designs.dispatch_reviewed_design(job.id, "http://testserver")
     assert len(calls) == 2 and calls[0] == calls[1]
-    # A build that never ran keeps refusing a replay of a completed workflow.
-    assert calls[0][1]["allow_completed_replay"] is False
+    # With no run of its workflow open, an approval may replay a closed one.
+    assert calls[0][1]["allow_completed_replay"] is True
 
 
 def _approved_again_after_attempts(user, workspace, key):
@@ -758,6 +766,45 @@ def test_recovery_dispatches_a_build_approved_again_after_attempts(
     designs.recover_reviewed_designs("http://testserver")
 
     assert [args[0] for args, _ in calls] == [str(job.id)]
+    job.refresh_from_db()
+    assert job.current_stage == "queued"
+
+
+@pytest.mark.django_db
+def test_a_build_whose_workflow_closed_before_any_attempt_is_started_again(
+    user, workspace, monkeypatch
+):
+    from simulate.services.hosted_harness import create_hosted_job
+
+    payload = designs.design_payload(
+        user.organization, name="desk", requirements="", modality="chat"
+    )
+    job, _ = create_hosted_job(
+        user.organization, payload, idempotency_key="no-attempt", workspace=workspace
+    )
+    # Approved again after its earlier gateway workflow ran and closed without
+    # registering an attempt, as when the build is stopped before its first one.
+    job.current_stage = designs.PENDING_DISPATCH
+    job.save(update_fields=["current_stage"])
+    assert job.current_attempt_number == 0
+    asked, calls = [], []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: asked.append(job_id) or False,
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    designs.dispatch_reviewed_design(job.id, "http://testserver")
+
+    # Temporal is asked even with no attempt on record, and the start may replay
+    # the closed run, so the approval launches the build rather than being refused.
+    assert asked == [str(job.id)]
+    assert len(calls) == 1
+    assert calls[0][0][0] == str(job.id)
+    assert calls[0][1]["allow_completed_replay"] is True
     job.refresh_from_db()
     assert job.current_stage == "queued"
 
@@ -1111,6 +1158,10 @@ def test_custom_copy_uses_approved_policy_without_changing_source(
         body=_pdf('Refund responses must contain "approved".'),
     )
     launched = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
     monkeypatch.setattr(
         "simulate.temporal.client.start_hosted_harness_gateway_workflow",
         lambda *args, **kwargs: launched.append(args[0]),
