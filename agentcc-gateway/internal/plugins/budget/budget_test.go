@@ -895,9 +895,9 @@ func TestPerOrg_LocalSnapshotFloor(t *testing.T) {
 		live, want, wantModel float64
 		rollover              bool
 	}{
-		{"smaller live balance", 2, 8, 4, false},
-		{"larger live balance", 11, 11, 11, false},
-		{"larger balance in previous window", 11, 8, 4, true},
+		{"smaller live balance", 10, 50, 46, false},
+		{"larger live balance", 60, 60, 60, false},
+		{"larger balance in another window", 60, 50, 46, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -924,10 +924,10 @@ func TestPerOrg_LocalSnapshotFloor(t *testing.T) {
 					Period:      "monthly",
 					PeriodStart: budgetpkg.PeriodStart("monthly", now).Format(time.RFC3339),
 					Orgs: map[string]tenant.OrgSpendSummary{orgID: {
-						TotalSpend: 8,
-						PerModel:   map[string]float64{"live": 4, "snapshot-only": 4},
-						PerUser:    map[string]float64{"alice": 8},
-						PerKey:     map[string]float64{"build-service": 8},
+						TotalSpend: 50,
+						PerModel:   map[string]float64{"live": 46, "snapshot-only": 4},
+						PerUser:    map[string]float64{"alice": 50},
+						PerKey:     map[string]float64{"build-service": 50},
 					}},
 				})
 				for level, key := range map[string]string{"org": "", "user": "alice", "key": "build-service"} {
