@@ -180,14 +180,17 @@ class OrganizationInvite(BaseModel):
             .exists()
         )
 
-    def accept(self, user):
+    def accept(self, user, *, restore_removed=False):
         """
         Atomically:
         1. Create OrganizationMembership (with integer level).
         2. Create WorkspaceMembership for each entry in workspace_access.
         3. Mark this invite as accepted.
 
-        Raises ValueError if the invite is expired or not pending.
+        Raises ValueError if the invite is expired or not pending, or when it
+        would restore a removed or deactivated membership. ``restore_removed``
+        is for an organization Admin's explicit, permission-checked invite of
+        that member; sign-in and the accept links never pass it.
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
@@ -240,7 +243,9 @@ class OrganizationInvite(BaseModel):
                 .order_by("deleted", "-updated_at")
                 .first()
             )
-            if self.is_for_removed_membership(user, org_membership):
+            if not restore_removed and self.is_for_removed_membership(
+                user, org_membership
+            ):
                 raise ValueError(
                     "This invite cannot restore a removed or deactivated membership."
                 )
