@@ -4308,8 +4308,27 @@ export const AgentccApiKeysCreateBody = zod.object({
 Returns all active keys with their hashes so the gateway can restore
 its in-memory KeyStore on restart.
 
+A successful response carries ``complete: true`` when ``result`` is every
+key the control plane holds, so an empty list means it holds none. While a
+live key has no stored hash (the gateway cannot load it, so it is not in
+``result``) the marker is left out; an error response never carries it.
+The payload and completeness marker use the same primary-database rows.
+
 Authenticated by admin token (not user JWT).
  */
+export const AgentccApiKeysBulkListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .optional()
+    .describe("Optional page size (1 to 5000) for keyset pagination."),
+  after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Optional UUID cursor returning keys with id strictly greater than after_id.",
+    ),
+});
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -4326,6 +4345,19 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       expires_at: zod.string().datetime({ offset: true }).nullable(),
     }),
   ),
+  complete: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+    ),
+  next_after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    ),
 });
 
 export const agentccApiKeysSyncBodyNameMax = 255;

@@ -2555,6 +2555,10 @@ export interface APIKeyBulkItemApi {
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
+  /** True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes. */
+  complete?: boolean;
+  /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
+  next_after_id?: string;
 }
 
 export type AgentccErrorResponseApiType =
@@ -63930,6 +63934,17 @@ export type AgentccApiKeysList200 = {
   next?: string;
   previous?: string;
   results: AgentccAPIKeyApi[];
+};
+
+export type AgentccApiKeysBulkListParams = {
+  /**
+   * Optional page size (1 to 5000) for keyset pagination.
+   */
+  limit?: number;
+  /**
+   * Optional UUID cursor returning keys with id strictly greater than after_id.
+   */
+  after_id?: string;
 };
 
 export type AgentccBlocklistsListParams = {
