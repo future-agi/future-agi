@@ -18,14 +18,24 @@ type spendSeeder interface {
 // StartupRestore joins a single spend fetch with each org's first config load.
 // Config changes after the restore must not replay the startup balance.
 type StartupRestore struct {
-	plugin  *Plugin
-	mu      sync.Mutex
-	ready   map[string]bool // completed config callbacks; nil once the summary arrives
-	pending *tenant.SpendSummary
+	plugin     *Plugin
+	mu         sync.Mutex
+	ready      map[string]bool // completed config callbacks; nil once the summary arrives
+	pending    *tenant.SpendSummary
+	reseedLoad func(period string) *tenant.SpendSummary
 }
 
 func (p *Plugin) NewStartupRestore() *StartupRestore {
 	return &StartupRestore{plugin: p, ready: make(map[string]bool)}
+}
+
+// SetReseedLoader configures a loader used during Restore to reseed any org
+// budget periods that differ from the startup summary period (for example,
+// daily budgets when startup loaded a monthly summary).
+func (r *StartupRestore) SetReseedLoader(load func(period string) *tenant.SpendSummary) {
+	r.mu.Lock()
+	r.reseedLoad = load
+	r.mu.Unlock()
 }
 
 // Restore is called once, with nil if the fetch failed. The caller can still
@@ -34,6 +44,7 @@ func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 	r.mu.Lock()
 	ready := r.ready
 	r.ready = nil
+	reseedLoad := r.reseedLoad
 	if summary != nil && len(summary.Orgs) != 0 && r.plugin.tenantStore != nil {
 		pending := *summary
 		pending.Orgs = maps.Clone(summary.Orgs)
@@ -41,19 +52,49 @@ func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 	}
 	r.mu.Unlock()
 	for orgID := range ready {
-		r.ConfigChanged(orgID)
+		seededPeriod := r.ConfigChangedSeededPeriod(orgID)
+		if reseedLoad != nil {
+			r.plugin.ReseedOrg(orgID, seededPeriod, reseedLoad)
+		}
 	}
 }
 
 // ConfigChanged is called after invalidating the old local counters. The two
 // arrival paths claim a pending org under the same lock, then seed outside it.
 func (r *StartupRestore) ConfigChanged(orgID string) {
-	if seed := r.claim(orgID); seed != nil {
+	r.ConfigChangedSeededPeriod(orgID)
+}
+
+// ConfigChangedSeededPeriod behaves like ConfigChanged and returns the
+// canonical period seeded from the startup snapshot (or "" if none was seeded).
+// The second return value reports whether startup Restore has already run.
+func (r *StartupRestore) ConfigChangedSeededPeriod(orgID string) string {
+	period, seed, _ := r.claimWithPeriod(orgID)
+	if seed != nil {
 		seed()
+		return period
 	}
+	return ""
+}
+
+// ConfigChangedWithRestoreState returns the startup-seeded period and whether
+// Restore has already completed (so callers know whether to trigger an
+// immediate mid-period reseed for other periods or wait for Restore).
+func (r *StartupRestore) ConfigChangedWithRestoreState(orgID string) (string, bool) {
+	period, seed, restored := r.claimWithPeriod(orgID)
+	if seed != nil {
+		seed()
+		return period, restored
+	}
+	return "", restored
 }
 
 func (r *StartupRestore) claim(orgID string) func() {
+	_, seed, _ := r.claimWithPeriod(orgID)
+	return seed
+}
+
+func (r *StartupRestore) claimWithPeriod(orgID string) (string, func(), bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ready != nil {
@@ -62,28 +103,110 @@ func (r *StartupRestore) claim(orgID string) func() {
 		} else {
 			delete(r.ready, orgID)
 		}
-		return nil
+		return "", nil, false
 	}
 	snapshot := r.pending
 	if snapshot == nil {
-		return nil
+		return "", nil, true
 	}
 	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
 		r.pending = nil // none of the remaining orgs can use this snapshot
-		return nil
+		return "", nil, true
 	}
 	spend, ok := snapshot.Orgs[orgID]
 	orgCfg := r.plugin.tenantStore.Get(orgID)
 	if !ok || orgCfg == nil {
-		return nil
+		return "", nil, true
 	}
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
+	canonical := budgetpkg.CanonicalPeriod(snapshot.Period)
+	return canonical, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }, true
+}
+
+// OrgBudgetPeriods returns the distinct canonical periods configured on an
+// org's enabled budgets (org, key, and user levels). Returns nil when budgets
+// are disabled or the org has no active limits.
+func (p *Plugin) OrgBudgetPeriods(orgID string) []string {
+	if p.tenantStore == nil || orgID == "" {
+		return nil
+	}
+	orgCfg := p.tenantStore.Get(orgID)
+	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+		return nil
+	}
+	budgets := orgCfg.Budgets
+	seen := make(map[string]bool)
+	var periods []string
+	add := func(raw string) {
+		cp := budgetpkg.CanonicalPeriod(restorePeriod(budgets, raw))
+		if !seen[cp] {
+			seen[cp] = true
+			periods = append(periods, cp)
+		}
+	}
+	if budgets.OrgLimit > 0 {
+		add(budgets.OrgPeriod)
+	}
+	for _, lc := range budgets.Keys {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	for _, lc := range budgets.Users {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	return periods
+}
+
+// SeedOrgFromSummary applies a current-period spend summary as a floor on the
+// org's matching in-memory and Redis budget counters.
+func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
+	if summary == nil || p.tenantStore == nil || orgID == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	if !summary.CurrentAt(now) {
+		return false
+	}
+	spend, ok := summary.Orgs[orgID]
+	if !ok {
+		return false
+	}
+	orgCfg := p.tenantStore.Get(orgID)
+	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+		return false
+	}
+	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend)
+	return true
+}
+
+// ReseedOrg refreshes an org's budget counters from current-period spend for
+// every configured budget period (skipping skipPeriod when already seeded).
+// Call this when an org enables budgets or changes its limit/period mid-period
+// so already-recorded spend is enforced immediately.
+func (p *Plugin) ReseedOrg(orgID, skipPeriod string, load func(period string) *tenant.SpendSummary) {
+	if load == nil {
+		return
+	}
+	var skipCanonical string
+	if skipPeriod != "" {
+		skipCanonical = budgetpkg.CanonicalPeriod(skipPeriod)
+	}
+	for _, period := range p.OrgBudgetPeriods(orgID) {
+		if skipCanonical != "" && period == skipCanonical {
+			continue
+		}
+		if summary := load(period); summary != nil {
+			p.SeedOrgFromSummary(orgID, summary)
+		}
+	}
 }
 
 func restorePeriod(budgets *tenant.BudgetsConfig, period string) string {
@@ -125,7 +248,7 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 	// window rolls over between checking the period and writing the floor.
 	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
 		period = restorePeriod(budgets, period)
-		if period != summaryPeriod {
+		if budgetpkg.CanonicalPeriod(period) != budgetpkg.CanonicalPeriod(summaryPeriod) {
 			return
 		}
 		if limit > 0 {

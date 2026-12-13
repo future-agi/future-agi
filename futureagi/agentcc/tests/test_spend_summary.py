@@ -260,3 +260,35 @@ class TestSpendSummary:
         response = admin_client.get("/agentcc/spend-summary/?period=daily")
         data = response.json()
         assert data["result"]["orgs"] == {}
+
+    def test_console_user_receives_only_own_org_spend(
+        self, auth_client, db, organization
+    ):
+        from accounts.models import Organization
+
+        second_organization = Organization.objects.create(name="Other Org Spend Test")
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            request_id="console-own-org",
+            model="gpt-4o",
+            provider="openai",
+            status_code=200,
+            cost=Decimal("0.094000"),
+            started_at=timezone.now(),
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=second_organization,
+            request_id="console-other-org",
+            model="gpt-4o",
+            provider="openai",
+            status_code=200,
+            cost=Decimal("9.990000"),
+            started_at=timezone.now(),
+        )
+
+        response = auth_client.get("/agentcc/spend-summary/?period=daily")
+        assert response.status_code == status.HTTP_200_OK
+        orgs = response.json()["result"]["orgs"]
+        assert str(organization.id) in orgs
+        assert str(second_organization.id) not in orgs
+        assert orgs[str(organization.id)]["total_spend"] == pytest.approx(0.094)
