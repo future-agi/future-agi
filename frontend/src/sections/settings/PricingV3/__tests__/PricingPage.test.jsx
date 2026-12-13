@@ -936,4 +936,129 @@ describe("PricingPage", () => {
     );
     expect(screen.getByRole("button", { name: /^Remove$/i })).not.toBeDisabled();
   });
+
+  it("allows upgrade confirmation with honest Stripe note when plan preview endpoint returns 404", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        const err = new Error("Request failed with status code 404");
+        err.response = { status: 404, data: { detail: "Not found." } };
+        return Promise.reject(err);
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.test/s" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const fallbackAlert = await screen.findByTestId("upgrade-preview-fallback");
+    expect(fallbackAlert).toHaveTextContent(
+      /exact amount, including any proration, is shown by Stripe/i,
+    );
+    const confirmBtn = screen.getByRole("button", { name: /Confirm upgrade/i });
+    expect(confirmBtn).not.toBeDisabled();
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        plan: "team",
+        billing_interval: "monthly",
+      });
+    });
+  });
+
+  it("allows Switch to Developer confirmation when plan preview endpoint returns 404", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "boost",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        const err = new Error("Request failed with status code 404");
+        err.response = { status: 404, data: { detail: "Not found." } };
+        return Promise.reject(err);
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
+    );
+    const fallbackAlert = await screen.findByTestId("downgrade-preview-fallback");
+    expect(fallbackAlert).toHaveTextContent(/confirmed by Stripe/i);
+
+    const confirmBtn = screen.getByRole("button", { name: /Downgrade Plan/i });
+    expect(confirmBtn).not.toBeDisabled();
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/remove-addon/", {
+        plan: "boost",
+      });
+    });
+  });
+
+  it("allows add-on confirmation when plan preview endpoint returns 501 and keeps blocking on 500", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "payg",
+        },
+      },
+    });
+    let previewStatus = 501;
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        const err = new Error(`Request failed with status code ${previewStatus}`);
+        err.response = {
+          status: previewStatus,
+          data: { result: "Preview backend error" },
+        };
+        return Promise.reject(err);
+      }
+      return Promise.resolve({ data: { result: { plan: "boost" } } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    fireEvent.click(await screen.findByText("Add Boost"));
+    const fallbackAlert = await screen.findByTestId("addon-preview-fallback");
+    expect(fallbackAlert).toHaveTextContent(/shown by Stripe before you pay/i);
+    const confirmAddBtn = screen.getByRole("button", { name: /Add for/i });
+    expect(confirmAddBtn).not.toBeDisabled();
+    fireEvent.click(confirmAddBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
+        plan: "boost",
+      });
+    });
+
+    previewStatus = 500;
+    fireEvent.click(await screen.findByText("Add Scale"));
+    const errAlert = await screen.findByTestId("addon-preview-error");
+    expect(errAlert).toHaveTextContent("Preview backend error");
+    expect(screen.getByRole("button", { name: /Add for/i })).toBeDisabled();
+  });
 });
