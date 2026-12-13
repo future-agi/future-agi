@@ -1037,7 +1037,10 @@ async function handle(
     return product.ok ? null : product;
   };
   let apiKeyDigest = null;
-  if (presented.kind === "api-key") {
+  if (
+    presented.kind === "api-key" &&
+    !decideSessionOnly(decision.route, { auth_method: "api_key" }, sessionOnly)
+  ) {
     apiKeyDigest = apiKeyCacheKey(presented, request);
     const cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
     if (cached) {
