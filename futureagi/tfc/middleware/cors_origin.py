@@ -27,7 +27,13 @@ class OriginCheckMiddleware:
             return False
         if not parsed.scheme or not parsed.netloc or not host:
             return False
-        return bool(parsed.netloc.lower() == str(host).lower())
+        expected_scheme = getattr(request, "scheme", None) or (
+            "https" if request.is_secure() else "http"
+        )
+        return bool(
+            parsed.scheme.lower() == str(expected_scheme).lower()
+            and parsed.netloc.lower() == str(host).lower()
+        )
 
     def _is_allowed_origin(self, request, origin: str) -> bool:
         if getattr(settings, "CORS_ALLOW_ALL_ORIGINS", False):

@@ -168,9 +168,19 @@ local total = redis.call('INCRBY', KEYS[5], string.len(ARGV[4]))
 local evicted = 0
 local max = tonumber(ARGV[7])
 while total > max do
-  local oldest = redis.call('ZRANGE', KEYS[2], 0, 0)[1]
-  if not oldest or oldest == id then break end
-  evicted = evicted + evict(oldest, 1)
+  -- The oldest batch other than the one just spooled: a batch spooled in the
+  -- same millisecond has the same score, and ties are ordered by id.
+  local two = redis.call('ZRANGE', KEYS[2], 0, 1)
+  local oldest = two[1]
+  if oldest == id then oldest = two[2] end
+  if not oldest then break end
+  local n = evict(oldest, 1)
+  if n == 0 then
+    -- Listed for eviction but its batch is gone: drop it from the index so
+    -- the next pass reads the next batch instead of this one again.
+    redis.call('ZREM', KEYS[2], oldest)
+  end
+  evicted = evicted + n
   total = tonumber(redis.call('GET', KEYS[5]) or '0')
 end
 return evicted

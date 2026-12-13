@@ -3171,6 +3171,34 @@ _GUEST_INNER_EXCEPTION = re.compile(
 # The labels of a guest's typed failures; the stored message adds the cause it printed.
 RUNTIME_VALIDATION_FAILED = "We couldn't run this agent version in its environment"
 AUTHORING_FAILED = "Environment authoring failed before a runnable world was saved"
+BUNDLE_SOURCE_MISMATCH = "bundle_source_mismatch"
+BUNDLE_SOURCE_STALE = (
+    "This environment's cached build came from older agent source, so the run was "
+    "tried again. If it still fails, rebuild the environment."
+)
+
+
+def _bundle_source_mismatch(attempt: HostedHarnessAttempt, guest_logs: str) -> bool:
+    """Whether a run that replayed a cached bundle stopped at its source check."""
+    assembly = ((attempt.job.payload or {}).get("metadata") or {}).get("assembly") or {}
+    replayed_hit = (
+        assembly.get("outcome") == "hit"
+        or (attempt.terminal_failure or {}).get("code") == BUNDLE_SOURCE_MISMATCH
+    )
+    return replayed_hit and (
+        f"{BUNDLE_SOURCE_MISMATCH}: " in (guest_logs or "").replace("\x01", "")
+    )
+
+
+def _source_mismatch_retried(attempt: HostedHarnessAttempt) -> bool:
+    """Whether an earlier attempt of the job already stopped at the source check."""
+    return (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id=attempt.job_id, terminal_failure__code=BUNDLE_SOURCE_MISMATCH
+        )
+        .exclude(id=attempt.id)
+        .exists()
+    )
 
 
 class FailureCause(StrEnum):
@@ -3738,6 +3766,8 @@ class PlatformSecretResolver:
                 or {}
             )
         resolved_secrets: dict[str, str] = {}
+        # The names read from the environment's version's set (an unpinned job).
+        from_environment: set[str] = set()
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:
                 _check_secret_reference(alias, reference)
@@ -3759,11 +3789,115 @@ class PlatformSecretResolver:
                         status_code=422,
                     )
                 resolved_secrets[alias] = environment_secrets[alias]
+                from_environment.add(alias)
                 continue
             resolved_secrets[alias] = resolve_secret_reference(
                 job.organization, alias, reference, workspace=job.workspace
             )
+        version_id = agent_version_id or job.agent_version_id
+        if pending_version is not None:
+            version_id = pending_version.id
+        _refuse_misdirected_endpoint_key(
+            job,
+            resolved_secrets,
+            version_id=version_id,
+            from_environment=from_environment,
+        )
         return resolved_secrets
+
+
+def _refuse_misdirected_endpoint_key(
+    job: HostedHarnessJob,
+    resolved_secrets: Mapping[str, str],
+    *,
+    version_id: Any,
+    from_environment: AbstractSet[str],
+) -> None:
+    """Refuse an HTTP chat target's stored endpoint key unless it goes over https
+    to the agent's own endpoint.
+
+    The job's own ``config.url`` names where the key would go. It must be https,
+    and it must be every endpoint (scheme, host and port) the key is bound to in
+    the agent version it was read from: the definition's endpoint URL, only for a
+    non-voice agent whose set ``serves_endpoint_key`` names (a voice agent's URL,
+    or a set a move doesn't clear, changes freely), and the version's own
+    ``config.url``, each one that is set. A version with neither has no endpoint
+    for the key, so it is refused.
+
+    The version is the pending child or the pin (``version_id``). A job pinned to
+    none takes its environment's version, as ``environment_credential_values``
+    does, but only for a value read from that version (``from_environment``); a
+    job's own vault ref is its author's secret and has the https check alone, as
+    does any value when there is no version. The error is static: it names
+    neither the key nor a URL.
+    """
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
+    from simulate.services.agent_definition import (
+        ENDPOINT_CONNECTORS,
+        ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
+        same_endpoint,
+        serves_endpoint_key,
+    )
+    from simulate.services.voice_binding import STORAGE, logical
+
+    agent = job.payload.get("agent") or {}
+    connector = str(agent.get("connector") or "").strip().lower()
+    if connector not in ENDPOINT_CONNECTORS:
+        return
+    sent = [name for name in ENDPOINT_KEY_ENV_NAMES if resolved_secrets.get(name)]
+    if not sent:
+        return
+    url = config_endpoint(agent)
+    if (
+        version_id is None
+        and job.environment_id is not None
+        and any(name in from_environment for name in sent)
+    ):
+        # As environment_credential_values finds it, after the checks above, so
+        # a job that sends no endpoint key costs no query.
+        version_id = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=job.environment_id, organization_id=job.organization_id
+            )
+            .values_list("agent_version_id", flat=True)
+            .first()
+        )
+    misdirected = False
+    if version_id is not None:
+        definition = (
+            AgentVersion.no_workspace_objects.filter(id=version_id)
+            .values_list(
+                "agent_definition__websocket_url", "agent_definition__provider"
+            )
+            .first()
+        )
+        stored, provider = definition if definition is not None else ("", "")
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            )
+            .only("id", "agent_payload")
+            .first()
+        )
+        # The endpoint URL binds a key only where its moves clear the key: a
+        # non-voice agent's set that ``serves_endpoint_key`` names.
+        if logical(provider) in STORAGE or not serves_endpoint_key(
+            (provider,), runtime
+        ):
+            stored = ""
+        own = config_endpoint(getattr(runtime, "agent_payload", None))
+        expected = [one for one in (str(stored or "").strip(), own) if one]
+        misdirected = not expected or any(
+            not same_endpoint(url, one) for one in expected
+        )
+    if not url.startswith("https://") or misdirected:
+        raise HostedHarnessError(
+            "endpoint_key_refused",
+            "A stored endpoint key is sent only over https to the agent's own "
+            "endpoint.",
+            status_code=409,
+        )
 
 
 def resolve_platform_simulator_secrets() -> dict[str, str]:
@@ -5557,26 +5691,38 @@ class HostedHarnessGateway:
     _provider_error: HostedHarnessError | None = None
 
     def __init__(self, *, require_provider: bool = True) -> None:
+        from simulate.services.hosted_harness_ingress import (
+            _PUBLIC_BASE_URL_DOCS_PATH,
+            _SANDBOX_NOT_CONFIGURED_MESSAGE,
+            _SANDBOX_SDK_MISSING_MESSAGE,
+        )
+
         try:
             self.client = get_sandbox_provider()
         except SandboxProviderUnavailableError as exc:
             # The provider SDK is the optional `sandbox` extra. Retrying cannot
             # install it, so this is neither a 503 nor retryable.
+            logger.warning("hosted_harness_sandbox_sdk_missing detail=%s", exc)
             error = HostedHarnessError(
                 "sandbox_sdk_missing",
-                str(exc),
+                _SANDBOX_SDK_MISSING_MESSAGE,
                 status_code=501,
                 retryable=False,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
             self._provider_error = error
         except SandboxProviderConfigurationError as exc:
+            logger.warning(
+                "hosted_harness_sandbox_provider_not_configured detail=%s", exc
+            )
             error = HostedHarnessError(
                 "sandbox_provider_not_configured",
-                str(exc),
+                _SANDBOX_NOT_CONFIGURED_MESSAGE,
                 status_code=503,
                 retryable=True,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
@@ -5900,6 +6046,9 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        refused = self._finish_refused_cleanup(job)
+        if refused is not None:
+            return refused
         provided_bundle = bool(
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
@@ -7264,11 +7413,7 @@ class HostedHarnessGateway:
             # infrastructure. Retrying the identical launch only delays the useful diagnosis.
             # Timeouts, transport errors, rate limits, and provider 5xx responses remain eligible
             # for the job's bounded durable retry policy.
-            provider_rejects_retry = (
-                isinstance(provider_status_code, int)
-                and 400 <= provider_status_code < 500
-                and provider_status_code not in {408, 429}
-            )
+            provider_rejects_retry = _refuses_retry(provider_status_code)
             retry_pending = (
                 not provider_rejects_retry
                 and (not isinstance(exc, HostedHarnessError) or exc.retryable)
@@ -7290,7 +7435,19 @@ class HostedHarnessGateway:
                 if job.state in _ENDED_JOB_STATES or retry_pending:
                     _release_remote_browser_semaphore_best_effort(job)
             else:
-                job = self._delete_and_record(attempt, retry_pending=retry_pending)
+                try:
+                    job = self._delete_and_record(attempt, retry_pending=retry_pending)
+                except Exception:  # noqa: BLE001 - the delete is asked once more below
+                    logger.exception(
+                        "hosted failed launch could not delete sandbox "
+                        "attempt=%s provider_ref=%s",
+                        attempt.id,
+                        attempt.provider_ref,
+                    )
+                    # A failed delete is its own cleanup: asked again here, and past
+                    # that a replayed launch finishes it (see _finish_refused_cleanup)
+                    # instead of starting a new attempt.
+                    job = self._delete_and_record(attempt, retry_pending=retry_pending)
             forget_attempt_redaction_values(attempt.id)
             # Launch failures are part of the same durable retry protocol as guest crashes.
             # Returning the recorded attempt lets the workflow observe RETRY_WAIT and create a
@@ -7354,6 +7511,32 @@ class HostedHarnessGateway:
                 sandbox.id,
             )
         attempt.job.refresh_from_db()
+        return attempt
+
+    def _finish_refused_cleanup(
+        self, job: HostedHarnessJob
+    ) -> HostedHarnessAttempt | None:
+        """For a launch replayed after one a 4xx refused whose sandbox delete failed:
+        delete that sandbox and settle the job without a retry, as the first launch
+        would have. Without this the replay starts a new attempt for a refusal that is
+        never retried. Returns None when the latest attempt is not such a launch."""
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id)
+            .order_by("-attempt_number")
+            .first()
+        )
+        if (
+            attempt is None
+            or attempt.state != HostedHarnessAttempt.State.FAILED
+            or attempt.cleanup_verified_at is not None
+            or not attempt.provider_ref
+        ):
+            return None
+        details = (attempt.terminal_failure or {}).get("details") or {}
+        if not _refuses_retry(details.get("provider_status_code")):
+            return None
+        attempt.job = self._delete_and_record(attempt)
+        forget_attempt_redaction_values(attempt.id)
         return attempt
 
     def _complete_without_sandbox(
@@ -8411,6 +8594,11 @@ class HostedHarnessGateway:
                 if payload.get("operation") == "provision":
                     result = provision_scenarios(attempt, payload)
                 elif payload.get("operation") == "begin":
+                    # An earlier request in this pass may have committed provisioning;
+                    # check the begin against the job as it is now, not a stale copy.
+                    attempt.job = HostedHarnessJob.no_workspace_objects.get(
+                        id=attempt.job_id
+                    )
                     result = begin_scenarios(attempt, payload)
                 else:
                     raise HostedHarnessError(
@@ -9181,6 +9369,7 @@ class HostedHarnessGateway:
             ingest_manifest,
             ingest_result_receipt,
         )
+        from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
         members: dict[str, tarfile.TarInfo] = {}
         expanded = 0
@@ -9274,6 +9463,18 @@ class HostedHarnessGateway:
             if window_ended(name):
                 return False
             receipt = json_file(name)
+            try:
+                # The HTTP path refuses these bodies; replay skips only this one
+                # so the receipts after it, and the manifest, are still ingested.
+                validate_jsonb_strings(receipt, field="receipt")
+            except HostedHarnessError as exc:
+                logger.warning(
+                    "hosted offline replay skipped a receipt attempt=%s entry=%s code=%s",
+                    attempt.id,
+                    name,
+                    exc.code,
+                )
+                continue
             ingest_result_receipt(
                 attempt,
                 receipt,
@@ -10277,6 +10478,9 @@ class HostedHarnessGateway:
             retry_pending = self._should_retry(attempt, "infrastructure")
         elif exit_code not in {0, 4} and not attempt.terminal_event_received:
             guest_logs = observation.get("logs", "")
+            source_mismatch = exit_code == 78 and _bundle_source_mismatch(
+                attempt, guest_logs
+            )
             # Older/full-pipeline guests return the stage's status directly. A failed
             # environment-authoring stage therefore exits 1, which used to be reported and
             # retried as an infrastructure crash even when the log explicitly said that no
@@ -10329,7 +10533,19 @@ class HostedHarnessGateway:
                 },
             }
             guest_record = _coerce_guest_record(observation.get("failure_cause"))
-            if exit_code == 78 and held_failure is None:
+            if source_mismatch and held_failure is None:
+                attempt.terminal_failure = {
+                    "domain": "environment",
+                    "stage": "validating_environment",
+                    "code": BUNDLE_SOURCE_MISMATCH,
+                    "message": BUNDLE_SOURCE_STALE,
+                    "retryable": True,
+                    "details": {
+                        "guest_log_tail": guest_logs,
+                        "process_logs": observation.get("process_logs", ""),
+                    },
+                }
+            if exit_code == 78 and held_failure is None and not source_mismatch:
                 # The cause belongs to the guest's own failure; one the platform set stays as set.
                 raw_cause_val = (
                     guest_record.cause
@@ -10337,12 +10553,27 @@ class HostedHarnessGateway:
                     else observation.get("failure_cause")
                 )
                 attempt.terminal_failure["cause"] = closed_failure_cause(raw_cause_val)
+            # A failure the platform set is final: the same build would fail again.
+            retry_pending = held_failure is None and (
+                (source_mismatch and not _source_mismatch_retried(attempt))
+                or (
+                    not authoring_invalid
+                    and self._should_retry(attempt, "infrastructure")
+                )
+            )
+            if source_mismatch and held_failure is None:
+                attempt.terminal_failure["retryable"] = retry_pending
             attempt.state = HostedHarnessAttempt.State.FAILED
             # D3: on exit 78 the tested agent runs as the same OS user and could remove or
             # bloat failure-cause.json; treat an absent/invalid exit-78 file as guest evidence
             # so a user agent cannot self-waive its build charge.
             effective_guest = guest_record
-            if exit_code == 78 and held_failure is None and effective_guest is None:
+            if (
+                exit_code == 78
+                and held_failure is None
+                and not source_mismatch
+                and effective_guest is None
+            ):
                 from simulate.services.harness_failure_attribution import (
                     GuestFailureRecord,
                 )
@@ -10368,15 +10599,9 @@ class HostedHarnessGateway:
                 ]
             )
             _emit_attribution_side_effects(attempt, verdict, exit_code=exit_code)
-            # A failure the platform set is final: the same build would fail again.
-            retry_pending = (
-                held_failure is None
-                and not authoring_invalid
-                and self._should_retry(attempt, "infrastructure")
-            )
-            if (
-                exit_code == 78
-                and observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
+            if exit_code == 78 and (
+                source_mismatch
+                or observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
             ):
                 from simulate.services.harness_versioning import (
                     assembly as bundle_cache,
@@ -11004,9 +11229,16 @@ class HostedHarnessGateway:
     def _finish_certify_only(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
         """A validation's guest exited 0: completed when its bundle was filled."""
         from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.validation import (
+            proving_only,
+            reading_only,
+        )
 
         if bundle_cache.assembled_bundle_ready(attempt.job):
-            self._keep_tool_routing(attempt)
+            # Only a job that ran the qualification wrote routing; the file in a
+            # prove-only or read-only sandbox is a stale copy from the build.
+            if not (proving_only(attempt.job) or reading_only(attempt.job)):
+                self._keep_tool_routing(attempt)
             self._keep_scenario_proofs(attempt)
             attempt.terminal_stage = "completed"
             attempt.terminal_failure = None
@@ -11312,6 +11544,16 @@ class HostedHarnessGateway:
             bundle_cache.release_certify_claim_best_effort(job)
         self._cleanup_conversation_runtime(job)
         return job
+
+
+def _refuses_retry(status_code: object) -> bool:
+    """A 4xx other than a timeout or rate limit is a decision on the request, not
+    transient infrastructure: the same launch is not retried."""
+    return (
+        isinstance(status_code, int)
+        and 400 <= status_code < 500
+        and status_code not in {408, 429}
+    )
 
 
 def _empty_source_archive() -> bytes:
@@ -13336,6 +13578,15 @@ def _archive_parts(name: str) -> tuple[str, ...]:
     return tuple(part for part in Path(name).parts if part not in {"", "."})
 
 
+def _keys_sorted(value: Any) -> Any:
+    """``value`` with every object's keys in sorted order; lists keep their order."""
+    if isinstance(value, dict):
+        return {key: _keys_sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_keys_sorted(one) for one in value]
+    return value
+
+
 def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None:
     """The archive with the suite's edits applied, or None when the result would break a run."""
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as source:
@@ -13373,9 +13624,9 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
-    # database's): the same suite gives the same bytes, so the same content-keyed
-    # object, whenever it is written. A case's file keeps its own key order.
+    # Fix the gzip time and sort the index keys. Each case file keeps its own key
+    # order for the suite hash; fields added by an edit follow in sorted order, and
+    # so do the keys inside them.
     with (
         gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as target,
@@ -13393,16 +13644,20 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                 edit = _edit_for(parts[1], document, suite)
                 if isinstance(document, dict) and edit is not None:
                     # The case's own fields only: the edit is its suite index entry, whose bookkeeping stays there.
+                    own = {
+                        key: value
+                        for key, value in edit.items()
+                        if key not in {"scenario_key", "scenario_id"}
+                    }
+                    merged = {
+                        **document,
+                        **{key: own[key] for key in own if key in document},
+                    }
+                    added = {key: own[key] for key in own if key not in document}
+                    merged.update(_keys_sorted(added))
                     document = {
                         key: value
-                        for key, value in {
-                            **document,
-                            **{
-                                key: value
-                                for key, value in edit.items()
-                                if key not in {"scenario_key", "scenario_id"}
-                            },
-                        }.items()
+                        for key, value in merged.items()
                         if key not in INDEX_ONLY_FIELDS
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
@@ -13703,7 +13958,67 @@ _FINGERPRINT_METADATA = "source-fingerprint"
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
-def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
+def validate_source_links(
+    files: AbstractSet[str], links: Mapping[str, str], directories: Iterable[str] = ()
+) -> None:
+    """Check the tree in memory. No file may be unpacked at or through a link."""
+    if not links:
+        return
+    invalid = HostedHarnessError("fix_tree_invalid", "the tree has an unsafe symlink")
+    for path, target in links.items():
+        if (
+            not target
+            or target.startswith("/")
+            or re.match(r"^[A-Za-z]:", target)
+            or re.match(r"^[A-Za-z]:", path)
+            or "\\" in target
+            or "\0" in target
+            or _safe_source_member(path) != path
+            or any(part.lower() == ".git" for part in (path + "/" + target).split("/"))
+        ):
+            raise invalid
+    leaf = None
+    for path in sorted([*files, *links, *directories], key=path_order):
+        if leaf is not None and (path == leaf or path.startswith(leaf + "/")):
+            raise HostedHarnessError("fix_tree_invalid", "the tree has colliding paths")
+        leaf = path if path in files or path in links else None
+
+    # Resolve components against the link map, not the host. A '..' after a
+    # directory link climbs from its target, not from its name in the archive.
+    for path, target in links.items():
+        parent = posixpath.dirname(path)
+        pending = target.split("/")[::-1]
+        hops = 1
+        while pending:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parent:
+                    raise invalid
+                parent = posixpath.dirname(parent)
+                continue
+            child = posixpath.join(parent, part)
+            if child in links:
+                hops += 1
+                if hops > 40:
+                    raise invalid
+                pending.extend(reversed(links[child].split("/")))
+            else:
+                parent = child
+
+
+def source_link_member(path: str, target: str) -> tarfile.TarInfo:
+    member = tarfile.TarInfo(f"source/{path}")
+    member.type = tarfile.SYMTYPE
+    member.linkname = target
+    member.mode = 0o777
+    return member
+
+
+def store_source_archive(
+    organization, files, paths, name: str, *, links: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
     Returns the descriptor the caller echoes to the client, all but its
@@ -13724,9 +14039,16 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
                 status_code=400,
             )
         members[relative] = uploaded
+    links = links or {}
+    validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for relative in sorted(members, key=path_order):
+        for relative in sorted([*members, *links], key=path_order):
+            if relative in links:
+                target = links[relative]
+                fingerprint.add_symlink(relative, target)
+                tar.addfile(source_link_member(relative, target))
+                continue
             data = members[relative].read()
             fingerprint.add(relative, data)
             total += len(data)

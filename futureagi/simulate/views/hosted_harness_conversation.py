@@ -277,12 +277,15 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def runs(self, request, pk=None):
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         body = request.validated_data
         return Response(
             conversation_runs(
                 self._conversation,
                 run_id=body.get("run_id") or "",
                 limit=body.get("limit") or 10,
+                audience=viewer_audience(request),
             )
         )
 
@@ -310,4 +313,8 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def overview(self, request, pk=None):
-        return Response(conversation_overview(self._conversation))
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(
+            conversation_overview(self._conversation, audience=viewer_audience(request))
+        )

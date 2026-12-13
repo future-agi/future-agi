@@ -467,8 +467,10 @@ import type {
   DatasetRowsImportMessageResponseApi,
   DatasetRowsImportedResponseApi,
   DatasetRunPromptStatsResponseApi,
+  DatasetRunRequestApi,
   DatasetSdkRowsRequestApi,
   DatasetSdkRowsResponseApi,
+  DatasetSourceTaskRequestApi,
   DatasetStaticColumnRequestApi,
   DatasetTableResponseApi,
   DatasetUpdateCellValueRequestApi,
@@ -115187,7 +115189,7 @@ export const tracerEvalTaskCreate = async (
 };
 
 export type tracerEvalTaskDatasetSourceCreateResponse201 = {
-  data: void;
+  data: DatasetSourceTaskRequestApi;
   status: 201;
 };
 
@@ -115217,6 +115219,7 @@ export const getTracerEvalTaskDatasetSourceCreateUrl = () => {
  * Create a dataset-sourced EvalTask or attach a dataset to an existing task.
  */
 export const tracerEvalTaskDatasetSourceCreate = async (
+  datasetSourceTaskRequestApi: DatasetSourceTaskRequestApi,
   options?: RequestInit,
 ): Promise<tracerEvalTaskDatasetSourceCreateResponse> => {
   return apiMutator<tracerEvalTaskDatasetSourceCreateResponse>(
@@ -115224,6 +115227,8 @@ export const tracerEvalTaskDatasetSourceCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetSourceTaskRequestApi),
     },
   );
 };
@@ -116312,7 +116317,7 @@ export const tracerEvalTaskDatasetProgressList = async (
 };
 
 export type tracerEvalTaskDatasetRunCreateResponse201 = {
-  data: void;
+  data: DatasetRunRequestApi;
   status: 201;
 };
 
@@ -116343,6 +116348,7 @@ export const getTracerEvalTaskDatasetRunCreateUrl = (taskId: string) => {
  */
 export const tracerEvalTaskDatasetRunCreate = async (
   taskId: string,
+  datasetRunRequestApi: DatasetRunRequestApi,
   options?: RequestInit,
 ): Promise<tracerEvalTaskDatasetRunCreateResponse> => {
   return apiMutator<tracerEvalTaskDatasetRunCreateResponse>(
@@ -116350,6 +116356,8 @@ export const tracerEvalTaskDatasetRunCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetRunRequestApi),
     },
   );
 };
@@ -125913,6 +125921,11 @@ export type tracerProjectDeleteResponse400 = {
   status: 400;
 };
 
+export type tracerProjectDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
 export type tracerProjectDeleteResponse404 = {
   data: ApiErrorResponseApi;
   status: 404;
@@ -125925,7 +125938,7 @@ export type tracerProjectDeleteResponse503 = {
 
 export type tracerProjectDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204 | 400 | 404 | 503>;
+  status: Exclude<HTTPStatusCodes, 204 | 400 | 403 | 404 | 503>;
 };
 
 export type tracerProjectDeleteResponseSuccess =
@@ -125934,6 +125947,7 @@ export type tracerProjectDeleteResponseSuccess =
   };
 export type tracerProjectDeleteResponseError = (
   | tracerProjectDeleteResponse400
+  | tracerProjectDeleteResponse403
   | tracerProjectDeleteResponse404
   | tracerProjectDeleteResponse503
   | tracerProjectDeleteResponseDefault
@@ -126294,6 +126308,7 @@ export const getTracerProjectOtlpForwardingTestCreateUrl = (
 
 export const tracerProjectOtlpForwardingTestCreate = async (
   projectId: string,
+  emptyRequestApi: EmptyRequestApi,
   options?: RequestInit,
 ): Promise<tracerProjectOtlpForwardingTestCreateResponse> => {
   return apiMutator<tracerProjectOtlpForwardingTestCreateResponse>(
@@ -126301,6 +126316,8 @@ export const tracerProjectOtlpForwardingTestCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };

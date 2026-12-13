@@ -3,9 +3,9 @@ import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// docker-compose.distributed.yml AGENTCC_ADMIN_TOKEN default. This flow talks to the
+// The stack's generated AGENTCC_ADMIN_TOKEN (bin/e2e). This flow talks to the
 // managed E2E gateway's admin read endpoint to prove Django pushed the value.
-const GATEWAY_ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+const GATEWAY_ADMIN_TOKEN = E2E.gatewayAdminToken;
 const UI_READY = 60_000;
 
 interface ProviderCredentialResponse {
@@ -82,31 +82,38 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   });
 
   await page.goto('/dashboard/gateway/providers/config');
-  // Each provider is a flat panel holding its name and its Edit/Remove buttons.
-  const providerCard = page.locator('div').filter({ hasText: providerName })
-    .filter({ has: page.getByTitle('Edit provider') }).last();
-  await expect(providerCard).toBeVisible({ timeout: UI_READY });
-  await providerCard.getByTitle('Edit provider').click();
+  const dialog = page.getByRole('dialog');
+  const openAdvanced = async () => {
+    const toggle = dialog.getByRole('button', { name: 'Advanced connection settings' });
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+      await toggle.click();
+    }
+  };
+  const editButton = page.getByRole('button', { name: `Edit provider ${providerName}`, exact: true });
+  await expect(editButton).toBeVisible({ timeout: UI_READY });
+  await editButton.click();
 
-  const prefixInput = page.getByLabel('API Path Prefix');
+  await openAdvanced();
+  const prefixInput = dialog.getByLabel('API path prefix');
   await expect(prefixInput).toHaveValue('/openai/v1', { timeout: UI_READY });
   await prefixInput.fill('');
   // A new prefix sends the stored key to a new path, so it is entered again.
-  await page.getByLabel(/^API Key/).fill(`e2e-key-next-${suffix}`);
-  await page.getByPlaceholder(/type manually/i).fill(manuallyAddedModel);
-  await page.getByPlaceholder(/type manually/i).press('Enter');
-  await expect(page.getByRole('button', { name: 'Save Changes' })).toBeEnabled({ timeout: UI_READY });
+  await dialog.getByLabel(/^API key/).fill(`e2e-key-next-${suffix}`);
+  await dialog.getByPlaceholder(/type manually/i).fill(manuallyAddedModel);
+  await dialog.getByPlaceholder(/type manually/i).press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled({ timeout: UI_READY });
 
   const updateResponse = page.waitForResponse(
     (response) => response.url().includes('/agentcc/gateways/default/update-provider/')
       && response.request().method() === 'POST',
     { timeout: UI_READY },
   );
-  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
   expect((await updateResponse).status()).toBe(200);
 
-  await providerCard.getByTitle('Edit provider').click();
-  await expect(page.getByLabel('API Path Prefix')).toHaveValue('', { timeout: UI_READY });
+  await editButton.click();
+  await openAdvanced();
+  await expect(dialog.getByLabel('API path prefix')).toHaveValue('', { timeout: UI_READY });
 
   const credential = await actor.api.get<ProviderCredentialResponse>(
     `/agentcc/provider-credentials/${created.result.id}/`,

@@ -26,14 +26,18 @@ are printed, never an output, a reason or a span attribute.
 from collections import Counter
 from math import isfinite
 from types import SimpleNamespace
+from typing import Any
 
 from django.core.management.base import BaseCommand
 from django.db.models import F
 
+import tracer.utils.eval as _eval_utils
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.services.eval_quality import is_not_assessed
-from tracer.utils.eval import eval_quality_value, eval_result_state
+
+eval_quality_value: Any = getattr(_eval_utils, "eval_quality_value", None)
+eval_result_state: Any = getattr(_eval_utils, "eval_result_state", None)
 
 CHUNK_SIZE = 2000
 REASONS = (
@@ -162,7 +166,7 @@ class Command(BaseCommand):
                 span_attributes=F("observation_span__span_attributes"),
             )
         )
-        by_config = {}
+        by_config: dict[Any, Any] = {}
         for row in rows.iterator(chunk_size=CHUNK_SIZE):
             stats = by_config.setdefault(row["custom_eval_config_id"], _new_stats())
             _add_row(stats, SimpleNamespace(**row))

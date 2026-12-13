@@ -128,6 +128,24 @@ def port_reference_unusable(port, checks: ReferenceChecks | None = None) -> bool
     return _version_unusable(node.graph_version, earlier_version, checks)
 
 
+def version_links_usable(graph_version_id) -> bool:
+    """Return whether every subgraph link of a graph version may be used.
+
+    Each live node of the version that links a version is judged by
+    ``node_reference_unusable``: the graph holding it must be allowed to use
+    the linked version and every link nested inside it, as activation
+    requires, and a missing or deleted linked version may not be used. A run
+    checks this when it starts, since links may change after activation.
+    """
+    from agent_playground.models.node import Node
+
+    links = Node.no_workspace_objects.filter(
+        graph_version_id=graph_version_id, ref_graph_version__isnull=False
+    ).select_related("graph_version__graph", "ref_graph_version__graph")
+    checks: ReferenceChecks = {}
+    return not any(node_reference_unusable(link, checks) for link in links)
+
+
 def lock_reference_graphs(owner, version_ids):
     """Lock the owner and all live target graphs in bulk-delete order, inside atomic()."""
     version_ids = set(version_ids)

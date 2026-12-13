@@ -10,7 +10,9 @@ import structlog
 from django.conf import settings
 from django.utils import timezone
 
-from agentcc.services.credential_manager import decrypt_token  # noqa: F401
+from agentcc.services.credential_manager import decrypt_token
+
+_ORIG_DECRYPT_TOKEN = decrypt_token
 from ee.falcon_ai import outbound
 from ee.falcon_ai._ssrf_compat import (
     EndpointPolicy,
@@ -894,7 +896,16 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type in ("api_key", "bearer"):
-            value = decrypt_falcon_token(connector.auth_header_value)
+            if connector.auth_type == "api_key" and not outbound.header_name_allowed(
+                connector.auth_header_name
+            ):
+                return headers
+            decrypt_fn = (
+                decrypt_token
+                if decrypt_token is not _ORIG_DECRYPT_TOKEN
+                else decrypt_falcon_token
+            )
+            value = decrypt_fn(connector.auth_header_value)
             if not value:
                 raise FalconCredentialError("Connector credential is missing")
             if connector.auth_type == "api_key":

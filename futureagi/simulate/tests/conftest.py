@@ -76,6 +76,16 @@ def harness_public_base_url(settings):
 
 
 @pytest.fixture(autouse=True)
+def hosted_runner_configured(settings):
+    """Configured sandbox and simulator-model credentials, as hosted run-plan
+    preflight expects; tests of unconfigured runners override them explicitly."""
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.DAYTONA_API_KEY = "test-daytona-key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-test"
+    settings.SIMULATOR_LLM_API_KEY = "test-simulator-key"
+
+
+@pytest.fixture(autouse=True)
 def set_workspace_context_fixture(request):
     """Ensure workspace context is set for each test via thread-local storage.
 
@@ -187,3 +197,14 @@ def signed_in_client(user, workspace):
     from tfc.tests.sign_in import password_sign_in
 
     return password_sign_in(user, workspace)
+
+
+@pytest.fixture(autouse=True)
+def _default_ephemeral_sandbox_key_optional_in_tests(monkeypatch):
+    """Allow non-ephemeral-key simulate tests to run without gateway admin creds.
+
+    Production defaults AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY to True (fail-closed);
+    tests exercising the default fail-closed policy clear or set the env var explicitly.
+    """
+    if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" not in os.environ:
+        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "0")

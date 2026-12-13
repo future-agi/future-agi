@@ -20,13 +20,13 @@ import re
 
 import structlog
 from django.urls import path
-from omega_rollout.enforce import log_refusal, not_admitted, require_product
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from omega_rollout import products as rollout_products
 from omega_rollout import readiness
+from omega_rollout.enforce import log_refusal, not_admitted, require_product
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, StrictInputSerializer
 from tfc.utils.error_codes import get_error_message

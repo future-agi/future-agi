@@ -18,14 +18,18 @@ from simulate.constants.harness_environment import (
     ARCHIVE_KEYS_MAX,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_DESIGNING,
     STATUS_FAILED,
     STATUS_NEEDS_INPUT,
+    STATUS_NEEDS_REVIEW,
     STATUS_READING,
+    STATUS_READING_SOURCES,
     STATUS_RUNNING,
+    STATUS_SOURCE_FAILED,
     WORKER_REASON_CODES,
     BulkArchiveSkipCode,
     HistoryKindChoice,
@@ -123,6 +127,10 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
         required=False,
         choices=(
             STATUS_READING,
+            STATUS_READING_SOURCES,
+            STATUS_APPLYING_SOURCES,
+            STATUS_SOURCE_FAILED,
+            STATUS_NEEDS_REVIEW,
             STATUS_AWAITING_APPROVAL,
             STATUS_NEEDS_INPUT,
             STATUS_BUILDING,
@@ -323,6 +331,10 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=(
             STATUS_READING,
+            STATUS_READING_SOURCES,
+            STATUS_APPLYING_SOURCES,
+            STATUS_SOURCE_FAILED,
+            STATUS_NEEDS_REVIEW,
             STATUS_BUILDING,
             STATUS_DESIGNING,
             STATUS_AWAITING_APPROVAL,
@@ -430,6 +442,10 @@ class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
 
 class HarnessEnvironmentStatusCountsSerializer(serializers.Serializer):
     reading = serializers.IntegerField()
+    reading_sources = serializers.IntegerField()
+    applying_sources = serializers.IntegerField()
+    source_failed = serializers.IntegerField()
+    needs_review = serializers.IntegerField()
     awaiting_approval = serializers.IntegerField()
     needs_input = serializers.IntegerField()
     building = serializers.IntegerField()

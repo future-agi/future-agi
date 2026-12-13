@@ -3,6 +3,7 @@ from django.urls import path
 from ee.falcon_ai.views import (
     ConversationDetailView,
     ConversationListView,
+    FalconFileDownloadView,
     FileUploadView,
     MessageFeedbackView,
     StreamStatusView,
@@ -40,6 +41,11 @@ urlpatterns = [
     ),
     # File upload
     path("files/upload/", FileUploadView.as_view(), name="falcon-file-upload"),
+    path(
+        "files/download/<str:token>/",
+        FalconFileDownloadView.as_view(),
+        name="falcon-file-download",
+    ),
     # Skills
     path("skills/", SkillListView.as_view(), name="falcon-skills"),
     path(

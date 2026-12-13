@@ -231,7 +231,7 @@ export default function AccessSection({ datasetId }) {
                     aria-label={`Remove ${g.user.name}`}
                     onClick={() => setGrant(g.user, null)}
                   >
-                    <Iconify icon="mingcute:close-line" width={16} />
+                    <Iconify icon="solar:close-linear" width={16} />
                   </IconButton>
                 </>
               ) : (
@@ -309,7 +309,7 @@ export default function AccessSection({ datasetId }) {
           ) : (
             <Button
               size="small"
-              startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setAdding(true)}
             >
               {ACCESS_COPY.addPeople}
@@ -393,7 +393,7 @@ export default function AccessSection({ datasetId }) {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="mdi:history" width={14} />}
+          startIcon={<Iconify icon="solar:history-linear" width={14} />}
           onClick={() => setAuditOpen(true)}
           sx={{ px: 0.5 }}
         >

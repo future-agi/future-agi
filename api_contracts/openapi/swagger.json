@@ -17122,6 +17122,35 @@
                 }
             ]
         },
+        "/falcon-ai/files/download/{token}/": {
+            "get": {
+                "operationId": "falcon-ai_files_download_read",
+                "description": "Serve a private Falcon upload via short-lived signed token with safe headers.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "falcon-ai"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "token",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/falcon-ai/files/upload/": {
             "post": {
                 "operationId": "falcon-ai_files_upload_create",
@@ -80581,6 +80610,10 @@
                         "type": "string",
                         "enum": [
                             "reading",
+                            "reading_sources",
+                            "applying_sources",
+                            "source_failed",
+                            "needs_review",
                             "awaiting_approval",
                             "needs_input",
                             "building",
@@ -102946,10 +102979,22 @@
             "post": {
                 "operationId": "tracer_eval-task_dataset-source_create",
                 "description": "Create a dataset-sourced EvalTask or attach a dataset to an existing task.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSourceTaskRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSourceTaskRequest"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102960,7 +103005,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -103977,10 +104023,22 @@
             "post": {
                 "operationId": "tracer_eval-task_dataset-run_create",
                 "description": "Trigger idempotent row scoring for a dataset-sourced EvalTask.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetRunRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetRunRequest"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -103991,7 +104049,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": [
                 {
@@ -112811,6 +112870,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -113081,7 +113146,16 @@
             "post": {
                 "operationId": "tracer_project_otlp-forwarding_test_create",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -113129,6 +113203,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -208844,12 +208919,46 @@
                 }
             }
         },
+        "HostedRunnerBlocker": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "docs_path": {
+                    "title": "Docs path",
+                    "type": "string",
+                    "readOnly": true
+                }
+            }
+        },
         "AgentConnectAvailabilityResponse": {
             "type": "object",
             "properties": {
                 "reading_enabled": {
                     "title": "Reading enabled",
                     "type": "boolean",
+                    "readOnly": true
+                },
+                "hosted_runner_ready": {
+                    "title": "Hosted runner ready",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "hosted_runner_blockers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HostedRunnerBlocker"
+                    },
                     "readOnly": true
                 }
             }
@@ -215969,6 +216078,28 @@
                     "title": "Call metadata",
                     "type": "object"
                 },
+                "persona": {
+                    "title": "Persona",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "scenario": {
+                    "title": "Scenario",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "x-nullable": true
+                },
+                "ideal_outcome": {
+                    "title": "Ideal outcome",
+                    "type": "string",
+                    "maxLength": 10000,
+                    "x-nullable": true
+                },
+                "allow_positional_mapping": {
+                    "title": "Allow positional mapping",
+                    "type": "boolean",
+                    "default": false
+                },
                 "benchmark_artifacts": {
                     "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts"
                 }
@@ -216420,6 +216551,8 @@
                         "vapi",
                         "retell",
                         "retell_chat",
+                        "http",
+                        "chat_endpoint",
                         "phone",
                         "auto",
                         "hosted_agent",
@@ -220097,6 +220230,10 @@
                     "type": "string",
                     "enum": [
                         "reading",
+                        "reading_sources",
+                        "applying_sources",
+                        "source_failed",
+                        "needs_review",
                         "building",
                         "designing",
                         "awaiting_approval",
@@ -220188,6 +220325,10 @@
         "HarnessEnvironmentStatusCounts": {
             "required": [
                 "reading",
+                "reading_sources",
+                "applying_sources",
+                "source_failed",
+                "needs_review",
                 "awaiting_approval",
                 "needs_input",
                 "building",
@@ -220199,6 +220340,22 @@
             "properties": {
                 "reading": {
                     "title": "Reading",
+                    "type": "integer"
+                },
+                "reading_sources": {
+                    "title": "Reading sources",
+                    "type": "integer"
+                },
+                "applying_sources": {
+                    "title": "Applying sources",
+                    "type": "integer"
+                },
+                "source_failed": {
+                    "title": "Source failed",
+                    "type": "integer"
+                },
+                "needs_review": {
+                    "title": "Needs review",
                     "type": "integer"
                 },
                 "awaiting_approval": {
@@ -220959,6 +221116,10 @@
                     "type": "string",
                     "enum": [
                         "reading",
+                        "reading_sources",
+                        "applying_sources",
+                        "source_failed",
+                        "needs_review",
                         "building",
                         "designing",
                         "awaiting_approval",
@@ -231376,6 +231537,12 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "persona_attribution": {
+                    "title": "Persona attribution",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "persona_details": {
                     "$ref": "#/definitions/PersonaDetails"
                 },
@@ -237502,6 +237669,15 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
+                    }
+                },
+                "details": {
+                    "title": "Details",
+                    "description": "Optional structured warning metadata such as documentation paths.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
                     }
                 }
             }
@@ -243902,10 +244078,11 @@
                 },
                 "code": {
                     "title": "Code",
-                    "description": "applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
+                    "description": "applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
                     "type": "string",
                     "enum": [
                         "applied",
+                        "unchanged",
                         "fault_invalid",
                         "needs_rework",
                         "not_editable",
@@ -251804,6 +251981,11 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "persona_attribution": {
+                    "title": "Persona attribution",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "scenario_graph": {
                     "title": "Scenario graph",
                     "type": "string",
@@ -259269,6 +259451,11 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "persona_attribution": {
+                    "title": "Persona attribution",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "scenario_graph": {
                     "title": "Scenario graph",
                     "type": "string",
@@ -263544,6 +263731,12 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "persona_attribution": {
+                    "title": "Persona attribution",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "persona_details": {
                     "$ref": "#/definitions/PersonaDetails"
                 },
@@ -267612,6 +267805,15 @@
                     ],
                     "default": "day"
                 },
+                "query_mode": {
+                    "title": "Query mode",
+                    "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+                    "type": "string",
+                    "enum": [
+                        "time_series",
+                        "distribution"
+                    ]
+                },
                 "metrics": {
                     "type": "array",
                     "items": {
@@ -267714,7 +267916,6 @@
         },
         "DashboardQuerySeriesPoint": {
             "required": [
-                "timestamp",
                 "value"
             ],
             "type": "object",
@@ -267723,6 +267924,14 @@
                     "title": "Timestamp",
                     "type": "string",
                     "minLength": 1
+                },
+                "bucket_start": {
+                    "title": "Bucket start",
+                    "type": "number"
+                },
+                "bucket_end": {
+                    "title": "Bucket end",
+                    "type": "number"
                 },
                 "value": {
                     "title": "Value",
@@ -268281,6 +268490,11 @@
                     "title": "Series truncated",
                     "type": "boolean"
                 },
+                "unscored_count": {
+                    "title": "Unscored count",
+                    "type": "integer",
+                    "minimum": 0
+                },
                 "query_complete": {
                     "title": "Query complete",
                     "type": "boolean"
@@ -268550,7 +268764,7 @@
                 },
                 "chart_config": {
                     "title": "Chart config",
-                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
                     "type": "object"
                 },
                 "created_by": {
@@ -272715,6 +272929,78 @@
                 }
             }
         },
+        "DatasetSourceTaskRequest": {
+            "required": [
+                "dataset_id"
+            ],
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "evals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_name": {
+                    "title": "Dataset name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "column_mapping": {
+                    "title": "Column mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "run_immediately": {
+                    "title": "Run immediately",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
         "EvalTaskDetailsEval": {
             "required": [
                 "id",
@@ -275200,6 +275486,24 @@
                 },
                 "result": {
                     "$ref": "#/definitions/EvalTaskUpdateResult"
+                }
+            }
+        },
+        "DatasetRunRequest": {
+            "type": "object",
+            "properties": {
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "force_rescore": {
+                    "title": "Force rescore",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -285454,7 +285758,8 @@
                 "author": {
                     "title": "Author",
                     "type": "object",
-                    "readOnly": true
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "mentioned_users": {
                     "type": "array",

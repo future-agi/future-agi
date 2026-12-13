@@ -107,25 +107,26 @@ def test_serving_client_prefetches_media_through_safe_fetch():
 
 
 def test_model_serving_safe_download_blocks_private_ips_redirects_and_oversize():
-    import sys
-
-    sys.modules.setdefault("av", MagicMock())
-    from model_serving.app.utils.utils import (
-        AudioFetchBlockedError,
-        _is_public_ip,
+    # Model serving fetches media through its outbound guard; the guard module
+    # imports nothing from the model serving app, so it loads from here too.
+    # Redirects and size caps are covered in model_serving/tests.
+    from model_serving.app.utils.outbound_guard import (
+        IPClass,
+        SsrfBlocked,
         _resolve_pinned_ip,
+        classify_ip,
     )
 
-    assert _is_public_ip("169.254.169.254") is False
-    assert _is_public_ip("127.0.0.1") is False
-    assert _is_public_ip("10.0.0.1") is False
-    assert _is_public_ip("93.184.216.34") is True
+    assert classify_ip("169.254.169.254") is not IPClass.PUBLIC
+    assert classify_ip("127.0.0.1") is not IPClass.PUBLIC
+    assert classify_ip("10.0.0.1") is not IPClass.PUBLIC
+    assert classify_ip("93.184.216.34") is IPClass.PUBLIC
 
-    with pytest.raises(AudioFetchBlockedError):
-        _resolve_pinned_ip("169.254.169.254", 80)
+    with pytest.raises(SsrfBlocked):
+        _resolve_pinned_ip("169.254.169.254")
 
-    with pytest.raises(AudioFetchBlockedError):
-        _resolve_pinned_ip("127.0.0.1", 80)
+    with pytest.raises(SsrfBlocked):
+        _resolve_pinned_ip("127.0.0.1")
 
 
 # ---------------------------------------------------------------------------
@@ -542,6 +543,7 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
         ):
             mock_create.return_value = SimpleNamespace(
                 id="file-1",
+                organization_id="org-1",
                 name="report.txt",
                 size=11,
                 content_type="text/plain",
@@ -717,3 +719,40 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     proof = act_captured["headers"]["X-FutureAGI-Activation-Proof"]
     expected_proof = derive_activation_proof(raw_key, "inst-1", ts)
     assert verify_hmac_constant_time(proof, expected_proof) is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "wss://169.254.169.254/livekit",
+        "wss://127.0.0.1:7880",
+        "wss://10.0.0.5:7880",
+    ],
+)
+def test_create_agent_version_rejects_private_livekit_urls(
+    auth_client, organization, workspace, bad_url
+):
+    from simulate.models.agent_definition import AgentDefinition
+
+    agent = AgentDefinition.objects.create(
+        organization=organization,
+        workspace=workspace,
+        agent_name="Classic LiveKit Agent",
+        agent_type="voice",
+        provider="livekit",
+        inbound=False,
+    )
+    resp = auth_client.post(
+        f"/simulate/agent-definitions/{agent.id}/versions/create/",
+        {
+            "provider": "livekit",
+            "livekit_url": bad_url,
+            "livekit_api_key": "lk-key",
+            "livekit_api_secret": "lk-secret",
+        },
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert resp.status_code == 400
+    assert "public" in resp.content.decode().lower()

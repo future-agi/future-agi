@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 
@@ -37,7 +37,10 @@ export function useAccountPools({ enabled = true, silent = false, queryClient } 
     {
       queryKey: ACCOUNT_POOLS_QUERY_KEY,
       queryFn: async () => {
-        const res = await axios.get(ACCOUNT_POOLS_BASE, poolConfig(silent));
+        const res = await axios.get(
+          apiPath("/agentcc/account-pools/").replace(/\/$/, ""),
+          poolConfig(silent),
+        );
         return res?.data ?? res;
       },
       enabled,
@@ -55,7 +58,7 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
       queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
       queryFn: async () => {
         const res = await axios.get(
-          `${ACCOUNT_POOLS_BASE}/models`,
+          uncontractedApiPath("/agentcc/account-pools/models"),
           poolConfig(silent),
         );
         return res?.data ?? res;
@@ -71,7 +74,10 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
 
 /** One real Connected Account test run (see testConnectedModel). */
 export async function postPoolTestRun(body, { signal } = {}) {
-  return axios.post(`${ACCOUNT_POOLS_BASE}/test`, body, {
+  return axios.post(
+    uncontractedApiPath("/agentcc/account-pools/test"),
+    body,
+    {
     ...SILENT_POOL_REQUEST_CONFIG,
     signal,
   });
@@ -82,7 +88,7 @@ export function useCreatePoolAccount() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        ACCOUNT_POOLS_BASE,
+        apiPath("/agentcc/account-pools/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -101,7 +107,9 @@ export function useUpdatePoolAccount() {
   return useMutation({
     mutationFn: async ({ id, patch }) => {
       const res = await axios.patch(
-        `${ACCOUNT_POOLS_BASE}/${encodeURIComponent(id)}`,
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: id,
+        }).replace(/\/$/, ""),
         patch,
         POOL_REQUEST_CONFIG,
       );
@@ -120,7 +128,9 @@ export function useDeletePoolAccount() {
   return useMutation({
     mutationFn: async (id) => {
       const res = await axios.delete(
-        `${ACCOUNT_POOLS_BASE}/${encodeURIComponent(id)}`,
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: id,
+        }).replace(/\/$/, ""),
         POOL_REQUEST_CONFIG,
       );
       return res?.data ?? res;
@@ -137,7 +147,7 @@ export function useStartPoolOAuth() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/oauth/start`,
+        apiPath("/agentcc/account-pools/oauth/start/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -151,7 +161,7 @@ export function useExchangePoolOAuth() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/oauth/exchange`,
+        apiPath("/agentcc/account-pools/oauth/exchange/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -170,7 +180,9 @@ export function useRefreshPoolOAuth() {
   return useMutation({
     mutationFn: async (id) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/${encodeURIComponent(id)}/oauth/refresh`,
+        apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", {
+          account_id: id,
+        }).replace(/\/$/, ""),
         {},
         POOL_REQUEST_CONFIG,
       );
@@ -188,7 +200,7 @@ export function useSaveOAuthClientConfig() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/oauth/client-config`,
+        apiPath("/agentcc/account-pools/oauth/client-config/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -205,7 +217,7 @@ export function useUpdatePoolPolicy() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/policy`,
+        apiPath("/agentcc/account-pools/policy/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -223,7 +235,7 @@ export function useRefreshPoolModels() {
   return useMutation({
     mutationFn: async () => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/models/refresh`,
+        uncontractedApiPath("/agentcc/account-pools/models/refresh"),
         {},
         POOL_REQUEST_CONFIG,
       );

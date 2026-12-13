@@ -27931,8 +27931,18 @@ export interface AgentConnectResponseApi {
   readonly exists?: boolean;
 }
 
+export interface HostedRunnerBlockerApi {
+  /** @minLength 1 */
+  readonly code?: string;
+  /** @minLength 1 */
+  readonly message?: string;
+  readonly docs_path?: string;
+}
+
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly hosted_runner_ready?: boolean;
+  readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
 
 export type ConnectedAgentResponseApiSecretRefs = {
@@ -30516,6 +30526,8 @@ export type ALKSimulateResultApiProviderCallData = { [key: string]: unknown };
 
 export type ALKSimulateResultApiCallMetadata = { [key: string]: unknown };
 
+export type ALKSimulateResultApiPersona = { [key: string]: unknown };
+
 export type ALKSimulateTranscriptSegmentApiSpeakerRole =
   (typeof ALKSimulateTranscriptSegmentApiSpeakerRole)[keyof typeof ALKSimulateTranscriptSegmentApiSpeakerRole];
 
@@ -30649,6 +30661,12 @@ export interface ALKSimulateResultApi {
   costs?: ALKSimulateCostBreakdownApi;
   provider_call_data?: ALKSimulateResultApiProviderCallData;
   call_metadata?: ALKSimulateResultApiCallMetadata;
+  persona?: ALKSimulateResultApiPersona;
+  /** @maxLength 2000 */
+  scenario?: string;
+  /** @maxLength 10000 */
+  ideal_outcome?: string;
+  allow_positional_mapping?: boolean;
   benchmark_artifacts?: HarnessBenchmarkTrialArtifactsApi;
 }
 
@@ -30839,6 +30857,8 @@ export const HarnessAgentApiConnector = {
   vapi: "vapi",
   retell: "retell",
   retell_chat: "retell_chat",
+  http: "http",
+  chat_endpoint: "chat_endpoint",
   phone: "phone",
   auto: "auto",
   hosted_agent: "hosted_agent",
@@ -32332,6 +32352,10 @@ export type HarnessEnvironmentApiStatus =
 
 export const HarnessEnvironmentApiStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
@@ -32392,6 +32416,10 @@ export interface HarnessEnvironmentApi {
 
 export interface HarnessEnvironmentStatusCountsApi {
   reading: number;
+  reading_sources: number;
+  applying_sources: number;
+  source_failed: number;
+  needs_review: number;
   awaiting_approval: number;
   needs_input: number;
   building: number;
@@ -32600,6 +32628,10 @@ export type HarnessEnvironmentOverviewApiStatus =
 
 export const HarnessEnvironmentOverviewApiStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
@@ -36966,6 +36998,7 @@ export interface HarnessCompareCallApi {
   ideal_outcome: string | null;
   conversation_branch: string | null;
   persona: string | null;
+  persona_attribution?: string | null;
   persona_details: PersonaDetailsApi;
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];
@@ -39653,6 +39686,11 @@ export const HarnessRunWarningApiPiece = {
   suite: "suite",
 } as const;
 
+/**
+ * Optional structured warning metadata such as documentation paths.
+ */
+export type HarnessRunWarningApiDetails = { [key: string]: string };
+
 export interface HarnessRunWarningApi {
   /** @minLength 1 */
   code: string;
@@ -39661,6 +39699,8 @@ export interface HarnessRunWarningApi {
   piece: HarnessRunWarningApiPiece | null;
   /** Every scenario the warning is about, when it names scenarios. */
   scenario_keys?: string[];
+  /** Optional structured warning metadata such as documentation paths. */
+  details?: HarnessRunWarningApiDetails;
 }
 
 export interface HarnessBlockedScenarioApi {
@@ -42419,13 +42459,14 @@ export const HarnessScenarioAmendReceiptApiOutcome = {
 } as const;
 
 /**
- * applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.
+ * applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.
  */
 export type HarnessScenarioAmendReceiptApiCode =
   (typeof HarnessScenarioAmendReceiptApiCode)[keyof typeof HarnessScenarioAmendReceiptApiCode];
 
 export const HarnessScenarioAmendReceiptApiCode = {
   applied: "applied",
+  unchanged: "unchanged",
   fault_invalid: "fault_invalid",
   needs_rework: "needs_rework",
   not_editable: "not_editable",
@@ -42455,7 +42496,7 @@ export interface HarnessScenarioAmendReceiptApi {
   outcome: HarnessScenarioAmendReceiptApiOutcome;
   /** @minLength 1 */
   why: string;
-  /** applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed. */
+  /** applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed. */
   code: HarnessScenarioAmendReceiptApiCode;
   /**
    * The scenario field the receipt is about: `faults` for a test condition, `persona`, or the set field; null for a whole-scenario change.
@@ -45803,6 +45844,7 @@ export interface CallExecutionDetailApi {
   readonly source_scenario_key?: string;
   readonly trial_index?: string;
   readonly harness_outcome_status?: string;
+  readonly persona_attribution?: string;
   readonly scenario_graph?: string;
   readonly scenario_graph_id?: string;
   readonly avg_agent_latency?: number;
@@ -48850,6 +48892,7 @@ export interface CallExecutionV3DetailResponseApi {
   readonly source_scenario_key?: string;
   readonly trial_index?: string;
   readonly harness_outcome_status?: string;
+  readonly persona_attribution?: string;
   readonly scenario_graph?: string;
   readonly scenario_graph_id?: string;
   readonly avg_agent_latency?: number;
@@ -50356,6 +50399,8 @@ export interface RunCallApi {
   conversation_branch: string;
   /** @minLength 1 */
   persona: string;
+  /** @minLength 1 */
+  persona_attribution?: string;
   persona_details: PersonaDetailsApi;
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];
@@ -51991,6 +52036,17 @@ export const DashboardQueryApiGranularity = {
   month: "month",
 } as const;
 
+/**
+ * time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.
+ */
+export type DashboardQueryApiQueryMode =
+  (typeof DashboardQueryApiQueryMode)[keyof typeof DashboardQueryApiQueryMode];
+
+export const DashboardQueryApiQueryMode = {
+  time_series: "time_series",
+  distribution: "distribution",
+} as const;
+
 export type DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem =
   (typeof DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem];
 
@@ -52271,6 +52327,8 @@ export interface DashboardQueryApi {
   project_ids?: string[];
   time_range: DashboardTimeRangeApi;
   granularity?: DashboardQueryApiGranularity;
+  /** time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters. */
+  query_mode?: DashboardQueryApiQueryMode;
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
@@ -52304,7 +52362,9 @@ export const DashboardQueryMetricResultApiAggregation = {
 
 export interface DashboardQuerySeriesPointApi {
   /** @minLength 1 */
-  timestamp: string;
+  timestamp?: string;
+  bucket_start?: number;
+  bucket_end?: number;
   value: number;
   ci_low?: number;
   ci_high?: number;
@@ -52643,6 +52703,8 @@ export interface DashboardQueryMetricResultApi {
   /** @minimum 0 */
   series_total?: number;
   series_truncated?: boolean;
+  /** @minimum 0 */
+  unscored_count?: number;
   query_complete?: boolean;
   query_sampled?: boolean;
   query_status?: DashboardQueryMetricResultApiQueryStatus;
@@ -52752,7 +52814,7 @@ export interface DashboardQueryApiResponseApi {
 export type DashboardWidgetApiQueryConfig = { [key: string]: unknown };
 
 /**
- * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.
+ * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).
  */
 export type DashboardWidgetApiChartConfig = { [key: string]: unknown };
 
@@ -52781,7 +52843,7 @@ export interface DashboardWidgetApi {
   height?: number;
   /** Saved query in the same shape as the dashboard query request: time_range and metrics are required once any metric is set, with optional workflow, project_ids, granularity, filters, and breakdowns. */
   query_config?: DashboardWidgetApiQueryConfig;
-  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric. */
+  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution). */
   chart_config?: DashboardWidgetApiChartConfig;
   readonly created_by?: string;
   readonly created_at?: string;
@@ -54741,6 +54803,28 @@ export interface EvalTaskCreateResponseApi {
   result: EvalTaskCreateResultApi;
 }
 
+export type DatasetSourceTaskRequestApiColumnMapping = {
+  [key: string]: string;
+};
+
+export interface DatasetSourceTaskRequestApi {
+  task_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  project?: string;
+  evals?: string[];
+  dataset_id: string;
+  /** @maxLength 255 */
+  dataset_name?: string;
+  dataset_version_id?: string;
+  row_ids?: string[];
+  column_mapping?: DatasetSourceTaskRequestApiColumnMapping;
+  run_immediately?: boolean;
+}
+
 export type EvalTaskDetailsResultApiStatus =
   (typeof EvalTaskDetailsResultApiStatus)[keyof typeof EvalTaskDetailsResultApiStatus];
 
@@ -55819,6 +55903,11 @@ export interface EvalTaskUpdateResultApi {
 export interface EvalTaskUpdateResponseApi {
   status?: boolean;
   result: EvalTaskUpdateResultApi;
+}
+
+export interface DatasetRunRequestApi {
+  row_ids?: string[];
+  force_rescore?: boolean;
 }
 
 export type ExportScheduleReadApiRowType =
@@ -71026,6 +71115,10 @@ export type SimulateApiHarnessEnvironmentsListStatus =
 
 export const SimulateApiHarnessEnvironmentsListStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   awaiting_approval: "awaiting_approval",
   needs_input: "needs_input",
   building: "building",
