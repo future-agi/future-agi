@@ -263,6 +263,33 @@ def test_build_result_choices_mismatch_raises_user_message(evaluator, log_captur
     assert exc.value.code == "invalid_output"
 
 
+@pytest.mark.parametrize("reverse_output", [False, True])
+@pytest.mark.parametrize(
+    ("output_type", "choices"),
+    [
+        ("unknown", None),
+        ("boolean", None),
+        ("", None),
+        (None, None),
+        ("choices", []),
+    ],
+)
+def test_build_result_unknown_output_type_raises_grading_error(
+    evaluator, output_type, choices, reverse_output
+):
+    evaluator._output_type = output_type
+    evaluator._choices = choices
+    evaluator._reverse_output = reverse_output
+    agent_result = {
+        "content": '{"result": "Pass", "explanation": "..."}',
+        "tool_calls": [],
+    }
+    with pytest.raises(GradingError) as exc:
+        evaluator._build_result(agent_result, runtime_ms=10)
+    assert str(exc.value) == USER_FACING_EVAL_FAILED
+    assert exc.value.code == "invalid_output"
+
+
 @pytest.mark.parametrize(
     "content",
     ["", "I think it failed.", '{"result": "Pass", "explanation": "unfinished'],

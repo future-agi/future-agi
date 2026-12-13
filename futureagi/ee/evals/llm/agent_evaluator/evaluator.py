@@ -2859,6 +2859,8 @@ class AgentEvaluator:
                 result_value, self._choices, multi_choice=self._multi_choice
             ):
                 raise GradingError("invalid_output")
+        else:
+            raise GradingError("invalid_output")
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
@@ -2909,7 +2911,7 @@ class AgentEvaluator:
                 multi_choice=self._multi_choice,
             )
         else:
-            failure = False
+            raise GradingError("invalid_output")
 
         # reverse_output flips the final failure bit. Used by evals where the
         # LLM is instructed to return "Pass" when the undesirable condition
