@@ -760,12 +760,14 @@ func mapStopReason(reason string) string {
 	}
 }
 
-func parseAnthropicError(status int, body []byte) *models.APIError {
+func parseAnthropicError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp anthropicErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// An answer with no error type (an OpenAI-shaped body, say) is
 		// coded by its HTTP status: "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		// The provider's own key (secrets) goes first, verbatim, then any
+		// credential pattern: a key of a shape no pattern knows still goes.
+		code := "provider_" + privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Type, secrets...), common.ProviderRedacted)
 		if errResp.Error.Type == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -773,17 +775,15 @@ func parseAnthropicError(status int, body []byte) *models.APIError {
 			Status:         mapAnthropicStatus(status, errResp.Error.Type),
 			Type:           mapAnthropicErrorType(errResp.Error.Type),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Message, secrets...), common.ProviderRedacted),
 			ProviderStatus: status,
 		}
 	}
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
-	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	// credential that no longer reads as one. The provider's own key goes
+	// first, verbatim, then any credential pattern.
+	msg := common.ErrorExcerpt([]byte(privacy.RedactCredentials(models.RemoveNamedSecrets(string(body), secrets...), common.ProviderRedacted)), common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e

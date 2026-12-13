@@ -48,6 +48,41 @@ def test_restores_workspace_context(ws, org, user, raises):
     assert get_current_user() is user
 
 
+async def _coroutine_function():
+    return None
+
+
+async def _async_generator_function():
+    yield None
+
+
+def _generator_function():
+    yield None
+
+
+@pytest.mark.parametrize(
+    "func",
+    [_coroutine_function, _async_generator_function, _generator_function],
+    ids=["coroutine", "async-generator", "generator"],
+)
+def test_rejects_functions_that_return_before_their_body_runs(func):
+    with pytest.raises(TypeError, match="synchronous functions only"):
+        restores_workspace_context(func)
+
+
+def test_keeps_synchronous_functions_and_their_metadata():
+    def compute(value):
+        """Compute a value."""
+        return value
+
+    wrapped = restores_workspace_context(compute)
+
+    assert wrapped(sentinel.value) is sentinel.value
+    assert wrapped.__wrapped__ is compute
+    assert wrapped.__name__ == "compute"
+    assert wrapped.__doc__ == "Compute a value."
+
+
 def test_restores_unset_and_explicit_none():
     @restores_workspace_context
     def change_context():

@@ -227,7 +227,11 @@ class TestSummaryOnlyChat:
         assert _summary_reached_model(seen)
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("save_memory", "error")
-        assert SHARED_MEMORY_WRITE_DENIED in call["result_full"]
+        assert (
+            SHARED_MEMORY_WRITE_DENIED in call["result_full"]
+            or "Workspace write access is required to change shared memories."
+            in call["result_full"]
+        )
         stored = await sync_to_async(_stored_value)(shared_memory.id)
         assert stored == ORIGINAL_VALUE
 

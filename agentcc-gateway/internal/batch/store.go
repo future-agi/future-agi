@@ -48,6 +48,14 @@ type Meta struct {
 	// idempotency key ("" otherwise). A resubmit with the same key must carry the
 	// same requests.
 	RequestHash string
+	// KeyID is the id of the key that submitted the batch, and CallerKind how it
+	// was submitted (callerKindAPIKey, callerKindDelegated, or callerKindInternal
+	// for a batch with no caller). An empty CallerKind is a batch whose record
+	// does not say, which is never run. No credential or grant is ever stored:
+	// the caller itself stays in the memory of the replica that accepted the
+	// batch.
+	KeyID      string
+	CallerKind string
 }
 
 // Lease proves that one replica is the batch's single executor. The fence
@@ -79,7 +87,8 @@ type ReplicatedStore interface {
 	// Register adds a created batch to the list the reaper takes over from.
 	Register(ctx context.Context, id string, maxAge time.Duration) error
 	// Confirm accepts a created batch: from then on it can be claimed and run.
-	// It is idempotent, so a lost reply is safe to retry. ErrNotFound when the
+	// It is idempotent, so a lost reply is safe to retry: a batch it already
+	// accepted is confirmed again even after it has ended. ErrNotFound when the
 	// batch is missing or was discarded.
 	Confirm(ctx context.Context, id string) error
 	// Discard ends a batch that was never accepted, in one step with the check:

@@ -1,4 +1,3 @@
-import gc
 import json
 import time
 from typing import Any
@@ -110,6 +109,8 @@ class DeterministicEvaluator(LLM):
         self.kwargs = kwargs
         self.scorer = False
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
+        self.organization_id = kwargs.get("organization_id", None)
+        self.workspace_id = kwargs.get("workspace_id", None)
         self.custom_eval = kwargs.get("custom_eval", False)
         self.check_internet = kwargs.get("check_internet", False)
         self.fewshots = kwargs.get("few_shots", None)
@@ -519,6 +520,8 @@ class DeterministicEvaluator(LLM):
                 check_internet=self.check_internet,
                 fewshots=self.fewshots,
                 knowledge_base_id=self.knowledge_base_id,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             score_results = agent.evaluate(chat_history)
             # For Turing path, tokens accumulate on agent.turing_client but
@@ -537,7 +540,6 @@ class DeterministicEvaluator(LLM):
                 self.cost["prompt_cost"] += agent_cost.get("prompt_cost", 0.0)
                 self.cost["completion_cost"] += agent_cost.get("completion_cost", 0.0)
                 self.cost["total_cost"] += agent_cost.get("total_cost", 0.0)
-        gc.collect()
 
         end_time = time.time()
         eval_runtime_ms = int((end_time - start_time) * 1000)

@@ -180,7 +180,7 @@ export function createDeploymentsApi({
         json: payload,
       }),
     playgroundInvoke: (id, payload) =>
-      omegaJson(deploymentRoutes.playgroundInvoke(id), {
+      omegaJson(deploymentRoutes.invoke(id), {
         method: "POST",
         json: payload,
       }),
@@ -206,7 +206,7 @@ export function createDeploymentsApi({
       }).then((body) => body?.deployment || body),
     updateScaling: (id, scaling) =>
       omegaJson(deploymentRoutes.scaling(id), {
-        method: "PATCH",
+        method: "PUT",
         json: scaling,
       }).then((body) => body?.deployment || body),
     updateTracing: (id, tracing) =>

@@ -794,6 +794,12 @@ def activate_account(request, uidb64, token):
 
                 user.organization = organization
                 user.organization_role = OrganizationRoles.OWNER.value
+                try:
+                    from omega_rollout.service import seed_selfhost_defaults
+
+                    seed_selfhost_defaults()
+                except Exception:  # noqa: BLE001 - rollout seeding must not block signup
+                    logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
                 user.save()
 
                 # Create OrganizationMembership for RBAC (1-user-1-org invariant)

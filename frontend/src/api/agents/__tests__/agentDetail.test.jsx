@@ -168,8 +168,21 @@ describe("toVersion", () => {
       checkStartedAt: null,
       checkFailure: null,
       environmentsCount: 0,
+      readingEnvironment: null,
       source: null,
       librarySkills: [],
+    });
+  });
+
+  it("carries the environment still reading a version", () => {
+    const raw = {
+      ...HOSTED_AGENT_DETAIL.versions[0],
+      preflight_status: "passed",
+      reading_environment: { id: "env-1", name: "Checkout read" },
+    };
+    expect(toVersion(raw).readingEnvironment).toEqual({
+      id: "env-1",
+      name: "Checkout read",
     });
   });
 

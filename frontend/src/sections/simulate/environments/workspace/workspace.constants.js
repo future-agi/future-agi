@@ -112,9 +112,30 @@ export const WORKSPACE_COPY = {
   needsInputLabel: "Needs input",
   needsInputTooltip:
     "The build paused because required credentials or inputs are missing. Provide them to resume from the paused step.",
+  needsReviewLabel: "Needs review",
+  needsReviewTooltip:
+    "Finish the choices under Sources before approving the design.",
+  needsChangesLabel: "Can't approve",
+  needsChangesTooltip:
+    "This design can't be approved as it is. Discard it and create the environment again.",
+  parkedLabel: "Paused",
+  parkedTooltip:
+    "This review paused while waiting. Select Continue to resume.",
   readingLabel: "Reading the agent",
   readingTooltip:
     "Reading the agent to plan its environment. Nothing is built yet.",
+  readingSourcesLabel: "Reading sources",
+  readingSourcesTooltip:
+    "Reading the uploaded sources before you can approve the design. Nothing is built yet.",
+  applyingSourcesLabel: "Applying changes",
+  applyingSourcesTooltip:
+    "Applying your changes to the sources. Wait for this to finish before approving.",
+  addingSourcesLabel: "Adding sources",
+  addingSourcesTooltip:
+    "Adding the approved sources before starting the build.",
+  sourceFailedLabel: "Source failed",
+  sourceFailedTooltip:
+    "A source couldn't be read. Try again or remove it to continue.",
   buildingLabel: "Building",
   finalizingLabel: "Finalizing",
   failedLabel: "Build stopped",
@@ -128,6 +149,9 @@ export const WORKSPACE_COPY = {
   cancellingTooltip: "Stopping the build and cleaning up its sandbox.",
   cancelledLabel: "Build stopped",
   cancelledTooltip: "You stopped this build before it finished.",
+  expiredLabel: "Expired",
+  expiredTooltip:
+    "Source review expired. Prepare a new review to use these sources.",
   runningTooltip:
     "A simulation is running. Results land under Runs when it finishes.",
   failedTooltip:
@@ -1127,6 +1151,12 @@ export const SUPPORTED_AGENTS_DOCS_HREF =
   "https://docs.futureagi.com/docs/environments/reference/supported-agents";
 export const TOOL_SHAPES_DOCS_HREF = `${SUPPORTED_AGENTS_DOCS_HREF}#tool-shapes`;
 
+export const HELD_END_COPY = {
+  canceled:
+    "Stopped before it started, while the agent version was being checked",
+  failed: "Never started: the agent version failed its check",
+};
+
 export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
@@ -1176,6 +1206,33 @@ export const FAILURE_ATTRIBUTION_COPY = {
     canceled: "You stopped the build before it finished.",
   },
   checkConnection: "Check the connection",
+  newerVersion: {
+    available: (label) => `A newer agent version (${label}) is available`,
+    tryOn: (label) => `Try again on ${label}`,
+    checking: (label) => `Checking ${label}`,
+    checkingTip: (label) =>
+      `Reading ${label} to see what the build can keep. This takes a minute.`,
+    keepTip: (steps) => `Keeps your approved design and runs ${steps} again.`,
+    startOverNote: "Its tools or rules changed, so the build starts over.",
+    confirmTitle: (label) => `Try again on ${label}?`,
+    confirmContent: (steps, redesign) =>
+      `These steps run again: ${steps}.${
+        redesign
+          ? " The new design waits for your approval before the world is written."
+          : ""
+      }`,
+    confirm: "Try again",
+    failed: "Couldn't start the build again. Try again in a moment.",
+    unnamed: "the newer version",
+    steps: {
+      reading: "reading the agent",
+      design: "the design",
+      world: "the world",
+      scenarios: "the scenarios",
+      validation: "validation",
+      checks: "the release checks",
+    },
+  },
   startOver: "Start over from step 1",
   retry: {
     default: "Try again",
@@ -1319,6 +1376,7 @@ export const TAB_WAITING_COPY = {
 
 export const STOPPED_NOTE_COPY = {
   text: (step) => `Not written. The build stopped at ${step}.`,
+  neverStarted: "Not written. The build never started.",
   tip: (reason) => `${reason} The strip at the top says what to do next.`,
   why: "Why it stopped",
 };

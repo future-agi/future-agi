@@ -463,14 +463,17 @@ def _gateway_log_storage_mode(org) -> str:
     if org is None:
         return "off"
     try:
+        retention_policy_cls: Any = None
         try:
             from ee.usage.models.retention_policy import OrganizationRetentionPolicy
-        except ImportError:
-            OrganizationRetentionPolicy = None
 
-        if OrganizationRetentionPolicy is not None:
+            retention_policy_cls = OrganizationRetentionPolicy
+        except ImportError:
+            retention_policy_cls = None
+
+        if retention_policy_cls is not None:
             mode = (
-                OrganizationRetentionPolicy.objects.filter(
+                retention_policy_cls.objects.filter(
                     organization=org,
                     data_type="gateway_logs",
                     deleted=False,
@@ -664,7 +667,7 @@ def _ingest_org_logs(org, logs):
                 cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
-                api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
+                api_key_id=_entry_key_id(entry) or "",
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
@@ -715,29 +718,41 @@ def _ingest_org_logs(org, logs):
 
     metered_entries = list(entries) + list(skipped_entries)
     try:
+        deployment_mode_cls: Any = None
         try:
             from ee.usage.deployment import DeploymentMode
-        except ImportError:
-            DeploymentMode = None
 
-        if DeploymentMode is not None and not DeploymentMode.is_oss():
+            deployment_mode_cls = DeploymentMode
+        except ImportError:
+            deployment_mode_cls = None
+
+        if deployment_mode_cls is not None and not deployment_mode_cls.is_oss():
+            billing_event_type_cls: Any = None
+            usage_event_cls: Any = None
+            emit_fn: Any = None
             try:
                 from ee.usage.schemas.event_types import BillingEventType
+
+                billing_event_type_cls = BillingEventType
             except ImportError:
-                BillingEventType = None
+                billing_event_type_cls = None
             try:
                 from ee.usage.schemas.events import UsageEvent
+
+                usage_event_cls = UsageEvent
             except ImportError:
-                UsageEvent = None
+                usage_event_cls = None
             try:
                 from ee.usage.services.emitter import emit
+
+                emit_fn = emit
             except ImportError:
-                emit = None
+                emit_fn = None
 
             if (
-                BillingEventType is not None
-                and UsageEvent is not None
-                and emit is not None
+                billing_event_type_cls is not None
+                and usage_event_cls is not None
+                and emit_fn is not None
             ):
                 semantic_hits = sum(
                     1 for e in metered_entries if _is_semantic_cache_hit(e)
@@ -756,19 +771,19 @@ def _ingest_org_logs(org, logs):
                         props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
                     if stored_bytes > 0:
                         props["stored_payload_bytes"] = stored_bytes
-                    emit(
-                        UsageEvent(
+                    emit_fn(
+                        usage_event_cls(
                             org_id=str(org.id),
-                            event_type=BillingEventType.GATEWAY_REQUEST,
+                            event_type=billing_event_type_cls.GATEWAY_REQUEST,
                             amount=regular_requests,
                             properties=props,
                         )
                     )
                 if semantic_hits > 0:
-                    emit(
-                        UsageEvent(
+                    emit_fn(
+                        usage_event_cls(
                             org_id=str(org.id),
-                            event_type=BillingEventType.GATEWAY_CACHE_HIT,
+                            event_type=billing_event_type_cls.GATEWAY_CACHE_HIT,
                             amount=semantic_hits,
                             properties={"cache_status": "hit_semantic"},
                         )
@@ -782,16 +797,20 @@ def _ingest_org_logs(org, logs):
         except Exception:
             logger.exception("ensure_sessions_failed", org_id=str(org.id))
 
-    all_entries = entries + skipped_entries
-    api_key_ids = {
-        entry.get("api_key_id") or entry.get("auth_key_id")
-        for entry in all_entries
-        if isinstance(entry, dict)
-        and (entry.get("api_key_id") or entry.get("auth_key_id"))
-    }
+    # The key each saved row was stored under, the same one that placed it in
+    # this organization: a key is marked used only by its own organization's
+    # rows.
+    api_key_ids = {obj.api_key_id for obj in objects if obj.api_key_id}
+    # Entries this organization does not store still mark the key they were
+    # served with, read the same way as a stored row's key.
+    for entry in skipped_entries:
+        key_id = _entry_key_id(entry)
+        if isinstance(key_id, str) and key_id:
+            api_key_ids.add(key_id)
     if api_key_ids:
         now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
+            organization=org,
             gateway_key_id__in=api_key_ids,
         ).update(last_used_at=now)
 
@@ -847,10 +866,16 @@ def _group_by_org(logs):
     """
     from accounts.models import Organization
 
-    entries = [entry for entry in logs if isinstance(entry, dict)]
-    key_ids = {
-        entry.get("auth_key_id") or entry.get("api_key_id") for entry in entries
-    } - {None, ""}
+    dict_entries = [entry for entry in logs if isinstance(entry, dict)]
+    # An entry whose key id is not text is left out on its own: it is never
+    # placed by its metadata instead, and the rest of the batch is kept.
+    entries = [entry for entry in dict_entries if _entry_key_id(entry) is not None]
+    if len(entries) < len(dict_entries):
+        logger.warning(
+            "log_ingestion_skipped_malformed_key_id",
+            log_count=len(dict_entries) - len(entries),
+        )
+    key_ids = {_entry_key_id(entry) for entry in entries} - {""}
     key_orgs = {}
     # Default ordering (newest first), so a reissued key id resolves to the
     # same key that .first() picked.
@@ -863,7 +888,7 @@ def _group_by_org(logs):
     metadata_org_ids = {
         _metadata_org_id(entry)
         for entry in entries
-        if not key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
+        if not key_orgs.get(_entry_key_id(entry))
     } - {""}
     metadata_orgs = {}
     if metadata_org_ids:
@@ -878,9 +903,9 @@ def _group_by_org(logs):
         }
 
     groups = {}
-    unresolved = len(logs) - len(entries)
+    unresolved = len(logs) - len(dict_entries)
     for entry in entries:
-        org = key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
+        org = key_orgs.get(_entry_key_id(entry))
         if org is None:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
@@ -888,6 +913,22 @@ def _group_by_org(logs):
             continue
         groups.setdefault(org.id, (org, []))[1].append(entry)
     return list(groups.values()), unresolved
+
+
+def _entry_key_id(entry):
+    """The gateway key an entry was served with: "" for none, None if malformed.
+
+    The key the gateway authenticated (``auth_key_id``) comes first, then
+    ``api_key_id``; a field that is absent or empty text is passed over. Only
+    text is a key id: any other value in the first field set, even 0 or an
+    empty list, marks the entry malformed rather than falling through.
+    """
+    for field in ("auth_key_id", "api_key_id"):
+        key_id = entry.get(field)
+        if key_id is None or key_id == "":
+            continue
+        return key_id if isinstance(key_id, str) else None
+    return ""
 
 
 def _metadata_org_id(entry):

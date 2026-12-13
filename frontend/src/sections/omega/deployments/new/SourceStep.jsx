@@ -258,6 +258,7 @@ export default function SourceStep({
         onSelectFramework={handleSelectFramework}
         tracingEnabled={tracingEnabled}
         onToggleTracing={onToggleTracing}
+        cliReleased={cliReleased}
       />
       <ToggleButtonGroup
         exclusive

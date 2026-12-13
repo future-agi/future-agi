@@ -260,7 +260,7 @@ export default function OutsideReviewersSection({ queueId }) {
   return (
     <Stack spacing={1.25} data-testid="outside-reviewers">
       <Stack direction="row" alignItems="center" gap={1}>
-        <Iconify icon="mdi:account-arrow-right-outline" width={18} />
+        <Iconify icon="solar:user-hand-up-linear" width={18} />
         <Typography
           typography="s1"
           fontWeight="fontWeightSemiBold"
