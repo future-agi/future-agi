@@ -1,7 +1,9 @@
 """Synthetic, offline runner/grader fixtures; no external models or GitHub."""
 
+import asyncio
 import json
 import multiprocessing
+import time
 from unittest.mock import Mock, call
 from uuid import uuid4
 
@@ -19,6 +21,7 @@ from model_hub.services.skills_hub.v11.grading import (
     validate_judge_output,
     validate_schema,
 )
+from model_hub.services.skills_hub.v11 import runner
 from model_hub.services.skills_hub.v11.inventory import (
     bind_findings,
     build_inventory,
@@ -387,6 +390,33 @@ def test_schema_rejects_external_ref_and_bounds_local_evaluation():
         )
         is None
     )
+
+
+def test_deterministic_grading_runs_off_the_temporal_event_loop(monkeypatch):
+    heartbeat_ticks = []
+
+    def slow_grade(**kwargs):
+        time.sleep(0.05)
+        return []
+
+    monkeypatch.setattr(runner, "grade_deterministic", slow_grade)
+
+    async def heartbeat():
+        deadline = asyncio.get_running_loop().time() + 0.2
+        while asyncio.get_running_loop().time() < deadline:
+            heartbeat_ticks.append(True)
+            await asyncio.sleep(0)
+
+    async def exercise():
+        pulse = asyncio.create_task(heartbeat())
+        result = await runner._grade_deterministic_off_loop(
+            case={"checks": []}, answer="", receipts=[], variant="candidate"
+        )
+        await pulse
+        return result
+
+    assert asyncio.run(exercise()) == []
+    assert heartbeat_ticks
 
 
 def test_judge_false_quote_ids_and_injection_are_unverifiable():
