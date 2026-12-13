@@ -44,9 +44,8 @@ func TestTableOpenRouterCost(t *testing.T) {
 	}
 }
 
-// Precedence for OpenRouter traffic: exact table key, then the org's own
-// price for the exact name, then OpenRouter's rate for the slug, then the
-// bare provider entry.
+// OpenRouter's exact slug rate comes after the org's exact price and the
+// exact table key, but before direct-provider fallbacks.
 func TestOpenRouterTokenCostPrecedence(t *testing.T) {
 	ctx := observePricingContext()
 
@@ -58,14 +57,13 @@ func TestOpenRouterTokenCostPrecedence(t *testing.T) {
 		t.Fatal("zero tokens must not price")
 	}
 
-	// No bare same-provider key: only the openrouter/ entry prices it, and
-	// TokenCost (non-OpenRouter traffic) still does not.
+	// The exact router slug wins over the differently priced dashed direct key.
 	c, ok := p.OpenRouterTokenCost(ctx, "org", "anthropic/claude-haiku-4.5", 14, 9, "project")
 	if !ok || !nearCost(c, 5.9e-5) {
 		t.Fatalf("anthropic/claude-haiku-4.5 = %v ok=%v, want 5.9e-05", c, ok)
 	}
-	if c, ok := p.TokenCost(ctx, "org", "anthropic/claude-haiku-4.5", 14, 9, "project"); ok {
-		t.Fatalf("TokenCost must not use the openrouter/ entry, got %v", c)
+	if c, ok := p.TokenCost(ctx, "org", "anthropic/claude-haiku-4.5", 14, 9, "project"); !ok || !nearCost(c, 14*2e-6+9*9e-6) {
+		t.Fatalf("TokenCost must use the direct entry, got %v ok=%v", c, ok)
 	}
 
 	// OpenRouter's rate beats the bare provider entry for OpenRouter traffic;
@@ -133,7 +131,7 @@ func TestOpenRouterTokenCostEmbeddedSlugs(t *testing.T) {
 			t.Errorf("%s = %v ok=%v, want %v", tc.slug, got, ok, tc.want)
 		}
 	}
-	if c, ok := p.TokenCost(context.Background(), "org", "anthropic/claude-haiku-4.5", 14, 9, "project"); ok {
-		t.Errorf("non-OpenRouter TokenCost of anthropic/claude-haiku-4.5 = %v, want unpriced as before", c)
+	if c, ok := p.TokenCost(context.Background(), "org", "anthropic/claude-haiku-4.5", 14, 9, "project"); !ok || !nearCost(c, 14*1e-6+9*5e-6) {
+		t.Errorf("direct Anthropic Haiku rate expected, got %v ok=%v", c, ok)
 	}
 }

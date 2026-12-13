@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
 from threading import Barrier, Event, local
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 import pytest
 from django.db import connection, transaction
@@ -23,6 +23,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import Organization, Workspace
+from integrations.services import github_app
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
     AgentFixIssueJob,
@@ -33,6 +34,8 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessConversation,
     HostedHarnessJob,
+    RunTest,
+    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
 from simulate.pydantic_schemas.agent_fix_issue import (
@@ -50,21 +53,34 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services import agent_fix_issue as jobs
 from simulate.services import harness_usage
-from simulate.services.evidence_drafts import _proposal, scenario_key_for
-from simulate.services.evidence_import import create_evidence_import
+from simulate.services.evidence_drafts import (
+    _proposal,
+    scenario_key_for,
+    start_next_batch,
+)
+from simulate.services.evidence_import import (
+    ErrorFeedPick,
+    create_error_feed_import,
+    create_evidence_import,
+)
 from simulate.services.harness_versioning import archives
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_conversation import ensure_conversation
+from simulate.tests.harness_validation import prove_pair
 from simulate.tests.test_agent_fix_api import BASE as RUNS
 from simulate.tests.test_agent_fix_api import _out_of_credits
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _fix_run,
+    _github_lists,
+    _listing,
     _locked_version,
+    _pin_github,
     _receipts,
     _run,
+    _tree,
 )
 from simulate.tests.test_agent_fix_services import (
     any_suite_may_launch as any_suite_may_launch,
@@ -83,6 +99,10 @@ from simulate.tests.test_hosted_harness_channels import _payload
 from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
+from tracer.queries.grouping_redirect import (
+    MAX_ISSUE_REDIRECT_EDGES,
+    resolve_issue_redirect,
+)
 from tracer.services.clickhouse.v2.span_reader import TraceUnit
 from tracer.tests.test_observe_evidence import _root
 
@@ -202,6 +222,39 @@ def _sdk(traces):
     return dict.fromkeys(traces, ("chain", None))
 
 
+def _watch_reads(reader, queries):
+    """Note, at each read of the stand-in reader's trace roots, whether the
+    environment's row had been locked by then; the notes, in the order of reads.
+    ``queries`` must capture from a point where the test holds no such lock."""
+    fetch = reader.return_value.roots_by_trace_ids
+    read = fetch.side_effect
+    locked_at_read = []
+
+    def traced(*args, **kwargs):
+        locked_at_read.append(
+            any(
+                "FOR UPDATE" in query["sql"]
+                and HostedHarnessJob._meta.db_table in query["sql"]
+                for query in queries.captured_queries
+            )
+        )
+        return read(*args, **kwargs)
+
+    fetch.side_effect = traced
+    return locked_at_read
+
+
+def _import_traces(environment, issue, user, traces):
+    """The import a person makes of ``traces`` of ``issue``'s project."""
+    return create_evidence_import(
+        environment=environment,
+        project=issue.project,
+        source_kind="trace",
+        source_ids=traces,
+        user=user,
+    )[0]
+
+
 def _import(
     environment, issue, source_ids, *, project=None, kind="trace", status="pending"
 ):
@@ -274,6 +327,48 @@ def _in_review(environment, issue, user, *, drafts=1):
     made = _import(environment, issue, [str(uuid.uuid4()) for _ in range(drafts)])
     cases = [_drafted(environment, case) for case in made.cases.order_by("position")]
     return _job(environment, made, created_by=user), cases[0]
+
+
+def _merged_four_times(issue):
+    """``issue`` merged four times over (A->B->C->D->E): each merge points only the
+    issue it retires at the next one, as publishing does. The live issue, E."""
+    chain = [issue, *(_issue(issue.project, f"S-REFUND-{n}") for n in range(2, 6))]
+    for retired, into in zip(chain[:-1], chain[1:], strict=True):
+        TraceErrorGroup.all_objects.filter(id=retired.id).update(
+            deleted=True, redirect_to=into
+        )
+    issue.refresh_from_db()
+    return chain[-1]
+
+
+def _merged_chain(project, edges, name="S-CHAIN"):
+    """An issue of ``project`` merged ``edges`` times over: each merge points only the
+    issue it retires at the next one, as publishing does. The issues in merge order,
+    the first one merged first and the live one last."""
+    chain = [_issue(project, f"{name}-{edges}")]
+    for n in reversed(range(edges)):
+        chain.insert(
+            0, _issue(project, f"{name}-{n}", deleted=True, redirect_to=chain[0])
+        )
+    return chain
+
+
+def _forward(issue):
+    """The cluster id of the live issue ``issue``'s merges redirect to in its own
+    project; None when they name none."""
+    found = resolve_issue_redirect(issue.cluster_id, [str(issue.project_id)])
+    return None if found is None else found["resolved_cluster_id"]
+
+
+@pytest.fixture
+def other_project(environment):
+    return Project.objects.create(
+        name="Billing agent",
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
 
 
 # Another import's case of ``pick`` that no longer drafts or reviews it.
@@ -473,6 +568,36 @@ class TestLinks:
         assert reads.jobs_of_issues([into]) == {into.id: [job]}
         assert reads.live_issue(issue) == into
 
+    def test_an_issue_merged_four_times_over_still_holds_its_open_job(
+        self, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user)
+        live = _merged_four_times(issue)
+
+        assert reads.live_issue(issue) == live
+        assert reads.open_job(live) == job
+        assert reads.jobs_of_issues([live]) == {live.id: [job]}
+        [found] = reads.jobs_of_issues([live])[live.id]
+        assert reads.issue_job_view(found)["issue"]["cluster_id"] == live.cluster_id
+
+    def test_a_merge_into_another_project_s_issue_is_not_followed(
+        self, environment, issue
+    ):
+        other = Project.objects.create(
+            name="Billing agent",
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        into = _issue(other, "S-OTHER-1")
+        _job(environment, _import(environment, issue, ["t1"]))
+        TraceErrorGroup.all_objects.filter(id=issue.id).update(
+            deleted=True, redirect_to=into
+        )
+
+        assert reads.jobs_of_issues([into]) == {}
+
     def test_a_deleted_environment_holds_its_issue_no_more(
         self, environment, issue, user
     ):
@@ -493,6 +618,172 @@ class TestLinks:
         )
 
         assert reads.issue_scenarios(environment) == {KEYS[0]: issue}
+
+
+class TestMergeLimit:
+    """Forward, from an issue to the live issue its merges redirect to, and back, from
+    a live issue to the issues merged into it, stop at the same number of merges."""
+
+    def test_the_limit_is_a_hundred_merges(self):
+        assert MAX_ISSUE_REDIRECT_EDGES == 100
+
+    @pytest.mark.parametrize("edges", [0, 1, 3, 4, 99, 100])
+    def test_both_ways_name_the_same_issue_up_to_the_limit(
+        self, environment, project, edges
+    ):
+        chain = _merged_chain(project, edges)
+        first, live = chain[0], chain[-1]
+        job = _job(environment, _import(environment, first, ["t1"]))
+
+        assert _forward(first) == live.cluster_id
+        assert reads.live_issue(first) == live
+        assert reads.jobs_of_issues([live]) == {live.id: [job]}
+
+    def test_one_merge_past_the_limit_is_followed_neither_way(
+        self, environment, project
+    ):
+        chain = _merged_chain(project, MAX_ISSUE_REDIRECT_EDGES + 1)
+        first, live = chain[0], chain[-1]
+        _job(environment, _import(environment, first, ["t1"]))
+        table = TraceErrorGroup._meta.db_table
+
+        with CaptureQueriesContext(connection) as queries:
+            assert _forward(first) is None
+        # The first issue, then one read per merge it may follow: never the one past.
+        hits = [one for one in queries.captured_queries if table in one["sql"]]
+        assert len(hits) == 1 + MAX_ISSUE_REDIRECT_EDGES
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+        reached = reads._merged_into({live.id: project.id})
+        assert set(reached) == {one.id for one in chain[1:]}
+        # The next issue is at the limit: both ways still reach it.
+        assert _forward(chain[1]) == live.cluster_id
+
+    def test_an_issue_merged_into_itself_names_no_issue(self, environment, project):
+        looped = _issue(project, "S-LOOP-1")
+        TraceErrorGroup.all_objects.filter(id=looped.id).update(
+            deleted=True, redirect_to=looped
+        )
+        looped.refresh_from_db()
+        live = _issue(project, "S-LIVE-1")
+        _job(environment, _import(environment, looped, ["t1"]))
+
+        assert _forward(looped) is None
+        assert reads.live_issue(looped) is None
+        assert reads.jobs_of_issues([live]) == {}
+        assert set(reads._merged_into({looped.id: project.id})) == {looped.id}
+
+    def test_two_issues_merged_into_each_other_name_no_issue(
+        self, environment, project
+    ):
+        one = _issue(project, "S-LOOP-1")
+        two = _issue(project, "S-LOOP-2")
+        TraceErrorGroup.all_objects.filter(id=one.id).update(
+            deleted=True, redirect_to=two
+        )
+        TraceErrorGroup.all_objects.filter(id=two.id).update(
+            deleted=True, redirect_to=one
+        )
+        one.refresh_from_db()
+        two.refresh_from_db()
+        live = _issue(project, "S-LIVE-1")
+        _job(environment, _import(environment, one, ["t1"]))
+
+        assert (_forward(one), _forward(two)) == (None, None)
+        assert (reads.live_issue(one), reads.live_issue(two)) == (None, None)
+        assert reads.jobs_of_issues([live]) == {}
+        assert set(reads._merged_into({one.id: project.id})) == {one.id, two.id}
+
+    def test_a_missing_issue_or_a_merge_into_nothing_names_no_issue(self, project):
+        retired = _issue(project, "S-RETIRED-1", deleted=True)
+
+        assert resolve_issue_redirect("S-NOWHERE-1", [str(project.id)]) is None
+        assert _forward(retired) is None
+        assert reads.live_issue(retired) is None
+
+    def test_an_issue_is_found_only_in_its_own_project(self, project, other_project):
+        first, live = _merged_chain(project, 1)
+        both = [str(other_project.id), str(project.id)]
+
+        assert resolve_issue_redirect(first.cluster_id, [str(other_project.id)]) is None
+        assert resolve_issue_redirect(first.cluster_id, both) == {
+            "requested_cluster_id": first.cluster_id,
+            "resolved_cluster_id": live.cluster_id,
+        }
+
+    def test_a_merge_from_another_project_is_followed_neither_way(
+        self, environment, project, other_project
+    ):
+        live = _issue(project, "S-LIVE-1")
+        first = _issue(other_project, "S-OTHER-1", deleted=True, redirect_to=live)
+        _job(environment, _import(environment, first, ["t1"]))
+        both = [str(project.id), str(other_project.id)]
+
+        assert resolve_issue_redirect(first.cluster_id, both) is None
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+
+    def test_a_merge_through_another_project_is_followed_neither_way(
+        self, environment, project, other_project
+    ):
+        live = _issue(project, "S-LIVE-1")
+        middle = _issue(other_project, "S-OTHER-1", deleted=True, redirect_to=live)
+        first = _issue(project, "S-FIRST-1", deleted=True, redirect_to=middle)
+        _job(environment, _import(environment, first, ["t1"]))
+        both = [str(project.id), str(other_project.id)]
+
+        assert resolve_issue_redirect(first.cluster_id, both) is None
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+
+    def test_a_merge_through_a_simulation_issue_is_followed_neither_way(
+        self, environment, project
+    ):
+        run = RunTest.no_workspace_objects.create(
+            name="Merge scope",
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+        )
+        execution = TestExecution.no_workspace_objects.create(run_test=run)
+        live = _issue(project, "S-LIVE-1")
+        middle = _issue(
+            project,
+            "S-SIM-1",
+            deleted=True,
+            redirect_to=live,
+            target_type="simulation",
+            test_execution=execution,
+        )
+        first = _issue(project, "S-FIRST-1", deleted=True, redirect_to=middle)
+        _job(environment, _import(environment, first, ["t1"]))
+
+        assert _forward(first) is None
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+
+    def test_every_branch_merged_in_holds_its_jobs_newest_first(
+        self, environment, project
+    ):
+        live = _issue(project, "S-LIVE-1")
+        near = _issue(project, "S-NEAR-1", deleted=True, redirect_to=live)
+        middle = _issue(project, "S-FAR-2", deleted=True, redirect_to=live)
+        far = _issue(project, "S-FAR-1", deleted=True, redirect_to=middle)
+        # Made oldest first, dated the other way: the newest job is the farthest one's.
+        made = [
+            _job(environment, _import(environment, one, [f"t{n}"]))
+            for n, one in enumerate((far, live, near))
+        ]
+        for age, job in enumerate(made):
+            AgentFixIssueJob.no_workspace_objects.filter(id=job.id).update(
+                created_at=T0 - timedelta(minutes=age)
+            )
+        mine = _mine(environment)
+        none = HostedHarnessJob.no_workspace_objects.none()
+
+        assert reads.jobs_of_issues([live]) == {live.id: made}
+        assert reads.jobs_of_issues([live], environments=mine) == {live.id: made}
+        assert reads.jobs_of_issues([live], environments=none) == {}
+        assert (reads.live_issue(near), reads.live_issue(far)) == (live, live)
 
 
 class TestCreate:
@@ -528,6 +819,153 @@ class TestCreate:
                 environments=_mine(environment),
             )
         assert locked_at_read == [False]
+
+    def test_a_repeat_is_read_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with _roots(_sdk([pick])) as reader, CaptureQueriesContext(connection) as seen:
+            locked_at_read = _watch_reads(reader, seen)
+            second = _import_traces(environment, issue, user, [pick])
+
+        # The pick's own read, then the read of the case it repeats: neither under
+        # the lock. A read made under it would be noted True.
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        repeat = second.cases.get()
+        assert (original.status, repeat.status) == ("pending", "duplicate")
+        assert repeat.duplicate_of_id == original.id
+
+    def test_a_changed_source_is_told_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with (
+            _roots(_sdk([pick]), said="Refund order apple bread") as reader,
+            CaptureQueriesContext(connection) as seen,
+        ):
+            locked_at_read = _watch_reads(reader, seen)
+            second = _import_traces(environment, issue, user, [pick])
+
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        retry = second.cases.get()
+        assert (original.status, retry.status) == ("discarded", "pending")
+        assert retry.duplicate_of_id is None
+
+    def test_a_repeat_that_cannot_be_read_counts_as_changed(
+        self, environment, issue, user
+    ):
+        # Keeps the best-effort read as it was; it holds with or without the read
+        # made before the lock, so it does not pin where the read is made.
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with (
+            _roots(_sdk([pick])),
+            patch(
+                "simulate.services.evidence_import.current_evidence",
+                side_effect=ConnectionError,
+            ),
+        ):
+            second = _import_traces(environment, issue, user, [pick])
+
+        assert first.cases.get().status == "pending"
+        retry = second.cases.get()
+        assert (retry.status, retry.duplicate_of_id) == ("pending", None)
+
+    def test_an_epoch_reads_the_cases_it_repeats_before_the_row_lock(
+        self, environment, issue, user, boundaries
+    ):
+        # Another source of the same conversation, waiting in an import: the pick
+        # repeats it, so the epoch is refused, but only after the repeat is read.
+        elsewhere = str(uuid.uuid4())
+        (pick,) = _members(issue, 1)
+        said = "Refund order apple bread"
+        with _roots(_sdk([elsewhere, pick]), said=said):
+            _import_traces(environment, issue, user, [elsewhere])
+
+        with (
+            _roots(_sdk([elsewhere, pick]), said=said) as reader,
+            CaptureQueriesContext(connection) as seen,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            locked_at_read = _watch_reads(reader, seen)
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=[pick],
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert locked_at_read == [False, False]
+        boundaries.drafting.assert_not_called()
+
+    def test_an_error_feed_import_reads_a_repeat_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with _roots(_sdk([pick])) as reader, CaptureQueriesContext(connection) as seen:
+            locked_at_read = _watch_reads(reader, seen)
+            second, _evidence = create_error_feed_import(
+                environment=environment,
+                project=issue.project,
+                picks=[
+                    ErrorFeedPick(
+                        cluster_id=issue.cluster_id, source_id=pick, unit="trace"
+                    )
+                ],
+                user=user,
+            )
+
+        # The pick's own read, then the read of the trace import it repeats: neither
+        # under the lock. Without the read made ahead the second is made under it
+        # and noted True.
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        repeat = second.cases.get()
+        assert (original.status, repeat.status) == ("pending", "duplicate")
+        assert repeat.duplicate_of_id == original.id
+
+    def test_a_queued_source_reads_a_repeat_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        # Another source of the same conversation, waiting in an import: the queued
+        # case of a second import repeats it once its source is read.
+        elsewhere, queued = str(uuid.uuid4()), str(uuid.uuid4())
+        said = "Refund order apple bread"
+        with _roots(_sdk([elsewhere, queued]), said=said):
+            first = _import_traces(environment, issue, user, [elsewhere])
+        waiting = _import(environment, issue, [queued], status="queued")
+
+        with (
+            _roots(_sdk([elsewhere, queued]), said=said) as reader,
+            CaptureQueriesContext(connection) as seen,
+        ):
+            locked_at_read = _watch_reads(reader, seen)
+            start_next_batch(str(waiting.id))
+
+        # The queued source's read, then the read of the case it repeats: neither
+        # under the lock. Without the read made ahead the second is made under it
+        # (True), or, with the empty reads the batch is given instead, not made.
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        repeat = waiting.cases.get()
+        assert (original.status, repeat.status) == ("pending", "duplicate")
+        assert repeat.duplicate_of_id == original.id
 
     def test_the_picks_are_imported_and_drafted(
         self, environment, issue, user, boundaries
@@ -593,6 +1031,26 @@ class TestCreate:
 
         assert refused.value.code == "issue_epoch_open"
         assert refused.value.details == {"job_id": str(open_job.id)}
+
+    def test_an_issue_merged_four_times_over_opens_its_open_job_instead(
+        self, environment, issue, user
+    ):
+        held, _case = _in_review(environment, issue, user)
+        live = _merged_four_times(issue)
+        traces = _members(live, 2)
+
+        with _roots(_sdk(traces)), pytest.raises(HostedHarnessError) as refused:
+            jobs.create_issue_job(
+                live,
+                environment=environment,
+                member_ids=traces,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        assert refused.value.code == "issue_epoch_open"
+        assert refused.value.details == {"job_id": str(held.id)}
 
     def test_an_open_job_the_caller_cannot_open_is_not_named(
         self, environment, issue, user
@@ -941,7 +1399,290 @@ class TestCreate:
                 assert refused.value.code == code
 
 
+def _expect_unlocked_reads(github):
+    # pytest-django may wrap the test in a transaction, but neither external
+    # read may run in a transaction opened by the job.
+    outer = tuple(connection.atomic_blocks)
+
+    def unlocked(*args, **kwargs):
+        assert tuple(connection.atomic_blocks) == outer
+        return DEFAULT
+
+    github.listing.side_effect = unlocked
+    github.archive.side_effect = unlocked
+
+
 class TestRunEpoch:
+    def test_an_issue_no_longer_in_review_is_refused_without_a_tree_check(
+        self, environment, issue, user
+    ):
+        job, case = _in_review(environment, issue, user)
+        EvidenceImportCase.objects.filter(id=case.id).update(status="discarded")
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "issue_epoch_not_in_review"
+        check.assert_not_called()
+
+    @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
+    def test_a_stale_case_is_refused_without_a_tree_check(
+        self, environment, issue, user, from_issue
+    ):
+        made = _import(
+            environment,
+            issue if from_issue else None,
+            ["t1", "t2"],
+            project=issue.project,
+        )
+        kept, stale = [
+            _drafted(environment, case) for case in made.cases.order_by("position")
+        ]
+        EvidenceImportCase.objects.filter(id=stale.id).update(status="discarded")
+        if from_issue:
+            review = _job(environment, made, created_by=user)
+            launch = jobs.run_issue_job
+        else:
+            review = made
+            launch = jobs.run_import_epoch
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            launch(
+                review,
+                case_ids=[str(kept.id), str(stale.id)],
+                launch=LAUNCH,
+                user=user,
+            )
+
+        assert refused.value.code == "evidence_case_not_drafted"
+        check.assert_not_called()
+
+    @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
+    def test_another_import_measuring_refuses_launch_without_a_tree_check(
+        self, environment, issue, user, source_run, from_issue
+    ):
+        measuring = _import(environment, None, ["first"], project=issue.project)
+        _job(environment, measuring, baseline_run=source_run)
+        made = _import(
+            environment, issue if from_issue else None, ["next"], project=issue.project
+        )
+        case = _drafted(environment, made.cases.get())
+        if from_issue:
+            review = _job(environment, made, created_by=user)
+            launch = jobs.run_issue_job
+        else:
+            review = made
+            launch = jobs.run_import_epoch
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            launch(review, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "issue_epoch_measuring",
+            409,
+        )
+        check.assert_not_called()
+
+    def test_an_import_already_in_an_epoch_is_refused_without_a_tree_check(
+        self, environment, issue, user
+    ):
+        made = _import(environment, None, ["t1"], project=issue.project)
+        case = _drafted(environment, made.cases.get())
+        # The import's job still waits for review: it is open.
+        _job(environment, made, created_by=user)
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_import_epoch(
+                made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+            )
+
+        assert refused.value.code == "evidence_import_in_epoch"
+        check.assert_not_called()
+        open_jobs = AgentFixIssueJob.no_workspace_objects.filter(evidence_import=made)
+        assert open_jobs.count() == 1
+
+    @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
+    @pytest.mark.parametrize("pin_field", ["commit_sha", "ref"])
+    def test_an_oversized_current_version_is_refused_before_creating_the_baseline(
+        self, environment, issue, user, settings, boundaries, from_issue, pin_field
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        # The current version supplies the pin, not the environment payload.
+        commit = uuid.uuid4().hex + "a" * 8
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=environment.agent_version_id
+        ).update(
+            source_kind="github",
+            source={"repository": "acme/current", pin_field: commit},
+            preflight_status="passed",
+        )
+        made = _import(
+            environment, issue if from_issue else None, ["t1"], project=issue.project
+        )
+        case = _drafted(environment, made.cases.get())
+        if from_issue:
+            review = _job(environment, made, created_by=user)
+            launch = jobs.run_issue_job
+        else:
+            review = made
+            launch = jobs.run_import_epoch
+        reply = _listing(2) if from_issue else _listing(1, truncated=True)
+        with (
+            _github_lists(reply, stored=_tree({"one": b"1", "two": b"2"})) as github,
+            patch.object(jobs, "create_selected_harness_run") as create,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _expect_unlocked_reads(github)
+            launch(review, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_tree_too_large",
+            413,
+        )
+        assert github.listing.call_args.args[0] == (
+            f"/repos/acme/current/git/trees/{commit}?recursive=1"
+        )
+        create.assert_not_called()
+        boundaries.dispatch.assert_not_called()
+        case.refresh_from_db()
+        assert case.status == "drafted"
+        if from_issue:
+            review.refresh_from_db()
+            assert review.baseline_run_id is None
+        else:
+            assert github.record.call_args.kwargs["commit_sha"] == commit
+            github.archive.assert_called_once_with(github.record.return_value)
+            assert not AgentFixIssueJob.no_workspace_objects.filter(
+                evidence_import=made
+            ).exists()
+
+    def test_a_private_runtime_requires_its_own_connection_before_baseline(
+        self, environment, issue, user, boundaries
+    ):
+        job, case = _in_review(environment, issue, user)
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        runtime.source_kind = "github"
+        runtime.source = {"repository": "acme/current", "commit_sha": "a" * 40}
+        runtime.agent_payload = {
+            **runtime.agent_payload,
+            "source_access": {"visibility": "private", "installation_id": "77"},
+        }
+        runtime.preflight_status = "passed"
+        runtime.save(
+            update_fields=["source_kind", "source", "agent_payload", "preflight_status"]
+        )
+        with (
+            _github_lists(_listing(1), stored=_tree()) as github,
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=False,
+            ) as connected,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "github_installation_not_connected"
+        connected.assert_called_with(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            installation_id="77",
+        )
+        github.record.assert_not_called()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        boundaries.dispatch.assert_not_called()
+        job.refresh_from_db()
+        assert job.baseline_run_id is None
+
+    def test_a_commit_changed_during_the_listing_never_starts_a_baseline(
+        self, environment, issue, user
+    ):
+        job, case = _in_review(environment, issue, user)
+        # A legacy version takes its source from the environment payload.
+        _pin_github(environment)
+
+        def move_pin(*args, **kwargs):
+            _pin_github(environment)
+            return _listing(1)
+
+        with (
+            _github_lists(_listing(1)) as github,
+            patch.object(jobs, "create_selected_harness_run") as create,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            github.listing.side_effect = move_pin
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "fix_tree_source_changed"
+        github.listing.assert_called_once()
+        create.assert_not_called()
+
+    def test_a_commit_changed_after_the_locked_checks_rolls_the_baseline_back(
+        self, environment, issue, user, boundaries, django_capture_on_commit_callbacks
+    ):
+        job, case = _in_review(environment, issue, user, drafts=2)
+        source = {"repository": "acme/agent", "ref": "main", "commit_sha": "a" * 40}
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=environment.agent_version_id
+        )
+        runtime.update(source_kind="github", source=source, preflight_status="passed")
+        suite = environment.suite_version_id
+        runs = HostedHarnessJob.no_workspace_objects.count()
+        create = jobs.create_selected_harness_run
+
+        def move_pin_and_create(current, **kwargs):
+            # Addition and discard have run. Create a real baseline on the new pin.
+            assert current.suite_version_id != suite
+            assert set(job.evidence_import.cases.values_list("status", flat=True)) == {
+                "added",
+                "discarded",
+            }
+            commit = "b" * 40
+            runtime.update(source={**source, "commit_sha": commit})
+            prove_pair(current)
+            baseline, created = create(current, **kwargs)
+            assert created and baseline.payload["source"]["commit_sha"] == commit
+            return baseline, created
+
+        with (
+            _github_lists(_listing(1)) as github,
+            patch.object(
+                jobs, "create_selected_harness_run", side_effect=move_pin_and_create
+            ) as created,
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "fix_tree_source_changed"
+        github.listing.assert_called_once()
+        created.assert_called_once()
+        boundaries.dispatch.assert_not_called()
+        boundaries.workflow.assert_not_called()
+        job.refresh_from_db()
+        assert job.baseline_run_id is None
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        assert list(job.evidence_import.cases.values_list("status", flat=True)) == [
+            "drafted",
+            "drafted",
+        ]
+        assert HostedHarnessJob.no_workspace_objects.count() == runs
+
     def test_the_drafts_join_the_suite_and_the_epoch_starts_from_the_baseline(
         self,
         environment,
@@ -1008,10 +1749,14 @@ class TestRunEpoch:
             state="running", environment_version=None
         )
 
-        with pytest.raises(HostedHarnessError) as refused:
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
             jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
 
         assert refused.value.code == "environment_not_built"
+        check.assert_not_called()
         job.refresh_from_db()
         assert job.baseline_run_id is None
 
@@ -1229,10 +1974,14 @@ class TestRunEpoch:
         job, case = _in_review(environment, issue, user)
         _fix_run(source_run)
 
-        with pytest.raises(HostedHarnessError) as refused:
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
             jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
 
         assert refused.value.code == "fix_run_active"
+        check.assert_not_called()
         job.refresh_from_db()
         assert job.ending is None
 
@@ -1248,6 +1997,77 @@ class TestAdvance:
         )
         job.refresh_from_db()
         return job
+
+    def test_a_commit_first_known_after_the_baseline_can_end_the_job(
+        self, environment, issue, user, settings
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(job.baseline_run)
+        with _github_lists(
+            _listing(1, truncated=True), stored=_tree({"one": b"1", "two": b"2"})
+        ) as github:
+            _expect_unlocked_reads(github)
+            assert jobs.advance_issue_job(str(job.id)) is True
+
+        github.archive.assert_called_once()
+        job.refresh_from_db()
+        assert job.ending["code"] == "fix_tree_too_large"
+        assert job.fix_run_id is None
+
+    @pytest.mark.parametrize(
+        ("status", "message", "retryable"),
+        [
+            (429, "Too many requests", True),
+            (403, "You have exceeded a secondary rate limit", True),
+            (403, "Resource not accessible by integration", False),
+        ],
+        ids=["too-many-requests", "secondary-limit", "permission-denied"],
+    )
+    def test_only_a_rate_limited_repository_refusal_leaves_the_job_measuring(
+        self, environment, issue, user, status, message, retryable
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _pin_github(
+            job.baseline_run,
+            visibility="private",
+            installation_id=str(uuid.uuid4().int),
+        )
+        with (
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch.object(
+                github_app, "installation_credential", return_value=nullcontext("token")
+            ),
+            patch.object(
+                github_app,
+                "_send",
+                return_value=MagicMock(status_code=status, headers={}, text=message),
+            ) as send,
+        ):
+            if retryable:
+                with pytest.raises(HostedHarnessError) as refused:
+                    jobs.advance_issue_job(str(job.id))
+                assert refused.value.code == "source_unreachable"
+                assert refused.value.retryable
+            else:
+                assert jobs.advance_issue_job(str(job.id)) is True
+
+        assert send.call_args.args == (
+            "get",
+            f"{github_app.API_URL}/installation/repositories",
+        )
+        job.refresh_from_db()
+        assert job.fix_run_id is None
+        if retryable:
+            assert job.ending is None
+            assert reads.issue_job_phase(job) == IssueJobPhase.MEASURING
+        else:
+            assert job.ending["code"] == "source_unreachable"
+            assert reads.measuring_job(environment) is None
 
     def test_a_plan_limit_at_launch_ends_the_job_and_frees_the_environment(
         self, environment, issue, user, monkeypatch
@@ -1266,6 +2086,29 @@ class TestAdvance:
         job.refresh_from_db()
         assert job.ending["code"] == "usage_limit"
         assert reads.measuring_job(environment) is None
+
+    def test_a_missing_baseline_ends_the_job_without_checking_or_launching(
+        self, environment, issue, user
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        AgentFixIssueJob.no_workspace_objects.filter(id=job.id).update(
+            baseline_run=None
+        )
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            patch.object(jobs, "launch_fix_run") as launch,
+        ):
+            assert jobs.advance_issue_job(str(job.id)) is True
+
+        job.refresh_from_db()
+        assert job.baseline_run_id is None
+        assert job.ending["code"] == "issue_epoch_baseline_failed"
+        assert job.fix_run_id is None
+        check.assert_not_called()
+        launch.assert_not_called()
 
     def test_a_baseline_that_did_not_finish_is_not_could_not_reproduce(
         self, environment, issue, user
@@ -1716,6 +2559,22 @@ class TestApi:
         )
         assert (result["job"]["id"], result["job"]["phase"]) == (str(job.id), "review")
 
+    def test_the_status_read_shows_a_job_of_an_issue_merged_four_times_over(
+        self, auth_client, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user)
+        live = _merged_four_times(issue)
+
+        response = auth_client.get(f"{ISSUES}/", {"cluster_ids": live.cluster_id})
+
+        assert response.status_code == 200, response.content
+        [result] = response.json()["results"]
+        assert (result["cluster_id"], result["job"]["id"]) == (
+            live.cluster_id,
+            str(job.id),
+        )
+        assert result["job"]["issue"]["cluster_id"] == live.cluster_id
+
     def test_the_detail_carries_the_review_and_the_form_s_defaults(
         self, auth_client, environment, issue, user
     ):
@@ -1766,7 +2625,20 @@ class TestApi:
     ):
         epoch = _fix_run(source_run)
         made = _import(environment, issue, ["t1"])
-        _job(environment, made, fix_run=epoch)
+        _job(
+            environment,
+            made,
+            fix_run=epoch,
+            sample=[
+                {
+                    "member_id": "t1",
+                    "unit": "trace",
+                    "source_id": "t1",
+                    "reason": "latest",
+                    "started_at": T0.isoformat(),
+                }
+            ],
+        )
         # Deleting the issue leaves its import, with no issue (SET_NULL).
         EvidenceImport.objects.filter(id=made.id).update(source_issue=None)
 

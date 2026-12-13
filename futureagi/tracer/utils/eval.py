@@ -1,5 +1,4 @@
 import json
-import traceback
 import uuid
 from contextvars import ContextVar
 from copy import deepcopy
@@ -33,7 +32,7 @@ from sdk.utils.helpers import (
     _get_billing_event_type,
 )
 from tfc.constants.api_calls import APICallStatusChoices
-from tfc.ee_gates import jev_error_message
+from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
@@ -49,6 +48,7 @@ from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.attribute_accessor import span_raw_log
+from tracer.utils.eval_tags import span_type_eval_tags
 from tracer.utils.helper import (
     FieldConfig,
     get_default_project_version_config,
@@ -70,27 +70,48 @@ EXPERIMENT = "experiment"
 OBSERVE = "observe"
 
 
-def _stamp_eval_version(source_config, eval_template):
+_UNSET = object()
+
+
+def _prepare_tracer_eval_template(eval_template, organization=None):
+    """Resolve the active template version once and materialize a copy when enabled."""
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = resolve_version_for_tracking(
+        lambda: eval_instance_module.resolve_version(
+            eval_template, organization=organization
+        ),
+        path="tracer.utils.eval._prepare_tracer_eval_template",
+        template_id=str(getattr(eval_template, "id", "")),
+    )
+    if build_from_version_enabled():
+        eval_template = template_as_of_version(eval_template, resolved_version)
+    return eval_template, resolved_version
+
+
+def _stamp_eval_version(source_config, eval_template, resolved_version=_UNSET):
     """Record which template version produced this usage log.
 
-    Tracer executions always run the template's default (active) version —
-    per-metric pinning doesn't apply here — so the default is what gets
-    stamped. Best-effort: a stamping failure must never block the eval run.
+    Reuses the caller's resolved version when supplied so stamping and execution
+    read the same version.
     """
-    try:
-        from model_hub.models.evals_metric import EvalTemplateVersion
+    if resolved_version is _UNSET:
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import resolve_version_for_tracking
 
-        version = EvalTemplateVersion.objects.get_default(eval_template)
-        if version:
-            source_config["version_id"] = str(version.id)
-            source_config["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="tracer_eval",
-            template_id=str(getattr(eval_template, "id", None)),
-            exc_info=True,
+        resolved_version = resolve_version_for_tracking(
+            lambda: eval_instance_module.resolve_version(eval_template),
+            path="tracer.utils.eval._stamp_eval_version",
+            template_id=str(getattr(eval_template, "id", "")),
         )
+    if resolved_version is not None:
+        source_config["version_id"] = str(resolved_version.id)
+        source_config["version_number"] = resolved_version.version_number
 
 
 # Re-export for backward compat
@@ -200,12 +221,14 @@ def _voice_call_log(span, raw_log: dict, span_attrs: dict) -> dict:
         OSError,
     ) as e:
         # The payload carries phone numbers and a message can echo it: log the
-        # type as a field, and leave the message to the traceback.
+        # class and sanitized frames only, never the message or exc_info.
+        from tfc.utils.safe_traceback import sanitized_exception_traceback
+
         logger.warning(
             "voice_call_log_unavailable",
             span_id=str(getattr(span, "id", "")),
             error_type=type(e).__name__,
-            exc_info=True,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         return {}
     return processed if isinstance(processed, dict) else {}
@@ -227,13 +250,14 @@ def _build_apicall_output(result, run_warnings):
 
 def _report_eval_failure(error):
     """A refusal of an input too large to grade is the input's size, not a
-    bug: one coded warning, no printed stack. Anything else prints as before."""
+    bug: one coded warning, no printed stack. Anything else logs its class and
+    frame locations only."""
     if input_too_large_refusal(error) is not None:
         logger.warning(
             "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
         )
         return
-    traceback.print_exc()
+    _log_failure_class("evaluation_run_failed", error)
 
 
 def _with_fit_warnings(run_warnings, result):
@@ -313,7 +337,7 @@ def _ground_truth_not_applied_warning(
         logger.warning(
             "ground_truth_not_applied_check_failed",
             template_id=str(getattr(eval_template, "id", "") or ""),
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         return None
 
@@ -366,7 +390,7 @@ def _inject_ground_truth(
         logger.warning(
             "ground_truth_injection_skipped",
             template_id=str(getattr(eval_template, "id", "") or ""),
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         return params
 
@@ -957,11 +981,11 @@ def build_session_context(session) -> dict | None:
             "duration_seconds": duration,
             "traces": trace_summaries,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
         logger.warning(
             "build_session_context_failed",
             session_id=str(getattr(session, "id", None)),
-            error=str(e),
+            error_type=type(e).__name__,
         )
         return None
 
@@ -981,13 +1005,28 @@ class EvalSkippedMissingAttribute(ValueError):
         )
 
 
+class EvalInputError(ValueError):
+    """An eval input the user can fix: a required attribute missing on the
+    trace or session, or a mapping value that is not an attribute path.
+
+    Its message is written here from the configured keys, attribute paths and
+    ids only, never from span or judge text, so a failed run records it as it
+    is. Subclasses ValueError so existing ``except ValueError`` handlers still
+    catch it.
+    """
+
+
 def _require_mapping_paths(mapping, target):
     """Guard the mapping before any walker touches it.
 
     The heavy-id scan reads the raw values first, so a per-value check inside
-    the resolve loop never sees them.
+    the resolve loop never sees them. A refusal names only the mapping's keys
+    and value types, so it is raised as an input the user can fix.
     """
-    require_mapping_paths(mapping, target)
+    try:
+        require_mapping_paths(mapping, target)
+    except ValueError as e:
+        raise EvalInputError(str(e)) from None
 
 
 def _process_mapping(
@@ -1236,7 +1275,7 @@ def _dual_write_eval_value(value, config_output, logger_kwargs):
         logger_kwargs["output_str"] = str(value)
 
 
-def _eval_config_output(custom_eval_config):
+def _eval_config_output(custom_eval_config, eval_template=None):
     """Read the stored ``output`` type from an eval template config.
 
     Never use the runtime-promoted value (``format_eval_value`` internally
@@ -1244,7 +1283,12 @@ def _eval_config_output(custom_eval_config):
     rules in :func:`_dual_write_eval_value` are keyed on the **stored** type.
     """
     try:
-        return custom_eval_config.eval_template.config.get("output", "score")
+        target_template = (
+            eval_template
+            if eval_template is not None
+            else custom_eval_config.eval_template
+        )
+        return target_template.config.get("output", "score")
     except (AttributeError, TypeError):
         return "score"
 
@@ -1323,6 +1367,51 @@ def _emit_eval_billing(
         )
     except Exception:
         pass  # Metering failure must not break eval
+
+
+def _log_failure_class(event: str, error: BaseException) -> None:
+    """Log a failure by its class and frame locations only.
+
+    A failed run's exception text can quote a judge's reply, so it is never
+    logged.
+    """
+    from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+    logger.error(
+        event,
+        error_type=type(error).__name__,
+        exception_traceback=sanitized_exception_traceback(error),
+    )
+
+
+def _run_failure_text(error: BaseException) -> str:
+    """The reason a failed eval run records and returns, never the judge's text.
+
+    An input the user can fix, the fixed filter-mapping refusal and an
+    input-too-large refusal keep their own text, which the backend writes.
+    Anything else records the fixed reason, or a setup error's own text.
+    """
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    # The refusal can sit anywhere in the cause chain: keep its own text, never
+    # the text of the error that wraps it.
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if isinstance(error, EvalInputError) or str(error) == _SAFE_FILTER_MAPPING_ERROR:
+        return str(error)
+    return failed_evaluation_reason(error)
+
+
+def _failure_reason(error: BaseException, event: str) -> str:
+    """The reason a failed run records; logs ``event`` with the class only."""
+    _log_failure_class(event, error)
+    return _run_failure_text(error)
+
+
+def _composite_failure_reason(error: BaseException) -> str:
+    """The fixed reason a failed composite run records."""
+    return _failure_reason(error, "composite_evaluation_failed")
 
 
 def _execute_composite_on_span(
@@ -1433,20 +1522,20 @@ def _execute_composite_on_span(
             "eval_type_id": None,
             "log_id": None,
         }
-    except Exception as e:
-        traceback.print_exc()
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
+        reason = _composite_failure_reason(e)
         logger_kwargs = {
             "trace": observation_span.trace,
             "observation_span": observation_span,
             "output_metadata": {
-                "error": str(e),
+                "error": reason,
                 "composite_id": str(parent.id),
             },
-            "eval_explanation": f"Composite eval failed: {e}",
-            "results_explanation": {"reason": str(e)},
+            "eval_explanation": f"Composite eval failed: {reason}",
+            "results_explanation": {"reason": reason},
             "output_str": "ERROR",
             "error": True,
-            "error_message": f"Composite eval failed: {e}",
+            "error_message": f"Composite eval failed: {reason}",
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
             "eval_task_id": eval_task_id,
@@ -1462,6 +1551,7 @@ def _execute_composite_on_span(
     return logger_kwargs
 
 
+@restores_workspace_context
 def _execute_composite_on_trace(
     *,
     trace: Trace,
@@ -1512,7 +1602,7 @@ def _execute_composite_on_trace(
     except Exception as _ctx_err:
         logger.debug(
             "Failed to set workspace context for composite trace eval",
-            error=str(_ctx_err),
+            error_type=type(_ctx_err).__name__,
         )
 
     try:
@@ -1564,22 +1654,22 @@ def _execute_composite_on_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
-    except Exception as e:
-        traceback.print_exc()
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
+        reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
             "observation_span": anchor_span,
             "trace_session": None,
             "output_metadata": {
-                "error": str(e),
+                "error": reason,
                 "composite_id": str(parent.id),
             },
-            "eval_explanation": f"Composite eval failed: {e}",
-            "results_explanation": {"reason": str(e)},
+            "eval_explanation": f"Composite eval failed: {reason}",
+            "results_explanation": {"reason": reason},
             "output_str": "ERROR",
             "error": True,
-            "error_message": f"Composite eval failed: {e}",
+            "error_message": f"Composite eval failed: {reason}",
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
             "eval_task_id": eval_task_id,
@@ -1594,6 +1684,7 @@ def _execute_composite_on_trace(
     return logger_kwargs
 
 
+@restores_workspace_context
 def _execute_composite_on_session(
     *,
     trace_session: TraceSession,
@@ -1646,7 +1737,7 @@ def _execute_composite_on_session(
     except Exception as _ctx_err:
         logger.debug(
             "Failed to set workspace context for composite session eval",
-            error=str(_ctx_err),
+            error_type=type(_ctx_err).__name__,
         )
 
     try:
@@ -1697,8 +1788,8 @@ def _execute_composite_on_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
-    except Exception as e:
-        traceback.print_exc()
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
+        reason = _composite_failure_reason(e)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
@@ -1706,14 +1797,14 @@ def _execute_composite_on_session(
             # Unsaved CH vehicle → id-column FK write (see success branch).
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
-                "error": str(e),
+                "error": reason,
                 "composite_id": str(parent.id),
             },
-            "eval_explanation": f"Composite eval failed: {e}",
-            "results_explanation": {"reason": str(e)},
+            "eval_explanation": f"Composite eval failed: {reason}",
+            "results_explanation": {"reason": reason},
             "output_str": "ERROR",
             "error": True,
-            "error_message": f"Composite eval failed: {e}",
+            "error_message": f"Composite eval failed: {reason}",
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
             "eval_task_id": eval_task_id,
@@ -1774,8 +1865,6 @@ def _execute_evaluation(
     except Exception:
         raise Exception("Error in _execute_evaluation")  # noqa: B904
 
-    eval_type_id = custom_eval_config.eval_template.config.get("eval_type_id")
-    futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
     eval_model = custom_eval_config.eval_template
 
     # Composite evals: fan out across children via the shared helper and
@@ -1793,6 +1882,13 @@ def _execute_evaluation(
             observation_span=observation_span,
             project_id=project_id,
         )
+
+    eval_model, resolved_version = _prepare_tracer_eval_template(
+        eval_model,
+        organization=getattr(observation_span.project, "organization", None),
+    )
+    eval_type_id = eval_model.config.get("eval_type_id")
+    futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # Apply the shared empty-input rules so eval tasks behave the same as
     # the dataset / playground / SDK paths. The validator raises when all
@@ -1853,7 +1949,7 @@ def _execute_evaluation(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_model)
+    _stamp_eval_version(source_config, eval_model, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -1991,7 +2087,7 @@ def _execute_evaluation(
 
     except Exception as e:
         _report_eval_failure(e)
-        error_message = jev_error_message(e) or str(e)
+        error_message = _run_failure_text(e)
         try:
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -2009,7 +2105,7 @@ def _execute_evaluation(
             "output_metadata": {
                 "error": error_message,
                 "custom_eval_config_name": custom_eval_config.name,
-                "eval_template_name": custom_eval_config.eval_template.name,
+                "eval_template_name": eval_model.name,
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -2026,7 +2122,7 @@ def _execute_evaluation(
     if value != "ERROR":
         logger_kwargs["value"] = value
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_model), logger_kwargs
         )
 
     # Persist EvalLogger result
@@ -2096,19 +2192,15 @@ def _execute_evaluation(
                 if not project_version_config:
                     project_version_config = get_default_trace_config()
 
-                choices = (
-                    custom_eval_config.eval_template.choices
-                    if custom_eval_config.eval_template.choices
-                    else None
-                )
-                eval_template_config = custom_eval_config.eval_template.config or {}
+                choices = eval_model.choices if eval_model.choices else None
+                eval_template_config = eval_model.config or {}
                 output_type = (
                     eval_template_config.get("output", "score")
                     if eval_template_config
                     else "score"
                 )
 
-                eval_template_id = str(custom_eval_config.eval_template.id)
+                eval_template_id = str(eval_model.id)
 
                 if choices and output_type == EvalOutputType.CHOICES.value:
                     for choice in choices:
@@ -2198,7 +2290,8 @@ def _create_error_eval_logger(
     ``error=True`` / ``output_str="ERROR"`` shape.
     """
     skipped_reason = getattr(error, "skipped_reason", None)
-    message = str(error)
+    # Never the run's own text, which can quote a judge's reply.
+    message = error if isinstance(error, str) else _run_failure_text(error)
     _persist_eval_logger(
         {
             "trace": observation_span.trace,
@@ -2292,18 +2385,18 @@ def evaluate_observation_span(
     except ValueError as e:
         # Expected validation failure (e.g. missing required input for the eval).
         # Recorded as a failed-eval result below; logged at WARNING so it does
-        # not page Sentry as a code bug.
-        logger.warning(f"Error during evaluation in evaluate_observation_span: {e}")
-        _create_error_eval_logger(observation_span, custom_eval_config, None, str(e))
+        # not page Sentry as a code bug. A missing span attribute is a skip.
+        logger.warning(
+            "evaluate_observation_span_input_error", error_type=type(e).__name__
+        )
+        _create_error_eval_logger(observation_span, custom_eval_config, None, e)
         return False
 
     except Exception as e:
         # Keep unexpected failures visible, just like validation failures.
         # Recording the result does not schedule an automatic retry.
-        logger.exception(
-            f"Exception during evaluation in evaluate_observation_span: {e}"
-        )
-        _create_error_eval_logger(observation_span, custom_eval_config, None, str(e))
+        _log_failure_class("evaluate_observation_span_failed", e)
+        _create_error_eval_logger(observation_span, custom_eval_config, None, e)
         return False
 
 
@@ -2336,7 +2429,7 @@ def _write_eval_logger(
     try:
         _persist_eval_logger(logger_kwargs)
     except Exception as e:
-        logger.error(f"Failed to write composite eval logger: {e}")
+        _log_failure_class("composite_eval_logger_write_failed", e)
         if strict:
             raise
 
@@ -2515,7 +2608,8 @@ def evaluate_observation_span_observe(
         # Expected validation failure (missing/invalid eval input). WARNING
         # keeps it out of the Sentry issue stream.
         logger.warning(
-            f"Error during evaluation in evaluate_observation_span_observe: {e}"
+            "evaluate_observation_span_observe_input_error",
+            error_type=type(e).__name__,
         )
         _create_error_eval_logger(observation_span, custom_eval_config, eval_task_id, e)
 
@@ -2523,9 +2617,7 @@ def evaluate_observation_span_observe(
     except Exception as e:
         # Same gap as evaluate_observation_span (#2334): the sibling
         # ValueError branch above records a failed-eval row, this one didn't.
-        logger.exception(
-            f"Exception during evaluation in evaluate_observation_span_observe: {e}"
-        )
+        _log_failure_class("evaluate_observation_span_observe_failed", e)
         _create_error_eval_logger(observation_span, custom_eval_config, eval_task_id, e)
         return False
 
@@ -2574,15 +2666,12 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                     "eval_tags JSON decode failed, defaulting to empty dict."
                 )
 
-        for eval_tag in eval_tags:
-            type = eval_tag.get("type")
-
+        # Tags with an unset type or value are skipped; one of them used to
+        # raise here and stop the remaining evals for the span.
+        for eval_tag in span_type_eval_tags(eval_tags):
             custom_eval_config_id = eval_tag.get("custom_eval_config_id")
 
-            if (
-                type == "OBSERVATION_SPAN_TYPE"
-                and eval_tag.get("value").lower() == observation_span.observation_type
-            ):
+            if eval_tag["value"].lower() == observation_span.observation_type:
                 try:
                     evaluate_observation_span(
                         observation_span.id,
@@ -2590,6 +2679,9 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                         project_id=observation_span.project_id,
                     )
                 except Exception as e:
+                    reason = _failure_reason(
+                        e, "eval_observation_span_runner_eval_failed"
+                    )
                     custom_eval_config = CustomEvalConfig.objects.get(
                         id=custom_eval_config_id
                     )
@@ -2597,14 +2689,14 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                         trace=observation_span.trace,
                         observation_span=observation_span,
                         output_metadata={
-                            "error": str(e),
+                            "error": reason,
                             "observation_type": observation_span.observation_type,
                         },
-                        eval_explanation=f"Error during evaluation: {str(e)}",
-                        results_explanation={"reason": str(e)},
+                        eval_explanation=f"Error during evaluation: {reason}",
+                        results_explanation={"reason": reason},
                         output_str="ERROR",
                         error=True,
-                        error_message=f"Error during evaluation: {str(e)}",
+                        error_message=f"Error during evaluation: {reason}",
                         custom_eval_config=custom_eval_config,
                     )
 
@@ -2613,8 +2705,7 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         observation_span.eval_status = StatusType.COMPLETED.value
         observation_span.save()
     except Exception as e:
-        traceback.print_exc()
-        logger.error(f"Error during evaluation in eval_observation_span_runner: {e}")
+        _log_failure_class("eval_observation_span_runner_failed", e)
         if observation_span is None:
             # The span did not load, so there is nothing to mark failed. Raise
             # the load error so the activity retries it.
@@ -3206,6 +3297,40 @@ _task_filter_witnesses: ContextVar[tuple[dict, ...]] = ContextVar(
 _trace_span_memo: ContextVar[dict[str, list] | None] = ContextVar(
     "eval_trace_span_memo", default=None
 )
+# Set only by a read path that hands resolved values over (the eval
+# playground's session mapping, through
+# ``model_hub.utils.eval_playground_span_context.span_recordings_withheld``): a
+# callable returning a span's attributes as that path may serve them. Default
+# None = attributes are read as stored, as eval tasks always read them.
+_span_attributes_gate: ContextVar = ContextVar(
+    "eval_span_attributes_gate", default=None
+)
+
+
+def _gated_span_attributes(span) -> dict:
+    """A span's attributes as the read path's gate serves them.
+
+    The gate is handed the span's metadata column too, so a span linked to
+    its call in the metadata only is gated as the span list and detail gate
+    it, and its trace id, so a span of a trace another span of which links
+    the call is gated as the trace detail gates it.
+    """
+    from tracer.services.simulation_recordings import recording_resource_marks
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    span_attrs = get_span_attributes(span)
+    gate = _span_attributes_gate.get()
+    if gate is None:
+        return span_attrs
+    served: dict = gate(
+        span_attrs,
+        getattr(span, "metadata", None),
+        trace_id=getattr(span, "trace_id", None),
+        span_resource=recording_resource_marks(
+            getattr(span, "resource_attributes", None)
+        ),
+    )
+    return served
 
 
 def _resolve_span_path(span: ObservationSpan, path: str):
@@ -3223,9 +3348,10 @@ def _resolve_span_path(span: ObservationSpan, path: str):
     whole bag (``spans.0.span_attributes``) or walk into a nested key
     (``spans.0.span_attributes.foo.bar``) without going through the
     aliasing fallback in ``_resolve_attr``.
-    """
-    from tracer.utils.attribute_accessor import get_span_attributes
 
+    Where a read path set ``_span_attributes_gate``, the attributes are read
+    as it serves them.
+    """
     if not path:
         return span
 
@@ -3234,12 +3360,12 @@ def _resolve_span_path(span: ObservationSpan, path: str):
     rest = parts[1] if len(parts) > 1 else ""
 
     if head == "span_attributes":
-        span_attrs = get_span_attributes(span)
+        span_attrs = _gated_span_attributes(span)
         if not rest:
             return span_attrs
         return _resolve_attr(span_attrs, rest)
 
-    span_attrs = get_span_attributes(span)
+    span_attrs = _gated_span_attributes(span)
     result = _resolve_attr(span_attrs, path)
     if result is not _MISSING:
         return result
@@ -3266,11 +3392,19 @@ def _ordered_trace_spans(trace: Trace) -> list:
     )
 
     if _read_source() == "clickhouse":
+        # A read path that gates the attributes it serves reads every span
+        # with its attributes_extra, so the gate reads every link a span holds
+        # there (its eval attributes, a raw provider log held as an object)
+        # before any of its attributes is served. Otherwise spans stay lean
+        # but for the heavy ids a lean-first wrapper set.
+        load_options: dict = (
+            {"include_heavy": True}
+            if _span_attributes_gate.get() is not None
+            else {"heavy_span_ids": _heavy_span_ids.get()}
+        )
         spans = sorted(
             filter_observation_spans_by_trace(
-                str(trace.id),
-                project_id=trace.project_id,
-                heavy_span_ids=_heavy_span_ids.get(),
+                str(trace.id), project_id=trace.project_id, **load_options
             ),
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
@@ -3282,9 +3416,39 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
+    _prime_span_attributes_gate(spans)
     if memo is not None:
         memo[memo_key] = spans
     return spans
+
+
+def _prime_span_attributes_gate(spans) -> None:
+    """Hand a trace's spans to the read path's gate before any is read.
+
+    Only where a read path set ``_span_attributes_gate`` with a ``prime``
+    hook (``span_recordings_withheld``), so it asks once for the trace's
+    spans rather than once per span, their metadata columns and trace ids
+    included. Eval tasks set no gate and read nothing more here.
+    """
+    gate = _span_attributes_gate.get()
+    prime = getattr(gate, "prime", None)
+    if prime is None:
+        return
+    from tracer.services.simulation_recordings import recording_resource_marks
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    spans = list(spans)
+    # The mark and run fields of each span's resource attributes, which the
+    # gate reads and which are never served.
+    prime(
+        [get_span_attributes(span) for span in spans],
+        [getattr(span, "metadata", None) for span in spans],
+        [getattr(span, "trace_id", None) for span in spans],
+        [
+            recording_resource_marks(getattr(span, "resource_attributes", None))
+            for span in spans
+        ],
+    )
 
 
 def _utc_datetime(value) -> datetime | None:
@@ -3662,7 +3826,7 @@ def _process_trace_mapping(
                 f"Required attribute '{attribute}' for key '{key}' not found "
                 f"on trace {trace.id}"
             )
-            raise ValueError(
+            raise EvalInputError(
                 f"Required attribute '{attribute}' for key '{key}' not found "
                 f"on trace {trace.id}"
             )
@@ -3990,7 +4154,7 @@ def _process_session_mapping(
                 f"Required attribute '{attribute}' for key '{key}' not found "
                 f"on session {trace_session.id}"
             )
-            raise ValueError(
+            raise EvalInputError(
                 f"Required attribute '{attribute}' for key '{key}' not found "
                 f"on session {trace_session.id}"
             )
@@ -4002,6 +4166,7 @@ def _process_session_mapping(
 # ── Eval execution: trace ──
 
 
+@restores_workspace_context
 def _execute_evaluation_for_trace(
     *,
     trace: Trace,
@@ -4034,6 +4199,10 @@ def _execute_evaluation_for_trace(
         )
         _persist_eval_logger(logger_kwargs)
         return
+    eval_template, resolved_version = _prepare_tracer_eval_template(
+        eval_template,
+        organization=getattr(trace.project, "organization", None),
+    )
     eval_type_id = eval_template.config.get("eval_type_id")
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -4086,7 +4255,7 @@ def _execute_evaluation_for_trace(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_template)
+    _stamp_eval_version(source_config, eval_template, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -4228,7 +4397,7 @@ def _execute_evaluation_for_trace(
         }
     except Exception as e:
         _report_eval_failure(e)
-        error_message = jev_error_message(e) or str(e)
+        error_message = _run_failure_text(e)
         try:
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -4263,12 +4432,13 @@ def _execute_evaluation_for_trace(
 
     if value != "ERROR":
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_template), logger_kwargs
         )
 
     _persist_eval_logger(logger_kwargs)
 
 
+@restores_workspace_context
 def _execute_evaluation_for_session(
     *,
     trace_session: TraceSession,
@@ -4296,6 +4466,10 @@ def _execute_evaluation_for_session(
         )
         _persist_eval_logger(logger_kwargs)
         return
+    eval_template, resolved_version = _prepare_tracer_eval_template(
+        eval_template,
+        organization=getattr(trace_session.project, "organization", None),
+    )
     eval_type_id = eval_template.config.get("eval_type_id")
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -4345,7 +4519,7 @@ def _execute_evaluation_for_session(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_template)
+    _stamp_eval_version(source_config, eval_template, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -4492,7 +4666,7 @@ def _execute_evaluation_for_session(
         }
     except Exception as e:
         _report_eval_failure(e)
-        error_message = jev_error_message(e) or str(e)
+        error_message = _run_failure_text(e)
         try:
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -4528,7 +4702,7 @@ def _execute_evaluation_for_session(
 
     if value != "ERROR":
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_template), logger_kwargs
         )
 
     _persist_eval_logger(logger_kwargs)
@@ -4673,9 +4847,7 @@ def evaluate_trace_observe(
                     eval_task.failed_spans = failed
                     eval_task.save(update_fields=["failed_spans", "updated_at"])
             except Exception as save_err:
-                logger.error(
-                    f"Failed to record zero-span trace failure on eval task: {save_err}"
-                )
+                _log_failure_class("trace_eval_zero_span_record_failed", save_err)
         return False
 
     try:
@@ -4695,7 +4867,10 @@ def evaluate_trace_observe(
         return True
     except ValueError as e:
         # Expected validation failure; persisted as a failed eval below.
-        logger.warning(f"Error during evaluation in evaluate_trace_observe: {e}")
+        logger.warning(
+            "evaluate_trace_observe_input_error", error_type=type(e).__name__
+        )
+        reason = _run_failure_text(e)
         if eval_task_id:
             try:
                 with transaction.atomic():
@@ -4707,7 +4882,7 @@ def evaluate_trace_observe(
                         {
                             "trace_id": str(trace_id),
                             "custom_eval_config_id": str(custom_eval_config_id),
-                            "error": str(e),
+                            "error": reason,
                         }
                     )
                     eval_task.failed_spans = failed
@@ -4717,15 +4892,13 @@ def evaluate_trace_observe(
                 # ran. Nothing to update; downgrade to warning.
                 logger.warning(f"EvalTask with id {eval_task_id} does not exist.")
             except Exception as save_err:
-                logger.error(
-                    f"Error updating failed_spans during trace eval error: {save_err}"
-                )
+                _log_failure_class("trace_eval_failed_spans_update_failed", save_err)
         _create_error_eval_logger_for_trace(
-            trace, anchor_span, custom_eval_config, eval_task_id, str(e)
+            trace, anchor_span, custom_eval_config, eval_task_id, reason
         )
         return False
     except Exception as e:
-        logger.exception(f"Exception during evaluation in evaluate_trace_observe: {e}")
+        _log_failure_class("evaluate_trace_observe_failed", e)
         return False
 
 
@@ -4840,8 +5013,10 @@ def evaluate_trace_session_observe(
     except ValueError as e:
         # Expected validation failure; persisted as a failed eval below.
         logger.warning(
-            f"Error during evaluation in evaluate_trace_session_observe: {e}"
+            "evaluate_trace_session_observe_input_error",
+            error_type=type(e).__name__,
         )
+        reason = _run_failure_text(e)
         if eval_task_id:
             try:
                 with transaction.atomic():
@@ -4853,7 +5028,7 @@ def evaluate_trace_session_observe(
                         {
                             "session_id": str(session_id),
                             "custom_eval_config_id": str(custom_eval_config_id),
-                            "error": str(e),
+                            "error": reason,
                         }
                     )
                     eval_task.failed_spans = failed
@@ -4863,15 +5038,11 @@ def evaluate_trace_session_observe(
                 # ran. Nothing to update; downgrade to warning.
                 logger.warning(f"EvalTask with id {eval_task_id} does not exist.")
             except Exception as save_err:
-                logger.error(
-                    f"Error updating failed_spans during session eval error: {save_err}"
-                )
+                _log_failure_class("session_eval_failed_spans_update_failed", save_err)
         _create_error_eval_logger_for_session(
-            trace_session, custom_eval_config, eval_task_id, str(e)
+            trace_session, custom_eval_config, eval_task_id, reason
         )
         return False
     except Exception as e:
-        logger.exception(
-            f"Exception during evaluation in evaluate_trace_session_observe: {e}"
-        )
+        _log_failure_class("evaluate_trace_session_observe_failed", e)
         return False

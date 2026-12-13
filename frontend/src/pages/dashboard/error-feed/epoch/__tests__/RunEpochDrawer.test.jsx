@@ -722,6 +722,7 @@ describe("RunEpochDrawer: the review", () => {
       budget_credits: 1500,
       reply_latency_margin_pct: 25,
       cost_margin_pct: 25,
+      notify_me: true,
     });
     expect(() => SimulateApiAgentFixIssuesRunBody.parse(body)).not.toThrow();
   });

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 
 import pytest
@@ -9,19 +11,25 @@ from saml2_auth.tests.log_capture import capture_security_logging
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 
-def test_no_traceback_with_request_body_on_deny(capsys):
+def test_no_traceback_with_request_body_on_deny():
     """SAML dependency diagnostics must not serialize an assertion-like marker."""
 
     marker = "SAMLResponse=<saml:Assertion>private-marker@example.test</saml:Assertion>"
     dependency = logging.getLogger("saml2.response")
+    # Logging is reconfigured while sys.stderr is still pytest's own capture
+    # file: under capsys, closing an earlier handler bound to that file (absl's,
+    # once rouge_score is imported) would close pytest's capture and end the run.
+    stderr = io.StringIO()
     try:
         raise ValueError(marker)
     except ValueError:
         with capture_security_logging() as captured:
-            dependency.error("signature processing failed: %s", marker, exc_info=True)
+            with contextlib.redirect_stderr(stderr):
+                dependency.error(
+                    "signature processing failed: %s", marker, exc_info=True
+                )
 
-    stderr = capsys.readouterr().err
-    rendered = captured.rendered + stderr
+    rendered = captured.rendered + stderr.getvalue()
     assert "private-marker@example.test" not in rendered
     assert "SAMLResponse" not in rendered
     assert "Traceback" not in rendered

@@ -16,14 +16,22 @@ type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Matches Django's CustomAIModel.objects.get(organization_id=…, user_model_id=…)
-// (model_hub/models/custom_models.py). deleted=false mirrors Django's
-// soft-delete default manager (BaseModelManager.get_queryset() in
-// tfc/utils/base_model.py filters deleted=False), not a uniqueness constraint.
+// Matches Django's custom-rate lookup (tracer/utils/otel.py): the
+// organization's live row for the exact name, as visible from the span's
+// workspace under workspace_scope_q (tfc/utils/base_model.py). A default
+// workspace also sees other default workspaces' rows and the organization's
+// rows with no workspace; any other workspace sees only its own rows. A
+// workspace outside the organization sees nothing. deleted=false mirrors
+// Django's soft-delete manager, not a uniqueness constraint.
 const customPricingQuery = `
-SELECT input_token_cost, output_token_cost
-FROM model_hub_customaimodel
-WHERE organization_id = $1 AND user_model_id = $2 AND deleted = false
+SELECT m.input_token_cost, m.output_token_cost
+FROM model_hub_customaimodel m
+JOIN accounts_workspace w ON w.id = $3 AND w.organization_id = $1
+LEFT JOIN accounts_workspace mw ON mw.id = m.workspace_id
+WHERE m.organization_id = $1 AND m.user_model_id = $2 AND m.deleted = false
+  AND (m.workspace_id = w.id
+       OR (w.is_default AND (m.workspace_id IS NULL
+            OR (mw.is_default AND mw.organization_id = w.organization_id))))
 LIMIT 1`
 
 type customEntry struct {
@@ -53,9 +61,10 @@ const pgQueryTimeout = 500 * time.Millisecond
 // live cardinality.
 const cacheSweepThreshold = 8192
 
-// CustomPricing resolves per-org model prices from PG with a TTL cache.
-// Mirrors Django's Redis cache custom_model_pricing:{org}:{model} (24h,
-// negative results included).
+// CustomPricing resolves per-org model prices from PG with a TTL cache keyed
+// by organization, workspace and model, the scope the query reads. Mirrors
+// Django's Redis cache of the same scope (24h, negative results included),
+// which Django keys by a keyed digest of the model name instead of the name.
 type CustomPricing struct {
 	db  rowQuerier
 	ttl time.Duration
@@ -69,12 +78,18 @@ func NewCustomPricing(db rowQuerier, ttl time.Duration, log *slog.Logger) *Custo
 	return &CustomPricing{db: db, ttl: ttl, log: log, cache: map[string]customEntry{}}
 }
 
-// Cost applies the configured USD rates per million input and output tokens.
-// It returns ok=false when the organization has no price for this model.
+// Cost applies the configured USD rates per million input and output tokens,
+// or the legacy per-thousand units when perMillion is false. It returns
+// ok=false when no price for this model is visible from workspaceID, and
+// without a workspace it reads nothing: one workspace's price never prices
+// another workspace's span.
 func (c *CustomPricing) Cost(
-	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, observe bool,
+	ctx context.Context, orgID, workspaceID, model string, promptTokens, completionTokens int32, perMillion bool,
 ) (float64, bool) {
-	key := orgID + "\x00" + model
+	if orgID == "" || workspaceID == "" {
+		return 0, false
+	}
+	key := orgID + "\x00" + workspaceID + "\x00" + model
 
 	c.mu.RLock()
 	e, hit := c.cache[key]
@@ -89,7 +104,7 @@ func (c *CustomPricing) Cost(
 		// own timeout instead.
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgQueryTimeout)
 		var in, out float64
-		err := c.db.QueryRow(qctx, customPricingQuery, orgID, model).Scan(&in, &out)
+		err := c.db.QueryRow(qctx, customPricingQuery, orgID, model, workspaceID).Scan(&in, &out)
 		cancel()
 		switch {
 		case err == nil:
@@ -100,7 +115,7 @@ func (c *CustomPricing) Cost(
 			// Transient DB failure: log and cache briefly (errTTL) so the
 			// hot path doesn't re-query — and re-Warn — for every span until
 			// PG recovers. See errTTL comment for the tradeoff.
-			c.log.Warn("custom pricing lookup failed", "org", orgID, "model", model, "err", err)
+			c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "model", model, "err", err)
 			e = customEntry{found: false, expires: time.Now().Add(errTTL)}
 		}
 		c.mu.Lock()
@@ -122,9 +137,9 @@ func (c *CustomPricing) Cost(
 	if !e.found {
 		return 0, false
 	}
-	// Keep legacy estimates outside Observe; the cache contains raw configured rates.
+	// The cache contains raw configured rates; the caller picks the units.
 	unit := 1_000.0
-	if observe {
+	if perMillion {
 		unit = 1_000_000
 	}
 	return float64(promptTokens)*(e.inPerMillion/unit) +

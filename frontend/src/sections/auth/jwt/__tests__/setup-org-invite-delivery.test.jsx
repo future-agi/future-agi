@@ -47,7 +47,6 @@ vi.mock("../common", async (importOriginal) => ({
   ...(await importOriginal()),
   redirectAfterOrgSetup: mocks.redirectAfterOrgSetup,
 }));
-vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("src/components/RadioField/RadioField", () => ({
   default: () => null,

@@ -207,7 +207,7 @@ const ObserveToolbar = ({
   }, []);
 
   const toolbarContent = (
-    <Stack direction="row" alignItems="center" gap={1}>
+    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
       {/* Date picker — hidden in compare mode (each graph has its own) */}
       {dateLabel && !isCompareActive && (
         <>

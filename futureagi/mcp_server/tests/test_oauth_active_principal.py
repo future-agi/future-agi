@@ -5,6 +5,7 @@ limited and attributed."""
 import asyncio
 import time
 from threading import Barrier, Lock
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -49,7 +50,9 @@ def _keep_test_connection(monkeypatch):
 
 @pytest.fixture
 def provider():
-    return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    async_to_sync(provider.register_client)(CLIENT)
+    return provider
 
 
 def _deactivate_user(user):
@@ -603,10 +606,24 @@ async def _register(http, source):
     )
 
 
+# The registration tests connect from this proxy and list it in
+# AUTH_TRUSTED_PROXY_CIDRS, so X-Forwarded-For names each source.
+_PROXY = ("10.0.0.1", 50000)
+
+
+def _proxied_transport(monkeypatch):
+    return httpx.ASGITransport(app=_app(monkeypatch), client=_PROXY)
+
+
 class TestRegistrationLimit:
+    @pytest.fixture(autouse=True)
+    def _listed_proxy(self, settings, monkeypatch):
+        monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
+        settings.AUTH_TRUSTED_PROXY_CIDRS = f"{_PROXY[0]}/32"
+
     async def test_per_source_limit(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 2)
-        transport = httpx.ASGITransport(app=_app(monkeypatch))
+        transport = _proxied_transport(monkeypatch)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:
@@ -617,6 +634,20 @@ class TestRegistrationLimit:
 
         assert statuses == [201, 201, 429]
         assert other.status_code == 201
+
+    async def test_forwarded_header_names_no_source_without_a_listed_proxy(
+        self, monkeypatch, settings
+    ):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+        transport = _proxied_transport(monkeypatch)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            first = await _register(http, "203.0.113.7")
+            second = await _register(http, "198.51.100.4")
+
+        assert (first.status_code, second.status_code) == (201, 429)
 
     def test_each_tripped_limit_is_logged(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
@@ -659,7 +690,7 @@ class TestRegistrationLimit:
         assert int(response.headers["retry-after"]) > 0
 
     async def test_registered_client_records_its_source(self, monkeypatch):
-        transport = httpx.ASGITransport(app=_app(monkeypatch))
+        transport = _proxied_transport(monkeypatch)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:
@@ -681,6 +712,76 @@ class TestRegistrationLimit:
             response = await http.get("/.well-known/oauth-authorization-server")
 
         assert response.status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("code_day", [0, 29], ids=["rotation", "code-exchange"])
+async def test_refresh_after_original_registration_expires(
+    monkeypatch, user, workspace, code_day
+):
+    start = time.time()
+    day = 0
+    cache_clock = SimpleNamespace(time=lambda: start + day * 24 * 3600)
+    monkeypatch.setattr("django.core.cache.backends.base.time", cache_clock)
+    monkeypatch.setattr("django.core.cache.backends.locmem.time", cache_clock)
+    provider = FutureAGIOAuthProvider()
+    await provider.register_client(CLIENT)  # Idle control.
+    transport = httpx.ASGITransport(app=_app(monkeypatch))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        registered = await _register(http, "203.0.113.20")
+        assert registered.status_code == 201
+        credentials = registered.json()
+        client_id = credentials["client_id"]
+        client = await provider.get_client(client_id)
+        registration = cache.get(f"{CLIENT_META_PREFIX}{client_id}")
+
+        async def rotate(token):
+            response = await http.post(
+                "/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "client_id": client_id,
+                    "client_secret": credentials["client_secret"],
+                    "refresh_token": token,
+                },
+            )
+            assert response.status_code == 200
+            replacement = response.json()["refresh_token"]
+            assert replacement and replacement != token
+            return replacement
+
+        day = code_day
+        code = FutureAGIAuthorizationCode(
+            code="consented-code",
+            client_id=client_id,
+            scopes=["evaluations"],
+            expires_at=time.time() + 600,
+            code_challenge="challenge-value",
+            redirect_uri=client.redirect_uris[0],
+            redirect_uri_provided_explicitly=True,
+            user_id=str(user.id),
+            organization_id=str(workspace.organization_id),
+            workspace_id=str(workspace.id),
+        )
+        cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
+        issued = await provider.exchange_authorization_code(client, code)
+        refresh = issued.refresh_token
+        if code_day == 0:
+            day = 29
+            refresh = await rotate(refresh)
+
+        day = 31
+        assert await provider.get_client(CLIENT.client_id) is None
+        await rotate(refresh)
+        owner = {
+            "owner_user_id": str(user.id),
+            "owner_organization_id": str(workspace.organization_id),
+        }
+        assert cache.get(f"{CLIENT_OWNER_PREFIX}{client_id}") == owner
+        meta = cache.get(f"{CLIENT_META_PREFIX}{client_id}")
+        assert meta == {**registration, **owner}
 
 
 class TestRefreshDuringAnOutage:

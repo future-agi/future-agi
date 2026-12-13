@@ -31,6 +31,18 @@ describe("promptProblem", () => {
     expect(promptProblem("a".repeat(PROMPT_MAX))).toBeNull();
     expect(promptProblem("You answer refill calls.")).toBeNull();
   });
+
+  it("counts each character once, as the server does", () => {
+    // One emoji is two UTF-16 units but one character to the server.
+    expect(promptProblem("😀".repeat(PROMPT_MAX))).toBeNull();
+    expect(promptProblem("😀".repeat(PROMPT_MAX + 1))).toBe(
+      `Keep it under ${PROMPT_MAX.toLocaleString()} characters`,
+    );
+  });
+
+  it("counts the prompt the server keeps, without surrounding spaces", () => {
+    expect(promptProblem(`  ${"a".repeat(PROMPT_MAX)}  `)).toBeNull();
+  });
 });
 
 describe("phoneProblem", () => {

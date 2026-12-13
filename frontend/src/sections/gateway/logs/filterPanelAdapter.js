@@ -28,19 +28,30 @@ const DATE_RANGE = {
   min: "startedAfter",
   max: "startedBefore",
 };
-const LISTS = [
-  { id: "model", label: "Model", key: "model" },
-  { id: "provider", label: "Provider", key: "provider" },
-];
-// Picked from the values seen in recent request logs (metadata-values).
-const METADATA = [
+// Provider and model suggestions come from a sample of recent logs, so a typed
+// value outside them still has to be accepted.
+const LIST_KEYS = [
+  { id: "model", label: "Model", key: "model", allowCustomValue: true },
+  {
+    id: "provider",
+    label: "Provider",
+    key: "provider",
+    allowCustomValue: true,
+  },
   { id: "application", label: "Application", key: "application" },
   { id: "service", label: "Service", key: "service" },
   { id: "tags", label: "Custom tags", key: "tags" },
 ];
-const LIST_KEYS = [...LISTS, ...METADATA];
 // A custom tag is key:value; any value of a key matches, every key must match.
 const isCustomTag = (tag) => String(tag).indexOf(CUSTOM_TAG_SEPARATOR) > 0;
+
+const listOptions = (id, availableModels, metadataValues) => {
+  const seen = metadataValues?.[id] ?? [];
+  if (id === "model") return [...new Set([...availableModels, ...seen])].sort();
+  if (id === "tags") return seen.filter(isCustomTag);
+  return seen;
+};
+
 const TEXTS = [
   { id: "user_id", label: "User ID", key: "userId" },
   { id: "session_id", label: "Session ID", key: "sessionId" },
@@ -82,25 +93,14 @@ export const requestFilterFields = (
     type: "date",
     operators: DATE_OPERATORS,
   },
-  {
-    id: "model",
-    label: "Model",
-    type: "enum",
-    multiple: true,
-    options: availableModels,
-    operators: ["in"],
-  },
-  { id: "provider", label: "Provider", type: "text", operators: ["in"] },
-  ...METADATA.map(({ id, label }) => ({
+  ...LIST_KEYS.map(({ id, label, allowCustomValue }) => ({
     id,
     label,
     type: "enum",
     multiple: true,
-    options:
-      id === "tags"
-        ? (metadataValues?.tags ?? []).filter(isCustomTag)
-        : metadataValues?.[id] ?? [],
+    options: listOptions(id, availableModels, metadataValues),
     operators: ["in"],
+    ...(allowCustomValue ? { allowCustomValue } : {}),
   })),
   ...RANGES.map(({ id, label }) => ({
     id,

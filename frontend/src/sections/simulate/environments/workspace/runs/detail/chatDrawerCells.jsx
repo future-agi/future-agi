@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Skeleton, Stack, Typography } from "@mui/material";
 
 // The three small primitives the ported chat call drawer paints with: a meta
 // chip (right-pane header), an analytics grid cell and an attribute row. Kept
@@ -52,7 +52,7 @@ export function OutcomeReason({ reason }) {
 }
 OutcomeReason.propTypes = { reason: PropTypes.string };
 
-export function Cell({ label, value }) {
+export function Cell({ label, value, valueColor, loading = false }) {
   return (
     <Box
       sx={{
@@ -77,14 +77,29 @@ export function Cell({ label, value }) {
           typography: "m3",
           fontWeight: 500,
           fontVariantNumeric: "tabular-nums",
+          ...(valueColor ? { color: valueColor } : {}),
         }}
       >
-        {value}
+        {loading ? (
+          <Skeleton
+            variant="rounded"
+            animation="wave"
+            width={48}
+            sx={{ bgcolor: "divider", display: "inline-block" }}
+          />
+        ) : (
+          value
+        )}
       </Typography>
     </Box>
   );
 }
-Cell.propTypes = { label: PropTypes.string, value: PropTypes.node };
+Cell.propTypes = {
+  label: PropTypes.string,
+  value: PropTypes.node,
+  valueColor: PropTypes.string,
+  loading: PropTypes.bool,
+};
 
 export function Attr({ label, value }) {
   return (

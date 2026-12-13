@@ -383,12 +383,9 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
+      # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-          cache: "yarn"
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile
@@ -621,11 +618,55 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Pick the pytest worker count
+        # One pytest-xdist worker per vCPU (4 on ubuntu-latest), at most 8.
+        id: workers
+        run: |
+          n=$(nproc)
+          if (( n > 8 )); then n=8; fi
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Postgres for the test databases built from the models
+        # Two settings, because --nomigrations (next step) builds each test
+        # database from the models, in one transaction per worker:
+        # - max_locks_per_transaction: that transaction locks every table and
+        #   index. Four workers at once run out of the default lock table
+        #   ("out of shared memory", run 48303785748 attempt 2). The setting
+        #   needs a restart.
+        # - pg_trgm: model_hub migration 0088 creates it and a model index
+        #   needs gin_trgm_ops. template1 hands it to every test database.
+        working-directory: .
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          psql() { docker exec "$POSTGRES_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          psql -c "ALTER SYSTEM SET max_locks_per_transaction = 1024"
+          docker restart "$POSTGRES_CONTAINER"
+          for i in {1..30}; do
+            if psql -d template1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::Postgres did not come back after the restart"
+          exit 1
+
       - name: Run annotation/filter contract tests
+        # Each worker gets its own test database, ClickHouse database and
+        # Redis db (futureagi/tfc/settings/xdist_isolation.py). worksteal lets
+        # an idle worker take queued tests. --max-worker-restart=0: a crashed
+        # worker would get a fresh id and share a live worker's Redis db.
+        # FI_CH25_SCHEMA_APPLY_STRICT makes a failed per-worker ClickHouse
+        # reset or schema apply fail the run instead of printing a warning.
+        # --nomigrations builds each test database from the models. Migrating
+        # from zero took 8.5 min on one core and was almost the whole step;
+        # Backend CI tests the migrations (.ci/migrated_db.py).
         env:
           TESTING: "true"
+          FI_CH25_SCHEMA_APPLY_STRICT: "1"
+          WORKERS: ${{ steps.workers.outputs.count }}
         run: >
-          uv run pytest -q --tb=line
+          uv run pytest -q --tb=line --nomigrations
+          -n "$WORKERS" --max-worker-restart=0 --dist worksteal
+          --durations=25 --durations-min=1.0
           --ds=tfc.settings.openapi
           tracer/tests/test_filter_contract.py
           tracer/tests/test_filter_api_contract.py
@@ -707,12 +748,9 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
+      # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-          cache: "yarn"
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile

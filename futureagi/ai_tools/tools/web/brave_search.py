@@ -245,7 +245,7 @@ class BraveSearchTool(BaseTool):
                 error_code="TIMEOUT",
             )
         except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response else "unknown"
+            status = e.response.status_code if e.response is not None else "unknown"
             logger.warning(
                 "brave_llm_context_unavailable",
                 status=status,
@@ -358,7 +358,7 @@ class BraveSearchTool(BaseTool):
                 error_code="TIMEOUT",
             )
         except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response else "unknown"
+            status = e.response.status_code if e.response is not None else "unknown"
             return ToolResult.error(
                 f"Brave Search API error (HTTP {status})",
                 error_code="API_ERROR",

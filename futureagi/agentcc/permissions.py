@@ -1,23 +1,32 @@
 import hmac
+from typing import TYPE_CHECKING
 
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 
-from agentcc.services.gateway_client import AGENTCC_ADMIN_TOKEN
+from agentcc.services.gateway_client import (
+    AGENTCC_ADMIN_TOKEN,
+    AGENTCC_ADMIN_TOKEN_PREVIOUS,
+)
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
+
+if TYPE_CHECKING:
+    from rest_framework.views import APIView as _PermissionMixinBase
+else:
+    _PermissionMixinBase = object
 
 
 class IsAdminToken(BasePermission):
     """Authenticate requests using the gateway admin token."""
 
     def has_permission(self, request, view):
-        if not AGENTCC_ADMIN_TOKEN:
-            return False
         auth = request.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
-            token = auth[7:]
-            return bool(token) and hmac.compare_digest(token, AGENTCC_ADMIN_TOKEN)
-        return False
+        token = auth[7:].encode() if auth.startswith("Bearer ") else b""
+        current_match = hmac.compare_digest(token, AGENTCC_ADMIN_TOKEN.encode())
+        previous_match = hmac.compare_digest(
+            token, AGENTCC_ADMIN_TOKEN_PREVIOUS.encode()
+        )
+        return bool(AGENTCC_ADMIN_TOKEN and token) and (current_match or previous_match)
 
 
 def _organization_level(request):
@@ -72,7 +81,7 @@ class IsOrganizationAdminOrAbove(BasePermission):
 GATEWAY_SETTINGS_WRITE_PERMISSION = IsOrganizationMemberOrAbove
 
 
-class GatewaySettingsWritePermissionMixin:
+class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
     """Reads keep the viewset's own permissions; every other method needs
     GATEWAY_SETTINGS_WRITE_PERMISSION, read from this module on each request.
 
@@ -80,6 +89,6 @@ class GatewaySettingsWritePermissionMixin:
     """
 
     def get_permissions(self):
-        if getattr(self.request, "method", None) in SAFE_METHODS:
+        if getattr(self.request, "method", "") in SAFE_METHODS:
             return super().get_permissions()
         return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION()]

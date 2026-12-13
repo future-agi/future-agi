@@ -28,6 +28,9 @@ export function useCreateEvalVersion(templateId) {
       queryClient.invalidateQueries({
         queryKey: ["evals", "versions", templateId],
       });
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "detail", templateId],
+      });
     },
   });
 }
@@ -35,20 +38,69 @@ export function useCreateEvalVersion(templateId) {
 export function useSetDefaultVersion(templateId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (versionId) => {
+    meta: { errorHandled: true },
+    onMutate: (variables) => ({
+      templateId:
+        typeof variables === "object" && variables !== null
+          ? variables.templateId ?? templateId
+          : templateId,
+    }),
+    mutationFn: async (variables) => {
+      const targetTemplateId =
+        typeof variables === "object" && variables !== null
+          ? variables.templateId ?? templateId
+          : templateId;
+      const versionId =
+        typeof variables === "object" && variables !== null
+          ? variables.versionId
+          : variables;
       const { data } = await axios.put(
-        endpoints.develop.eval.setDefaultVersion(templateId, versionId),
+        endpoints.develop.eval.setDefaultVersion(targetTemplateId, versionId),
         {},
       );
       return data?.result;
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables, context) => {
+      const targetTemplateId =
+        (typeof variables === "object" && variables !== null
+          ? variables.templateId
+          : undefined) ??
+        context?.templateId ??
+        templateId;
+      const versionId =
+        typeof variables === "object" && variables !== null
+          ? variables.versionId
+          : variables;
+      queryClient.setQueryData(
+        ["evals", "versions", targetTemplateId],
+        (prev) => {
+          if (
+            !Array.isArray(prev?.versions) ||
+            !prev.versions.some((v) => v.id === versionId)
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            versions: prev.versions.map((v) => {
+              const isDefault = v.id === versionId;
+              return { ...v, is_default: isDefault, isDefault };
+            }),
+          };
+        },
+      );
       queryClient.invalidateQueries({
-        queryKey: ["evals", "versions", templateId],
+        queryKey: ["evals", "versions", targetTemplateId],
       });
       queryClient.invalidateQueries({
-        queryKey: ["evals", "detail", templateId],
+        queryKey: ["evals", "detail", targetTemplateId],
       });
+      // A composite's version puts its evaluators back: its own detail (the
+      // form refills from it) and the list change too.
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "composite", targetTemplateId],
+      });
+      queryClient.invalidateQueries({ queryKey: ["evals", "list"] });
     },
   });
 }

@@ -44,16 +44,24 @@ from simulate.views.rl_front_door import (
     DeleteSessionView,
     DeleteView,
     EpisodeRelayView,
+    HealthView,
     ListEnvironmentsView,
+    NumTasksView,
     PingView,
     ReadyRlAccessView,
     RlAccessView,
+    RlEvaluationsView,
+    RlEvaluationView,
+    RunCancelView,
     RunEpisodesView,
     RunsView,
     SessionsView,
     SessionView,
     SplitsView,
+    TaskRangeView,
     TasksView,
+    TaskView,
+    ToolsView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -162,6 +170,7 @@ from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
+from .views.harness_image_world import HarnessImageWorldViewSet
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
@@ -189,6 +198,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
@@ -268,6 +278,11 @@ router.register(
     r"harness-source-reviews",
     HarnessSourceReviewViewSet,
     basename="harness-source-review",
+)
+router.register(
+    r"harness-image-worlds",
+    HarnessImageWorldViewSet,
+    basename="harness-image-world",
 )
 router.register(
     r"harness/attempts",
@@ -368,6 +383,11 @@ urlpatterns = [
         name="v3-test-execution-ask-check",
     ),
     path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
+    ),
+    path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
         RunAskDetailView.as_view(),
         name="v3-test-execution-ask-detail",
@@ -387,6 +407,7 @@ urlpatterns = [
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy-path",
     ),
+    re_path(_RL + r"health/?$", HealthView.as_view(), name="rl-health"),
     re_path(
         _RL + r"list_environments/?$",
         ListEnvironmentsView.as_view(),
@@ -400,6 +421,19 @@ urlpatterns = [
     re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
     re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
     re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
+    re_path(
+        _RL + r"evaluations/?$", RlEvaluationsView.as_view(), name="rl-evaluations"
+    ),
+    re_path(
+        _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
+        RlEvaluationView.as_view(),
+        name="rl-evaluation",
+    ),
+    re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/cancel/?$",
+        RunCancelView.as_view(),
+        name="rl-run-cancel",
+    ),
     re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
         RunEpisodesView.as_view(),
@@ -431,7 +465,15 @@ urlpatterns = [
     re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
     re_path(
-        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        _RL + _RL_ENV + r"num_tasks/?$", NumTasksView.as_view(), name="rl-num-tasks"
+    ),
+    re_path(_RL + _RL_ENV + r"task/?$", TaskView.as_view(), name="rl-task"),
+    re_path(
+        _RL + _RL_ENV + r"task_range/?$", TaskRangeView.as_view(), name="rl-task-range"
+    ),
+    re_path(_RL + _RL_ENV + r"tools/?$", ToolsView.as_view(), name="rl-tools"),
+    re_path(
+        _RL + _RL_ENV + r"(?P<route>task_tools|prompt|call|checkpoint|trajectory)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),
@@ -762,7 +804,7 @@ urlpatterns = [
         name="run-test-execute",
     ),
     path(
-        "run-tests/get-id-by-name/<str:run_test_name>/",
+        "run-tests/get-id-by-name/<path:run_test_name>/",
         RunTestNameView.as_view(),
         name="run-test-get-id-by-name",
     ),

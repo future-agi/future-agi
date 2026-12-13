@@ -136,7 +136,10 @@ def test_parse_normalize_convert_preserves_scope_session_and_accounting():
     assert sum(row["completion_tokens"] or 0 for row in rows) == 146
     assert sum(row["observation_type"] == "llm" for row in rows) == 3
     assert rows[0]["observation_type"] == "agent"
-    assert rows[0]["cost"] == 0
+    # The summary's usage is not this span's: it has no price, stored as 0 and
+    # labelled unknown.
+    assert rows[0]["cost"] == 0.0
+    assert rows[0]["span_attributes"]["fi.cost.kind"] == "unknown"
     assert all(item["session_name"] == "synthetic-session" for item in converted)
 
 

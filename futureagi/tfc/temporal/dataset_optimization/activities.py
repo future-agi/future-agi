@@ -29,7 +29,7 @@ from model_hub.utils.dataset_optimization import (
     store_single_trial,
     update_dataset_optimization_step,
 )
-from simulate.utils.llm import get_api_key_for_model
+from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
 from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -472,8 +472,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             try:
                 from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
             except ImportError:
-                from temporalio.exceptions import ApplicationError
-
                 raise ApplicationError(
                     "Dataset optimization requires ee.agenthub (EE).",
                     type="FeatureUnavailable",
@@ -522,8 +520,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     normalize_prompt_text,
                 )
             except ImportError:
-                from temporalio.exceptions import ApplicationError
-
                 raise ApplicationError(
                     "Dataset optimization requires ee.agent_opt (EE).",
                     type="FeatureUnavailable",
@@ -586,10 +582,19 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     non_retryable=True,
                 )
             try:
-                api_key = get_api_key_for_model(
+                api_key, api_key_provider = get_credentials_for_model(
                     model_name=optimization_model_name,
                     organization_id=organization.id,
                     workspace_id=workspace.id if workspace else None,
+                )
+                # Credentials the optimizer can't send are refused here,
+                # before the baseline runs.
+                check_optimizer_credentials(
+                    run.optimizer_algorithm,
+                    optimization_model_name,
+                    optimizer_config,
+                    api_key,
+                    api_key_provider,
                 )
             except ValueError as e:
                 # No usable key for this org; fail without retries
@@ -613,6 +618,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 use_direct_evaluation=True,  # Use direct evaluation for datasets (no conversation simulation)
                 execution_model=execution_model_name,  # Model to run prompts and generate outputs
                 api_key=api_key,
+                api_key_provider=api_key_provider,
             )
 
             # Mark step 3 as completed
@@ -707,6 +713,7 @@ def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_
                 ),  # For SimulateEvalConfig.config
                 "mapping": converted_mapping,  # Converted mapping with column names
                 "model": user_eval_metric.model or eval_template.model,  # Eval model
+                "binding_model": user_eval_metric.model,
                 "eval_type_id": template_config.get("eval_type_id"),
                 "output_type": template_config.get("output"),
                 "required_keys": template_config.get("required_keys"),

@@ -1,5 +1,5 @@
 {
-  "about": "Keys of knowledge/roles.json and the attached file each names (null: none). The same file is tested by agent-learning-kit's knowledge_role_key and the platform's, so the two readers cannot drift.",
+  "about": "Keys of knowledge/roles.json and the attached file each names (null: none), as agent-learning-kit's knowledge_role_key reads them. The platform's knowledge_role_key is tested against these cases, so it reads every key as ALK does.",
   "cases": [
     {"key": "knowledge/answers.md", "names": "knowledge/answers.md"},
     {"key": "./knowledge/answers.md", "names": "knowledge/answers.md"},
@@ -8,7 +8,12 @@
     {"key": "knowledge/../secrets.md", "names": null},
     {"key": "knowledge/a/../b.md", "names": null},
     {"key": "KNOWLEDGE/x.md", "names": null},
-    {"key": "knowledge/folder/", "names": "knowledge/folder/"},
+    {"key": "knowledge/folder/", "names": null},
+    {"key": "knowledge//x", "names": null},
+    {"key": "knowledge/./x", "names": null},
+    {"key": "knowledge/", "names": null},
+    {"key": "knowledge", "names": null},
+    {"key": "././knowledge/x", "names": null},
     {"key": "x.md", "names": null},
     {"key": "/knowledge/x.md", "names": null},
     {"key": "knowledge/roles.json", "names": null}
