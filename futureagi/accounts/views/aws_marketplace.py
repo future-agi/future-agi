@@ -118,7 +118,7 @@ def aws_marketplace_verify_token(request):
                 "aws_marketplace_form_parse_failed",
                 error_type=type(parse_error).__name__,
             )
-            return _gm.bad_request("Invalid form data")
+            return _gm.bad_request("Invalid form data.")
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
@@ -180,7 +180,7 @@ def aws_marketplace_verify_token(request):
             product_id=product_id,
             error_type=type(e).__name__,
         )
-        return _gm.bad_request("Token verification failed")
+        return _gm.bad_request("Could not verify the marketplace registration.")
 
 
 @swagger_auto_schema(
@@ -224,7 +224,7 @@ def aws_marketplace_signup(request):
         return _gm.bad_request(f"Signup failed: {refusal.user_message}")
     except Exception as e:
         logger.error("aws_marketplace_signup_failed", error_type=type(e).__name__)
-        return _gm.bad_request("Signup failed")
+        return _gm.bad_request("Could not complete the marketplace sign-up.")
 
 
 @swagger_auto_schema(
@@ -292,7 +292,7 @@ def aws_marketplace_launch_software(request):
 
     except Exception as e:
         logger.error("aws_marketplace_launch_failed", error_type=type(e).__name__)
-        return _gm.bad_request("Launch failed")
+        return _gm.bad_request("Could not complete the marketplace launch.")
 
 
 LAUNCH_CLAIM_REFUSED_MESSAGE = "Could not link the AWS Marketplace subscription."

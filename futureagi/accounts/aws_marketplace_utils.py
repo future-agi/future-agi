@@ -61,7 +61,7 @@ ONBOARDING_TOKEN_INVALID = "Invalid or expired onboarding token"
 ACCOUNT_EMAIL_EXISTS = "An account with this email already exists"
 CUSTOMER_HAS_ACCOUNT = "This AWS Marketplace customer already has an account"
 LAUNCH_TOKEN_INVALID = "Invalid or expired AWS Marketplace token"
-LAUNCH_PROCESSING_FAILED = "Launch processing failed"
+LAUNCH_PROCESSING_FAILED = "Could not process the marketplace launch."
 
 
 def registration_token_ref(registration_token):
@@ -751,7 +751,6 @@ def process_aws_launch_software(registration_token):
             AWSMarketplaceNotConfigured,
             ValueError,
             KeyError,
-            RuntimeError,
         ) as exc:
             # The error type only: AWS error text can repeat the request.
             logger.warning(
