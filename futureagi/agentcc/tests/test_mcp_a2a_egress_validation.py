@@ -112,8 +112,8 @@ def _answers(*addresses):
     [
         ("10.0.0.0/8", "http://10.0.0.5:8080/mcp"),
         ("192.168.1.20", "https://192.168.1.20/mcp"),
-        ("127.0.0.1:9000", "http://127.0.0.1:9000/mcp"),
-        ("[::1]:9000", "http://[::1]:9000/mcp"),
+        ("127.0.0.1:8765", "http://127.0.0.1:8765/mcp"),
+        ("[::1]:8765", "http://[::1]:8765/mcp"),
         ("10.0.0.0/8, 172.16.0.0/12", "http://172.20.0.4/mcp"),
     ],
 )
@@ -165,7 +165,9 @@ def test_localhost_resolving_to_a_listed_loopback_address_can_be_saved(
     [
         ("10.0.0.0/8", "https://192.168.1.1/mcp"),
         ("192.168.1.20", "https://192.168.1.21/mcp"),
-        ("127.0.0.1:9000", "http://127.0.0.1:9001/mcp"),
+        ("127.0.0.1:8765", "http://127.0.0.1:8766/mcp"),
+        # A blocked service port stays closed even when the address is listed.
+        ("127.0.0.1", "http://127.0.0.1:6379/mcp"),
         ("169.254.0.0/16", "http://169.254.169.254/latest/meta-data/"),
         ("0.0.0.0/0", "http://169.254.169.254/latest/meta-data/"),
         ("fe80::/10", "https://[fe80::1]/mcp"),
