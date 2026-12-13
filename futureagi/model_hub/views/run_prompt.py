@@ -34,7 +34,31 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from agentic_eval.core_evals.run_prompt.litellm_models import (
+from model_hub.serializers.decision_models import (
+    DecisionModelGroupSerializer,
+    ModelListQuerySerializer,
+    ModelListResponseSerializer,
+)
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
+)
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    merge_partial_config,
+    resolve_prompt_template_format,
+)
+
+logger = structlog.get_logger(__name__)
+from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+
+# (available_models always available)
+from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
@@ -809,6 +833,10 @@ def render_template(
     if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
 
+    # "jinja" is an accepted alias of "jinja2"; canonicalize here so every
+    # caller can pass either spelling (stored configs keep their spelling).
+    template_format = canonical_template_format(template_format)
+
     if template_format == TEMPLATE_FORMAT_FSTRING:
         from tfc.utils.named_field_template import render_named_fields
 
@@ -938,7 +966,8 @@ def populate_placeholders(
                         elif (
                             is_valid
                             and isinstance(parsed_json, list)
-                            and template_format in ("jinja", "jinja2")
+                            and canonical_template_format(template_format)
+                            == TEMPLATE_FORMAT_JINJA2
                             and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
@@ -1888,8 +1917,8 @@ class RunPrompts:
                     row_id=row.id,
                     col_id=column.id,
                     model_name=self.run_prompt_model.model,
-                    template_format=(self.run_prompt_model.run_prompt_config or {}).get(
-                        "template_format"
+                    template_format=resolve_prompt_template_format(
+                        self.run_prompt_model.run_prompt_config
                     ),
                 )
                 messages = remove_empty_text_from_messages(messages)
@@ -2614,8 +2643,12 @@ class EditRunPromptColumnView(APIView):
                     StatusType.RUNNING.value
                 )  # Set to RUNNING immediately
 
-                run_prompter.run_prompt_config = config.get(
-                    "run_prompt_config", run_prompter.run_prompt_config
+                # Merge partial edits so fields omitted from the patch (e.g.
+                # a saved template_format) survive; an empty dict is an
+                # explicit clear.
+                run_prompter.run_prompt_config = merge_partial_config(
+                    run_prompter.run_prompt_config,
+                    config.get("run_prompt_config"),
                 )
 
                 run_prompter.tools.set(tools)

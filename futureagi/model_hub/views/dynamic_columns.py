@@ -86,6 +86,7 @@ from model_hub.utils.api_column_request import (
 )
 from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.json_path_resolver import parse_json_safely, resolve_json_path
+from model_hub.utils.prompt_config import resolve_prompt_template_format
 from model_hub.utils.utils import (
     contains_sql,
     remove_empty_text_from_messages,
@@ -1839,9 +1840,7 @@ class ConditionalColumnView(APIView):
                     row_id=row.id,
                     col_id=column_id,
                     model_name=config.get("model"),
-                    template_format=config.get("configuration", {}).get(
-                        "template_format"
-                    ),
+                    template_format=resolve_prompt_template_format(config),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 try:
