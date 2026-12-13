@@ -68,14 +68,15 @@ def _mint_with_row(user, token_type, timeout, auth_origin=None, extra_payload=No
         payload.update(extra_payload)
     token = generate_encrypted_message(payload)
     cache_key = f"{token_type.value}_token_{row.pk}"
-    transaction.on_commit(
-        lambda key=cache_key, value=token, u=user, ttl=timeout: cache.set(
-            key,
-            {"token": value, "user": u},
-            timeout=ttl,
-        ),
-        robust=True,
-    )
+
+    def _cache_token() -> None:
+        cache.set(
+            cache_key,
+            {"token": token, "user": user},
+            timeout=timeout,
+        )
+
+    transaction.on_commit(_cache_token, robust=True)
     return token, row
 
 

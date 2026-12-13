@@ -112,7 +112,7 @@ func TestToolPolicyAcceptance(t *testing.T) {
 						// tool_choice is carried only on models that accept it.
 						req.Model = "command-a-03-2025"
 					}
-					denied := (test == "parallel" && provider == "cohere") ||
+					denied := (test == "parallel" && (provider == "cohere" || provider == "gemini")) ||
 						(test == "callers" && provider != "anthropic" && provider != "gemini") ||
 						(test == "empty-callers" && provider != "gemini")
 					var received []models.StreamChunk
@@ -160,11 +160,8 @@ func TestToolPolicyAcceptance(t *testing.T) {
 					if err = json.Unmarshal([]byte(forwarded), &wire); err != nil {
 						t.Fatal(err)
 					}
-					if provider == "gemini" && (test == "parallel" || test == "callers" || test == "empty-callers") {
+					if provider == "gemini" && (test == "callers" || test == "empty-callers") {
 						want := "allowed_callers"
-						if test == "parallel" {
-							want = "parallel_tool_calls"
-						}
 						_, drops := p.(*gemini.Provider).ChatRouteDrops(req)
 						if len(drops) != 1 || drops[0] != want || strings.Contains(forwarded, want) || !strings.Contains(forwarded, "restricted_tool") {
 							t.Errorf("want callable declaration, %s omitted and reported; got wire=%s drops=%v", want, forwarded, drops)

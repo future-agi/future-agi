@@ -323,11 +323,16 @@ def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
     has_legacy_backend = hasattr(_http, "configure_http_backend") and hasattr(
         _http, "_GLOBAL_BACKEND_FACTORY"
     )
-    backend = _http._GLOBAL_BACKEND_FACTORY if has_legacy_backend else None
-    has_client_factory = hasattr(_http, "set_client_factory") and hasattr(
+    backend = (
+        getattr(_http, "_GLOBAL_BACKEND_FACTORY", None) if has_legacy_backend else None
+    )
+    set_client_factory = getattr(_http, "set_client_factory", None)
+    has_client_factory = callable(set_client_factory) and hasattr(
         _http, "_GLOBAL_CLIENT_FACTORY"
     )
-    client_factory = _http._GLOBAL_CLIENT_FACTORY if has_client_factory else None
+    client_factory = (
+        getattr(_http, "_GLOBAL_CLIENT_FACTORY", None) if has_client_factory else None
+    )
     try:
         constants.HF_HUB_OFFLINE = True
         if has_legacy_tf_flag:
@@ -341,16 +346,21 @@ def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
                     "Cannot create HTTP session while loading staged model offline."
                 )
 
-            _http.set_client_factory(_offline_client_factory)
+            assert callable(set_client_factory)
+            set_client_factory(_offline_client_factory)
         return _BuiltInModulesOnly(path, trust_remote_code=False, **kwargs)
     finally:
         constants.HF_HUB_OFFLINE = hub_offline
         if has_legacy_tf_flag:
             transformers_hub._is_offline_mode = transformers_offline
         if has_legacy_backend:
-            _http.configure_http_backend(backend)
+            if backend is not None:
+                _http.configure_http_backend(backend)
+            else:
+                _http.configure_http_backend()
         elif has_client_factory:
-            _http.set_client_factory(client_factory)
+            assert callable(set_client_factory)
+            set_client_factory(client_factory)
 
 
 def _load_checked(model: str) -> SentenceTransformer:

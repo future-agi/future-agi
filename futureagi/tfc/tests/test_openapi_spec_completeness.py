@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from django.apps import apps
 from django.test import override_settings
 from drf_yasg.generators import EndpointEnumerator
 from rest_framework.request import Request
@@ -17,6 +18,11 @@ SWAGGER_PATH = (
 )
 _PARAM_RE = re.compile(r"\{[^}]+\}")
 _EE_CLOUD_PREFIXES = ("/usage/", "/telemetry/")
+_EE_CONTROL_PLANE_PREFIXES = (
+    "/v1/enterprise/",
+    "/v1/internal/licenses",
+    "/v1/self-hosted/activations",
+)
 _SPEC_ONLY_EXEMPT_PATHS = frozenset(
     {
         "/accounts/aws-marketplace/register/",
@@ -102,11 +108,16 @@ def test_openapi_spec_bidirectional_route_parity():
     )
 
     ee_cloud_mounted = has_ee("ee.cloud")
+    ee_control_plane_mounted = has_ee("ee.cloud.control_plane") and apps.is_installed(
+        "ee.cloud.control_plane"
+    )
     orphan_spec_paths = []
     for path in sorted(spec_paths - routed_paths):
         if path in _SPEC_ONLY_EXEMPT_PATHS:
             continue
         if not ee_cloud_mounted and path.startswith(_EE_CLOUD_PREFIXES):
+            continue
+        if not ee_control_plane_mounted and path.startswith(_EE_CONTROL_PLANE_PREFIXES):
             continue
         orphan_spec_paths.append(path)
 

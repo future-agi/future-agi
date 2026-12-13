@@ -359,7 +359,7 @@ class UpdateCiAdmission(unittest.TestCase):
             ["api_contracts/host-update/**"],
         )
         self.assertEqual([path for path in listed if path not in pushed], [])
-        self.assertIn("    branches: [dev, main]\n", pull_request)
+        self.assertIn('    branches: [dev, main, "release/*"]\n', pull_request)
 
     def test_the_policy_list_is_the_push_list(self):
         push = self.triggers().split("  push:\n", 1)[1].split("  merge_group:", 1)[0]
