@@ -367,7 +367,13 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(scenarios, selected_keys=selected_keys),
+            "dataset": _personas_for_scenarios(
+                scenarios,
+                selected_keys=selected_keys,
+                run_persona=(run_test.metadata or {}).get("persona")
+                if isinstance(getattr(run_test, "metadata", None), dict)
+                else None,
+            ),
         },
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
@@ -420,6 +426,7 @@ def _persona_for_scenario(scenario: Scenarios) -> dict[str, Any]:
 def _personas_for_scenarios(
     scenarios: list[Scenarios],
     selected_keys: set[tuple[str, str | None]] | None = None,
+    run_persona: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Expand dataset scenarios into one SDK test case per platform row.
 
@@ -471,6 +478,16 @@ def _personas_for_scenarios(
             "selected call executions could not be mapped one-to-one to runner "
             f"cases (matched {len(personas)} of {len(selected_keys)})"
         )
+    if isinstance(run_persona, dict) and run_persona:
+        overlay = {
+            k: v
+            for k, v in run_persona.items()
+            if k not in ("id", "simulation_type") and v not in (None, "", [])
+        }
+        for case in personas:
+            base = dict(case.get("persona") or {})
+            base.update(overlay)
+            case["persona"] = base
     return personas
 
 

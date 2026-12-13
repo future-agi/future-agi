@@ -91550,6 +91550,13 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
     ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+    ),
 });
 
 /**
@@ -99129,6 +99136,13 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .optional()
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
+    ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
     ),
 });
 

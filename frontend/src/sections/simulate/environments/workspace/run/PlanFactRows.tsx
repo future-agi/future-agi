@@ -4,6 +4,7 @@ import {
   ButtonBase,
   Chip,
   IconButton,
+  MenuItem,
   Stack,
   TextField,
   Tooltip,
@@ -39,6 +40,18 @@ type Seed = {
   seed: string;
   error?: string;
   onChange: (seed: string) => void;
+};
+type SavedPersonaOption = {
+  id: string;
+  name: string;
+  languages?: string[];
+};
+type PersonaPicker = {
+  value: string;
+  options: SavedPersonaOption[];
+  fallbackName?: string | null;
+  disabled?: boolean;
+  onChange: (personaId: string) => void;
 };
 
 // A button, so keyboard and touch reach the explanation too.
@@ -240,6 +253,54 @@ function ParticipantsRow({
   );
 }
 
+function PersonaRow({ persona }: { persona: PersonaPicker }) {
+  const hasSelected =
+    Boolean(persona.value) &&
+    persona.options.some((opt) => opt.id === persona.value);
+  return (
+    <PlanRow label="Persona" htmlFor="run-persona">
+      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
+        <TextField
+          id="run-persona"
+          select
+          size="small"
+          value={persona.value}
+          disabled={persona.disabled}
+          onChange={(event) => persona.onChange(event.target.value)}
+          inputProps={{
+            "aria-label": "Persona",
+            "data-testid": "run-persona",
+          }}
+          sx={{
+            minWidth: 220,
+            maxWidth: 320,
+            "& .MuiInputBase-root": { typography: "s1" },
+            "& .MuiInputBase-input": { py: 0.5 },
+          }}
+        >
+          <MenuItem value="">Scenario defaults</MenuItem>
+          {persona.value && !hasSelected ? (
+            <MenuItem value={persona.value}>
+              {persona.fallbackName || "Selected persona"}
+            </MenuItem>
+          ) : null}
+          {persona.options.map((opt) => {
+            const langs = Array.isArray(opt.languages)
+              ? opt.languages.filter(Boolean).join(", ")
+              : "";
+            return (
+              <MenuItem key={opt.id} value={opt.id}>
+                {langs ? `${opt.name} (${langs})` : opt.name}
+              </MenuItem>
+            );
+          })}
+        </TextField>
+        <InfoTip title="Apply a saved persona matching this environment's channel to every call in the run." />
+      </Stack>
+    </PlanRow>
+  );
+}
+
 // The run's seed: empty draws a new one; the same seed draws the same personas and variations again.
 function SeedRow({ seed }: { seed: Seed }) {
   return (
@@ -295,6 +356,7 @@ export default function PlanFactRows({
   env,
   evaluations,
   suggestedEvaluations,
+  persona,
   seed,
   onViewWorkers,
 }: {
@@ -303,6 +365,8 @@ export default function PlanFactRows({
   evaluations?: Evaluation[];
   // The environment's suggested evaluations not added yet, offered as dashed tags.
   suggestedEvaluations?: SuggestedEvaluation[];
+  // Optional saved persona override matching the environment's channel.
+  persona?: PersonaPicker;
   // The run's seed: typed text, the server's refusal and the setter.
   seed?: Seed;
   // Opens where the workers are listed in full; absent where that can't open.
@@ -325,6 +389,7 @@ export default function PlanFactRows({
           onView={onViewWorkers}
         />
       )}
+      {persona && <PersonaRow persona={persona} />}
       {seed && <SeedRow seed={seed} />}
     </>
   );

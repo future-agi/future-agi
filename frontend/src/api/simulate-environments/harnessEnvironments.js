@@ -89,6 +89,7 @@ export const runHarnessEnvironment = async (
   excludeIds = null,
   maxCredits = null,
   rerun = null,
+  personaId = null,
 ) =>
   (
     await axios.post(
@@ -110,6 +111,8 @@ export const runHarnessEnvironment = async (
           : {}),
         // Omitted so the server applies the workspace policy ceiling if configured.
         ...(maxCredits != null ? { max_credits: maxCredits } : {}),
+        // Omitted so each scenario uses its own default persona.
+        ...(personaId ? { persona_id: personaId } : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )
