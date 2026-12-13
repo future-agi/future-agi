@@ -13,6 +13,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { statusColors } from "src/utils/runStatus";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 
 const http = vi.hoisted(() => ({ get: vi.fn() }));
@@ -86,11 +87,19 @@ function Where() {
   );
 }
 
-function renderRun(run, props = {}) {
+const HUB = {
+  inHub: true,
+  projectId: "project-1",
+  hasReports: true,
+  setProject: () => {},
+};
+
+// `hub` renders the run inside the Insights hub, as its Ask tab does.
+function renderRun(run, props = {}, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const view = render(
+  const page = (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <MemoryRouter>
@@ -103,7 +112,16 @@ function renderRun(run, props = {}) {
           <Where />
         </MemoryRouter>
       </ThemeProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
+  );
+  const view = render(
+    hub ? (
+      <InsightsHubContext.Provider value={HUB}>
+        {page}
+      </InsightsHubContext.Provider>
+    ) : (
+      page
+    ),
   );
   return { ...view, client };
 }
@@ -405,10 +423,202 @@ describe("the run's recovery and confidence headline", () => {
     run.summary = { ...run.summary, counts: { [CONFIG]: { Yes: 5 } } };
     renderRun(run);
     const heatmap = screen.getByRole("region", { name: "Heatmap of answers" });
+    // On Observe the card is always open: no disclosure button.
+    expect(
+      within(heatmap).queryByRole("button", { name: /^Heatmap/ }),
+    ).toBeNull();
     expect(
       within(heatmap).getByText("Not enough answers for time patterns"),
     ).toBeInTheDocument();
     expect(within(heatmap).queryByRole("combobox")).toBeNull();
+    await act(async () =>
+      fireEvent.click(
+        within(heatmap).getByRole("button", { name: "Read more" }),
+      ),
+    );
+    expect(run.control).toHaveBeenCalledWith("read_more", { more: 5 });
+  });
+});
+
+describe("a run inside the Insights hub", () => {
+  // A finished random 1,000 of a support agent's sessions, 21 of its
+  // answers unsure.
+  const sampled = (extra = {}) => {
+    const run = runOf({
+      status: "done",
+      total: 1000,
+      answered: 1000,
+      ...extra,
+    });
+    run.summary = {
+      ...run.summary,
+      total: 1000,
+      counts: { [CONFIG]: { Yes: 708, No: 292 } },
+      unsure: { [CONFIG]: { Yes: 15, No: 6 } },
+    };
+    return run;
+  };
+
+  it("leads back to a new question on the hub's Ask tab, not to Observe", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    renderRun(sampled(), {}, { hub: true });
+    const back = screen.getByRole("link", { name: "Ask" });
+    expect(back).toHaveAttribute(
+      "href",
+      "/dashboard/insights/project-1/ask?new=1&unit=sessions",
+    );
+    expect(back).toHaveAttribute("title", "Back to a new question");
+    expect(screen.queryByRole("link", { name: "Sessions" })).toBeNull();
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("keeps Observe's way back to the view the rows came from", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    renderRun(sampled());
+    expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+      "href",
+      "/dashboard/observe/project-1/sessions?tab=sessions",
+    );
+    expect(screen.queryByRole("link", { name: "Ask" })).toBeNull();
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("shows the answers as big numbers, unsure as part of them, and the detail in the ⓘ", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    renderRun(sampled(), {}, { hub: true });
+    const numbers = screen.getByRole("group", { name: "Answer summary" });
+    expect(within(numbers).getByText("708").parentElement).toHaveTextContent(
+      "708 Yes",
+    );
+    expect(within(numbers).getByText("292").parentElement).toHaveTextContent(
+      "292 No",
+    );
+    const unsure = within(numbers).getByText("incl. 21 unsure");
+    // Not an answer of its own, and no explanation lines under the numbers.
+    expect(screen.queryByText(/low-confidence/)).toBeNull();
+    expect(
+      screen.queryByText(/Low-confidence answers are included/),
+    ).toBeNull();
+    fireEvent.mouseOver(unsure);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Already in the counts · confidence below 60%",
+    );
+    fireEvent.mouseLeave(unsure);
+    fireEvent.mouseOver(within(numbers).getByLabelText("About these numbers"));
+    expect(
+      await screen.findByText("71% Yes · 29% No · 1,000 answered"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("counts a Yes/No answer nobody gave as 0", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const run = sampled();
+    run.summary.counts = { [CONFIG]: { Yes: 1000 } };
+    run.summary.unsure = {};
+    renderRun(run, {}, { hub: true });
+    const numbers = screen.getByRole("group", { name: "Answer summary" });
+    expect(within(numbers).getByText("0").parentElement).toHaveTextContent(
+      "0 No",
+    );
+    expect(within(numbers).queryByText(/unsure/)).toBeNull();
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("counts a Categories question's rows answered, each answer in its tooltip", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const question = {
+      ...QUESTION,
+      question: "Why did the customer get in touch?",
+      answerType: "category",
+      labels: ["Where is my order", "Refunds and returns", "Something else"],
+    };
+    const run = sampled({ questions: [question], total: 120, answered: 120 });
+    run.summary.total = 120;
+    run.summary.counts = {
+      [CONFIG]: {
+        "Where is my order": 36,
+        "Refunds and returns": 40,
+        "Something else": 44,
+      },
+    };
+    run.summary.unsure = { [CONFIG]: { "Something else": 3 } };
+    renderRun(run, {}, { hub: true });
+    const numbers = screen.getByRole("group", { name: "Answer summary" });
+    const answered = within(numbers).getByText("120").parentElement;
+    expect(answered).toHaveTextContent("120 answered");
+    expect(within(numbers).getByText("incl. 3 unsure")).toBeInTheDocument();
+    fireEvent.mouseOver(answered);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "36 Where is my order · 40 Refunds and returns · 44 Something else",
+    );
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("moves which question the numbers count, and how users vote, into the ⓘ", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const run = runOf({
+      unit: "users",
+      status: "done",
+      total: 3,
+      answered: 3,
+      questions: [
+        QUESTION,
+        { ...QUESTION, configId: "q2", question: "Satisfied?" },
+      ],
+    });
+    run.summary = {
+      ...run.summary,
+      counts: { [CONFIG]: { Yes: 3 }, q2: { Yes: 3 } },
+      unsure: { [CONFIG]: { Yes: 2 } },
+    };
+    renderRun(run, {}, { hub: true });
+    expect(screen.queryByText(/These counts are for question/)).toBeNull();
+    expect(screen.queryByText(/Each user counts once/)).toBeNull();
+    fireEvent.mouseOver(screen.getByLabelText("About these numbers"));
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "These counts are for question 1: 3 of 3 users answered.",
+    );
+    expect(tip).toHaveTextContent(/Each user counts once/);
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("collapses the heatmap to its title until it is opened", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const run = runOf({
+      status: "done",
+      answered: 5,
+      total: 5,
+      sample: {
+        is_sample: true,
+        can_extend: true,
+        population: 1000,
+        requested: 5,
+        read: 5,
+        next_size: 5,
+      },
+    });
+    run.summary = { ...run.summary, counts: { [CONFIG]: { Yes: 5 } } };
+    renderRun(run, {}, { hub: true });
+    const heatmap = screen.getByRole("region", { name: "Heatmap of answers" });
+    const toggle = within(heatmap).getByRole("button", {
+      name: "Heatmap: day × hour",
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(heatmap).queryByText("Not enough answers for time patterns"),
+    ).toBeNull();
+    expect(
+      within(heatmap).queryByRole("button", { name: "Read more" }),
+    ).toBeNull();
+    fireEvent.click(toggle);
+    expect(
+      within(heatmap).getByRole("button", { name: "Heatmap" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(heatmap).getByText("Not enough answers for time patterns"),
+    ).toBeInTheDocument();
     await act(async () =>
       fireEvent.click(
         within(heatmap).getByRole("button", { name: "Read more" }),

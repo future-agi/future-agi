@@ -114,9 +114,18 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
     );
     return {
       ...topic,
+      // Read from the server's live tables, not from a saved report.
+      live: true,
       basic,
       outcomes: basic ? null : topic.outcomes,
       chips: topic.chips ?? [],
+      // What the server's change card says about this topic, if it has one:
+      // the kind of change, its one chip, its action and its explanation.
+      kind: card?.kind ?? null,
+      chip: card?.chip ?? null,
+      action: card?.action ?? null,
+      tooltip: card?.tooltip || null,
+      filteredNote: card?.filtered_note || null,
       sparkline: (topic.sparkline ?? []).slice(-days),
       daily: aligned ? series : [],
       marker:
@@ -151,6 +160,10 @@ export function rankedHighlights(rows, payload, measureId) {
       .sort((a, b) => count(b) - count(a) || b.sessions - a.sessions)
       .slice(0, 3);
   }
+  // The server's cards are still loading. Returning no lead keeps the page
+  // from showing a guessed lead that swaps when the cards arrive. A failed
+  // read (null) still falls back to the topics themselves.
+  if (payload === undefined) return null;
   const cards = [...(payload?.cards ?? [])].sort(
     (a, b) =>
       Number(b.id === payload.hero_id) - Number(a.id === payload.hero_id),
@@ -164,6 +177,92 @@ export function rankedHighlights(rows, payload, measureId) {
     if (shown.length === 3) break;
   }
   return shown;
+}
+
+// A change big enough to show as a chip: 5 points or more on a rate, or a
+// tenth or more of the value before on any other measure.
+export function strongChange(reading, unit) {
+  const delta = reading?.delta;
+  if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return false;
+  if (unit === "pct") return Math.abs(delta) >= 0.05 - 1e-9;
+  const previous = reading?.previous;
+  if (!Number.isFinite(previous)) return false;
+  return Math.abs(delta) >= 0.1 * Math.abs(previous || 1) - 1e-12;
+}
+
+// A topic that got worse by a change big enough to show. Only these rows keep
+// full-strength colours; every other row is drawn calm.
+export function worsened(reading, measure) {
+  if (measure?.higher_is_better == null) return false;
+  if (!strongChange(reading, measure.unit)) return false;
+  return measure.higher_is_better ? reading.delta < 0 : reading.delta > 0;
+}
+
+// Every chip the server sends, on a topic row or on a change card.
+export const CHIP_LABELS = {
+  sorting: "Sorting",
+  new: "New",
+  got_worse: "Got worse",
+  no_tool: "No tool",
+  silent_failure: "No errors",
+  no_errors: "No errors",
+  expected_handoff: "Handoff expected",
+  costs_most: "Costs the most",
+  concentrated: "Concentrated",
+  grew: "Grew",
+  fewer: "Fewer",
+  worth_a_look: "Worth a look",
+  from_reports: "From Reports",
+  from_review: "From review",
+  from_ask: "From Ask",
+};
+export const CHIP_TIPS = {
+  sorting: "Still sorting past sessions into this topic",
+  no_tool: "Users ask for it, but the agent has no tool that can do it",
+  silent_failure: "Users struggle here and no error is logged",
+  no_errors: "Users struggle here and no error is logged",
+  expected_handoff: "Handing these to a person is expected",
+};
+
+// The chips an item shows: known ones, at most two, leaving out any in
+// `hidden` (one that repeats what the item already shows).
+export function shownChips(chips, hidden = []) {
+  return [...new Set(chips ?? [])]
+    .filter((id) => CHIP_LABELS[id] && !hidden.includes(id))
+    .slice(0, 2);
+}
+
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+// "47.9k", "184k", "1.2M": a count short enough for a table column.
+export const compactCount = (value) =>
+  Number.isFinite(value) ? COMPACT.format(value).replace(/K$/, "k") : "–";
+
+// The last day a new topic was seen on, and the days since it first
+// appeared, for its card's "N sessions on <day>" and daily bars.
+export function newTopicDays(sparkline) {
+  const points = (sparkline ?? []).slice(-14);
+  const first = points.findIndex((p) => p.value > 0);
+  return {
+    last: points.at(-1) ?? null,
+    days: first < 0 ? [] : points.slice(first),
+  };
+}
+
+// The text "Copy feature request" puts on the clipboard: the topic, what is
+// missing and how many sessions asked for it.
+export function featureRequest(topic) {
+  return [
+    `Feature request: ${topic.name}`,
+    topic.tooltip,
+    Number.isFinite(topic.sessions)
+      ? `${topic.sessions.toLocaleString("en-US")} sessions in this period.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 export function liveCsv(model, rows, scope) {
   const { measure, splits = [] } = model;

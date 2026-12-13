@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { SelectText } from "./CompareMenu";
 import { paths } from "src/routes/paths";
 import {
   actionErrorMessage,
@@ -33,7 +34,8 @@ import {
 
 // Measure: explain another number over the same windows. Choosing one
 // starts that explanation and opens it. The project's evals are read only
-// while the menu is open.
+// while the menu is open. The button names the number explained now,
+// "Measure Task completion".
 
 export const MEASURE_MENU_TITLE = "Explain another number";
 
@@ -171,7 +173,7 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
   const system = SYSTEM_MEASURES.find((measure) =>
     isCurrentMeasure(explanation, measure),
   );
-  const label = system?.label ?? (metricLabel(explanation) || "Measure");
+  const label = system?.label ?? (metricLabel(explanation) || "This number");
   return (
     <>
       <Tooltip
@@ -196,9 +198,7 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
             sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}
           >
-            <Typography component="span" variant="s1" noWrap>
-              {label}
-            </Typography>
+            <SelectText label="Measure" value={label} />
           </Button>
         </Box>
       </Tooltip>

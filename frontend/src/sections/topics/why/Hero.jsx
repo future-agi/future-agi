@@ -18,21 +18,21 @@ import {
   causeHeadline,
   confidenceLine,
   costFactorsModel,
-  familyWord,
   headlineOf,
   oddsTiles,
   shownChecks,
   waterfallModel,
 } from "./whyApi";
 
-// The answer, above the fold: which kind of change it was, the headline (the
-// cause and the share of the change it explains), the Checked strip, the
-// chart and the two "how sure" numbers, beside the cost split when changes
-// that landed together moved cost. How sure we are, in a word and why, the
-// cause's points, the verdict's sentence and the checks behind it sit in
-// the headline's ⓘ, not on the page. The cause's points are written as the
-// waterfall's bar and the cause row write them, so all three read the same
-// string.
+// The answer, above the fold: the headline (the cause and the share of the
+// change it explains) with the answer's actions on the same row, the
+// Checked strip, the chart and the two "how sure" numbers, beside the cost
+// split when changes that landed together moved cost. No line above the
+// headline names the kind of change: the list's cards carry that. How sure
+// we are, in a word and why, the cause's points, the verdict's sentence and
+// the checks behind it sit in the headline's ⓘ, not on the page. The
+// cause's points are written as the waterfall's bar and the cause row write
+// them, so all three read the same string.
 
 const CHECK_MARK = { pass: "Passed", fail: "Failed" };
 
@@ -80,6 +80,7 @@ export default function Hero({
   transition,
   onTransition,
   releases,
+  actions = null,
 }) {
   const wide = useMediaQuery("(min-width: 1800px)");
   const saved = explanation?.result;
@@ -103,7 +104,6 @@ export default function Hero({
   const title = headline.points
     ? headline.text
     : causeHeadline(headline.text, model);
-  const family = familyWord(result);
   const checksRow = (
     <CheckedStrip
       sources={sources}
@@ -118,58 +118,67 @@ export default function Hero({
       aria-label="The answer"
       sx={{ pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
     >
-      {family && (
-        <Typography
-          variant="s3"
-          component="p"
-          data-testid="why-family"
-          sx={{ color: "text.tertiary", mb: 0.5 }}
-        >
-          {family}
-        </Typography>
-      )}
+      {/* The headline and the strip on the left; the answer's actions on
+          the right of the same block. */}
       <Stack
         direction="row"
         alignItems="center"
         flexWrap="wrap"
-        gap={0.5}
-        data-testid="why-headline"
+        sx={{ columnGap: 2, rowGap: 1 }}
       >
-        <Typography
-          variant="s1"
-          component="h3"
-          sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
-        >
-          {noAttribution ? observedHeadline(journey) : title}
-        </Typography>
-        <Tooltip
-          title={
-            <HowWeKnow
-              verdict={verdict}
-              sure={sure}
-              points={points}
-              checks={checks}
-            />
-          }
-          describeChild
-          arrow
-        >
-          <IconButton
-            size="small"
-            aria-label="How we know"
-            sx={{ color: "text.disabled" }}
+        <Box sx={{ flex: "1 1 360px", minWidth: 0 }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            gap={0.5}
+            data-testid="why-headline"
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
-          </IconButton>
-        </Tooltip>
-      </Stack>
-      <Box sx={{ mt: 1 }} data-testid="why-strip">
-        {noAttribution ? (
-          <ChangeSignals step={journey[0]}>{checksRow}</ChangeSignals>
-        ) : (
-          checksRow
+            <Typography
+              variant="s1"
+              component="h3"
+              sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+            >
+              {noAttribution ? observedHeadline(journey) : title}
+            </Typography>
+            <Tooltip
+              title={
+                <HowWeKnow
+                  verdict={verdict}
+                  sure={sure}
+                  points={points}
+                  checks={checks}
+                />
+              }
+              describeChild
+              arrow
+            >
+              <IconButton
+                size="small"
+                aria-label="How we know"
+                sx={{ color: "text.disabled" }}
+              >
+                <Iconify icon="solar:info-circle-linear" width={14} />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+          <Box sx={{ mt: 1 }} data-testid="why-strip">
+            {noAttribution ? (
+              <ChangeSignals step={journey[0]}>{checksRow}</ChangeSignals>
+            ) : (
+              checksRow
+            )}
+          </Box>
+        </Box>
+        {actions && (
+          <Box
+            data-testid="why-hero-actions"
+            sx={{ flexShrink: 0, ml: "auto", maxWidth: "100%" }}
+          >
+            {actions}
+          </Box>
         )}
-      </Box>
+      </Stack>
       <Box sx={{ mt: 1, minWidth: 0 }}>
         <ForkChart
           height={wide ? 320 : 252}
@@ -223,4 +232,9 @@ Hero.propTypes = {
   onOpenChip: PropTypes.func,
   /** The project's releases in the window, drawn on the chart. */
   releases: PropTypes.array,
+  /**
+   * The answer's actions (its one primary button, Mark as expected and the
+   * ⋯ menu), on the right of the headline's row.
+   */
+  actions: PropTypes.node,
 };

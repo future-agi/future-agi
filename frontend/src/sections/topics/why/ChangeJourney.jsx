@@ -84,6 +84,8 @@ const inline = {
   flexWrap: "wrap",
 };
 const small = { typography: "s1", color: "text.secondary" };
+// Dates, counts and record shares under a value.
+const fine = { typography: "s3", color: "text.secondary" };
 const bold = { fontWeight: 600 };
 function safeURL(raw) {
   try {
@@ -212,18 +214,19 @@ function Phase({ name, period, unit, tone, hour }) {
       <Typography component="div" variant="s1" color="text.secondary">
         {name}
       </Typography>
-      <Box
+      <Typography
+        component="div"
+        variant="m1"
         sx={{
-          fontSize: { xs: 17, sm: 21 },
           fontWeight: 600,
           color: tone,
-          lineHeight: 1.5,
+          fontVariantNumeric: "tabular-nums",
           overflowWrap: "anywhere",
         }}
       >
         {formatValue(period.value, unit, unit === "%" ? 1 : null)}
-      </Box>
-      <Box sx={{ ...small, fontSize: 11 }}>
+      </Typography>
+      <Box sx={fine}>
         {date(period.start, hour)}
         {showRange && " – " + date(new Date(last).toISOString(), hour)} · n=
         {num(count)}
@@ -338,7 +341,7 @@ function Observation({ side, field }) {
     <Stack gap={0.3} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
       <Revision field={field} value={side.label} />
       {side.n !== side.total && (
-        <Box sx={{ ...small, fontSize: 11 }}>
+        <Box sx={fine}>
           {num(side.n)} / {num(side.total)} records
         </Box>
       )}
@@ -475,9 +478,9 @@ export default function ChangeJourney({
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
         : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad
-    ? "error.main"
+    ? "status.danger.fg"
     : improved
-      ? "success.main"
+      ? "status.success.fg"
       : "text.primary";
   return (
     <Stack
@@ -501,9 +504,13 @@ export default function ChangeJourney({
               : "Observed window"}{" "}
           · UTC
         </Box>
-        <Tooltip title="Average of closed time buckets. Each n counts observations. Recovery means at least three closed readings back past the midpoint of the original change.">
-          <IconButton size="small" aria-label="How recovery is measured">
-            <Iconify icon="solar:info-circle-linear" width={15} />
+        <Tooltip title="Averages of closed time buckets; n counts readings. Recovered: three readings back past the change's midpoint.">
+          <IconButton
+            size="small"
+            aria-label="How recovery is measured"
+            sx={{ color: "text.disabled" }}
+          >
+            <Iconify icon="solar:info-circle-linear" width={14} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -532,17 +539,19 @@ export default function ChangeJourney({
             period={last.after}
             unit={unit}
             name={bad ? "Recovery" : "Return"}
-            tone={bad ? "success.main" : "text.primary"}
+            tone={bad ? "status.success.fg" : "text.primary"}
             hour={hour}
           />
         )}
       </Stack>
       {reverted && (
-        <Typography variant="s1" color="warning.main">
+        <Typography variant="s1" sx={{ color: "status.warning.fg" }}>
           The original change returned after this snapshot.
         </Typography>
       )}
       <Stack {...inline} sx={{ gap: 0.75 }}>
+        {/* Toggles on the theme's tokens: the one picked sits on the
+            selected tint, the others are plain outlined. */}
         {steps.map((s, i) => (
           <ButtonBase
             key={s.at}
@@ -555,16 +564,19 @@ export default function ChangeJourney({
             sx={{
               typography: "s1",
               fontWeight: 500,
-              border: 1,
-              borderRadius: "6px",
-              borderColor: i === selected ? "text.primary" : "divider",
-              bgcolor: i === selected ? "text.primary" : "transparent",
-              color: i === selected ? "background.paper" : "text.secondary",
+              height: 28,
               px: 1.25,
-              py: 0.75,
+              border: "1px solid",
+              borderRadius: "4px",
+              borderColor: "divider",
+              bgcolor: i === selected ? "action.selected" : "transparent",
+              color: i === selected ? "text.primary" : "text.secondary",
+              "&:hover": {
+                bgcolor: i === selected ? "action.selected" : "action.hover",
+              },
               "&:focus-visible": {
-                outline: "2px solid",
-                outlineColor: "primary.main",
+                outline: (theme) => `2px solid ${theme.palette.border.focus}`,
+                outlineOffset: 1,
               },
             }}
           >

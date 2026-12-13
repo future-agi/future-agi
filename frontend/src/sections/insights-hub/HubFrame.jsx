@@ -32,7 +32,12 @@ import {
 } from "src/sections/falcon-ai/components/FalconAIFab";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import { InsightsHubContext } from "./hubContext";
-import { HUB_TABS, hubPath } from "./insightsHubLinks";
+import {
+  HUB_TABS,
+  hubPath,
+  projectKindLabel,
+  topicsTabSearch,
+} from "./insightsHubLinks";
 import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 
 // The Insights hub's chrome: title, project picker, tab row, then the tab.
@@ -449,13 +454,31 @@ HubFit.propTypes = {
   buttonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };
 
-// Searchable: type part of a name to narrow the list.
+const SCOPE_GROUP = "Scope";
+const PROJECTS_GROUP = "Projects";
+
+// Searchable: type part of a name to narrow the list. With Topics on, the
+// menu has two groups: Scope, holding All projects (which only Topics
+// reads), then Projects, each with its kind where the list says it.
 function ProjectPicker({ projectId, onChange }) {
   const projects = useObserveProjectList();
   const topics = useTopicsTabEnabled();
   const options = useMemo(() => {
     const rows = projects.data ?? [];
-    return topics ? [{ value: null, label: "All projects" }, ...rows] : rows;
+    if (!topics) return rows;
+    return [
+      {
+        value: null,
+        label: "All projects",
+        meta: "Topics only",
+        group: SCOPE_GROUP,
+      },
+      ...rows.map((row) => ({
+        ...row,
+        meta: projectKindLabel(row.source),
+        group: PROJECTS_GROUP,
+      })),
+    ];
   }, [topics, projects.data]);
   // A project the list does not hold (still loading, or a bad link) shows
   // the placeholder instead of an out-of-range value.
@@ -472,13 +495,51 @@ function ProjectPicker({ projectId, onChange }) {
         option.value === selected.value
       }
       getOptionLabel={(option) => option.label}
+      groupBy={topics ? (option) => option.group : undefined}
       noOptionsText={
         projects.isError ? "Could not load projects" : "No matching project"
       }
       // Keyed by id: two projects may share a name.
       renderOption={({ key, ...props }, option) => (
         <li {...props} key={option.value ?? "all-projects"}>
-          {option.label}
+          <Box
+            component="span"
+            sx={{
+              display: "flex",
+              alignItems: "baseline",
+              gap: 1,
+              width: "100%",
+              minWidth: 0,
+            }}
+          >
+            <Box
+              component="span"
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {option.label}
+            </Box>
+            {/* Not part of the option's name: assistive tech reads the
+                project's name, as the picked value shows it. */}
+            {option.meta && (
+              <Box
+                component="span"
+                aria-hidden="true"
+                sx={{
+                  flexShrink: 0,
+                  typography: "s3",
+                  color: "text.tertiary",
+                }}
+              >
+                {option.meta}
+              </Box>
+            )}
+          </Box>
         </li>
       )}
       onChange={(_event, option) => {
@@ -572,13 +633,12 @@ InactiveScope.propTypes = {
 };
 
 // Keep the change link separate from Reports so each is independently
-// focusable. No fabricated count while changes are unavailable or loading.
+// focusable. It shows only with at least one change this week: nothing while
+// the count loads, cannot be read, or is zero.
 function ChangeBadge({ projectId }) {
   const { count } = useChangeCount(projectId);
-  const tip =
-    count > 0
-      ? `${count} ${count === 1 ? "change" : "changes"} this week`
-      : "What changed this week";
+  if (!(count > 0)) return null;
+  const tip = `${count} ${count === 1 ? "change" : "changes"} this week`;
   return (
     <CustomTooltip show describeChild arrow title={tip} placement="bottom">
       <Box
@@ -607,7 +667,7 @@ function ChangeBadge({ projectId }) {
           },
         }}
       >
-        {count > 0 ? `${count} new` : "Changes"}
+        {`${count} new`}
       </Box>
     </CustomTooltip>
   );
@@ -623,7 +683,7 @@ export default function HubFrame({
   children,
 }) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const fitButtonRef = useRef(null);
   const { enabled: whyEnabled } = useWhyExplainerFlag();
   const desktop = useMediaQuery("(min-width: 1040px)");
@@ -664,14 +724,16 @@ export default function HubFrame({
     (key) => {
       // Re-clicking the open tab would reset its URL (report, run, question);
       // from a page under the tab (a topic) it goes back to the tab, on the
-      // topic's lens.
+      // topic's lens, with the topic page's period and filters.
       const tabPath = hubPath(projectId, key);
       if (pathname.replace(/\/$/, "") === tabPath) return;
       const lens =
         key === HUB_TABS.TOPICS && pathname.startsWith(`${tabPath}/`)
           ? pathname.slice(tabPath.length + 1).split("/")[0]
           : null;
-      const to = lens ? `${tabPath}?${new URLSearchParams({ lens })}` : tabPath;
+      const to = lens
+        ? `${tabPath}?${topicsTabSearch(lens, search)}`
+        : tabPath;
       if (key !== activeTab) {
         trackEvent(Events.insightsHubTabChanged, {
           project_id: projectId ?? null,
@@ -681,7 +743,7 @@ export default function HubFrame({
       }
       navigate(to);
     },
-    [navigate, pathname, projectId, activeTab],
+    [navigate, pathname, search, projectId, activeTab],
   );
 
   const hasReports = tabs.includes(HUB_TABS.REPORTS);

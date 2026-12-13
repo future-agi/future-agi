@@ -23,6 +23,7 @@ import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import ScopeMenus from "../ScopeMenus";
+import { compareTip, compareValue } from "../CompareMenu";
 import {
   baselineWord,
   comparedMarkerId,
@@ -37,6 +38,7 @@ import {
   SCOPE_FILTERS,
   comparedExplanation,
   explanation,
+  noiseExplanation,
   scopedExplanation,
 } from "./whyFixtures";
 
@@ -124,7 +126,8 @@ async function settle(answer) {
   });
 }
 
-const compareButton = () => screen.getByRole("button", { name: "Compare" });
+// Named by what it compares now: "Compare When it started: Nov 25".
+const compareButton = () => screen.getByRole("button", { name: /^Compare / });
 
 beforeEach(() => {
   vi.mocked(axios.get).mockReset();
@@ -150,7 +153,7 @@ describe("Compare, before a release", () => {
     renderMenu();
     // Nothing is read until the menu opens.
     expect(axios.get).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    fireEvent.click(compareButton());
     const item = await screen.findByRole("menuitem", {
       name: /^Before v1\.4\.2/,
     });
@@ -188,7 +191,7 @@ describe("Compare, before a release", () => {
       data: { result: { markers: [] } },
     });
     renderMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    fireEvent.click(compareButton());
     expect(
       await screen.findByText("No releases in the last 30 days"),
     ).toBeInTheDocument();
@@ -199,7 +202,18 @@ describe("Compare, before a release", () => {
 
   it("is not offered to a viewer, who can't start an explanation", () => {
     renderMenu("Viewer");
-    expect(screen.getByRole("button", { name: "Compare" })).toBeDisabled();
+    expect(compareButton()).toBeDisabled();
+  });
+
+  it("names what it compares now, with the days either side on hover", async () => {
+    renderMenu();
+    const button = compareButton();
+    expect(button).toHaveAccessibleName("Compare When it started: Nov 25");
+    expect(button).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    fireEvent.mouseOver(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
   });
 
   it("offers the 10 newest past releases from one read", async () => {
@@ -395,6 +409,29 @@ describe("A saved comparison", () => {
       (source) => source.source !== "baseline",
     );
     expect(baselineWord(saved)).toBe("Before and after v1.4.2");
+  });
+});
+
+describe("What Compare names", () => {
+  it("names the first day after a change found in the series", () => {
+    expect(compareValue(explanation())).toBe("When it started: Nov 25");
+    expect(compareTip(explanation())).toBe(
+      "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
+  });
+
+  it("names the release a saved comparison was read around", () => {
+    expect(compareValue(comparedExplanation())).toBe("Before v1.4.2");
+    const unnamed = comparedExplanation();
+    unnamed.request.compare = { ...RELEASE_COMPARE, name: "" };
+    expect(compareValue(unnamed)).toBe("Before a release");
+  });
+
+  it("names the whole window, to its last day, when nothing moved", () => {
+    expect(compareValue(noiseExplanation())).toBe("Nov 18–Dec 1");
+    expect(compareTip(noiseExplanation())).toBe(
+      "The whole window, Nov 18–Dec 1",
+    );
   });
 });
 

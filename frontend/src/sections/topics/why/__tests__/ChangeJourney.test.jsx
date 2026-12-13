@@ -124,6 +124,45 @@ describe("Failure and recovery", () => {
     expect(screen.getByText("Change history")).toBeVisible();
     expect(screen.queryByText("What failed")).toBeNull();
   });
+  it("draws the toggles on the theme's tokens, the picked one on the selected tint", () => {
+    const theme = createTheme({ palette: palette("light") });
+    view([loss, gain]);
+    const picked = screen.getByRole("button", { name: "What failed" });
+    const other = screen.getByRole("button", {
+      name: "What changed at recovery",
+    });
+    expect(picked).toHaveAttribute("aria-pressed", "true");
+    expect(other).toHaveAttribute("aria-pressed", "false");
+    expect(picked).toHaveStyle({
+      backgroundColor: theme.palette.action.selected,
+      color: theme.palette.text.primary,
+    });
+    // Never the filled dark toggle.
+    expect(picked).not.toHaveStyle({
+      backgroundColor: theme.palette.text.primary,
+    });
+    fireEvent.click(other);
+    expect(other).toHaveAttribute("aria-pressed", "true");
+    expect(picked).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("writes the phase levels in the theme's title type, coloured by status", () => {
+    const theme = createTheme({ palette: palette("light") });
+    view([loss, gain]);
+    const title = screen.getByRole("heading", {
+      level: 3,
+      name: "Failure and recovery",
+    });
+    expect(title).toHaveClass("MuiTypography-m3");
+    const regression = screen.getByText("58%");
+    expect(regression).toHaveClass("MuiTypography-m1");
+    expect(regression).toHaveStyle({ color: theme.palette.status.danger.fg });
+    expect(screen.getByText("96%")).toHaveStyle({
+      color: theme.palette.status.success.fg,
+    });
+    expect(screen.getByText("98%")).toHaveClass("MuiTypography-m1");
+  });
+
   it("does not invent a change in older snapshots", () => {
     view([]);
     expect(screen.queryByRole("region")).toBeNull();

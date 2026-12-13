@@ -41,7 +41,7 @@ import EditDrawer from "./EditDrawer";
 import ExamplePanel from "./ExamplePanel";
 import Findings from "./Findings";
 import Highlights from "./Highlights";
-import MethodNote from "./MethodNote";
+import MethodNote, { MethodInfo } from "./MethodNote";
 import RerunDialog from "./RerunDialog";
 import RunProgress from "./RunProgress";
 import TrendCard from "./TrendCard";
@@ -58,6 +58,7 @@ import {
   useInsightsRun,
 } from "./insightsApi";
 import { buildSegments, resultTops } from "./insightsDistribution";
+import { normalizeFindings, verificationNote } from "./insightsFindings";
 import { formatCount, runOutcome, runReadAny } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
@@ -69,8 +70,8 @@ import { ErrorState, ToneChip } from "./parts";
 const CONTENT_WIDTH = 1180;
 
 // The report's name, renamed in place: click it (or the pencil), Enter saves,
-// Escape cancels.
-function InlineName({ config }) {
+// Escape cancels. `question`, when given, is the name's tooltip.
+function InlineName({ config, question }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
@@ -147,7 +148,10 @@ function InlineName({ config }) {
         component="h1"
         fontWeight={600}
         noWrap
-        title={canRun ? `${config.name} · click to rename` : config.name}
+        title={
+          question ||
+          (canRun ? `${config.name} · click to rename` : config.name)
+        }
         onClick={() => {
           if (!canRun) return;
           cancelled.current = false;
@@ -175,7 +179,10 @@ function InlineName({ config }) {
   );
 }
 
-InlineName.propTypes = { config: PropTypes.object.isRequired };
+InlineName.propTypes = {
+  config: PropTypes.object.isRequired,
+  question: PropTypes.string,
+};
 
 export function ReportHeader({
   config,
@@ -202,7 +209,17 @@ export function ReportHeader({
       justifyContent="space-between"
     >
       <Box sx={{ minWidth: 0, flex: 1 }}>
-        <InlineName key={config.name} config={config} />
+        {/* In the hub the report's question is its name's tooltip, not a
+            second heading over the findings. */}
+        <InlineName
+          key={config.name}
+          config={config}
+          question={
+            inHub
+              ? run?.settings?.question || config.question || undefined
+              : undefined
+          }
+        />
         <Stack
           direction="row"
           alignItems="center"
@@ -257,7 +274,8 @@ export function ReportHeader({
               </>
             )}
           </Typography>
-          {run && (
+          {/* In the hub the method is the ⓘ on the run's meta line. */}
+          {run && !inHub && (
             <Box
               component="button"
               type="button"
@@ -401,8 +419,54 @@ function ReportSkeleton() {
   );
 }
 
+// The run's meta line inside the hub: "108 sessions · 39 users · Oct 9–15",
+// the full line ("… sampled of 108 · 72 analysed …") as its tooltip, and the
+// method behind an ⓘ.
+function HubRunMeta({ run, config, meta, summary }) {
+  const shortened =
+    meta.length >= 4 && meta[0].includes(" sampled of ")
+      ? [meta[0].split(" sampled of ")[0], ...meta.slice(2)]
+      : meta;
+  const full = meta.join(" · ");
+  const short = shortened.join(" · ");
+  const count = normalizeFindings(summary).length;
+  const checks = count > 0 ? verificationNote(summary, count).text : undefined;
+  const line = (
+    <Typography
+      component="span"
+      data-testid="report-run-meta"
+      sx={{
+        typography: "s1",
+        color: "text.secondary",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      {short}
+    </Typography>
+  );
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.5}>
+      {short !== full ? (
+        <Tooltip describeChild arrow title={full}>
+          {line}
+        </Tooltip>
+      ) : (
+        line
+      )}
+      <MethodInfo run={run} config={config} checks={checks} />
+    </Stack>
+  );
+}
+
+HubRunMeta.propTypes = {
+  run: PropTypes.object.isRequired,
+  config: PropTypes.object.isRequired,
+  meta: PropTypes.arrayOf(PropTypes.string).isRequired,
+  summary: PropTypes.object,
+};
+
 /** A completed run: question, findings, changes, highlights, categories. */
-function ReportBody({
+export function ReportBody({
   config,
   run,
   lens,
@@ -411,22 +475,38 @@ function ReportBody({
   focus,
   singleRun,
 }) {
+  const { inHub } = useInsightsHub();
   const result = run.result || {};
   const meta = reportMetaParts(run, lens);
   const categories = result.categories || [];
   return (
     <Stack spacing={3.5}>
       <Box>
-        <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
-          {run.settings?.question || config.question}
-        </Typography>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ mt: 0.5, typography: "m3", fontVariantNumeric: "tabular-nums" }}
-        >
-          {meta.join(" · ")}
-        </Typography>
+        {inHub ? (
+          <HubRunMeta
+            run={run}
+            config={config}
+            meta={meta}
+            summary={result.summary}
+          />
+        ) : (
+          <>
+            <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
+              {run.settings?.question || config.question}
+            </Typography>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{
+                mt: 0.5,
+                typography: "m3",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {meta.join(" · ")}
+            </Typography>
+          </>
+        )}
         <Box sx={{ mt: 1.5 }}>
           {categories.length ? (
             <Findings summary={result.summary} />
@@ -468,12 +548,14 @@ function ReportBody({
           />
         </>
       )}
-      <MethodNote
-        run={run}
-        config={config}
-        open={methodOpen}
-        onToggle={() => onMethod((value) => !value)}
-      />
+      {!inHub && (
+        <MethodNote
+          run={run}
+          config={config}
+          open={methodOpen}
+          onToggle={() => onMethod((value) => !value)}
+        />
+      )}
     </Stack>
   );
 }

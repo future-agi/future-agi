@@ -497,25 +497,60 @@ describe("The verdict", () => {
     ["users", "Your users changed"],
     ["measurement", "How it's measured changed"],
     ["noise", "Normal ups and downs"],
-  ])("names the %s family above the headline", (family, word) => {
-    state.query = loaded(explanation({ family, result: { family } }));
-    renderPage();
-    const eyebrow = screen.getByTestId("why-family");
-    expect(eyebrow).toHaveTextContent(new RegExp(`^${word}$`));
-    expect(wordsIn(eyebrow)).toBeLessThanOrEqual(4);
-    // The eyebrow is not part of the headline.
-    expect(screen.getByRole("heading", { level: 3 })).not.toHaveTextContent(
-      word,
-    );
-  });
+  ])(
+    "puts no line above the headline for the %s family",
+    (family, word) => {
+      state.query = loaded(explanation({ family, result: { family } }));
+      renderPage();
+      expect(screen.queryByTestId("why-family")).toBeNull();
+      const answer = screen.getByRole("region", { name: "The answer" });
+      expect(answer).not.toHaveTextContent(word);
+      // The headline is the answer's first line.
+      expect(answer.firstElementChild).toContainElement(
+        screen.getByRole("heading", { level: 3 }),
+      );
+    },
+  );
 
-  it("has no eyebrow for a snapshot without a family", () => {
+  it("reads the headline alone for a snapshot without a family", () => {
     state.query = loaded(overlapExplanation());
     renderPage();
     expect(screen.queryByTestId("why-family")).toBeNull();
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
       /^Can't separate yet: 2 changes landed together$/,
     );
+  });
+
+  it("puts the answer's action and the ⋯ menu on the headline's row, and Share on the toolbar", () => {
+    state.promptVersion = {
+      data: {
+        id: "3f1c9a52-0000-4000-8000-000000000024",
+        template_version: "v2.4",
+        original_template: "9a0b1c2d-0000-4000-8000-000000000007",
+      },
+      isPending: false,
+      isError: false,
+    };
+    renderPage();
+    const answer = screen.getByRole("region", { name: "The answer" });
+    const actions = within(answer).getByTestId("why-hero-actions");
+    expect(
+      within(actions).getByRole("link", { name: "Open prompt" }),
+    ).toBeInTheDocument();
+    expect(
+      within(actions).getByRole("button", { name: "More actions" }),
+    ).toBeInTheDocument();
+    // Beside the headline and the strip, above the chart.
+    expect(
+      actions.compareDocumentPosition(
+        screen.getByRole("img", { name: /^The number over time/ }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(answer).queryByRole("button", { name: "Share" })).toBeNull();
+    const toolbar = screen.getByTestId("why-scope-scope").parentElement;
+    expect(
+      within(toolbar).getByRole("button", { name: "Share" }),
+    ).toBeInTheDocument();
   });
 
   it("asks the question as the page's section heading, under the workspace title", () => {
@@ -529,7 +564,7 @@ describe("The verdict", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("why-delta")).toHaveTextContent("61%↓31 points");
     expect(
-      screen.getByRole("link", { name: "Back to Changes" }),
+      screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
   });
 
@@ -554,19 +589,24 @@ describe("The verdict", () => {
     expect(screen.queryByTestId("why-scope-recovered")).toBeNull();
   });
 
-  it("shows the days before and after the change as two chips, ending on the window's last day", () => {
+  it("names the day it started on Compare, and the days either side in its tooltip", async () => {
     renderPage();
-    expect(screen.getByTestId("why-scope-before")).toHaveTextContent(
-      /^Before Nov 18–24$/,
-    );
     // From the first full day after the change.
-    expect(screen.getByTestId("why-scope-after")).toHaveTextContent(
-      /^After Nov 25–Dec 1$/,
-    );
+    const compare = screen.getByRole("button", {
+      name: "Compare When it started: Nov 25",
+    });
+    expect(compare).toHaveAttribute("data-testid", "why-scope-compare");
+    // The days are no longer chips of their own.
+    expect(screen.queryByTestId("why-scope-before")).toBeNull();
+    expect(screen.queryByTestId("why-scope-after")).toBeNull();
     expect(screen.queryByTestId("why-scope-window")).toBeNull();
+    fireEvent.mouseOver(compare);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
   });
 
-  it("keeps an after side whose window ends mid-day on that day", () => {
+  it("keeps an after side whose window ends mid-day on that day", async () => {
     state.query = loaded(
       explanation({
         request: {
@@ -580,39 +620,41 @@ describe("The verdict", () => {
       }),
     );
     renderPage();
-    expect(screen.getByTestId("why-scope-after")).toHaveTextContent(
-      /^After Nov 25–Dec 1$/,
-    );
-  });
-
-  it("says when it changed in the after chip's tooltip", async () => {
-    renderPage();
-    // Focusable, so the keyboard reaches the same text.
-    expect(screen.getByTestId("why-scope-after")).toHaveAttribute(
-      "tabindex",
-      "0",
-    );
-    fireEvent.mouseOver(screen.getByTestId("why-scope-after"));
+    fireEvent.mouseOver(screen.getByTestId("why-scope-compare"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Changed Nov 24, 22:00 UTC",
+      "After Nov 25–Dec 1",
     );
   });
 
-  it("shows the whole window, its last day not the exclusive end, when nothing moved", () => {
+  it("names the whole window, its last day not the exclusive end, when nothing moved", () => {
     state.query = loaded(noiseExplanation());
     renderPage();
-    expect(screen.getByTestId("why-scope-window")).toHaveTextContent(
-      /^Nov 18–Dec 1$/,
+    expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
+      /^Compare Nov 18–Dec 1$/,
     );
-    expect(screen.queryByTestId("why-scope-before")).toBeNull();
-    expect(screen.queryByTestId("why-scope-after")).toBeNull();
+  });
+
+  it("labels Measure, Scope and Compare in one row, in that order", () => {
+    renderPage();
+    const measure = screen.getByTestId("why-scope-measure");
+    const scope = screen.getByTestId("why-scope-scope");
+    const compare = screen.getByTestId("why-scope-compare");
+    expect(measure).toHaveTextContent(/^Measure Task completion$/);
+    expect(scope).toHaveTextContent(/^Scope Whole project$/);
+    expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(
+      measure.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      scope.compareDocumentPosition(compare) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("writes when the numbers are from as small text, not as a chip", () => {
     renderPage();
     const note = screen.getByTestId("why-scope-snapshot");
     expect(note.closest(".MuiChip-root")).toBeNull();
-    expect(screen.getByTestId("why-scope-before")).toHaveClass("MuiChip-root");
+    expect(note.closest("button")).toBeNull();
   });
 
   it("shows the level before and after, and both windows, on the delta's hover", async () => {
@@ -708,7 +750,7 @@ describe("The verdict", () => {
   it("scopes an Ask answer's share to its run's answered rows", () => {
     const view = renderPage();
     expect(screen.getByTestId("why-scope-scope")).toHaveTextContent(
-      /^Whole project$/,
+      /^Scope Whole project$/,
     );
     view.unmount();
     const ask = {
@@ -730,7 +772,7 @@ describe("The verdict", () => {
     );
     renderPage();
     expect(screen.getByTestId("why-scope-scope")).toHaveTextContent(
-      /^Ask run's answered rows$/,
+      /^Scope Ask run's answered rows$/,
     );
   });
 });
@@ -1144,9 +1186,19 @@ describe("Release markers", () => {
     expect(screen.queryByTestId("why-chip-popover")).toBeNull();
   });
 
-  it("offers Compare next to the window", () => {
+  it("offers Compare after the scope", () => {
     renderPage();
-    expect(screen.getByRole("button", { name: "Compare" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Compare When it started: Nov 25" }),
+    ).toBeEnabled();
+  });
+
+  it("names the release a saved comparison was read around on Compare", () => {
+    state.query = loaded(comparedExplanation());
+    renderPage();
+    expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
+      /^Compare Before v1\.4\.2$/,
+    );
   });
 
   it("says what a comparison around a release was read against", () => {
@@ -1230,7 +1282,7 @@ describe("The scope", () => {
   it("says Whole project for a question about the whole project", () => {
     renderPage();
     expect(screen.getByTestId("why-scope-scope")).toHaveTextContent(
-      /^Whole project$/,
+      /^Scope Whole project$/,
     );
     expect(screen.queryByTestId("why-scope-filter-0")).toBeNull();
     expect(screen.queryByTestId("why-scope-unfiltered")).toBeNull();
@@ -1319,11 +1371,98 @@ const overlapExplanation = (result = {}) =>
     },
   });
 
+// A topic's resolution rate, as "Why it dropped" on Topics saves it.
+const topicExplanation = (metric = {}) => {
+  const base = explanation();
+  const topic = {
+    type: "topic_measure",
+    id: "resolution_rate",
+    topic_id: "refund-status",
+    lens: "want",
+    name: "Refund status",
+    ...metric,
+  };
+  return explanation({
+    metric: topic,
+    label: "Resolution rate",
+    request: { ...base.request, metric: topic, label: "Resolution rate" },
+  });
+};
+
+const crumbs = () => {
+  const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+  return within(nav)
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+};
+
 describe("The breadcrumb", () => {
+  it("starts at Insights and names the project's changes, with the question under it", () => {
+    renderPage();
+    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(crumbs()).toEqual(["Insights", "What changed this week"]);
+    expect(within(nav).getByRole("link", { name: "Insights" })).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.overview("p1"),
+    );
+    const changes = within(nav).getByRole("link", {
+      name: "What changed this week",
+    });
+    expect(changes).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.whyList("p1"),
+    );
+    // Plain crumbs: no arrow, and the question is its own row, not a crumb.
+    expect(nav.querySelector("svg")).toBeNull();
+    expect(within(nav).queryByRole("heading")).toBeNull();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Why did Task completion drop from 92% to 61%?",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.click(changes);
+    expect(screen.getByText("changes page")).toBeInTheDocument();
+  });
+
+  it("names a topic's explanation by its topic and opens the live topic over the same days", () => {
+    state.query = loaded(topicExplanation());
+    renderPage();
+    expect(crumbs()).toEqual(["Insights", "Refund status"]);
+    const href = screen
+      .getByRole("link", { name: "Refund status" })
+      .getAttribute("href");
+    const target = new window.URL(href, "http://localhost");
+    expect(target.pathname).toBe(
+      paths.dashboard.insightsHub.topic("p1", "want", "refund-status"),
+    );
+    // The topic page reads a live topic only with source=live.
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      source: "live",
+      measure: "resolution_rate",
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+    });
+    expect(
+      screen.queryByRole("link", { name: "What changed this week" }),
+    ).toBeNull();
+  });
+
+  it("keeps a report sample's topic crumb on its saved run", () => {
+    state.query = loaded(topicExplanation({ run_id: "r1" }));
+    renderPage();
+    expect(
+      screen.getByRole("link", { name: "Refund status" }),
+    ).toHaveAttribute(
+      "href",
+      `${paths.dashboard.insightsHub.topic("p1", "want", "refund-status")}?run=r1`,
+    );
+  });
+
   it("returns a weekly card to its project list and shows a compact question", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     expect(
-      screen.getByRole("link", { name: "Back to What changed this week" }),
+      screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
     const question = screen.getByRole("heading", { level: 2 });
     expect(question).toHaveTextContent(/^Why did Task completion drop\?$/);
@@ -1332,55 +1471,62 @@ describe("The breadcrumb", () => {
     );
   });
 
-  it("goes back to Changes by default, with the question as the current crumb", () => {
-    renderPage();
-    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    const back = within(nav).getByRole("link", { name: "Back to Changes" });
-    expect(back).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
-    expect(back).toHaveTextContent(/^Changes$/);
-    expect(
-      within(nav).getByRole("heading", {
-        level: 2,
-        name: "Why did Task completion drop from 92% to 61%?",
-      }),
-    ).toBeInTheDocument();
-    expect(within(nav).getAllByRole("link")).toHaveLength(1);
-    fireEvent.click(back);
-    expect(screen.getByText("changes page")).toBeInTheDocument();
-  });
-
-  it("goes back to the screen that opened it (ask)", () => {
+  it("starts at the screen that opened it (ask)", () => {
     renderPage({ pathname: URL, state: { from: "ask" } });
-    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    const back = within(nav).getByRole("link", { name: "Back to Ask" });
+    expect(crumbs()).toEqual(["Ask", "What changed this week"]);
+    const back = screen.getByRole("link", { name: "Ask" });
     expect(back).toHaveAttribute("href", "/dashboard/insights/p1/ask");
-    expect(back).toHaveTextContent(/^Ask$/);
-    expect(screen.queryByRole("link", { name: "Back to Changes" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
     fireEvent.click(back);
     expect(screen.getByText("ask tab page")).toBeInTheDocument();
   });
 
   it.each(["list", "reports", "constructor"])(
-    "goes back to Changes from a screen it has no crumb for (%s)",
+    "starts at Insights from a screen it has no crumb for (%s)",
     (from) => {
       renderPage({ pathname: URL, state: { from } });
-      const back = screen.getByRole("link", { name: "Back to Changes" });
-      expect(back).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
-      expect(back).toHaveTextContent(/^Changes$/);
-      fireEvent.click(back);
-      expect(screen.getByText("changes page")).toBeInTheDocument();
+      expect(crumbs()).toEqual(["Insights", "What changed this week"]);
+      const changes = screen.getByRole("link", {
+        name: "What changed this week",
+      });
+      expect(changes).toHaveAttribute(
+        "href",
+        "/dashboard/insights/p1/reports/why",
+      );
     },
   );
 
   it("returns to the standalone overview when opened from Topics", () => {
+    state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "topics" } });
-    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    const back = within(nav).getByRole("link", { name: "Back to Topics" });
-    expect(back).toHaveAttribute("href", paths.dashboard.insightsHub.overview("p1"));
-    expect(back).toHaveTextContent(/^Topics$/);
-    expect(screen.queryByRole("link", { name: "Back to Changes" })).toBeNull();
+    expect(crumbs()).toEqual(["Topics", "Refund status"]);
+    const back = screen.getByRole("link", { name: "Topics" });
+    expect(back).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.overview("p1"),
+    );
     fireEvent.click(back);
     expect(screen.getByText("topics overview")).toBeInTheDocument();
+  });
+
+  it("goes back to Observe from its graph, in history", () => {
+    renderPage({
+      pathname: URL,
+      state: { from: "observe-graph", sourceProjectId: "p1" },
+    });
+    expect(crumbs()).toEqual(["Observe", "What changed this week"]);
+    const back = screen.getByRole("link", { name: "Back to Observe" });
+    expect(back).toHaveTextContent(/^Observe$/);
+    expect(back).toHaveAttribute("href", paths.dashboard.observe);
+  });
+
+  it("starts at Insights when Observe's graph was for another project", () => {
+    renderPage({
+      pathname: URL,
+      state: { from: "observe-graph", sourceProjectId: "p9" },
+    });
+    expect(crumbs()).toEqual(["Insights", "What changed this week"]);
+    expect(screen.queryByRole("link", { name: "Back to Observe" })).toBeNull();
   });
 
   it("keeps the way back when it moves to the explanation's own project", () => {
@@ -1388,9 +1534,49 @@ describe("The breadcrumb", () => {
       pathname: "/dashboard/insights/p2/reports/why/e1",
       state: { from: "ask" },
     });
-    expect(screen.getByRole("link", { name: "Back to Ask" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
       "href",
       "/dashboard/insights/p1/ask",
+    );
+  });
+});
+
+describe("A topic's toolbar", () => {
+  it("shows Measure, Scope and Compare as set, with no menu that would lose the topic", async () => {
+    state.query = loaded(topicExplanation());
+    renderPage();
+    expect(screen.getByTestId("why-scope-measure")).toHaveTextContent(
+      /^Measure Resolution rate$/,
+    );
+    expect(screen.getByTestId("why-scope-scope")).toHaveTextContent(
+      /^Scope Refund status$/,
+    );
+    const compare = screen.getByTestId("why-scope-compare");
+    expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    // Set by the explanation: none of the three opens a menu.
+    for (const id of [
+      "why-scope-measure",
+      "why-scope-scope",
+      "why-scope-compare",
+    ]) {
+      const control = screen.getByTestId(id);
+      expect(control.tagName).not.toBe("BUTTON");
+      expect(control).not.toHaveAttribute("aria-haspopup");
+      expect(control).toHaveAttribute("tabindex", "0");
+    }
+    expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
+    fireEvent.mouseOver(compare);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Before Nov 18–24 · After Nov 25–Dec 1",
+    );
+  });
+
+  it("says in Scope's tooltip which sessions the topic counts", async () => {
+    state.query = loaded(topicExplanation());
+    renderPage();
+    fireEvent.mouseOver(screen.getByTestId("why-scope-scope"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Live topic$/,
     );
   });
 });
@@ -2108,7 +2294,7 @@ describe("States", () => {
   it("moves a link with another project to the explanation's own project", () => {
     renderPage("/dashboard/insights/p2/reports/why/e1");
     expect(
-      screen.getByRole("link", { name: "Back to Changes" }),
+      screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
     const views = vi
       .mocked(trackEvent)

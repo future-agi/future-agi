@@ -25,6 +25,7 @@ import {
   Skeleton,
   Stack,
   Tab,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
@@ -61,6 +62,8 @@ import {
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import { formatShare } from "./viz/askAnswers";
+import { InfoTip } from "./viz/vizParts";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -84,6 +87,7 @@ import { RERUNNABLE_STATES, SUMMARY_POLL_MS, isNotFound } from "./useAskRun";
 import {
   GRID_LINK_MAX,
   answerGridLink,
+  hubAskLink,
   rowsGridLink,
   sourceViewLink,
   sourceViewTitle,
@@ -131,6 +135,10 @@ const cancelWords = (answers) =>
   answers
     ? `Stop this run? The ${answers.toLocaleString()} ${answers === 1 ? "answer" : "answers"} so far ${answers === 1 ? "is" : "are"} kept; it can't be resumed.`
     : "Stop this run? Nothing has been answered yet, and it can't be resumed.";
+
+// How a user question's answers are counted.
+const USERS_VOTE_WORDS =
+  "Each user counts once, with the most common answer across their answered sessions. Ties use the latest session among the tied answers and count as low-confidence. Unanswered sessions do not vote. Users wait while sessions are pending; a cancelled run uses only the sessions already answered. Confidence is the mean for sessions with the winning answer, scaled by its share of the sessions when tied.";
 
 // "2 of 49 sessions done with both questions": with several questions a row
 // is done once each has its answer, so the progress says so beside the
@@ -340,6 +348,136 @@ function QuestionTabLabel({ label }) {
 }
 
 QuestionTabLabel.propTypes = { label: PropTypes.string.isRequired };
+
+// One big number and its word: "708 Yes".
+function BigNumber({ value, label }) {
+  return (
+    <Box
+      component="span"
+      sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}
+    >
+      <Typography
+        component="span"
+        variant="l3"
+        sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+      >
+        {value.toLocaleString()}
+      </Typography>{" "}
+      <Typography component="span" variant="s1" color="text.secondary">
+        {label}
+      </Typography>
+    </Box>
+  );
+}
+
+BigNumber.propTypes = {
+  value: PropTypes.number.isRequired,
+  label: PropTypes.string.isRequired,
+};
+
+/**
+ * Inside the hub the answers read as big numbers, "708 Yes  292 No  incl. 21
+ * unsure": a Yes/No question counts each answer, a Categories question the
+ * rows answered (each answer's count in its tooltip). Unsure answers are
+ * already in those counts. What the numbers mean sits in the ⓘ (`detail`,
+ * one line each), not in lines under them.
+ */
+function HubAnswerNumbers({ question, split, unsure, detail }) {
+  const yesNo = question.answerType !== ANSWER_TYPES.CATEGORY;
+  const countOf = new Map(
+    split.labels.map((entry) => [entry.label, entry.count]),
+  );
+  // Both answers of a Yes/No question, even one nobody gave; a label the
+  // question no longer lists still shows when it was given.
+  const labels = yesNo
+    ? [
+        ...new Set([
+          ...(question.labels || []),
+          ...split.labels.map((entry) => entry.label),
+        ]),
+      ]
+    : [];
+  return (
+    <Stack
+      direction="row"
+      alignItems="baseline"
+      flexWrap="wrap"
+      useFlexGap
+      columnGap={2.5}
+      rowGap={0.5}
+      role="group"
+      aria-label="Answer summary"
+    >
+      {yesNo ? (
+        labels.map((label) => (
+          <BigNumber
+            key={label}
+            value={countOf.get(label) || 0}
+            label={answerText(label)}
+          />
+        ))
+      ) : (
+        <Tooltip
+          arrow
+          describeChild
+          title={split.labels
+            .map(
+              (entry) =>
+                `${entry.count.toLocaleString()} ${answerText(entry.label)}`,
+            )
+            .join(" · ")}
+        >
+          <Box component="span" tabIndex={0} sx={{ cursor: "help" }}>
+            <BigNumber value={split.answered} label="answered" />
+          </Box>
+        </Tooltip>
+      )}
+      {unsure > 0 && (
+        <Tooltip
+          arrow
+          describeChild
+          title="Already in the counts · confidence below 60%"
+        >
+          <Typography
+            component="span"
+            variant="s1"
+            color="text.secondary"
+            tabIndex={0}
+            sx={{
+              cursor: "help",
+              borderBottom: "1px dotted",
+              borderColor: "text.disabled",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            incl. {unsure.toLocaleString()} unsure
+          </Typography>
+        </Tooltip>
+      )}
+      {detail.length > 0 && (
+        <Box component="span" sx={{ alignSelf: "center", display: "flex" }}>
+          <InfoTip
+            name="About these numbers"
+            tip={
+              <Stack spacing={0.5}>
+                {detail.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </Stack>
+            }
+          />
+        </Box>
+      )}
+    </Stack>
+  );
+}
+
+HubAnswerNumbers.propTypes = {
+  question: PropTypes.object.isRequired,
+  split: PropTypes.object.isRequired,
+  unsure: PropTypes.number.isRequired,
+  detail: PropTypes.arrayOf(PropTypes.string).isRequired,
+};
 
 // Pause, resume, stop and retry the failed rows of a run. A stopped run is
 // over: it is asked again (Run again), not resumed or retried, so Stop asks
@@ -858,6 +996,23 @@ export default function AskRunView({
           run.total === 1 ? meta.noun : meta.plural
         } answered${live || PAUSED_STATES.has(run.status) ? " so far" : ""}.`
       : null;
+  // Inside the hub the numbers stand alone; what they mean sits in their ⓘ:
+  // each answer's share, which question they count, and how a user's answer
+  // is decided.
+  const numbersDetail =
+    inHub && split
+      ? [
+          split.answered > 0 &&
+            `${split.labels
+              .map(
+                (entry) =>
+                  `${formatShare(entry.share)} ${answerText(entry.label)}`,
+              )
+              .join(" · ")} · ${split.answered.toLocaleString()} answered`,
+          countsFor,
+          unit === "users" && USERS_VOTE_WORDS,
+        ].filter(Boolean)
+      : [];
   // Inside the hub the answer type is a chip at the start of the meta line.
   const answerTypeChip =
     inHub && question
@@ -1241,16 +1396,23 @@ export default function AskRunView({
     <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
       <Stack spacing={2.5}>
         <Box>
+          {/* Inside the hub the way back stays in the hub: a new question on
+              its Ask tab. On Observe it is the view the rows came from. */}
           <Link
             component={RouterLink}
-            to={sourceViewLink(projectId, unit)}
+            to={
+              inHub
+                ? hubAskLink(projectId, unit)
+                : sourceViewLink(projectId, unit)
+            }
+            title={inHub ? "Back to a new question" : undefined}
             underline="hover"
             color="text.secondary"
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             <Iconify icon="solar:arrow-left-linear" width={16} />
-            {sourceViewTitle(unit)}
+            {inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
           <Stack
             direction="row"
@@ -1432,7 +1594,19 @@ export default function AskRunView({
           )}
         </Box>
 
-        {answerHeadline.length > 0 && !failedBeforeAnswering && (
+        {answerHeadline.length > 0 &&
+          !failedBeforeAnswering &&
+          inHub &&
+          question &&
+          split && (
+            <HubAnswerNumbers
+              question={question}
+              split={split}
+              unsure={lowConfidence}
+              detail={numbersDetail}
+            />
+          )}
+        {answerHeadline.length > 0 && !failedBeforeAnswering && !inHub && (
           <Box>
             <Typography variant="h5" component="p" aria-label="Answer summary">
               {answerHeadline.join(" · ")}
@@ -1454,13 +1628,7 @@ export default function AskRunView({
             )}
             {unit === "users" && (
               <Typography variant="body2" color="text.secondary">
-                Each user counts once, with the most common answer across their
-                answered sessions. Ties use the latest session among the tied
-                answers and count as low-confidence. Unanswered sessions do not
-                vote. Users wait while sessions are pending; a cancelled run
-                uses only the sessions already answered. Confidence is the mean
-                for sessions with the winning answer, scaled by its share of the
-                sessions when tied.
+                {USERS_VOTE_WORDS}
               </Typography>
             )}
           </Box>

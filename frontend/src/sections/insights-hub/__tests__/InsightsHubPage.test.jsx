@@ -749,10 +749,64 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     ]);
   });
 
-  it("gives voice projects no Topics tab", () => {
+  it("gives voice projects Topics and Ask, opening on Topics, with no Reports", () => {
     setTopicsTabOverride(true);
     state.details.p1 = loaded("simulator");
-    renderHub("/dashboard/insights/p1/topics");
+    renderHub("/dashboard/insights/p1");
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+    expect(state.mounted).toEqual(["topics"]);
+    const tabs = within(tabRow()).getAllByRole("button");
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Topics",
+      "Ask",
+    ]);
+  });
+
+  it("sends a voice project's Reports link to its Topics", () => {
+    setTopicsTabOverride(true);
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/reports?report=r1");
+    expect(location()).toBe("/dashboard/insights/p1/topics?report=r1");
+  });
+
+  it("carries a topic page's period and filters back through the Topics tab", () => {
+    setTopicsTabOverride(true);
+    const search = new URLSearchParams({
+      source: "live",
+      measure: "resolution_rate",
+      start: "2026-12-01T00:00:00.000Z",
+      end: "2026-12-08T00:00:00.000Z",
+      compare: "prev7",
+      cohort: "c1",
+    });
+    renderHub(`/dashboard/insights/p1/topics/want/t1?${search}`);
+    expect(state.mounted).toEqual(["topic"]);
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe(
+      "/dashboard/insights/p1/topics?lens=want&days=7&cohort=c1",
+    );
+    expect(state.mounted).toEqual(["topic", "topics"]);
+  });
+
+  it("keeps a topic page's ?days, and leaves out a period Topics does not offer", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics/want/t1?days=14");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics?lens=want&days=14");
+    cleanup();
+    const odd = new URLSearchParams({
+      start: "2026-12-01T00:00:00.000Z",
+      end: "2026-12-04T00:00:00.000Z",
+    });
+    renderHub(`/dashboard/insights/p1/topics/want/t1?${odd}`);
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics?lens=want");
+  });
+
+  it("does not carry a topic page's filters to another tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics/want/t1?cohort=c1&days=7");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
   });
 
@@ -970,15 +1024,21 @@ describe("the hub's How they fit together popover", () => {
     await waitFor(() => expect(infoButton()).toHaveFocus());
   });
 
-  it("shows only Ask, with no hand-offs, for a voice project", () => {
+  it("shows Topics and Ask, with only their hand-off, for a voice project", () => {
     setTopicsTabOverride(true);
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1/ask");
     fireEvent.click(infoButton());
     const dialog = fit();
     expect(linksIn(dialog)).toEqual([
+      ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
     ]);
-    expect(within(dialog).queryByRole("list", { name: "Hand-offs" })).toBeNull();
+    const handOffs = within(
+      within(dialog).getByRole("list", { name: "Hand-offs" }),
+    ).getAllByRole("listitem");
+    expect(handOffs).toHaveLength(1);
+    expect(handOffs[0]).toHaveTextContent("Topics to Ask");
+    expect(handOffs[0]).toHaveTextContent("Check one thing");
   });
 });

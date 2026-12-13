@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import ChangeMarkers, {
   MAX_MARKERS,
+  allChanges,
   changeMarkers,
   placeLabels,
 } from "../ChangeMarkers";
@@ -312,6 +313,31 @@ describe("placeLabels", () => {
     expect(main.maxWidth).toBe(10);
   });
 
+  it("keeps labels clear of a limit short of the plot's right edge", () => {
+    // Room for the label right of its dot on the plot, but not before the
+    // limit: it turns to the left.
+    const [edge] = placeLabels([marker("edge", 0.9, "Routing", true)], {
+      ...PLOT,
+      limit: 640,
+    });
+    expect(edge.onLeft).toBe(true);
+    // A dot whose label fits nowhere before the limit is left out.
+    const placed = placeLabels(
+      [
+        marker("cause", 0.5, "Prompt v2.4", true),
+        marker("late", 0.97, "Routing"),
+      ],
+      { ...PLOT, limit: 600 },
+    );
+    expect(placed.map((m) => m.key)).toEqual(["cause"]);
+    // No limit: the plot's own edge, as before.
+    const [free] = placeLabels([marker("edge", 0.9, "Routing", true)], {
+      ...PLOT,
+      limit: null,
+    });
+    expect(free.onLeft).toBe(false);
+  });
+
   it("places dots on the plot's edges", () => {
     const [last] = placeLabels([marker("cause", 1, "Prompt v2.4", true)], PLOT);
     expect(last.onLeft).toBe(true);
@@ -444,5 +470,94 @@ describe("ChangeMarkers", () => {
     }).result;
     renderMarkers(noOnset);
     expect(screen.queryByTestId("why-change-markers")).toBeNull();
+    expect(screen.queryByTestId("why-all-changes")).toBeNull();
+  });
+});
+
+describe("All changes", () => {
+  // Five changes: the fixture's two and three more, one far from the onset.
+  const many = () =>
+    withEvents([
+      change("kb:1", "kb", "2026-11-19T00:00:00+00:00", "Docs index"),
+      change("tool:1", "tool", "2026-11-25T08:00:00+00:00", "Refund tool"),
+      change("eval:1", "eval", "2026-11-23T12:00:00+00:00", "Tone v4"),
+    ]);
+
+  it("lists every change in the order they landed, with what the run found", () => {
+    const changes = allChanges(many());
+    expect(changes.map((c) => c.label)).toEqual([
+      "Docs index",
+      "Tone v4",
+      "Prompt v2.4",
+      "Refund tool",
+      "claude-haiku-5-5",
+    ]);
+    const prompt = changes.find((c) => c.id === PROMPT_EVENT);
+    expect(prompt).toMatchObject({
+      kind: "prompt",
+      day: "Nov 24",
+      when: "Nov 24, 22:10 UTC",
+      state: "Cause",
+    });
+    expect(changes.find((c) => c.id === MODEL_EVENT).state).toBe("Not it");
+    // A change the strip names nothing about.
+    expect(changes.find((c) => c.id === "kb:1").state).toBe("");
+    // A change with no time is left out.
+    expect(
+      allChanges(withEvents([change("x:1", "kb", "not a time", "Broken")])).map(
+        (c) => c.id,
+      ),
+    ).not.toContain("x:1");
+  });
+
+  it("counts every change at the row's right end, not only the dots", () => {
+    renderMarkers(many());
+    const row = screen.getByTestId("why-change-markers");
+    expect(
+      within(row).getAllByTestId("why-change-marker").length,
+    ).toBeLessThanOrEqual(MAX_MARKERS);
+    const button = within(row).getByRole("button", {
+      name: "All changes (5)",
+    });
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("opens the list, each change with its lane, day and what the run found", () => {
+    renderMarkers(many());
+    fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
+    const dialog = screen.getByRole("dialog", { name: "All changes" });
+    const rows = within(dialog).getAllByTestId("why-all-changes-row");
+    expect(rows).toHaveLength(5);
+    expect(rows[2]).toHaveTextContent("Prompt v2.4");
+    expect(rows[2]).toHaveTextContent("Prompt · Cause");
+    expect(rows[2]).toHaveTextContent("Nov 24");
+    expect(rows[0]).toHaveTextContent("Docs index");
+    expect(rows[0]).toHaveTextContent(/^Docs indexKBNov 19$/);
+  });
+
+  it("goes to a change's cause row from the list, and closes it", () => {
+    const scrollIntoView = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-cause-row");
+    row.setAttribute("data-event", PROMPT_EVENT);
+    row.scrollIntoView = scrollIntoView;
+    document.body.appendChild(row);
+    try {
+      renderMarkers(many());
+      fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
+      const dialog = screen.getByRole("dialog", { name: "All changes" });
+      // Only the change with a row on the page is a button.
+      const buttons = within(dialog).getAllByRole("button");
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0]).toHaveTextContent("Prompt v2.4");
+      fireEvent.click(buttons[0]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByRole("button", { name: "All changes (5)" }),
+      ).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      row.remove();
+    }
   });
 });

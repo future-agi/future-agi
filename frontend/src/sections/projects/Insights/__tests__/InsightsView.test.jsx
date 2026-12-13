@@ -801,13 +801,12 @@ describe("InsightsView", () => {
     renderAt(`?report=${CONFIG_ID}`, { hub: true });
     const rail = within(screen.getByRole("navigation", { name: "Reports" }));
     expect(rail.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
-    const ask = await rail.findByRole("link", {
-      name: "Ask a yes/no or category question for every session",
-    });
-    expect(ask).toHaveAttribute(
-      "href",
-      `/dashboard/insights/${PROJECT}/ask?new=1&unit=sessions`,
-    );
+    expect(await rail.findByText("Start from a template")).toBeInTheDocument();
+    expect(
+      rail.queryByRole("link", {
+        name: "Ask a yes/no or category question for every session",
+      }),
+    ).toBeNull();
     fireEvent.click(rail.getByRole("button", { name: "Hide reports" }));
     expect(globalThis.localStorage.getItem("hub-insights-rail-collapsed")).toBe(
       "1",

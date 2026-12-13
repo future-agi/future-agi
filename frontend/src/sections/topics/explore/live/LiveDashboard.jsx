@@ -13,7 +13,6 @@ import {
   Alert,
   Box,
   Button,
-  IconButton,
   LinearProgress,
   Skeleton,
   Stack,
@@ -75,110 +74,110 @@ const loading = (
 const fields = (config) => config.lenses?.some((l) => l.map_only);
 const selected = (list, id) => list.find((i) => i.id === id) ?? list[0];
 const asNumber = (n) => (Number.isFinite(n) ? formatCount(n) : "–");
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+// "508", "9,870", "184k", "1.2m": exact below 10,000, short above it.
+const compactCount = (n) => {
+  if (!Number.isFinite(n)) return "–";
+  if (Math.abs(n) < 10000) return formatCount(n);
+  return COMPACT.format(n).toLowerCase();
+};
 
-function Status({
-  config,
-  onSettings,
-  canWrite,
-  onRefresh,
-  onReview,
-  onReport,
-}) {
+// The one line of status on the toolbar: a coloured dot and the sessions
+// sorted in the last 7 days ("● 184k sessions"). Sorting and paused keep a
+// state word, since a viewer sees no other sign of them. The detail (how
+// many of all sessions, when, coverage, Basic) sits in the tooltip.
+function statusText(config) {
+  const words = unitWords(config);
+  const { sessions_sorted: sorted } = config.coverage ?? {};
+  const { done = 0, total: scheduled } = config.backfill ?? {};
+  if (config.status === "backfilling")
+    return `Sorting · ${asNumber(done)}${scheduled ? ` of ${asNumber(scheduled)}` : ""} ${words.many}`;
+  const count = Number.isFinite(sorted)
+    ? `${compactCount(sorted)} ${sorted === 1 ? words.one : words.many}`
+    : null;
+  if (config.status === "paused_credits")
+    return count ? `Paused · ${count}` : "Paused";
+  return count ?? "Live";
+}
+
+function statusDetail(config) {
   const words = unitWords(config);
   const {
     sessions_sorted: sorted,
     sessions_total: total,
     last_sorted_at: at,
   } = config.coverage ?? {};
+  const state =
+    config.status === "paused_credits"
+      ? "Paused · monthly credit limit"
+      : config.status === "backfilling"
+        ? "Sorting"
+        : "Live";
+  return [
+    state,
+    Number.isFinite(sorted)
+      ? `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} sorted in the last 7 days`
+      : "Coverage pending",
+    at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
+    config.coverage_rate < 1 &&
+      `${formatPercent(config.coverage_rate)} coverage`,
+    config.reading_mode === "basic" && "Basic: grouping without model calls",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function StatusItem({ config }) {
+  const backfill = config.status === "backfilling";
+  const paused = config.status === "paused_credits";
+  return (
+    <Tooltip title={statusDetail(config)} describeChild arrow>
+      <Stack
+        direction="row"
+        gap={0.75}
+        alignItems="center"
+        tabIndex={0}
+        data-testid="topics-status"
+        sx={{ flexShrink: 0, mr: 0.5 }}
+      >
+        <Box
+          aria-hidden="true"
+          sx={{
+            height: 7,
+            width: 7,
+            borderRadius: "50%",
+            flexShrink: 0,
+            bgcolor: paused
+              ? "warning.main"
+              : backfill
+                ? "info.main"
+                : "success.main",
+          }}
+        />
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          role="status"
+          sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
+        >
+          {statusText(config)}
+        </Typography>
+      </Stack>
+    </Tooltip>
+  );
+}
+StatusItem.propTypes = { config: PropTypes.object.isRequired };
+
+// Sorting progress and the paused notice, under the toolbar.
+function StatusNotices({ config, canWrite, onSettings }) {
   const backfill = config.status === "backfilling";
   const paused = config.status === "paused_credits";
   const { done = 0, total: scheduled } = config.backfill ?? {};
-  const title = paused
-    ? "Paused · monthly credit limit"
-    : backfill
-      ? "Sorting"
-      : "Live";
-  const evidence = Number.isFinite(sorted)
-    ? `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} sorted`
-    : "Coverage pending";
   return (
-    <Stack gap={1}>
-      <Stack {...row}>
-        <Tooltip
-          title={
-            at ? `Last sorted · ${formatWhen(at)}` : "No completed batch yet"
-          }
-        >
-          <Stack direction="row" gap={0.75} alignItems="center">
-            <Box
-              sx={{
-                height: 7,
-                width: 7,
-                borderRadius: "50%",
-                bgcolor: paused
-                  ? "warning.main"
-                  : backfill
-                    ? "info.main"
-                    : "success.main",
-              }}
-            />
-            <Typography variant="s1" sx={{ fontWeight: 500 }}>
-              {title}
-            </Typography>
-          </Stack>
-        </Tooltip>
-        <Typography variant="s1" color="text.secondary" role="status">
-          {backfill
-            ? `${asNumber(done)}${scheduled ? ` / ${asNumber(scheduled)}` : ""} ${words.many}`
-            : evidence}
-        </Typography>
-        {config.coverage_rate < 1 && (
-          <Typography variant="s1" color="text.secondary">
-            {formatPercent(config.coverage_rate)} coverage
-          </Typography>
-        )}
-        {config.reading_mode === "basic" && (
-          <Tooltip title="Grouping without model calls">
-            <Typography variant="s1" color="text.secondary">
-              Basic
-            </Typography>
-          </Tooltip>
-        )}
-        <Box sx={{ flex: 1 }} />
-        <Button color="inherit" size="small" onClick={onReport}>
-          Saved reports
-        </Button>
-        <Button
-          color="inherit"
-          size="small"
-          onClick={onReview}
-          disabled={backfill || paused}
-          aria-label="Review suggestions"
-        >
-          Review
-          {config.review_count ? ` · ${formatCount(config.review_count)}` : ""}
-        </Button>
-        <Tooltip title="Refresh">
-          <IconButton
-            size="small"
-            aria-label="Refresh topics"
-            onClick={onRefresh}
-          >
-            <Iconify icon="solar:refresh-linear" width={16} />
-          </IconButton>
-        </Tooltip>
-        {canWrite && (
-          <Tooltip title="Topics settings">
-            <IconButton
-              aria-label="Topics settings"
-              size="small"
-              onClick={onSettings}
-            >
-              <Iconify icon="solar:settings-linear" width={17} />
-            </IconButton>
-          </Tooltip>
-        )}
-      </Stack>
+    <>
       {backfill && (
         <LinearProgress
           aria-label="Sorting progress"
@@ -196,22 +195,80 @@ function Status({
           Sorting paused. Existing results remain available.
         </Alert>
       )}
-    </Stack>
+    </>
   );
 }
-Status.propTypes = {
+StatusNotices.propTypes = {
   config: PropTypes.object.isRequired,
+  canWrite: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
+};
+
+// The page's ⋯, at the right end of the hub's tab row (in place on narrow
+// screens). New topics opens the review of suggested topics; it waits while
+// sorting runs or is paused. Export CSV stays listed and greys out when
+// there is nothing to export.
+function liveMenuItems({
+  config,
+  canWrite,
+  onReview,
+  onSettings,
+  onRefresh,
+  onExport,
+}) {
+  const waiting = config.review_count;
+  return [
+    {
+      id: "review",
+      label: "New topics",
+      icon: "solar:stars-minimalistic-linear",
+      count: waiting ? formatCount(waiting) : null,
+      disabled: !onReview || config.status !== "live",
+      onClick: onReview,
+    },
+    canWrite && {
+      id: "settings",
+      label: "Settings",
+      icon: "solar:settings-linear",
+      onClick: onSettings,
+    },
+    {
+      id: "refresh",
+      label: "Refresh",
+      icon: "solar:refresh-linear",
+      onClick: onRefresh,
+    },
+    {
+      id: "export",
+      label: "Export CSV",
+      icon: "solar:download-linear",
+      divider: true,
+      disabled: !onExport,
+      onClick: onExport,
+    },
+  ].filter(Boolean);
+}
+
+function PageMenu(props) {
+  return (
+    <TopicsActionSlot name="sourceActions">
+      <MoreMenu items={liveMenuItems(props)} />
+    </TopicsActionSlot>
+  );
+}
+PageMenu.propTypes = {
+  config: PropTypes.object.isRequired,
   canWrite: PropTypes.bool,
   onReview: PropTypes.func,
+  onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
-  onReport: PropTypes.func.isRequired,
+  onExport: PropTypes.func,
 };
 
 // A backfill has no readable overview yet. The config query polls while
 // sorting, so only mount the data queries after the worker has committed.
 export default function LiveDashboard(props) {
-  const { config, canWrite, onSettings, onReport, onRefresh } = props;
+  const { config, canWrite, onSettings, onRefresh } = props;
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
@@ -240,13 +297,19 @@ export default function LiveDashboard(props) {
     return <ReadyDashboard {...props} cohort={cohort} selection={selection} />;
   return (
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
-      <Status
+      <Stack {...row}>
+        <StatusItem config={config} />
+        <PageMenu
+          config={config}
+          canWrite={canWrite}
+          onSettings={onSettings}
+          onRefresh={onRefresh}
+        />
+      </Stack>
+      <StatusNotices
         config={config}
         canWrite={canWrite}
         onSettings={onSettings}
-        onReport={onReport}
-        onReview={null}
-        onRefresh={onRefresh}
       />
       <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
         <Iconify icon="solar:widget-4-linear" width={28} />
@@ -269,7 +332,6 @@ function ReadyDashboard({
   config,
   canWrite,
   onSettings,
-  onReport,
   onRefresh,
 }) {
   const [params, setParams] = useSearchParams();
@@ -383,12 +445,15 @@ function ReadyDashboard({
     enabled && grid,
   );
   const showHero = view === "bars" && !split && !topicQuery(query);
+  // Basic error counts already rank the attention cards from the overview,
+  // so the change read stays off there.
+  const changesOff = basic && measure === "error_share";
   const changes = useLiveRead(
     "changes",
     scope,
     enabled &&
       showHero &&
-      !(basic && measure === "error_share") &&
+      !changesOff &&
       !overview.isError &&
       Boolean(overview.data?.topics?.length),
   );
@@ -406,7 +471,10 @@ function ReadyDashboard({
   );
   const source = overview.data;
   const breakdown = split && !breakDown.isError ? breakDown.data : null;
-  const cards = !showHero || changes.isError ? null : changes.data;
+  // No cards (null) when the read is off or failed; undefined only while it
+  // loads.
+  const cards =
+    !showHero || changesOff || changes.isError ? null : changes.data;
   const topics = useMemo(
     () => liveRows(source, cards, breakdown, basic, Number(periods.id)),
     [source, cards, breakdown, basic, periods.id],
@@ -531,12 +599,10 @@ function ReadyDashboard({
         </Typography>
         {query ? (
           <Button onClick={() => setQuery("")}>Clear search</Button>
-        ) : rows.length > 0 ? (
-          <Button onClick={() => setRows([])}>Clear filters</Button>
         ) : (
-          <Button color="inherit" onClick={onReport}>
-            Open saved reports
-          </Button>
+          rows.length > 0 && (
+            <Button onClick={() => setRows([])}>Clear filters</Button>
+          )
         )}
       </Stack>
     );
@@ -584,116 +650,127 @@ function ReadyDashboard({
         )}
       </>
     );
+  const exportable =
+    grid &&
+    !overview.isError &&
+    shown.length > 0 &&
+    !filtering &&
+    (!split || (!!breakdown && !breakdown.blocked));
+  // One toolbar row of selects, then a quiet row with the status, Sort and
+  // Find. The ⋯ goes to the hub's tab row where there is one.
   return (
     <Stack
       ref={top}
       gap={2}
       sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}
     >
-      <Status
+      <Stack gap={1}>
+        <Stack {...row}>
+          {lens && (
+            <Choice
+              label="Group by"
+              options={lenses}
+              value={lens.id}
+              onSelect={(id) => {
+                setSplit(null);
+                change({ lens: id, measure: null });
+              }}
+            />
+          )}
+          <Choice
+            label="View"
+            options={options}
+            value={view}
+            onSelect={chooseView}
+          />
+          {!map &&
+            !volumeView &&
+            measures.length > 0 &&
+            (!diagnostic || ["moved", "hurt"].includes(view)) && (
+              <Choice
+                label="Measure"
+                value={measure}
+                options={measures}
+                onSelect={(id) => change({ measure: id })}
+              />
+            )}
+          {grid && (
+            <Suspense fallback={null}>
+              <LiveSplit
+                scope={scope}
+                value={split}
+                onSelect={(property) => {
+                  setSplit(property);
+                  if (property && view !== "bars") change({ view: null });
+                }}
+              />
+            </Suspense>
+          )}
+          {!map &&
+            !split &&
+            (view === "bars" || view === "table" || view === "moved") && (
+              <Choice
+                label="Compare"
+                options={BASELINES}
+                value={compare.id}
+                onSelect={(id) => change({ compare: id })}
+              />
+            )}
+          <TopicsActionSlot name="scopeActions">
+            <Choice
+              label="Time range"
+              icon="solar:calendar-linear"
+              options={periodsAvailable}
+              value={periods.id}
+              onSelect={(days) => change({ days })}
+            />
+            <ScopeFilter
+              projectId={projectId}
+              rows={rows}
+              onApply={setRows}
+              unit={config.unit}
+            />
+          </TopicsActionSlot>
+        </Stack>
+        <Stack {...row} sx={{ minHeight: 28 }}>
+          <StatusItem config={config} />
+          {grid && (
+            <SortButton
+              sort={sort}
+              options={LIVE_SORTS}
+              onSort={(id) => change({ sort: id })}
+            />
+          )}
+          {!diagnostic && (
+            <FindTopic
+              open={finding || Boolean(query)}
+              query={query}
+              onOpen={() => setFinding(true)}
+              onQuery={setQuery}
+              onClear={() => {
+                setFinding(false);
+                setQuery("");
+              }}
+            />
+          )}
+          <PageMenu
+            config={config}
+            canWrite={canWrite}
+            onSettings={onSettings}
+            onRefresh={() => {
+              setStamp(Date.now());
+              onRefresh();
+            }}
+            onReview={() => setReview(true)}
+            onExport={exportable ? download : undefined}
+          />
+        </Stack>
+      </Stack>
+      <StatusNotices
         config={config}
         canWrite={canWrite}
         onSettings={onSettings}
-        onRefresh={() => {
-          setStamp(Date.now());
-          onRefresh();
-        }}
-        onReview={() => setReview(true)}
-        onReport={onReport}
       />
-      <Stack {...row}>
-        {lens && (
-          <Choice
-            label="Group by"
-            options={lenses}
-            value={lens.id}
-            onSelect={(id) => {
-              setSplit(null);
-              change({ lens: id, measure: null });
-            }}
-          />
-        )}
-        <Choice
-          label="View"
-          options={options}
-          value={view}
-          onSelect={chooseView}
-        />
-        {!map &&
-          !volumeView &&
-          measures.length > 0 &&
-          (!diagnostic || ["moved", "hurt"].includes(view)) && (
-            <Choice
-              label="Measure"
-              value={measure}
-              options={measures}
-              onSelect={(id) => change({ measure: id })}
-            />
-          )}
-        {grid && (
-          <Suspense fallback={null}>
-            <LiveSplit
-              scope={scope}
-              value={split}
-              onSelect={(property) => {
-                setSplit(property);
-                if (property && view !== "bars") change({ view: null });
-              }}
-            />
-          </Suspense>
-        )}
-        {!map &&
-          !split &&
-          (view === "bars" || view === "table" || view === "moved") && (
-            <Choice
-              label="Compare"
-              options={BASELINES}
-              value={compare.id}
-              onSelect={(id) => change({ compare: id })}
-            />
-          )}
-        <TopicsActionSlot name="scopeActions">
-          <Choice
-            label="Time range"
-            icon="solar:calendar-linear"
-            options={periodsAvailable}
-            value={periods.id}
-            onSelect={(days) => change({ days })}
-          />
-          <ScopeFilter
-            projectId={projectId}
-            rows={rows}
-            onApply={setRows}
-            unit={config.unit}
-          />
-        </TopicsActionSlot>
-        {grid && (
-          <SortButton
-            sort={sort}
-            options={LIVE_SORTS}
-            onSort={(id) => change({ sort: id })}
-          />
-        )}
-        {!diagnostic && (
-          <FindTopic
-            open={finding || Boolean(query)}
-            query={query}
-            onOpen={() => setFinding(true)}
-            onQuery={setQuery}
-            onClear={() => {
-              setFinding(false);
-              setQuery("");
-            }}
-          />
-        )}
-        {grid &&
-          !overview.isError &&
-          shown.length > 0 &&
-          !filtering &&
-          (!split || (!!breakdown && !breakdown.blocked)) && (
-            <MoreMenu onExport={download} />
-          )}
-      </Stack>
       {body}
       {review && (
         <LiveReview projectId={projectId} onClose={() => setReview(false)} />
@@ -706,7 +783,6 @@ LiveDashboard.propTypes = {
   config: PropTypes.object.isRequired,
   canWrite: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
-  onReport: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
 };
 

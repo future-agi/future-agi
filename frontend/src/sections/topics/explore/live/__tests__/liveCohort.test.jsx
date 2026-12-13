@@ -46,6 +46,10 @@ vi.mock("src/hooks/useCapabilities", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("../../../why/whyList", () => ({
+  useWhyInTopics: () => ({ on: true, projectId: "p1" }),
+}));
 
 const range = {
   start: "2026-12-01T00:00:00.000Z",
@@ -138,7 +142,16 @@ describe("live topic cohort handoff", () => {
     expect(
       screen.getByRole("link", { name: "Topics" }).getAttribute("href"),
     ).toContain("cohort=" + id);
-    fireEvent.click(screen.getByRole("button", { name: "New report" }));
+    // The lens crumb returns to the same filtered Topics view.
+    expect(
+      screen.getByRole("link", { name: "Requests" }).getAttribute("href"),
+    ).toContain("cohort=" + id);
+    // The filters stay visible and editable on the topic page.
+    expect(screen.getByText("1 active filter")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Filter · 1/ })).toBeVisible();
+    // New report now lives in the topic's ⋯ menu.
+    fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New report" }));
     expect(
       await screen.findByText("No retained sessions to open."),
     ).toBeVisible();

@@ -10,6 +10,7 @@ import {
   Menu,
   MenuItem,
   Tooltip,
+  Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -20,20 +21,108 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import {
+  COMPARE_BEFORE_MARKER,
   LANE_ICON,
   RECENT_MARKER_DAYS,
+  changeDayWindows,
   comparedMarkerId,
+  dayRange,
   explanationRequest,
   formatWhen,
   recentMarkers,
   startExplanation,
+  timeOf,
   useWhyMarkers,
 } from "./whyApi";
 
 // Compare: ask the same question again, this time as the days before a
 // release against the days after it. Choosing "Before <release>" starts
 // that explanation and opens it. The releases are read only while the menu
-// is open.
+// is open. The button names what the explanation compares now, "Compare
+// When it started: Nov 25", and its tooltip the days on either side.
+
+/**
+ * A toolbar control's words: its name in the quiet colour, then its value,
+ * "Measure Resolution rate". The space between them is real text, so the
+ * control is named "Measure Resolution rate", not "MeasureResolution rate".
+ */
+export function SelectText({ label, value }) {
+  return (
+    <>
+      <Box component="span" sx={{ color: "text.tertiary", flexShrink: 0 }}>
+        {label}
+      </Box>
+      {" "}
+      <Typography
+        component="span"
+        variant="s1"
+        noWrap
+        // The value follows its control's colour, so a disabled one reads
+        // disabled.
+        sx={{ color: "inherit", fontWeight: 500, ml: 0.5, minWidth: 0 }}
+      >
+        {value}
+      </Typography>
+    </>
+  );
+}
+
+SelectText.propTypes = {
+  label: PropTypes.string.isRequired,
+  value: PropTypes.node.isRequired,
+};
+
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+
+// The saved comparison around a release, or null.
+function releaseCompare(explanation) {
+  const compare = explanation?.request?.compare;
+  return compare?.mode === COMPARE_BEFORE_MARKER ? compare : null;
+}
+
+// "Nov 18–Dec 1" from the explanation's window, or "". The window's end
+// is exclusive, so its last day is the day of the moment before it.
+function windowDays(explanation) {
+  const window = explanation?.request?.window;
+  const end = timeOf(window?.end);
+  return dayRange(timeOf(window?.start), end === null ? null : end - 1);
+}
+
+/**
+ * What the explanation compares, as the Compare button names it: "Before
+ * v1.4.2" for a comparison around a release, "When it started: Nov 25" for
+ * a change found in the series (the first of the after days), or the
+ * window's days when nothing moved.
+ */
+export function compareValue(explanation) {
+  const release = releaseCompare(explanation);
+  if (release) {
+    return isText(release.name) ? `Before ${release.name}` : "Before a release";
+  }
+  const windows = changeDayWindows(explanation);
+  if (windows) return `When it started: ${windows.after.split("–")[0]}`;
+  return windowDays(explanation) || "The whole window";
+}
+
+/**
+ * The days on either side, for the Compare tooltip: "Changed Nov 24, 22:00
+ * UTC · Before Nov 18–24 · After Nov 25–Dec 1", or the whole window when
+ * nothing moved.
+ */
+export function compareTip(explanation) {
+  const windows = changeDayWindows(explanation);
+  if (!windows) {
+    const days = windowDays(explanation);
+    return days ? `The whole window, ${days}` : "";
+  }
+  return [
+    windows.from && `Changed ${windows.from}`,
+    `Before ${windows.before}`,
+    `After ${windows.after}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function ReleaseList({ anchorEl, projectId, current, onClose, onPick, onAdd }) {
   const query = useWhyMarkers(projectId, { recent: true });
@@ -138,9 +227,16 @@ export default function CompareMenu({
 
   return (
     <>
-      <Tooltip title={canRun ? "" : VIEWER_CANT_RUN}>
+      <Tooltip
+        title={canRun ? compareTip(explanation) : VIEWER_CANT_RUN}
+        describeChild
+      >
         {/* Focusable, so the reason shows from the keyboard too. */}
-        <Box component="span" tabIndex={canRun ? undefined : 0}>
+        <Box
+          component="span"
+          tabIndex={canRun ? undefined : 0}
+          sx={{ maxWidth: "100%" }}
+        >
           <Button
             size="small"
             variant="outlined"
@@ -149,9 +245,11 @@ export default function CompareMenu({
             aria-haspopup="menu"
             aria-expanded={Boolean(anchorEl)}
             endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            data-testid="why-scope-compare"
+            sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}
           >
-            Compare
+            <SelectText label="Compare" value={compareValue(explanation)} />
           </Button>
         </Box>
       </Tooltip>

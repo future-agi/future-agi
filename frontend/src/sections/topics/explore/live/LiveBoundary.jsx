@@ -4,6 +4,8 @@ import TopicsActionSlot from "../../TopicsActionSlot";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useInsightsConfigs } from "src/sections/projects/Insights/insightsApi";
 import { useTopicsConfig, errorStatus, unitWords } from "../api/configApi";
@@ -108,7 +110,7 @@ function Onboarding({ projectId, config, canWrite, onSettings }) {
           </Button>
           <Button
             component={RouterLink}
-            to={`/dashboard/insights/${projectId}/reports?new=1&lens=usage`}
+            to={`${paths.dashboard.insightsHub.tab(projectId, HUB_TABS.REPORTS)}?${new URLSearchParams({ new: 1, lens: "usage" })}`}
             color="inherit"
           >
             Run report
@@ -129,6 +131,9 @@ Onboarding.propTypes = {
   onSettings: PropTypes.func.isRequired,
 };
 
+// A project whose live config is active always shows the live dashboard;
+// saved reports live under the Reports tab. A project that is not live keeps
+// the report-based view (`children`), with a way to set up live Topics.
 export default function LiveBoundary({ projectId, children }) {
   const [settings, setSettings] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -138,66 +143,65 @@ export default function LiveBoundary({ projectId, children }) {
   const active = ["live", "paused_credits", "backfilling"].includes(
     item?.status,
   );
-  const showReport = params.get("source") === "report";
   const filtered = params.has("cohort");
   const checkReports = Boolean(
-    item &&
-      !filtered &&
-      !active &&
-      !showReport &&
-      !params.has("lens") &&
-      !config.isError,
+    item && !filtered && !active && !params.has("lens") && !config.isError,
   );
   const reports = useInsightsConfigs(checkReports ? projectId : null);
   const firstUse =
     checkReports && reports.isSuccess && !reports.data?.some(isTopicSource);
-  const toSource = (source) => setParams(source ? { source } : {});
+  const clearFilters = () =>
+    setParams(
+      (before) => {
+        const next = new URLSearchParams(before);
+        next.delete("cohort");
+        return next;
+      },
+      { replace: true },
+    );
   if (config.isLoading || (checkReports && reports.isLoading)) return pending;
+  // A live selection never falls through to report data on its own.
   if (
     filtered &&
-    (!active || showReport || config.isError || item?.project_id !== projectId)
+    (!active || config.isError || item?.project_id !== projectId)
   )
     return (
       <Alert
         severity="warning"
         sx={{ m: 3 }}
         action={
-          <Button color="inherit" onClick={() => toSource("report")}>
-            Open saved reports
+          <Button color="inherit" onClick={clearFilters}>
+            Clear filters
           </Button>
         }
       >
-        Live selection unavailable. Saved reports use their own sample.
+        Live selection unavailable.
       </Alert>
     );
   if (config.isError || item?.project_id !== projectId) {
-    if (showReport) return children;
     // Off on this server. Suppress live data and never reuse a previous
     // project's settings on error. An active project keeps an explicit retry.
     if (!active && [403, 404].includes(errorStatus(config.error)))
       return children;
     return (
-      <Stack sx={{ m: 3 }} gap={1} alignItems="start">
-        <Alert
-          severity="warning"
-          action={<Button onClick={() => config.refetch()}>Retry</Button>}
-        >
-          Live Topics unavailable
-        </Alert>
-        <Button onClick={() => toSource("report")}>Open saved reports</Button>
-      </Stack>
+      <Alert
+        severity="warning"
+        sx={{ m: 3 }}
+        action={<Button onClick={() => config.refetch()}>Retry</Button>}
+      >
+        Live Topics unavailable
+      </Alert>
     );
   }
   return (
     <>
-      {active && !showReport ? (
+      {active ? (
         <Suspense fallback={pending}>
           <LiveDashboard
             projectId={projectId}
             config={item}
             canWrite={canWrite}
             onSettings={() => setSettings(true)}
-            onReport={() => toSource("report")}
             onRefresh={config.refetch}
           />
         </Suspense>
@@ -210,42 +214,23 @@ export default function LiveBoundary({ projectId, children }) {
         />
       ) : (
         <>
-          <TopicsActionSlot name="sourceActions">
-            <Stack
-              direction="row"
-              alignItems="center"
-              flexWrap="wrap"
-              gap={1.5}
-              sx={{ mx: 1.5, "@media (max-width:1039px)": { mt: 1 } }}
-            >
-              <Typography variant="s1" color="text.secondary" sx={{ flex: 1 }}>
-                Saved reports
-              </Typography>
-              {active ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  onClick={() => toSource(null)}
-                >
-                  View live Topics
-                </Button>
-              ) : canWrite ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  onClick={() => setSettings(true)}
-                >
-                  Set up live Topics
-                </Button>
-              ) : (
-                <Typography variant="s1" color="text.secondary">
-                  Ask an admin to enable live Topics.
-                </Typography>
-              )}
-            </Stack>
-          </TopicsActionSlot>
+          {canWrite && (
+            <TopicsActionSlot name="sourceActions">
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => setSettings(true)}
+                sx={{
+                  flexShrink: 0,
+                  mx: 1.5,
+                  "@media (max-width:1039px)": { mt: 1 },
+                }}
+              >
+                Set up live Topics
+              </Button>
+            </TopicsActionSlot>
+          )}
           {children}
         </>
       )}

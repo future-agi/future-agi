@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Divider,
   IconButton,
   InputAdornment,
   ListItemIcon,
@@ -8,6 +9,7 @@ import {
   Menu,
   MenuItem,
   Tooltip,
+  Typography,
 } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
@@ -143,9 +145,52 @@ FindTopic.propTypes = {
   onClear: PropTypes.func.isRequired,
 };
 
-/** The ⋯ menu; today it holds Export CSV only. */
-export function MoreMenu({ onExport }) {
+/**
+ * The ⋯ menu. With no `items` it holds Export CSV only, calling `onExport`.
+ * `items` replaces that list: each has a label, a 16px icon, an optional
+ * count shown on the right, and an optional divider above it. A disabled
+ * item stays in the list, greyed out.
+ */
+export function MoreMenu({ onExport, items }) {
   const [anchor, setAnchor] = useState(null);
+  const entries = items ?? [
+    {
+      id: "export",
+      label: "Export CSV",
+      icon: "solar:download-linear",
+      onClick: onExport,
+    },
+  ];
+  // A flat list: the menu does not accept fragments as children.
+  const children = [];
+  entries.forEach((item, index) => {
+    if (item.divider && index > 0)
+      children.push(<Divider key={`${item.id}-divider`} />);
+    children.push(
+      <MenuItem
+        key={item.id}
+        disabled={item.disabled || !item.onClick}
+        onClick={() => {
+          setAnchor(null);
+          item.onClick();
+        }}
+      >
+        <ListItemIcon>
+          <Iconify icon={item.icon} width={16} />
+        </ListItemIcon>
+        <ListItemText>{item.label}</ListItemText>
+        {item.count != null && (
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            sx={{ ml: 3, fontVariantNumeric: "tabular-nums" }}
+          >
+            {item.count}
+          </Typography>
+        )}
+      </MenuItem>,
+    );
+  });
   return (
     <>
       <Tooltip title="More" arrow>
@@ -165,20 +210,23 @@ export function MoreMenu({ onExport }) {
         onClose={() => setAnchor(null)}
         {...MENU_ORIGIN}
       >
-        <MenuItem
-          onClick={() => {
-            setAnchor(null);
-            onExport();
-          }}
-        >
-          <ListItemIcon>
-            <Iconify icon="solar:download-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText>Export CSV</ListItemText>
-        </MenuItem>
+        {children}
       </Menu>
     </>
   );
 }
 
-MoreMenu.propTypes = { onExport: PropTypes.func.isRequired };
+MoreMenu.propTypes = {
+  onExport: PropTypes.func,
+  items: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string.isRequired,
+      label: PropTypes.string.isRequired,
+      icon: PropTypes.string.isRequired,
+      onClick: PropTypes.func,
+      disabled: PropTypes.bool,
+      count: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+      divider: PropTypes.bool,
+    }),
+  ),
+};

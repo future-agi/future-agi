@@ -89,8 +89,41 @@ describe("Topics first visit", () => {
     setup("/?cohort=expired");
     expect(await screen.findByText(/Live selection unavailable/)).toBeVisible();
     expect(screen.queryByText("Saved report data")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open saved reports" }));
+    expect(
+      screen.queryByRole("button", { name: "Open saved reports" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(await screen.findByText("Saved report data")).toBeVisible();
+  });
+  it("offers setup, and no saved-reports switch, beside an existing report", async () => {
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup();
+    expect(await screen.findByText("Saved report data")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Set up live Topics" }),
+    ).toBeVisible();
+    expect(screen.queryByText("Saved reports")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "View live Topics" }),
+    ).toBeNull();
+  });
+  it("shows a viewer the existing report with no setup button", async () => {
+    state.canWrite = false;
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup();
+    expect(await screen.findByText("Saved report data")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Set up live Topics" }),
+    ).toBeNull();
+  });
+  it("links Run report to the Reports tab of the hub", async () => {
+    setup();
+    expect(
+      await screen.findByRole("link", { name: "Run report" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/insights/one/reports?new=1&lens=usage",
+    );
   });
   it("does not start a workflow when opening settings, then confirms Basic before enabling", async () => {
     setup();
@@ -197,26 +230,28 @@ describe("Live Topics workspace", () => {
     );
     expect(screen.queryByRole("button")).toBeNull();
   });
-  it("keeps report data out of a live project and fetches expensive views only on selection", async () => {
-    const measure = {
-      id: "error_share",
-      unit: "pct",
-      label: "Hit an error",
-      higher_is_better: false,
-    };
-    const row = {
-      id: "refunds",
-      lens: "want",
-      name: "Refunds",
-      sessions: 508,
-      users: 11,
-      measure: { value: 0.2, previous: 0.1, delta: 0.1 },
-      outcomes: { resolved: 0, unclear: 508 },
-      sparkline: [
-        { date: "2026-11-01", value: 45 },
-        { date: "2026-11-02", value: 47 },
-      ],
-    };
+  const measure = {
+    id: "error_share",
+    unit: "pct",
+    label: "Hit an error",
+    higher_is_better: false,
+  };
+  const row = {
+    id: "refunds",
+    lens: "want",
+    name: "Refunds",
+    sessions: 508,
+    users: 11,
+    measure: { value: 0.2, previous: 0.1, delta: 0.1 },
+    outcomes: { resolved: 0, unclear: 508 },
+    sparkline: [
+      { date: "2026-11-01", value: 45 },
+      { date: "2026-11-02", value: 47 },
+    ],
+  };
+  // A live project with one topic. Only the reads the page needs answer;
+  // any other read fails the test.
+  const serveLive = (patch = {}) => {
     state.config = {
       ...state.config,
       status: "live",
@@ -226,6 +261,7 @@ describe("Live Topics workspace", () => {
         { id: "did", map_only: true },
       ],
       coverage: { sessions_sorted: 508, sessions_total: 1200 },
+      ...patch,
     };
     state.get.mockImplementation((path) => {
       if (path.endsWith("/measures/"))
@@ -243,8 +279,26 @@ describe("Live Topics workspace", () => {
         return ok({ topics: [row], measure, totals: { sessions: 508 } });
       if (path.endsWith("/changes/")) return ok({ cards: [] });
       if (path.endsWith("/config/")) return ok(state.config);
+      if (path.endsWith("/review/")) return ok({ items: [] });
+      if (path.endsWith("/pricing/"))
+        return ok({ billed: false, per_1k: { topics: {} }, cap: {} });
       throw new Error("Unexpected eager request " + path);
     });
+  };
+  const ready = () =>
+    screen.findByRole(
+      "button",
+      { name: "View: Session bars" },
+      { timeout: 8000 },
+    );
+  const MORE = { name: "More topic actions" };
+  const openMenu = () => fireEvent.click(screen.getByRole("button", MORE));
+  const menuItems = () =>
+    screen.getAllByRole("menuitem").map((item) => item.textContent);
+  const gone = (name) =>
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  it("keeps report data out of a live project and fetches expensive views only on selection", async () => {
+    serveLive();
     setup();
     expect(
       await screen.findByRole(
@@ -277,11 +331,129 @@ describe("Live Topics workspace", () => {
       ]),
     );
     expect(state.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Saved reports" }));
-    expect(await screen.findByText("Saved report data")).toBeVisible();
+    // Topics on a live project is the live view only: no switch to the
+    // saved reports, which sit under the Reports tab.
+    gone("Saved reports");
+    gone("View live Topics");
+  });
+  it("ignores a saved-reports link on a live project", async () => {
+    serveLive();
+    setup("/?source=report");
+    expect(await ready()).toBeVisible();
+    expect(screen.queryByText("Saved report data")).toBeNull();
+  });
+  it("shows the status as one quiet line with its detail in a tooltip", async () => {
+    serveLive();
+    setup();
+    await ready();
+    expect(screen.getByTestId("topics-status")).toHaveTextContent(
+      /^508 sessions$/,
+    );
+    expect(screen.getByTestId("topics-status")).toHaveAccessibleDescription(
+      /^Live · 508 of 1,200 sessions sorted in the last 7 days · .*Basic/,
+    );
+    // The old status row and its buttons are gone.
+    gone("Refresh topics");
+    gone("Topics settings");
+    gone("Review suggestions");
+  });
+  it("shortens a large session count", async () => {
+    serveLive({
+      coverage: { sessions_sorted: 184000, sessions_total: 184000 },
+    });
+    setup();
+    await ready();
+    expect(screen.getByTestId("topics-status")).toHaveTextContent(
+      /^184k sessions$/,
+    );
+  });
+  it("holds New topics, Settings, Refresh and Export CSV in one ⋯ menu", async () => {
+    serveLive();
+    setup();
+    await ready();
+    // Export needs the topics on screen.
+    await screen.findAllByRole("link", { name: /^Refunds/ });
+    expect(screen.getAllByRole("button", MORE)).toHaveLength(1);
+    openMenu();
+    expect(menuItems()).toEqual([
+      "New topics",
+      "Settings",
+      "Refresh",
+      "Export CSV",
+    ]);
     expect(
-      screen.getByRole("button", { name: "View live Topics" }),
+      screen.getByRole("menuitem", { name: "Export CSV" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    const reads = () =>
+      state.get.mock.calls.filter(([url]) => url.endsWith("/config/"))
+        .length;
+    const before = reads();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+  it("opens the review of new topics from the ⋯ menu, with its count", async () => {
+    serveLive({ review_count: 3 });
+    setup();
+    await ready();
+    openMenu();
+    const review = screen.getByRole("menuitem", { name: /^New topics/ });
+    expect(review).toHaveTextContent("3");
+    fireEvent.click(review);
+    expect(
+      await screen.findByRole("dialog", { name: "Review suggestions" }),
     ).toBeVisible();
+    expect(await screen.findByText("No new suggestions")).toBeVisible();
+  });
+  it("opens Settings from the ⋯ menu", async () => {
+    serveLive();
+    setup();
+    await ready();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Live Topics" }),
+    ).toBeVisible();
+  });
+  it("leaves Settings out of a viewer's ⋯ menu", async () => {
+    state.canWrite = false;
+    serveLive();
+    setup();
+    await ready();
+    openMenu();
+    expect(menuItems()).toEqual(["New topics", "Refresh", "Export CSV"]);
+  });
+  it("keeps New topics waiting and says Paused while sorting is paused", async () => {
+    serveLive({ status: "paused_credits" });
+    setup();
+    await ready();
+    expect(screen.getByTestId("topics-status")).toHaveTextContent(
+      /^Paused · 508 sessions$/,
+    );
+    expect(screen.getByText(/Sorting paused/)).toBeVisible();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: /^New topics/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+  });
+  it("offers no saved reports when a live period has no topics", async () => {
+    serveLive();
+    const served = state.get.getMockImplementation();
+    state.get.mockImplementation((path) =>
+      path.endsWith("/overview/")
+        ? ok({ topics: [], measure, totals: { sessions: 0 } })
+        : served(path),
+    );
+    setup();
+    expect(
+      await screen.findByText("No topics in this period", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeVisible();
+    gone("Open saved reports");
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Export CSV" }),
+    ).toHaveAttribute("aria-disabled", "true");
   });
 });
 
@@ -302,4 +474,15 @@ it("waits for the initial sort before mounting any live result requests", async 
   expect(state.get.mock.calls.every(([url]) => url.endsWith("/config/"))).toBe(
     true,
   );
+  expect(screen.getByTestId("topics-status")).toHaveTextContent(
+    /^Sorting · 8 of 50 sessions$/,
+  );
+  // Settings and Refresh work while sorting; New topics waits, and there is
+  // nothing to export yet.
+  fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+  const item = (name) => screen.getByRole("menuitem", { name });
+  expect(item(/^New topics/)).toHaveAttribute("aria-disabled", "true");
+  expect(item("Export CSV")).toHaveAttribute("aria-disabled", "true");
+  expect(item("Refresh")).not.toHaveAttribute("aria-disabled", "true");
+  expect(item("Settings")).not.toHaveAttribute("aria-disabled", "true");
 });

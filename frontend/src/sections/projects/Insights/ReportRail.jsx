@@ -24,9 +24,6 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
-import { Link as RouterLink } from "react-router-dom";
-import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
@@ -356,6 +353,9 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
   const failed = failedRunNext(run);
   const canRun = useCanStartRuns();
   const open = () => !renaming && onOpen(config.id);
+  // In the hub what the report reads and when it last ran are the title's
+  // tooltip, not a caption line under it.
+  const caption = `${unitTitle(config.unit)} · ${lensLabel(config.lens)} · ${when}`;
 
   return (
     <Box
@@ -404,7 +404,11 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           ) : (
             <Typography
               variant="subtitle2"
-              title={config.name}
+              title={
+                inHub
+                  ? `${config.name || config.question}\n${caption}`
+                  : config.name
+              }
               sx={{
                 display: "-webkit-box",
                 WebkitLineClamp: 2,
@@ -416,15 +420,17 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
               {config.name || config.question}
             </Typography>
           )}
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            noWrap
-            component="div"
-            sx={{ mt: 0.25 }}
-          >
-            {unitTitle(config.unit)} · {lensLabel(config.lens)} · {when}
-          </Typography>
+          {!inHub && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              noWrap
+              component="div"
+              sx={{ mt: 0.25 }}
+            >
+              {unitTitle(config.unit)} · {lensLabel(config.lens)} · {when}
+            </Typography>
+          )}
         </Box>
         <CardMenu
           config={config}
@@ -515,17 +521,29 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           Partial report · summary incomplete
         </Typography>
       )}
-      {run?.status === "completed" && (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
-          {formatCount(run.sample_size)}{" "}
-          {unitWord(config.unit, run.sample_size)} analysed
-        </Typography>
-      )}
+      {run?.status === "completed" &&
+        (inHub ? (
+          // Numbers only in the hub ("24 of 24 sessions"); the full line is
+          // its tooltip.
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            title={`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
+          </Typography>
+        ) : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
+            {formatCount(run.sample_size)}{" "}
+            {unitWord(config.unit, run.sample_size)} analysed
+          </Typography>
+        ))}
     </Box>
   );
 }
@@ -556,48 +574,10 @@ const TEMPLATE_ROW_SX = {
   },
 };
 
-const TOPIC_LENSES = {
-  usage: "want",
-  failures: "short",
-  experience: "feel",
-};
-
-function TemplateShortcut({ lens, projectId }) {
-  const topics = useTopicsTabEnabled();
-  const ask = lens === "custom";
-  const topic = TOPIC_LENSES[lens];
-  if (!ask && (!topics || !topic)) return null;
-  const label = ask
-    ? "Ask a yes/no or category question for every session"
-    : `Explore ${lensFor(lens).title.toLowerCase()} in Topics`;
-  const to = ask
-    ? `${hubPath(projectId, HUB_TABS.ASK)}?new=1&unit=sessions`
-    : `${hubPath(projectId, HUB_TABS.TOPICS)}?lens=${topic}`;
-  return (
-    <Tooltip title={label} arrow>
-      <IconButton
-        component={RouterLink}
-        to={to}
-        size="small"
-        aria-label={label}
-        sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 0.375 }}
-      >
-        <Iconify
-          icon={ask ? "mdi:creation-outline" : "solar:widget-4-linear"}
-          width={13}
-        />
-      </IconButton>
-    </Tooltip>
-  );
-}
-
-TemplateShortcut.propTypes = {
-  lens: PropTypes.string.isRequired,
-  projectId: PropTypes.string.isRequired,
-};
-
+// The template rows carry no icon shortcuts to Topics or Ask at their right
+// end: the hub's tabs are one click away.
 function RailTemplates({ onNew }) {
-  const { inHub, projectId } = useInsightsHub();
+  const { inHub } = useInsightsHub();
   return (
     <Stack spacing={0.5}>
       {TEMPLATES.map((template) => (
@@ -618,9 +598,6 @@ function RailTemplates({ onNew }) {
             />
             <Typography variant="body2">{template.title}</Typography>
           </Stack>
-          {inHub && projectId && (
-            <TemplateShortcut projectId={projectId} lens={template.lens} />
-          )}
         </Stack>
       ))}
       {inHub && <ChangeTemplate />}

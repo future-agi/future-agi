@@ -1,7 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import MethodNote from "../MethodNote";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import MethodNote, { MethodInfo } from "../MethodNote";
 import runFixture from "./fixtures/run_sessions_failures.json";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -91,5 +91,59 @@ describe("MethodNote", () => {
     renderNote({ cost_usd: 8.04, result: { ...run.result, cost: undefined } });
     expect(screen.queryByText("Cost")).toBeNull();
     expect(screen.queryByText(/\$8\.04/)).toBeNull();
+  });
+
+  it("has no Checks row on the Observe card", () => {
+    renderNote();
+    expect(screen.queryByText("Checks")).toBeNull();
+  });
+});
+
+describe("MethodInfo", () => {
+  const openInfo = async (props) => {
+    render(<MethodInfo config={{ lens: "failures" }} {...props} />);
+    const button = screen.getByRole("button", {
+      name: "How this report was made",
+    });
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    // Nothing of the method shows until the ⓘ is used.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Sampled")).toBeNull();
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", {
+      name: "How this report was made",
+    });
+    return { button, dialog };
+  };
+
+  it("opens the method's rows in a popover from the ⓘ, with the checks", async () => {
+    const { button, dialog } = await openInfo({
+      run: {
+        ...run,
+        sample_size: 300,
+        population_size: 2345,
+        settings: { ...run.settings, sampling: "uniform" },
+      },
+      checks: "5 findings checked against the report's statistics",
+    });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(dialog).getByText(
+        "300 of 2,345 sessions, a uniform random sample",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Checks")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "5 findings checked against the report's statistics",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("has no Checks row without checks", async () => {
+    const { dialog } = await openInfo({ run });
+    expect(within(dialog).getByText("Sampled")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Checks")).toBeNull();
   });
 });

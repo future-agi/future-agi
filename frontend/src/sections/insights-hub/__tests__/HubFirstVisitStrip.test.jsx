@@ -363,15 +363,24 @@ describe("the hub's first-visit strip", () => {
     expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
   });
 
-  it("is not shown, and records nothing, for a project with one tab", () => {
+  it("shows a voice project its two tabs, Topics and Ask", () => {
     state.details.p1 = {
       ...loaded(),
       data: { id: "p1", name: "Alpha", source: "simulator" },
     };
     renderHub("/dashboard/insights/p1/ask");
     expect(screen.getByText("ask page")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
+    const links = within(strip()).getAllByRole("link");
+    expect(
+      links.map((link) => [
+        link.getAttribute("aria-label"),
+        link.getAttribute("href"),
+      ]),
+    ).toEqual([
+      ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+    ]);
+    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
   });
 
   it("is not shown with no signed-in user", () => {
@@ -411,27 +420,35 @@ describe("the hub's first-visit strip", () => {
     expect(strip()).toBeInTheDocument();
   });
 
-  it("shows on the loaded pick page with its links waiting for a project, and retires once one is picked", () => {
+  it("waits through the pick page, then shows on the first project picked with live links", () => {
     renderHub("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    expect(strip()).toBeInTheDocument();
-    const links = within(strip()).getAllByRole("link");
-    expect(links).toHaveLength(3);
-    links.forEach((link) => {
-      expect(link).toHaveAttribute("aria-disabled", "true");
-      expect(link).not.toHaveAttribute("href");
-    });
-    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/topics");
     expect(screen.getByText("topics page")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    // Back on the picker, it stays retired.
+    expect(strip()).toBeInTheDocument();
+    const links = within(strip()).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/dashboard/insights/p1/topics",
+      "/dashboard/insights/p1/ask",
+      "/dashboard/insights/p1/reports",
+    ]);
+    links.forEach((link) => {
+      expect(link).not.toHaveAttribute("aria-disabled");
+    });
+    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
+
+    // Back on the picker it does not show, nor on the project again.
     navigateTo(-1);
     expect(location()).toBe("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+    navigateTo(1);
+    expect(location()).toBe("/dashboard/insights/p1/topics");
     expect(strip()).toBeNull();
   });
 
@@ -439,6 +456,7 @@ describe("the hub's first-visit strip", () => {
     ["while projects load", { data: undefined, isLoading: true }],
     ["when projects fail to load", { data: undefined, isError: true }],
     ["with no projects", { data: [] }],
+    ["with projects to pick", { data: [{ id: "p1", name: "Alpha" }] }],
   ])("is not shown, and records nothing, on the pick page %s", (_, list) => {
     state.projects = {
       isLoading: false,

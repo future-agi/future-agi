@@ -6,6 +6,8 @@ import {
   hubPath,
   hubTabsFor,
   isHubTab,
+  projectKindLabel,
+  topicsTabSearch,
 } from "../insightsHubLinks";
 
 describe("Insights hub links", () => {
@@ -52,7 +54,60 @@ describe("Insights hub links", () => {
   it("puts Topics first, and opens on it, only with its flag on", () => {
     expect(hubTabsFor("observe", true)).toEqual(["topics", "ask", "reports"]);
     expect(defaultHubTab("observe", true)).toBe(HUB_TABS.TOPICS);
-    expect(hubTabsFor("simulator", true)).toEqual([HUB_TABS.ASK]);
-    expect(defaultHubTab("simulator", true)).toBe(HUB_TABS.ASK);
+  });
+
+  it("gives voice projects Topics and Ask with the Topics flag on, still no Reports", () => {
+    expect(hubTabsFor("simulator", true)).toEqual([
+      HUB_TABS.TOPICS,
+      HUB_TABS.ASK,
+    ]);
+    expect(defaultHubTab("simulator", true)).toBe(HUB_TABS.TOPICS);
+  });
+
+  it("hands a topic page's lens, period and filters back to the Topics tab", () => {
+    const topicPage = new URLSearchParams({
+      source: "live",
+      measure: "resolution_rate",
+      start: "2026-12-01T00:00:00.000Z",
+      end: "2026-12-15T00:00:00.000Z",
+      compare: "prev7",
+      cohort: "c1",
+      example: "u1",
+    });
+    expect(topicsTabSearch("want", `?${topicPage}`)).toBe(
+      "lens=want&days=14&cohort=c1",
+    );
+    // A ?days the page already holds wins over its start and end.
+    expect(topicsTabSearch("short", "?days=30&start=x&end=y")).toBe(
+      "lens=short&days=30",
+    );
+    expect(topicsTabSearch("short", "")).toBe("lens=short");
+    expect(topicsTabSearch("short")).toBe("lens=short");
+  });
+
+  it("leaves out a period the Topics tab does not offer", () => {
+    expect(topicsTabSearch("want", "?days=5")).toBe("lens=want");
+    expect(
+      topicsTabSearch(
+        "want",
+        "?start=2026-12-01T00:00:00.000Z&end=2026-12-04T00:00:00.000Z",
+      ),
+    ).toBe("lens=want");
+    expect(
+      topicsTabSearch(
+        "want",
+        "?start=2026-12-07T00:00:00.000Z&end=2026-12-08T00:00:00.000Z",
+      ),
+    ).toBe("lens=want&days=1");
+    expect(topicsTabSearch("want", "?start=bad&end=2026-12-08")).toBe(
+      "lens=want",
+    );
+  });
+
+  it("names a voice project's kind and nothing for a source it cannot tell", () => {
+    expect(projectKindLabel("simulator")).toBe("Voice");
+    for (const source of ["observe", undefined, null, ""]) {
+      expect(projectKindLabel(source)).toBeNull();
+    }
   });
 });

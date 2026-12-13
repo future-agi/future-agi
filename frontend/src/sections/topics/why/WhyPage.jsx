@@ -17,6 +17,7 @@ import {
 } from "react-router-dom";
 import {
   Box,
+  Breadcrumbs,
   Button,
   Chip,
   IconButton,
@@ -47,6 +48,7 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
+import { SelectText, compareTip, compareValue } from "./CompareMenu";
 import ScopeMenus from "./ScopeMenus";
 import TopicEvidence from "./TopicEvidence";
 import Hero from "./Hero";
@@ -55,7 +57,7 @@ import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import RuledOut from "./RuledOut";
 import VerdictAction from "./VerdictAction";
-import Waterfall from "./Waterfall";
+import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
@@ -72,10 +74,8 @@ import {
   baselineWord,
   canMarkExpected,
   causeRows,
-  changeDayWindows,
   changeIsWorse,
   changeOf,
-  dayRange,
   deltaTip,
   eventById,
   filterText,
@@ -93,7 +93,6 @@ import {
   shownConfidence,
   snapshotNotes,
   stripSources,
-  timeOf,
   unitOf,
   useWhyExplanation,
   waterfallModel,
@@ -103,8 +102,11 @@ import {
 // /dashboard/insights/:observeId/reports/why/:explanationId: one saved
 // change explanation. The Topics workspace checks the project and
 // holds the page's title, so the question here is a section heading.
-// Under the answer: what caused how much, where it dropped, and the row to
-// ask about the change.
+// From the top: the breadcrumb, the question with the change as numbers,
+// one toolbar row (Measure, Scope, Compare, then Share), and the answer
+// with its action. Under the answer: what caused how much, where it
+// dropped, what the agent does differently, and the row to ask about the
+// change.
 //
 // ?state=loading|error|empty|notfound previews those states; any other
 // value is ignored.
@@ -113,32 +115,135 @@ const PREVIEWS = ["loading", "error", "empty", "notfound"];
 
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
 
+// The project's list of saved changes, as its page is titled.
+const CHANGES_TITLE = "What changed this week";
+
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+
+const isTopic = (explanation) =>
+  explanation?.request?.metric?.type === "topic_measure";
+
+// The first crumb: the screen that opened the page, and the way back to it.
+// With no known origin it is the hub itself, whose home is Topics.
+function rootCrumb(from, observeId) {
+  if (from === "observe-graph") {
+    return { label: "Observe", to: paths.dashboard.observe, back: true };
+  }
+  if (from === "topics") {
+    return {
+      label: "Topics",
+      to: paths.dashboard.insightsHub.overview(observeId),
+    };
+  }
+  if (from === "ask") {
+    return {
+      label: "Ask",
+      to: paths.dashboard.insightsHub.tab(observeId, "ask"),
+    };
+  }
+  return {
+    label: "Insights",
+    to: paths.dashboard.insightsHub.overview(observeId),
+  };
+}
+
+// The second crumb: what the explanation is about. A topic's explanation
+// names the topic and opens its page as "Inside this topic" does: on the
+// saved run it was read from, or live over the same measure and days.
+// Any other one goes to the project's saved changes.
+function subjectCrumb(explanation, observeId) {
+  if (isTopic(explanation)) {
+    const metric = explanation.request.metric;
+    const projectId = explanation.project_id ?? observeId;
+    const topicPath =
+      projectId && isText(metric.lens) && isText(metric.topic_id)
+        ? paths.dashboard.insightsHub.topic(
+            projectId,
+            metric.lens,
+            metric.topic_id,
+          )
+        : null;
+    const { start, end } = explanation.request.window ?? {};
+    const query = isText(metric.run_id)
+      ? { run: metric.run_id }
+      : {
+          source: "live",
+          ...(isText(metric.id) ? { measure: metric.id } : {}),
+          ...(isText(start) ? { start } : {}),
+          ...(isText(end) ? { end } : {}),
+        };
+    return {
+      label: isText(metric.name) ? metric.name : "Topic",
+      to: topicPath && `${topicPath}?${new URLSearchParams(query)}`,
+    };
+  }
+  return {
+    label: CHANGES_TITLE,
+    to: paths.dashboard.insightsHub.whyList(observeId),
+  };
+}
+
+function Crumb({ crumb }) {
+  const navigate = useNavigate();
+  if (!crumb.to) {
+    return (
+      <Typography variant="s1" sx={{ color: "text.secondary" }}>
+        {crumb.label}
+      </Typography>
+    );
+  }
+  return (
+    <Link
+      component={RouterLink}
+      to={crumb.to}
+      // Back to Observe goes back in history, so its filters and range
+      // come back as they were; a click that opens a new tab keeps the link.
+      onClick={
+        crumb.back
+          ? (event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              navigate(-1);
+            }
+          : undefined
+      }
+      // A crumb that goes back in history says so; its name still starts
+      // from the word it shows.
+      aria-label={crumb.back ? `Back to ${crumb.label}` : undefined}
+      variant="s1"
+      underline="hover"
+      color="text.secondary"
+    >
+      {crumb.label}
+    </Link>
+  );
+}
+
+Crumb.propTypes = {
+  crumb: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    to: PropTypes.string,
+    back: PropTypes.bool,
+  }).isRequired,
+};
+
 function Frame({
   observeId,
   from,
+  explanation = null,
   title,
   fullTitle,
   badge,
-  actions,
   children,
 }) {
-  const navigate = useNavigate();
-  const observe = from === "observe-graph";
-  const back =
-    from === "topics"
-      ? paths.dashboard.insightsHub.overview(observeId)
-      : from === "ask"
-        ? `/dashboard/insights/${observeId}/ask`
-        : paths.dashboard.insightsHub.whyList(observeId);
-  const label = observe
-    ? "Observe"
-    : from === "weekly-changes"
-      ? "What changed this week"
-      : from === "topics"
-        ? "Topics"
-        : from === "ask"
-          ? "Ask"
-          : "Changes";
+  const root = rootCrumb(from, observeId);
+  const subject = subjectCrumb(explanation, observeId);
   return (
     <Box
       sx={{
@@ -150,67 +255,35 @@ function Frame({
         containerType: "inline-size",
       }}
     >
+      <Breadcrumbs
+        aria-label="Breadcrumb"
+        separator="/"
+        sx={{
+          typography: "s1",
+          color: "text.disabled",
+          "& .MuiBreadcrumbs-separator": { mx: 0.75 },
+        }}
+      >
+        <Crumb crumb={root} />
+        <Crumb crumb={subject} />
+      </Breadcrumbs>
       <Stack
         direction="row"
         alignItems="center"
         flexWrap="wrap"
         gap={1}
-        sx={{ mb: 1.5, minWidth: 0 }}
+        sx={{ mt: 1, mb: 1.5, minWidth: 0 }}
       >
-        <Box
-          component="nav"
-          aria-label="Breadcrumb"
-          sx={{ minWidth: 0, flex: "1 1 340px" }}
+        <Typography
+          variant="m1"
+          component="h2"
+          aria-label={fullTitle}
+          title={fullTitle}
+          sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
         >
-          <Link
-            component={RouterLink}
-            to={observe ? paths.dashboard.observe : back}
-            onClick={
-              observe
-                ? (event) => {
-                    if (
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey
-                    )
-                      return;
-                    event.preventDefault();
-                    navigate(-1);
-                  }
-                : undefined
-            }
-            variant="s1"
-            underline="hover"
-            color="text.secondary"
-            aria-label={`Back to ${label}`}
-            sx={{ display: "inline-flex", gap: 0.5, alignItems: "center" }}
-          >
-            <Iconify icon="solar:arrow-left-linear" width={14} />
-            {label}
-          </Link>
-          <Stack
-            direction="row"
-            alignItems="center"
-            flexWrap="wrap"
-            gap={1}
-            sx={{ mt: 0.75 }}
-          >
-            <Typography
-              variant="m1"
-              component="h2"
-              aria-label={fullTitle}
-              title={fullTitle}
-              sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
-            >
-              {title}
-            </Typography>
-            {badge}
-          </Stack>
-        </Box>
-        {actions && (
-          <Box sx={{ maxWidth: 1, alignSelf: "flex-end" }}>{actions}</Box>
-        )}
+          {title}
+        </Typography>
+        {badge}
       </Stack>
       {children}
     </Box>
@@ -220,14 +293,15 @@ function Frame({
 Frame.propTypes = {
   observeId: PropTypes.string,
   /**
-   * location.state.from: "topics", "ask" or "weekly-changes".
-   * Other origins return to the project’s saved changes.
+   * location.state.from: "topics", "ask" or "observe-graph" names the first
+   * crumb; any other origin starts at the hub.
    */
   from: PropTypes.string,
+  /** The explanation on the page, for the second crumb; null while unread. */
+  explanation: PropTypes.object,
   title: PropTypes.node.isRequired,
   fullTitle: PropTypes.string.isRequired,
   badge: PropTypes.node,
-  actions: PropTypes.node,
   children: PropTypes.node,
 };
 
@@ -259,6 +333,10 @@ AlertMenuItem.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
+// The page's icon buttons (Share, ⋯) carry a hairline border, so they read
+// as buttons beside the outlined toolbar controls. The theme sets the rest.
+const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
+
 // The page's ⋯ menu, and the method popover it opens. `alertOffer` is the
 // alert the verdict may offer (`{ candidate, projectId, onPick }`), or null.
 function PageMenu({ onAddMarker, alertOffer = null }) {
@@ -273,6 +351,7 @@ function PageMenu({ onAddMarker, alertOffer = null }) {
         aria-haspopup="menu"
         aria-expanded={Boolean(anchorEl)}
         onClick={(event) => setAnchorEl(event.currentTarget)}
+        sx={OUTLINED_ICON}
       >
         <Iconify icon="solar:menu-dots-bold" />
       </IconButton>
@@ -345,7 +424,12 @@ function ShareButton({ explanation, link }) {
   };
   return (
     <Tooltip title="Copy a summary and link">
-      <IconButton size="small" aria-label="Share" onClick={share}>
+      <IconButton
+        size="small"
+        aria-label="Share"
+        onClick={share}
+        sx={OUTLINED_ICON}
+      >
         <Iconify icon="solar:share-linear" />
       </IconButton>
     </Tooltip>
@@ -463,16 +547,6 @@ function scopeItems(explanation, filtered) {
   ];
 }
 
-// "Nov 18–Dec 1" from the explanation's window, or "". The window's end
-// is exclusive, so its last day is the day of the moment before it.
-function windowText(request) {
-  const end = timeOf(request?.window?.end);
-  return dayRange(
-    timeOf(request?.window?.start),
-    end === null ? null : end - 1,
-  );
-}
-
 // What the measure counts. An Ask answer's share counts only the rows its
 // run answered, which can be a filtered or sampled part of the project.
 function scopeText(explanation) {
@@ -488,42 +562,107 @@ function scopeText(explanation) {
     : "Whole project";
 }
 
-// The Measure control; scope; the days before and after the change (or the
-// whole window when nothing moved), read-only on a saved explanation; what
-// a comparison around a release was read against, and the Compare control;
-// then, as small text on the right, when its numbers are from and whether
-// the change has recovered since.
-function ScopeRow({ explanation, projectId, onAddMarker, filtered = false }) {
-  const windows = changeDayWindows(explanation);
-  const days = windows
-    ? [
-        {
-          key: "before",
-          tip: "The days before it moved",
-          text: `Before ${windows.before}`,
-        },
-        {
-          key: "after",
-          tip: `Changed ${windows.from}`,
-          text: `After ${windows.after}`,
-        },
-      ]
-    : [
-        {
-          key: "window",
-          tip: "Window",
-          text: windowText(explanation?.request),
-        },
-      ];
-  const items = [
-    ...scopeItems(explanation, filtered),
-    ...days,
-    {
-      key: "baseline",
-      tip: "What the change was read against",
-      text: baselineWord(explanation),
-    },
-  ].filter((item) => item.text);
+// A toolbar value that is set by the explanation and cannot be changed
+// here, drawn like the Measure and Compare buttons ("Scope Whole project")
+// but with no menu; its tooltip says what it holds.
+function FixedControl({ label, value, tip, testId }) {
+  return (
+    // describeChild keeps the control's text as its name.
+    <Tooltip title={tip || ""} describeChild>
+      <Box
+        component="span"
+        tabIndex={0}
+        data-testid={testId}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          maxWidth: "100%",
+          minWidth: 0,
+          height: 30,
+          px: 1.25,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: "4px",
+          typography: "s1",
+          "&:focus-visible": {
+            outline: (theme) => `2px solid ${theme.palette.border.focus}`,
+            outlineOffset: 1,
+          },
+        }}
+      >
+        <SelectText label={label} value={value} />
+      </Box>
+    </Tooltip>
+  );
+}
+
+FixedControl.propTypes = {
+  label: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+  tip: PropTypes.string,
+  testId: PropTypes.string,
+};
+
+// Topic measures in the words the Topics pages use.
+const TOPIC_MEASURE_WORD = { resolution_rate: "Resolution rate" };
+
+// The number a topic's explanation explains, e.g. "Resolution rate".
+function topicMeasureWord(explanation) {
+  const metric = explanation?.request?.metric ?? {};
+  if (TOPIC_MEASURE_WORD[metric.id]) return TOPIC_MEASURE_WORD[metric.id];
+  if (isText(explanation?.request?.label)) return explanation.request.label;
+  return metricLabel(explanation) || "Measure";
+}
+
+// A topic's explanation keeps its topic, its measure and its days: the
+// project-wide menus would lose the topic, so the three are shown as set.
+function TopicControls({ explanation }) {
+  const metric = explanation.request.metric;
+  return (
+    <>
+      <FixedControl
+        label="Measure"
+        value={topicMeasureWord(explanation)}
+        tip="The number explained. Explain another one from its topic page."
+        testId="why-scope-measure"
+      />
+      <FixedControl
+        label="Scope"
+        value={isText(metric.name) ? metric.name : "Topic"}
+        tip={scopeText(explanation)}
+        testId="why-scope-scope"
+      />
+      <FixedControl
+        label="Compare"
+        value={compareValue(explanation)}
+        tip={compareTip(explanation)}
+        testId="why-scope-compare"
+      />
+    </>
+  );
+}
+
+TopicControls.propTypes = { explanation: PropTypes.object.isRequired };
+
+// One toolbar row: Measure, Scope and Compare (with any filter the
+// explanation was asked inside, and "Unfiltered" when the page was opened
+// from a filtered view), what a comparison around a release was read
+// against; then on the right, as small text, when its numbers are from and
+// whether the change has recovered since, and Share. The days before and
+// after the change sit in Compare's tooltip.
+function ScopeRow({
+  explanation,
+  projectId,
+  onAddMarker,
+  filtered = false,
+  link,
+}) {
+  const topic = isTopic(explanation);
+  const items = scopeItems(explanation, filtered).filter(
+    // A topic shows its scope among its three controls.
+    (item) => !(topic && item.key === "scope"),
+  );
+  const baseline = baselineWord(explanation);
   const notes = snapshotNotes(explanation);
   return (
     <Stack
@@ -533,54 +672,79 @@ function ScopeRow({ explanation, projectId, onAddMarker, filtered = false }) {
       gap={1}
       sx={{ mb: 3 }}
     >
-      {/* Measure, then the chips, then Compare; the two menus share one
+      {/* Measure, then the scope, then Compare; the two menus share one
           start at a time. */}
       <ScopeMenus
         explanation={explanation}
         projectId={projectId}
         onAddMarker={onAddMarker}
       >
-        {items.map((item) => (
-          // describeChild keeps the chip's text as its name.
-          <Tooltip key={item.key} title={item.tip} describeChild>
-            <Chip
-              size="medium"
-              variant="outlined"
-              label={item.text}
-              icon={
-                item.icon ? <Iconify icon={item.icon} width={14} /> : undefined
-              }
-              tabIndex={0}
-              sx={{
-                maxWidth: item.projectText ? "min(240px, 100%)" : "100%",
-                color: "text.secondary",
-              }}
-              data-testid={`why-scope-${item.key}`}
+        {topic && <TopicControls explanation={explanation} />}
+        {items.map((item) =>
+          item.key === "scope" ? (
+            <FixedControl
+              key={item.key}
+              label="Scope"
+              value={item.text}
+              tip="What the number counts"
+              testId="why-scope-scope"
             />
+          ) : (
+            // describeChild keeps the chip's text as its name.
+            <Tooltip key={item.key} title={item.tip} describeChild>
+              <Chip
+                size="medium"
+                variant="outlined"
+                label={item.text}
+                icon={
+                  item.icon ? (
+                    <Iconify icon={item.icon} width={14} />
+                  ) : undefined
+                }
+                tabIndex={0}
+                sx={{
+                  maxWidth: item.projectText ? "min(240px, 100%)" : "100%",
+                  color: "text.secondary",
+                }}
+                data-testid={`why-scope-${item.key}`}
+              />
+            </Tooltip>
+          ),
+        )}
+      </ScopeMenus>
+      {baseline && (
+        <Tooltip title="What the change was read against" describeChild>
+          <Chip
+            size="medium"
+            variant="outlined"
+            label={baseline}
+            tabIndex={0}
+            sx={{ maxWidth: "100%", color: "text.secondary" }}
+            data-testid="why-scope-baseline"
+          />
+        </Tooltip>
+      )}
+      <Stack
+        direction="row"
+        alignItems="center"
+        flexWrap="wrap"
+        gap={1}
+        sx={{ ml: "auto" }}
+      >
+        {notes.map((note) => (
+          <Tooltip key={note.key} title={note.tip}>
+            <Typography
+              variant="s3"
+              tabIndex={0}
+              data-testid={`why-scope-${note.key}`}
+              sx={{ color: "text.tertiary" }}
+            >
+              {note.text}
+            </Typography>
           </Tooltip>
         ))}
-      </ScopeMenus>
-      {notes.length > 0 && (
-        <Stack
-          direction="row"
-          flexWrap="wrap"
-          gap={1}
-          sx={{ ml: { sm: "auto" } }}
-        >
-          {notes.map((note) => (
-            <Tooltip key={note.key} title={note.tip}>
-              <Typography
-                variant="s3"
-                tabIndex={0}
-                data-testid={`why-scope-${note.key}`}
-                sx={{ color: "text.tertiary" }}
-              >
-                {note.text}
-              </Typography>
-            </Tooltip>
-          ))}
-        </Stack>
-      )}
+        <ShareButton explanation={explanation} link={link} />
+      </Stack>
     </Stack>
   );
 }
@@ -592,6 +756,8 @@ ScopeRow.propTypes = {
   onAddMarker: PropTypes.func,
   /** The page was opened from a view with filters on. */
   filtered: PropTypes.bool,
+  /** The page's own link, which Share copies. */
+  link: PropTypes.string.isRequired,
 };
 
 // The change once, as numbers: "61% ↓31 points". Colour on the change only.
@@ -632,12 +798,15 @@ DeltaBadge.propTypes = {
   worse: PropTypes.bool,
 };
 
+const CAUSED_TITLE = "What caused how much";
+
 // What caused how much: the waterfall, a row per measured part, then the
 // changes checked and ruled out. Nothing shows when the run measured no
-// part and ruled nothing out.
+// part and ruled nothing out. The title's tooltip says what the waterfall
+// shows.
 function CausedSection({
   result,
-  request,
+  explanation,
   sources,
   worse,
   label = "",
@@ -645,18 +814,38 @@ function CausedSection({
   onOpenLead,
 }) {
   const model = useMemo(() => waterfallModel(result), [result]);
-  const rows = causeRows(result, model, request, label);
+  const rows = causeRows(result, model, explanation?.request, label);
   const ruled = ruledOutRows(result, sources);
   if (!model && !ruled.length) return null;
+  const caption = waterfallCaption(model);
   return (
     <Section
       component="section"
-      aria-label="What caused how much"
-      title="What caused how much"
+      aria-label={CAUSED_TITLE}
+      title={
+        caption ? (
+          <Tooltip title={caption} describeChild>
+            <Box
+              component="span"
+              tabIndex={0}
+              data-testid="why-caused-title"
+            >
+              {CAUSED_TITLE}
+            </Box>
+          </Tooltip>
+        ) : (
+          CAUSED_TITLE
+        )
+      }
       sx={{ mt: 3 }}
     >
       {model && (
-        <Waterfall model={model} worse={worse} onOpenLead={onOpenLead} />
+        <Waterfall
+          model={model}
+          worse={worse}
+          onOpenLead={onOpenLead}
+          explanation={explanation}
+        />
       )}
       <CauseRows
         rows={rows}
@@ -677,8 +866,11 @@ function CausedSection({
 
 CausedSection.propTypes = {
   result: PropTypes.object,
-  /** The explanation's request: the dose charts read its bucket and window. */
-  request: PropTypes.object,
+  /**
+   * The saved explanation: the dose charts read its request's bucket and
+   * window, and the waterfall the days either side of the change.
+   */
+  explanation: PropTypes.object,
   sources: PropTypes.array.isRequired,
   worse: PropTypes.bool,
   /** The number explained, named in a model change's table. */
@@ -862,14 +1054,14 @@ export default function WhyPage() {
   // The flag turned out off while the route was still registered.
   if (!flag.enabled) return <Navigate to="/404" replace />;
 
-  const frame = (content, badge = null, actions = null) => (
+  const frame = (content, badge = null) => (
     <Frame
       observeId={observeId}
       from={typeof from === "string" ? from : undefined}
+      explanation={refused ? null : explanation}
       title={shortQuestionOf(refused ? null : explanation)}
       fullTitle={questionOf(refused ? null : explanation)}
       badge={badge}
-      actions={actions}
     >
       {content}
     </Frame>
@@ -989,6 +1181,38 @@ export default function WhyPage() {
   const split = result?.change_journey?.transitions?.some(
     (step) => step?.before && step?.after,
   );
+  // The answer's own actions, on the headline's row: the one primary
+  // button, Mark as expected where it applies, and the ⋯ menu.
+  const heroActions = (
+    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
+      <VerdictAction
+        action={
+          action?.id === ACTION.ADD_MARKER && explanation.change_context?.length
+            ? null
+            : action
+        }
+        onAddMarker={() => setMarkerFrom("action")}
+        onClicked={actionClicked}
+      />
+      {markable && (
+        <MarkExpectedButton
+          key={shown}
+          explanationId={String(explanationId)}
+          marked={marked}
+          onMarked={() => {
+            setMarkedHere(shown);
+            // So the saved read says marked when the page comes back to it.
+            query.refetch();
+          }}
+        />
+      )}
+      {/* A fresh menu per explanation, so its popover does not carry over. */}
+      <PageMenu key={shown} onAddMarker={addMarker} alertOffer={alertMenu} />
+    </Stack>
+  );
+  // Sections in the order they answer: the answer, what caused how much,
+  // where it dropped, inside the topic, what the agent does differently,
+  // then the row to ask about the change.
   return frame(
     <>
       <ScopeRow
@@ -996,6 +1220,7 @@ export default function WhyPage() {
         filtered={openedFiltered(location.state)}
         projectId={projectId ?? undefined}
         onAddMarker={addMarker}
+        link={link}
       />
       {/* Keep the chart visible while switching between the regression
           and recovery. Narrow windows retain the same reading order. */}
@@ -1039,6 +1264,7 @@ export default function WhyPage() {
           }
           onOpenChip={openChip}
           releases={releases}
+          actions={heroActions}
         />
         <Box className="transition-details">
           <ChangeJourney
@@ -1048,16 +1274,7 @@ export default function WhyPage() {
             onTransition={selectTransition}
           />
         </Box>
-        <TopicEvidence explanation={explanation} />
       </Box>
-      <BehaviourSection
-        // Folded or open as each explanation starts, not as the last was left.
-        key={explanationId}
-        result={result}
-        explanation={explanation}
-        worse={worse}
-        projectId={projectId}
-      />
       <ChipPopover
         anchorEl={selectedSource ? chip.anchorEl : null}
         source={selectedSource}
@@ -1066,7 +1283,7 @@ export default function WhyPage() {
       />
       <CausedSection
         result={result}
-        request={explanation.request}
+        explanation={explanation}
         sources={sources}
         worse={worse}
         label={metricLabel(explanation)}
@@ -1082,7 +1299,16 @@ export default function WhyPage() {
         // is read where the saved one was.
         projectId={ownProject ?? undefined}
       />
-      {explanation.request?.metric?.type !== "topic_measure" && (
+      <TopicEvidence explanation={explanation} />
+      <BehaviourSection
+        // Folded or open as each explanation starts, not as the last was left.
+        key={explanationId}
+        result={result}
+        explanation={explanation}
+        worse={worse}
+        projectId={projectId}
+      />
+      {!isTopic(explanation) && (
         <AskAboutChange explanation={explanation} projectId={projectId} />
       )}
       <ReleaseMarkerDrawer
@@ -1102,31 +1328,5 @@ export default function WhyPage() {
       />
     </>,
     <DeltaBadge explanation={explanation} worse={worse} />,
-    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
-      <VerdictAction
-        action={
-          action?.id === ACTION.ADD_MARKER && explanation.change_context?.length
-            ? null
-            : action
-        }
-        onAddMarker={() => setMarkerFrom("action")}
-        onClicked={actionClicked}
-      />
-      {markable && (
-        <MarkExpectedButton
-          key={shown}
-          explanationId={String(explanationId)}
-          marked={marked}
-          onMarked={() => {
-            setMarkedHere(shown);
-            // So the saved read says marked when the page comes back to it.
-            query.refetch();
-          }}
-        />
-      )}
-      <ShareButton explanation={explanation} link={link} />
-      {/* A fresh menu per explanation, so its popover does not carry over. */}
-      <PageMenu key={shown} onAddMarker={addMarker} alertOffer={alertMenu} />
-    </Stack>,
   );
 }

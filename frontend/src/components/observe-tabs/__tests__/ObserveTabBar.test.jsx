@@ -479,11 +479,22 @@ describe("ObserveTabBar — Insights hub link-out with Topics on", () => {
     ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
   });
 
-  it("still opens a voice project's Ask", () => {
+  // Voice projects have Topics too (still no Reports), so the link opens
+  // their Topics, marked by the Insights capability like any project's.
+  it("opens a voice project's Topics", () => {
     renderWithCtx({ projectSource: "simulator" });
     expect(
       screen.getByRole("link", { name: "Open in Insights hub" }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
+  });
+
+  it("is marked for a voice project when Insights is denied", () => {
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(screen.getByRole("link", { name: LOCKED })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics",
+    );
   });
 });
 
@@ -526,12 +537,12 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     );
   });
 
-  it("names only Ask, with no T hint, for a voice project", async () => {
+  it("names Topics and Ask, with the T hint, for a voice project", async () => {
     setInsightsHubOverride(true);
     setTopicsTabOverride(true);
     renderWithCtx({ projectSource: "simulator", projectName: "Concierge" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for Concierge: Ask",
+      "Opens Insights for Concierge: Topics and Ask · Press T",
     );
   });
 
@@ -574,12 +585,14 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     expect(onTabChange).not.toHaveBeenCalled();
   });
 
-  it("does nothing on T for a voice project", () => {
+  it("opens a voice project's Topics on T", () => {
     setInsightsHubOverride(true);
     setTopicsTabOverride(true);
-    renderWithCtx({ projectSource: "simulator" });
+    const onTabChange = vi.fn();
+    renderWithCtx({ projectSource: "simulator", onTabChange });
     press("t");
-    expect(window.location.pathname).toBe("/");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    expect(onTabChange).not.toHaveBeenCalled();
   });
 
   it.each([

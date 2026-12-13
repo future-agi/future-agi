@@ -25,9 +25,11 @@ vi.mock("../whyApi", async (importOriginal) => ({
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
-import { countWords } from "../whyApi";
+import { countWords, waterfallModel } from "../whyApi";
 import AskAboutChange from "../AskAboutChange";
+import Waterfall, { waterfallCaption } from "../Waterfall";
 import WhyPage from "../WhyPage";
+import { behaviour } from "./whyBehaviourFixtures";
 import {
   AGENT_AFTER,
   AGENT_AFTER_EVENT,
@@ -181,6 +183,54 @@ describe("What caused how much", () => {
       "Not explained",
       "After",
     ]);
+  });
+
+  it("puts the days each side is read from under Before and After", () => {
+    renderPage();
+    const days = within(waterfall()).getAllByTestId("why-waterfall-window");
+    expect(days.map((day) => day.textContent)).toEqual([
+      "Nov 18–24",
+      "Nov 25–Dec 1",
+    ]);
+    // Each under its own end's label, the labels still exactly the words.
+    expect(days[0].parentElement).toHaveTextContent(/^BeforeNov 18–24$/);
+    expect(days[1].parentElement).toHaveTextContent(/^AfterNov 25–Dec 1$/);
+  });
+
+  it("gives the end columns no days without an explanation to read them from", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <Waterfall model={waterfallModel(breakdownExplanation().result)} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Before")).toBeInTheDocument();
+    expect(screen.getByText("After")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("why-waterfall-window")).toEqual([]);
+  });
+
+  it("says what the waterfall shows in its title's tooltip", async () => {
+    renderPage();
+    const title = within(caused()).getByTestId("why-caused-title");
+    expect(title).toHaveTextContent(/^What caused how much$/);
+    // Focusable, so the keyboard reaches the same text.
+    expect(title).toHaveAttribute("tabindex", "0");
+    fireEvent.mouseOver(title);
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 5000 }),
+    ).toHaveTextContent(
+      "The 31-point drop, split by cause. Click a bar to go to its row.",
+    );
+  });
+
+  it("goes to the cause's row from its bar", () => {
+    renderPage();
+    const row = within(caused()).getByTestId("why-cause-row");
+    row.scrollIntoView = vi.fn();
+    fireEvent.click(waterfall().querySelector("[data-head='true']"));
+    expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
+    // An end column goes nowhere.
+    fireEvent.click(waterfall().querySelector("[data-kind='anchor']"));
+    expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
   it("prints the cause's points as the headline does", async () => {
@@ -1404,6 +1454,58 @@ describe("Ask about this change", () => {
     renderPage();
     const row = screen.getByRole("region", { name: "Ask about this change" });
     expect(wordsIn(row)).toBeLessThanOrEqual(4);
+  });
+});
+
+describe("waterfallCaption", () => {
+  const column = (eventIds) => ({ kind: "step", eventIds });
+
+  it("writes a rate's change in points, and how to reach a row", () => {
+    expect(
+      waterfallCaption({
+        columns: [column(["e1"])],
+        total: -31,
+        unit: "%",
+        digits: 0,
+      }),
+    ).toBe("The 31-point drop, split by cause. Click a bar to go to its row.");
+  });
+
+  it("writes any other unit's change in that unit, and a rise as a rise", () => {
+    expect(
+      waterfallCaption({
+        columns: [column([])],
+        total: 120,
+        unit: "ms",
+        digits: 0,
+      }),
+    ).toBe("The 120 ms rise, split by cause.");
+  });
+
+  it("says nothing without a waterfall", () => {
+    expect(waterfallCaption(null)).toBe("");
+  });
+});
+
+describe("The page's order", () => {
+  it("reads the answer, what caused how much, where it dropped, the behaviour, then Ask", () => {
+    state.query = loaded(
+      breakdownExplanation({ result: { behaviour: behaviour() } }),
+    );
+    renderPage();
+    const order = [
+      screen.getByRole("region", { name: "The answer" }),
+      caused(),
+      screen.getByRole("region", { name: "Where it dropped" }),
+      screen.getByTestId("why-behaviour"),
+      screen.getByRole("region", { name: "Ask about this change" }),
+    ];
+    for (let i = 1; i < order.length; i += 1) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
   });
 });
 

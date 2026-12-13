@@ -1,7 +1,7 @@
 import React, { useId } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import {
   formatCount,
   formatPercent,
@@ -28,12 +28,32 @@ const MEANING = {
   rest: "The report could not tell",
 };
 
-function segments(theme, topic) {
+// Live Topics draws Resolved and Partly in lighter greens, so Escalated and
+// Unresolved stand out. On a calm row (one that did not get worse) those two
+// are lighter too, so only the rows that got worse keep full-strength colour.
+const SOFT = {
+  light: { resolved: 0.55, partial: 0.24 },
+  dark: { resolved: 0.68, partial: 0.36 },
+};
+const CALM = { escalated: 0.52, unresolved: 0.42 };
+
+function colorOf(theme, id, color, { soft, muted }) {
+  const { status } = theme.palette;
+  if (soft && (id === "resolved" || id === "partial"))
+    return alpha(
+      status.success.solid,
+      SOFT[theme.palette.mode === "dark" ? "dark" : "light"][id],
+    );
+  if (muted && CALM[id]) return alpha(color(status), CALM[id]);
+  return color(status);
+}
+
+function segments(theme, topic, look = {}) {
   const { status } = theme.palette;
   const parts = OUTCOMES.map(([id, name, color]) => ({
     id,
     name,
-    color: color(status),
+    color: colorOf(theme, id, color, look),
     count: topic.outcomes?.[id] ?? 0,
   }));
   const rest = topic.sessions - parts.reduce((sum, p) => sum + p.count, 0);
@@ -53,7 +73,7 @@ const LEGEND_LABEL = "What the colours mean";
  * what each colour means. A lens with no outcomes shows no legend; one whose
  * outcomes are all unclear shows Unclear.
  */
-export function OutcomeLegend({ topics }) {
+export function OutcomeLegend({ topics, soft = false }) {
   const theme = useTheme();
   const popover = usePopover();
   const keyId = useId();
@@ -65,7 +85,7 @@ export function OutcomeLegend({ topics }) {
         (total.outcomes[id] ?? 0) + (topic.outcomes?.[id] ?? 0);
     });
   });
-  const parts = segments(theme, total);
+  const parts = segments(theme, total, { soft });
   const outcomes = parts.slice(0, 4);
   // With no outcome counted the key shows Unclear (Legend drops empty parts).
   const shown = outcomes.some((p) => p.count > 0) ? outcomes : parts;
@@ -124,7 +144,10 @@ export function OutcomeLegend({ topics }) {
   );
 }
 
-OutcomeLegend.propTypes = { topics: PropTypes.array.isRequired };
+OutcomeLegend.propTypes = {
+  topics: PropTypes.array.isRequired,
+  soft: PropTypes.bool,
+};
 
 // A click that opens a new tab or window is left to the row's link.
 const isPlainClick = (event) =>
@@ -137,13 +160,21 @@ const isPlainClick = (event) =>
 
 /**
  * Hovering a segment reads "Topic · Outcome · N sessions (x%)"; clicking one
- * calls `onOpen(topic)` in place of the surrounding row link.
+ * calls `onOpen(topic)` in place of the surrounding row link. `soft` draws the
+ * greens lighter; `muted` also draws Escalated and Unresolved lighter, for a
+ * row that did not get worse. Neither changes what the bar reads out.
  */
-export default function OutcomeBar({ topic, max, onOpen }) {
+export default function OutcomeBar({
+  topic,
+  max,
+  onOpen,
+  soft = false,
+  muted = false,
+}) {
   const theme = useTheme();
   // A plain bar has one segment, so the topic name is its label.
   const plain = !topic.outcomes;
-  const parts = segments(theme, topic).map((part) =>
+  const parts = segments(theme, topic, { soft, muted }).map((part) =>
     plain && part.id === "rest" ? { ...part, name: topic.name } : part,
   );
   const visible = parts.filter((p) => p.count > 0);
@@ -153,6 +184,7 @@ export default function OutcomeBar({ topic, max, onOpen }) {
       aria-label={visible
         .map((p) => p.name + " " + formatPercent(p.share))
         .join(", ")}
+      data-tone={muted ? "calm" : undefined}
       sx={{
         width: `${(100 * topic.sessions) / max}%`,
         minWidth: 8,
@@ -198,4 +230,6 @@ OutcomeBar.propTypes = {
   topic: PropTypes.object.isRequired,
   max: PropTypes.number.isRequired,
   onOpen: PropTypes.func,
+  soft: PropTypes.bool,
+  muted: PropTypes.bool,
 };

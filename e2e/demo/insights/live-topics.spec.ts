@@ -151,6 +151,16 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await info.attach(`discovery-${n}`,{body:JSON.stringify(row),contentType:'application/json'});
   };
   const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  // Refresh, New topics and Settings sit in the page's ⋯ menu, at the right
+  // end of the hub's tab row.
+  const more=button('More topic actions');
+  const fromMenu=async (item:string|RegExp) => {
+    await more.click();
+    await page.getByRole('menuitem',{name:item}).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+  };
+  const refresh=()=>fromMenu('Refresh');
+  const statusLine=page.getByTestId('topics-status');
   const choose=async (label:string,next:string|RegExp) => {
     await page.getByRole('button',{name:new RegExp(`^${label}: `)}).click();
     const menu = page.getByRole('menu',{name:label,exact:true});
@@ -175,7 +185,8 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await button('Turn on Topics').click();
     expect((await enabled).status()).toBe(200);
     await expect(form).toBeHidden();
-    await expect(button('Refresh topics')).toBeVisible();
+    await expect(more).toBeVisible();
+    await expect(statusLine).toBeVisible();
   });
   await test.step('Verify persisted assignments and the live overview', async()=>{
     await discover(initial);
@@ -185,11 +196,14 @@ test('Discover live topics from raw conversations and classify a later batch', a
         [project.id]);
       return status;
     },{timeout:90_000,intervals:[2000,3000]}).toMatchObject({status:'live',basic_only:true,readiness_s:60});
-    await button('Refresh topics').click();
-    await expect(page.getByText('Live',{exact:true})).toBeVisible();
+    await refresh();
+    // One quiet status line: the count alone means live (sorting and paused
+    // say so first); the detail is its tooltip.
+    await expect(statusLine).toHaveText('108 sessions',{timeout:90000});
+    await expect(statusLine).toHaveAttribute('title',/^Live · 108 (of 108 )?sessions sorted/);
+    await expect(button('Saved reports')).toHaveCount(0);
     await expect(page.getByRole('region',{name:'Worth your attention'})).toBeVisible();
     await expect(page.locator('a[href*="source=live"]').first()).toBeVisible();
-    await expect(page.getByText(/108 (of 108 )?sessions sorted/)).toBeVisible();
     expect(premature).toEqual([]);
     await expect(page.getByRole('slider',{name:'Daily sessions'})).toHaveAttribute('aria-valuemax','7');
     await expect(button('Ask Falcon AI')).toBeInViewport();
@@ -227,15 +241,16 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await snapshot('03b-live-cluster');
     await panel.getByRole('button',{name:'Close cluster'}).click();
     await choose('View',/^(Session|Outcome) bars$/);
-    await button('Review suggestions').click();
+    await fromMenu(/^New topics/);
     await expect(page.getByRole('dialog',{name:'Review suggestions'})).toBeVisible();
     await button('Done').click();
   });
   await test.step('The periodic sweep ingests later sessions exactly once',async()=>{
     await discover(initial+incremental);
-    await button('Refresh topics').click();
+    await refresh();
     await expect(page.getByRole('region',{name:'Worth your attention'})).toBeVisible();
-    await expect(page.getByText('120 of 120 sessions sorted', {exact:true})).toBeVisible({timeout:90000});
+    await expect(statusLine).toHaveText('120 sessions',{timeout:90000});
+    await expect(statusLine).toHaveAttribute('title',/^Live · 120 of 120 sessions sorted/,{timeout:90000});
     await snapshot('04-live-incremental');
     await finishMovie?.();
     finishMovie = undefined;

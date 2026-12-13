@@ -1,11 +1,15 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, Link, Stack, Typography } from "@mui/material";
+import { causeRowOf } from "./ChangeMarkers";
 import {
   LANE_WORD,
   STATE_WORD,
+  changeDayWindows,
+  formatAmount,
   formatLevel,
   formatPart,
+  formatPartSize,
   rolloutText,
 } from "./whyApi";
 
@@ -14,12 +18,47 @@ import {
 // and every bar carries its value, rounded as the model says: the cause as
 // the headline writes its points, and every printed value adding up, Before
 // plus the parts equal to After. One bar carries colour (the cause); the
-// others are muted. Under the cause's label, how far it had rolled out.
-// When the unexplained rest is large, its label names the open leads and
-// opens the first one's chip.
+// others are muted. Under Before and After, the days each side is read
+// from; under the cause's label, how far it had rolled out. When the
+// unexplained rest is large, its label names the open leads and opens the
+// first one's chip. A click on a measured part's bar goes to its row.
 
 const PLOT = 136;
 const BAR = 60;
+
+/**
+ * One line on what the waterfall shows, for its section title's tooltip:
+ * "The 31-point drop, split by cause.", with how to reach a part's row when
+ * a part names a change. "" with no model.
+ */
+export function waterfallCaption(model) {
+  if (!model) return "";
+  const { total, unit, digits } = model;
+  const linked = model.columns.some((column) => column.eventIds?.length > 0)
+    ? " Click a bar to go to its row."
+    : "";
+  if (!total) return `The change, split by cause.${linked}`;
+  const size =
+    unit === "%"
+      ? `${formatPartSize(total, digits, false)}-point`
+      : formatAmount(total, unit);
+  return `The ${size} ${total < 0 ? "drop" : "rise"}, split by cause.${linked}`;
+}
+
+// The days under Before and After: the same two stretches the title's delta
+// reads its levels from, e.g. "Nov 18–24" and "Nov 25–Dec 1". Nothing when
+// the explanation holds no times for them.
+function windowsOf(explanation) {
+  const windows = explanation ? changeDayWindows(explanation) : null;
+  return windows ? { before: windows.before, after: windows.after } : null;
+}
+
+// The cause row a part's bar goes to: the first of its changes the page
+// shows a row for.
+function openRow(column) {
+  const row = (column.eventIds ?? []).map((id) => causeRowOf(id)).find(Boolean);
+  row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+}
 
 // The colour of a part that pulls the way of the whole change follows
 // whether the change is for the worse; a part pulling the other way gets
@@ -81,8 +120,18 @@ LeadLink.propTypes = {
   onOpen: PropTypes.func,
 };
 
-export default function Waterfall({ model, worse = null, onOpenLead }) {
+export default function Waterfall({
+  model,
+  worse = null,
+  onOpenLead,
+  explanation = null,
+}) {
   const { columns, delta, unit } = model;
+  const windows = windowsOf(explanation);
+  const windowOf = (column) =>
+    column.kind === "anchor" && windows
+      ? windows[column.key === "before" ? "before" : "after"]
+      : "";
   const spans = spansOf(columns);
   const ends = spans.flatMap((s) => (s.anchor ? [s.high] : [s.low, s.high]));
   const top = Math.max(...ends);
@@ -114,12 +163,21 @@ export default function Waterfall({ model, worse = null, onOpenLead }) {
             const { anchor, low, high, end } = spans[i];
             const from = anchor ? 0 : at(low);
             const to = at(high);
+            // A measured part goes to its row; the row is the keyboard's way
+            // there, so the bar itself takes no focus.
+            const linked = column.eventIds?.length > 0;
             return (
               <Box
                 key={column.key}
                 data-kind={column.kind}
                 data-head={column.head ? "true" : undefined}
-                sx={{ flex: 1, position: "relative", minWidth: 0 }}
+                onClick={linked ? () => openRow(column) : undefined}
+                sx={{
+                  flex: 1,
+                  position: "relative",
+                  minWidth: 0,
+                  cursor: linked ? "pointer" : undefined,
+                }}
               >
                 {/* Continue from the actual running total. A rising step
                   exits at its top and a falling one at its base. */}
@@ -195,17 +253,30 @@ export default function Waterfall({ model, worse = null, onOpenLead }) {
               sx={{ flex: 1, minWidth: 0, px: 0.5, textAlign: "center" }}
             >
               <Typography
-                variant="s3"
+                variant="s1"
                 sx={{
                   color:
                     column.kind === "anchor"
                       ? "text.primary"
                       : "text.secondary",
+                  fontWeight: column.kind === "anchor" ? 500 : 400,
                   overflowWrap: "anywhere",
                 }}
               >
                 {column.label}
               </Typography>
+              {windowOf(column) && (
+                <Typography
+                  variant="s3"
+                  data-testid="why-waterfall-window"
+                  sx={{
+                    color: "text.tertiary",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {windowOf(column)}
+                </Typography>
+              )}
               {typeof column.rollout === "number" && (
                 <Typography
                   variant="s3"
@@ -239,4 +310,9 @@ Waterfall.propTypes = {
   worse: PropTypes.bool,
   /** (lane, anchorElement) when an open lead is clicked. */
   onOpenLead: PropTypes.func,
+  /**
+   * The saved explanation, for the days under Before and After. Without it
+   * the two end columns carry no days.
+   */
+  explanation: PropTypes.object,
 };

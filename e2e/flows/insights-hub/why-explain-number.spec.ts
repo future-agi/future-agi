@@ -6,7 +6,7 @@ import type { OtlpStatus } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { changesPath, openLicensedTopics, projectChanges } from './hub-seed';
+import { changesPath, openLicensedTopics } from './hub-seed';
 
 // What this flow needs from the stack, and where each piece comes from:
 // - lib/licensed-page-sign-in.ts: the browser starts signed out and the actor signs in through the
@@ -112,7 +112,8 @@ const HEADLINE = 'Not sure yet';
 const ANSWER = 'The answer';
 // Saving opens a new explanation without an origin. Opening it again from
 // a weekly card supplies a more specific link to the same project list.
-const BACK = 'Back to Changes';
+// The Why page's breadcrumb back to the project's saved changes (topics/why/WhyPage.jsx).
+const BACK = 'What changed this week';
 // why/WhyListPage.jsx ExplanationCard (why-list-row) inside Group `why-group-${group}`;
 // whyList.js GROUP.MOVED is "moved": a completed row whose family is not noise
 // (groupExplanations). Unexplained changes use another test id (why-unexplained-card).
@@ -172,7 +173,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
     steps: [
       'Seed 12 hourly traces with both spans in error on the six most recent traces.',
       'Sign in, open Insights and choose the seeded project.',
-      'Open Project changes, then choose Explain a number.',
+      'Open the project changes list, then choose Explain a number.',
       'Choose Error rate and Last 7 days, then save.',
       'Wait for the run to finish and read the question and answer.',
       'Return to Changes, reopen the saved analysis, and follow the weekly breadcrumb.',
@@ -182,7 +183,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       'Save sends POST /tracer/why/explanations/ for the project with metric {type: system_metric, id: error_rate}, bucket: hour and a window of exactly 7 days ending on a whole hour. It answers 200 with an explanation id and status pending',
       'PG tracer_why_explanation holds exactly one live row for the project with that id, in the actor\'s org, created by the actor (accounts_user.email), workflow id why-explanation-<id>, and request metric error_rate with hour buckets. The row reaches status completed with an empty error',
       'The page reads the explanation through GET /tracer/why/explanations/<id>/ (200, completed). The snapshot\'s change is not noise, starts at 0 (segments[0].mean) and steps up 100 points (onset.delta). Its verdict has kind unknown and headline Not sure yet, and its family is null. The page shows that question, and the answer\'s h3 reads exactly "Not sure yet"',
-      'The list read the page makes after "Back to Changes" (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
+      'The list read the page makes after the "What changed this week" crumb (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
     ],
     browserChecks: [
       'Insights opens the selected project on Topics, alongside Ask and Reports.',
@@ -279,9 +280,9 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
   }, { timeout: 2 * UI_READY });
 
   await test.step('Open the project Changes list', async () => {
-    const changes = projectChanges(page);
-    await ui(changes).toHaveAttribute('href', whyListPath(projectId));
-    await changes.click();
+    // The hub shows its changes badge only when the week has change events;
+    // this project has none yet, so the list is opened by its address.
+    await page.goto(whyListPath(projectId), { waitUntil: 'domcontentloaded' });
     await ui(page).toHaveURL(url => url.pathname === whyListPath(projectId));
     await ui(page.getByRole('heading', { level: 2, name: LIST_TITLE, exact: true })).toBeVisible();
     await ui(page.getByRole('button', { name: EXPLAIN_A_NUMBER, exact: true })).toBeVisible();
@@ -442,7 +443,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
     await page.getByTestId(LIST_ROW).click();
     await ui(page).toHaveURL(url => url.pathname === whyPath(projectId, explanationId));
     await ui(page.getByRole('heading', { level: 2, name: QUESTION, exact: true })).toBeVisible();
-    const weekly = page.getByRole('link', { name: 'Back to What changed this week', exact: true });
+    const weekly = page.getByRole('link', { name: BACK, exact: true });
     await ui(weekly).toHaveAttribute('href', whyListPath(projectId));
     await weekly.click();
     await ui(page).toHaveURL(url => url.pathname === whyListPath(projectId));

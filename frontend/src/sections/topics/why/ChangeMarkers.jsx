@@ -1,8 +1,18 @@
-import React from "react";
+import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Popover,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
 import {
   LANES,
+  LANE_ICON,
   LANE_WORD,
   STATE,
   STATE_ORDER,
@@ -20,7 +30,9 @@ import {
 // Changes that landed less than an hour apart, or too close to tell apart on
 // the plot, share one dot, "A + B". Hovering a dot shows each change's time,
 // what the run found about it and where it came from; a click scrolls to the
-// change's cause row when the page shows one.
+// change's cause row when the page shows one. At the row's right end, "All
+// changes (N)" lists every change the explanation collected, the ones
+// without a dot included.
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -47,6 +59,8 @@ const LABEL_SPACE = 10;
 // A label's width is estimated from its length: about this per character
 // of 12px text (px).
 const CHAR_PX = 7;
+// The space kept between the last label and "All changes (N)" (px).
+const BUTTON_GAP = 8;
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isFiniteNumber = (value) =>
@@ -228,21 +242,64 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
     .map(({ rank, distance, ...group }) => group);
 }
 
+/**
+ * Every change the explanation collected, in the order they landed, then
+ * lane order: `{ id, kind, label, when, day, state }`, where `state` is
+ * what the run found about it in words ("Cause", "Not it"), or "" when it
+ * found nothing. A change with no time or no id is left out.
+ */
+export function allChanges(result) {
+  const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
+  const roles = rolesByEvent(result);
+  return (Array.isArray(result?.events) ? result.events : [])
+    .map((event) => ({ event, at: timeOf(event?.at) }))
+    .filter(({ event, at }) => at !== null && isText(event?.id))
+    .sort(
+      (a, b) => a.at - b.at || laneIndex(a.event.kind) - laneIndex(b.event.kind),
+    )
+    .map(({ event, at }) => {
+      const role = roles.get(event.id) ?? null;
+      const when = formatWhen(new Date(at).toISOString());
+      return {
+        id: event.id,
+        kind: event.kind,
+        label: isText(event.label)
+          ? event.label
+          : (LANE_WORD[event.kind] ?? "Change"),
+        when,
+        day: when.split(",")[0],
+        state:
+          event.id === causeId
+            ? STATE_WORD.cause
+            : role
+              ? STATE_WORD[role.state]
+              : "",
+      };
+    });
+}
+
 const labelWidth = (label) => label.length * CHAR_PX;
 
 /**
  * Where each dot's label goes once the plot's place is known (`{ left,
  * width }` in px): right of its dot, else left of it, never over another
- * label or past the plot. The main dot is placed first and always kept, its
- * label cut if it must be; any other dot with no room for its whole label is
- * left out. Each kept marker gains `x` (its centre, px), `onLeft` and
- * `maxWidth` (px), left to right.
+ * label or past the plot. With `limit` (px from the row's left), no label
+ * runs past it either, so it stays clear of what sits at the row's right
+ * end. The main dot is placed first and always kept, its label cut if it
+ * must be; any other dot with no room for its whole label is left out. Each
+ * kept marker gains `x` (its centre, px), `onLeft` and `maxWidth` (px),
+ * left to right.
  */
 export function placeLabels(markers, plot) {
   const lo = plot.left - 2;
-  const hi = plot.left + plot.width;
+  const hi = isFiniteNumber(plot.limit)
+    ? Math.min(plot.left + plot.width, plot.limit)
+    : plot.left + plot.width;
   const taken = [];
+  // A dot past the limit has no room on either side: its left span would
+  // end before it starts.
   const free = ([a, b]) =>
+    a <= b &&
     a >= lo &&
     b <= hi &&
     taken.every(([c, d]) => b + LABEL_SPACE <= c || a >= d + LABEL_SPACE);
@@ -335,13 +392,225 @@ function Detail({ events }) {
 
 Detail.propTypes = { events: PropTypes.array.isRequired };
 
+const scrollToRow = (row) =>
+  row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+
+// One change in the "All changes" list: its lane, label and day, and what
+// the run found about it. A change with a cause row on the page goes there.
+function ChangeRow({ change, onOpen = null }) {
+  const lane = LANE_WORD[change.kind];
+  const found = change.state === STATE_WORD.cause;
+  // Spans throughout, so the row can sit inside a button.
+  const body = (
+    <Stack
+      component="span"
+      direction="row"
+      alignItems="flex-start"
+      gap={1}
+      sx={{ width: 1, minWidth: 0, px: 1, py: 0.75, textAlign: "left" }}
+    >
+      <Box
+        component="span"
+        sx={{
+          display: "block",
+          width: 16,
+          flexShrink: 0,
+          pt: 0.25,
+          color: "text.secondary",
+        }}
+      >
+        {LANE_ICON[change.kind] && (
+          <Iconify icon={LANE_ICON[change.kind]} width={16} />
+        )}
+      </Box>
+      <Box component="span" sx={{ display: "block", flex: 1, minWidth: 0 }}>
+        <Typography
+          variant="s1"
+          component="span"
+          noWrap
+          title={change.label}
+          sx={{ display: "block" }}
+        >
+          {change.label}
+        </Typography>
+        {(lane || change.state) && (
+          <Typography
+            variant="s3"
+            component="span"
+            sx={{
+              display: "block",
+              color: found ? "text.primary" : "text.tertiary",
+              fontWeight: found ? 500 : 400,
+            }}
+          >
+            {[lane, change.state].filter(Boolean).join(" · ")}
+          </Typography>
+        )}
+      </Box>
+      <Typography
+        variant="s3"
+        component="span"
+        title={change.when}
+        sx={{
+          display: "block",
+          color: "text.tertiary",
+          flexShrink: 0,
+          pt: 0.25,
+        }}
+      >
+        {change.day}
+      </Typography>
+    </Stack>
+  );
+  return (
+    <Box component="li" sx={{ listStyle: "none" }}>
+      {onOpen ? (
+        <ButtonBase
+          onClick={onOpen}
+          data-testid="why-all-changes-row"
+          sx={{
+            width: 1,
+            borderRadius: "4px",
+            "&:hover": { bgcolor: "action.hover" },
+            "&:focus-visible": {
+              outline: (theme) => `2px solid ${theme.palette.border.focus}`,
+            },
+          }}
+        >
+          {body}
+        </ButtonBase>
+      ) : (
+        <Box data-testid="why-all-changes-row">{body}</Box>
+      )}
+    </Box>
+  );
+}
+
+ChangeRow.propTypes = {
+  change: PropTypes.object.isRequired,
+  onOpen: PropTypes.func,
+};
+
+// "All changes (N)" at the right end of the marker row: every change the
+// explanation collected, in a popover, the ones with a dot and the rest.
+const AllChangesButton = React.forwardRef(function AllChangesButton(
+  { changes },
+  ref,
+) {
+  const [anchor, setAnchor] = useState(null);
+  // The changes that have a cause row on the page, read as the list opens.
+  const [linked, setLinked] = useState(() => new Set());
+  const titleId = useId();
+  const open = Boolean(anchor);
+  return (
+    <>
+      <Button
+        ref={ref}
+        variant="text"
+        color="inherit"
+        size="small"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        data-testid="why-all-changes"
+        startIcon={<Iconify icon="solar:menu-dots-bold" width={14} />}
+        onClick={(event) => {
+          setLinked(
+            new Set(
+              changes
+                .filter((change) => causeRowOf(change.id))
+                .map((change) => change.id),
+            ),
+          );
+          setAnchor(event.currentTarget);
+        }}
+        // Centred on the dots' line at the row's right end.
+        sx={{
+          position: "absolute",
+          right: 0,
+          top: CY,
+          transform: "translateY(-50%)",
+          minWidth: 0,
+          px: 0.75,
+          py: 0,
+          typography: "s1",
+          color: "text.secondary",
+          whiteSpace: "nowrap",
+          "& .MuiButton-startIcon": { mr: 0.5 },
+        }}
+      >
+        {`All changes (${changes.length})`}
+      </Button>
+      <Popover
+        open={open}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{
+          paper: {
+            role: "dialog",
+            "aria-labelledby": titleId,
+            sx: { width: 340, p: 1 },
+          },
+        }}
+      >
+        <Typography
+          id={titleId}
+          variant="m3"
+          component="div"
+          sx={{ px: 1, pt: 0.5, pb: 0.5, fontWeight: 600 }}
+        >
+          All changes
+        </Typography>
+        <Box
+          component="ul"
+          aria-label="All changes"
+          sx={{ m: 0, p: 0, maxHeight: 360, overflowY: "auto" }}
+        >
+          {changes.map((change) => (
+            <ChangeRow
+              key={change.id}
+              change={change}
+              onOpen={
+                linked.has(change.id)
+                  ? () => {
+                      setAnchor(null);
+                      scrollToRow(causeRowOf(change.id));
+                    }
+                  : null
+              }
+            />
+          ))}
+        </Box>
+      </Popover>
+    </>
+  );
+});
+
+AllChangesButton.propTypes = {
+  /** allChanges(result). */
+  changes: PropTypes.array.isRequired,
+};
+
 export default function ChangeMarkers({ result, from, to, plot = null }) {
+  const rowRef = useRef(null);
+  const buttonRef = useRef(null);
+  // How far from the row's left a label may run, so it stays clear of "All
+  // changes (N)"; null until the row and the button have a width.
+  const [limit, setLimit] = useState(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current?.offsetWidth ?? 0;
+    const button = buttonRef.current?.offsetWidth ?? 0;
+    const next = row > 0 && button > 0 ? row - button - BUTTON_GAP : null;
+    if (next !== limit) setLimit(next);
+  });
   const markers = changeMarkers(result, { from, to, width: plot?.width });
   if (!markers.length) return null;
+  const changes = allChanges(result);
   // Each dot's place (`x`) and its label's widest as CSS lengths from the
   // row's left edge.
   const shown = plot
-    ? placeLabels(markers, plot).map((marker) => ({
+    ? placeLabels(markers, { ...plot, limit }).map((marker) => ({
         ...marker,
         x: `${marker.x}px`,
         maxWidth: `${marker.maxWidth}px`,
@@ -349,10 +618,9 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
     : unplaced(markers);
   const main = shown.find((marker) => marker.main);
   const open = (marker) => {
-    const row = marker.events
-      .map((event) => causeRowOf(event.id))
-      .find(Boolean);
-    row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    scrollToRow(
+      marker.events.map((event) => causeRowOf(event.id)).find(Boolean),
+    );
   };
   return (
     <>
@@ -376,6 +644,7 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
         />
       )}
       <Box
+        ref={rowRef}
         role="group"
         aria-label="Changes near the start"
         data-testid="why-change-markers"
@@ -446,6 +715,9 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
             </React.Fragment>
           );
         })}
+        {changes.length > 0 && (
+          <AllChangesButton ref={buttonRef} changes={changes} />
+        )}
       </Box>
     </>
   );

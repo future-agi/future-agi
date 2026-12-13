@@ -230,7 +230,9 @@ afterEach(() => {
 describe("Measure", () => {
   it("shows the measure being explained and names what it does", async () => {
     renderMenu();
-    expect(trigger()).toHaveTextContent(/^Task completion$/);
+    // Labelled, as the toolbar's other controls are.
+    expect(trigger()).toHaveTextContent(/^Measure Task completion$/);
+    expect(trigger()).toHaveAccessibleName("Measure Task completion");
     expect(trigger()).toBeEnabled();
     expect(countWords(MEASURE_MENU_TITLE)).toBeLessThanOrEqual(4);
     fireEvent.mouseOver(trigger());
@@ -605,7 +607,7 @@ describe("Measure", () => {
   it("turns Compare off while a start from Measure is answering", async () => {
     const post = heldPost();
     renderMenu();
-    const compare = () => screen.getByRole("button", { name: "Compare" });
+    const compare = () => screen.getByRole("button", { name: /^Compare / });
     expect(compare()).toBeEnabled();
     const menu = await openMenu();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Error rate" }));

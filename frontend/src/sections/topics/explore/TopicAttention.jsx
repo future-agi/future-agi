@@ -4,17 +4,32 @@ import {
   Box,
   Button,
   ButtonBase,
+  IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Skeleton,
   Stack,
   Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { deltaText, highlights, metric, shortDay } from "./exploreModel";
 import OutcomeBar from "./OutcomeBars";
+import {
+  CHIP_LABELS,
+  CHIP_TIPS,
+  featureRequest,
+  newTopicDays,
+  shownChips,
+} from "./live/liveModel";
 
 export const panel = {
   border: "1px solid",
@@ -40,7 +55,15 @@ const number = {
   lineHeight: 1.3,
 };
 
-export function Delta({ reading, measure, comparison }) {
+// A new topic, a missing tool, a cheaper route or a change in the mix has
+// no fix that a simulation can test.
+const NO_SIMULATION = new Set(["new", "unmet", "cost", "mix_changed"]);
+
+/**
+ * The change since the comparison, as a toned chip. `compact` reads "↓ 31"
+ * for a rate and keeps "31 points" for the tooltip.
+ */
+export function Delta({ reading, measure, comparison, compact = false }) {
   const { delta, previous } = reading;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
   const positive = measure.higher_is_better ? delta > 0 : delta < 0;
@@ -50,11 +73,14 @@ export function Delta({ reading, measure, comparison }) {
       : positive
         ? "success.main"
         : "error.main";
+  const full = deltaText(delta, measure.unit);
+  const points = compact && full.endsWith(" pp") ? full.slice(2, -3) : null;
+  const text = points == null ? full : full.slice(0, -3);
+  const tip =
+    `${comparison || "Previous report"} · ${metric(previous, measure.unit)}` +
+    (points == null ? "" : ` · ${points} ${points === "1" ? "point" : "points"}`);
   return (
-    <Tooltip
-      title={`${comparison || "Previous report"} · ${metric(previous, measure.unit)}`}
-      arrow
-    >
+    <Tooltip title={tip} arrow>
       <Box
         component="span"
         sx={{
@@ -76,7 +102,7 @@ export function Delta({ reading, measure, comparison }) {
             ),
         }}
       >
-        {deltaText(delta, measure.unit)}
+        {text}
       </Box>
     </Tooltip>
   );
@@ -85,6 +111,45 @@ Delta.propTypes = {
   comparison: PropTypes.string,
   reading: PropTypes.object.isRequired,
   measure: PropTypes.object.isRequired,
+  compact: PropTypes.bool,
+};
+
+/** One topic chip ("New", "No tool"…). Unknown ids draw nothing. */
+export function TopicChip({ id, tip, dense = false }) {
+  const label = CHIP_LABELS[id];
+  if (!label) return null;
+  const worse = id === "got_worse";
+  const chip = (
+    <Box
+      component="span"
+      sx={{
+        ...caption,
+        px: dense ? 0.5 : 0.75,
+        borderRadius: "4px",
+        whiteSpace: "nowrap",
+        flexShrink: 0,
+        color: worse ? "error.main" : "text.secondary",
+        bgcolor: worse
+          ? (t) => alpha(t.palette.error.main, 0.08)
+          : "action.hover",
+      }}
+    >
+      {label}
+    </Box>
+  );
+  const title = tip || CHIP_TIPS[id];
+  return title ? (
+    <Tooltip title={title} arrow describeChild>
+      {chip}
+    </Tooltip>
+  ) : (
+    chip
+  );
+}
+TopicChip.propTypes = {
+  id: PropTypes.string.isRequired,
+  tip: PropTypes.string,
+  dense: PropTypes.bool,
 };
 
 function Trend({ topic, measure }) {
@@ -102,7 +167,7 @@ function Trend({ topic, measure }) {
     : 0;
   const color = seriesColor(theme, 0);
   const previous = daily ? topic.measure.previous : null;
-  const goal = daily ? topic.goal : null;
+  const goal = daily && Number.isFinite(topic.goal) ? topic.goal : null;
   const reference = goal ?? previous;
   if (points.length < 2)
     return (
@@ -154,6 +219,16 @@ function Trend({ topic, measure }) {
   // Start the highlighted segment at the last reading before the marker.
   const beforeChange = Math.max(0, cut - 1);
   const fraction = (p) => `${(100 * x(p)) / 600}%`;
+  // The goal is a stat beside the title and a label on its line, so the
+  // caption row stays empty until the chart is read point by point.
+  const quiet = goal != null && cursor == null;
+  // The label sits above the goal line, or below it when the line ends just
+  // above the goal, so the two never overlap.
+  const goalY = goal == null ? 0 : y(goal);
+  const goalBelow =
+    goal != null &&
+    y(points[last].value) < goalY &&
+    goalY - y(points[last].value) < 14;
   return (
     <Box
       sx={{
@@ -167,12 +242,14 @@ function Trend({ topic, measure }) {
       <Stack
         {...horizontal}
         justifyContent="space-between"
-        sx={{ ...caption, mb: 0.75 }}
+        sx={{ ...caption, mb: 0.75, minHeight: 18 }}
       >
-        <span>
-          {label}
-          {!daily && topic.basic && ` · ${points.length} days`}
-        </span>
+        {!quiet && (
+          <span>
+            {label}
+            {!daily && topic.basic && ` · ${points.length} days`}
+          </span>
+        )}
         {cursor != null ? (
           <span>
             {valueText}
@@ -181,12 +258,11 @@ function Trend({ topic, measure }) {
               : ""}
           </span>
         ) : (
+          goal == null &&
           Number.isFinite(reference) && (
             <span>
-              {goal != null
-                ? "Suggested goal"
-                : topic.comparison || "Previous report"}{" "}
-              · {metric(reference, unit)}
+              {topic.comparison || "Previous report"} ·{" "}
+              {metric(reference, unit)}
             </span>
           )
         )}
@@ -347,6 +423,26 @@ function Trend({ topic, measure }) {
               />
             )}
           </Box>
+          {goal != null && (
+            <Box
+              aria-hidden
+              sx={{
+                ...caption,
+                position: "absolute",
+                right: 0,
+                top: `${(100 * goalY) / 140}%`,
+                transform: goalBelow
+                  ? "translateY(3px)"
+                  : "translateY(calc(-100% - 3px))",
+                px: 0.5,
+                lineHeight: 1.3,
+                bgcolor: "background.paper",
+                pointerEvents: "none",
+              }}
+            >
+              Goal
+            </Box>
+          )}
           {cut > 0 && (
             <Box
               title={`${topic.marker.release ? "Release" : "First seen in this sample"} on ${shortDay(onset.date)}`}
@@ -404,124 +500,245 @@ Trend.propTypes = {
   measure: PropTypes.object.isRequired,
 };
 
+function DayBars({ days, color, label }) {
+  const top = Math.max(1, ...days.map((d) => d.value));
+  return (
+    <Stack
+      direction="row"
+      alignItems="end"
+      gap={0.5}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      sx={{ height: 30, width: "100%" }}
+    >
+      {days.map((d) => (
+        <Box
+          key={d.date}
+          title={`${shortDay(d.date)} · ${d.value}`}
+          sx={{
+            flex: 1,
+            bgcolor: alpha(color, 0.65),
+            borderRadius: "2px 2px 0 0",
+            height: `${(100 * d.value) / top}%`,
+          }}
+        />
+      ))}
+    </Stack>
+  );
+}
+DayBars.propTypes = {
+  days: PropTypes.array.isRequired,
+  color: PropTypes.string.isRequired,
+  label: PropTypes.string,
+};
+
+// A card's ⋯ menu. It sits beside the card's button, never inside it, so
+// opening it never opens the topic.
+function CardMenu({ topic }) {
+  const [anchor, setAnchor] = useState(null);
+  const copy = async () => {
+    setAnchor(null);
+    const copied = await copyToClipboard(featureRequest(topic));
+    enqueueSnackbar(
+      copied ? "Feature request copied" : "Could not copy the feature request",
+      { variant: copied ? "success" : "error" },
+    );
+  };
+  return (
+    <>
+      <Tooltip title="More" arrow>
+        <IconButton
+          size="small"
+          aria-label={`${topic.name} actions`}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          onClick={(event) => setAnchor(event.currentTarget)}
+          sx={{ color: "text.secondary" }}
+        >
+          <Iconify icon="solar:menu-dots-bold" width={16} />
+        </IconButton>
+      </Tooltip>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <MenuItem onClick={copy}>
+          <ListItemIcon>
+            <Iconify icon="solar:copy-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText>Copy feature request</ListItemText>
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+CardMenu.propTypes = { topic: PropTypes.object.isRequired };
+
+// The share of a topic's sessions that ended resolved: the measure itself
+// when it is the resolution rate, so the card and the table agree.
+function resolvedShare(topic, measure) {
+  if (measure.id === "resolution_rate" && Number.isFinite(topic.measure.value))
+    return topic.measure.value;
+  if (!topic.outcomes || !topic.sessions) return null;
+  return (topic.outcomes.resolved ?? 0) / topic.sessions;
+}
+
 function Side({ topic, measure, volume, onOpen }) {
   const color = seriesColor(useTheme(), 0);
+  const { kind, live } = topic;
+  const fresh = kind === "new";
+  const unmet = kind === "unmet";
   const values = topic.sparkline.slice(-14);
-  const top = Math.max(1, ...values.map((v) => v.value));
-  const count = volume || topic.measure.value == null;
-  return (
-    <ButtonBase
-      onClick={() => onOpen(topic)}
-      aria-label={`Open topic: ${topic.name}`}
-      sx={{
-        ...panel,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "stretch",
-        textAlign: "left",
-        p: 1.75,
-        gap: 0.75,
-        "&:hover": { borderColor: "text.disabled", bgcolor: "action.hover" },
-        "&.Mui-focusVisible": { borderColor: "border.focus" },
-      }}
-    >
-      <Stack {...horizontal}>
-        <Typography noWrap title={topic.name} sx={{ ...titleStyle, flex: 1 }}>
-          {topic.name}
-        </Typography>
-        {topic.chips.includes("new") && (
+  // A server card says what its figure is. Without one (a saved report, or
+  // a ranking made from the topics alone) the first card shows volume.
+  const byVolume = kind ? kind === "grew" || kind === "fewer" : volume;
+  const counted =
+    !fresh && !unmet && (Boolean(byVolume) || topic.measure.value == null);
+  const story = [topic.tooltip, topic.filteredNote].filter(Boolean).join(" ");
+  // The card's one chip, from the server; the drop itself is the delta chip.
+  const chips = topic.chip
+    ? shownChips([topic.chip], ["got_worse"])
+    : topic.chips.includes("new")
+      ? ["new"]
+      : [];
+  const menu = Boolean(live) && topic.action?.id === "copy_request";
+  let figure;
+  let chart;
+  if (fresh) {
+    const { last, days } = newTopicDays(topic.sparkline);
+    figure = last
+      ? [formatCount(last.value), `sessions on ${shortDay(last.date)}`]
+      : [formatCount(topic.sessions), "sessions"];
+    chart = days.length > 1 && (
+      <DayBars
+        days={days}
+        color={color}
+        label={`Sessions a day: ${days.map((d) => formatCount(d.value)).join(", ")}`}
+      />
+    );
+  } else if (unmet) {
+    const share = resolvedShare(topic, measure);
+    figure =
+      share == null
+        ? [formatCount(topic.sessions), "sessions"]
+        : [metric(share, "pct"), "resolved"];
+    chart = <OutcomeBar topic={topic} max={topic.sessions || 1} soft muted />;
+  } else if (counted) {
+    figure = [formatCount(topic.sessions), "sessions"];
+  }
+  if (!chart && !fresh)
+    chart =
+      counted && values.length > 1 ? (
+        <DayBars days={values} color={color} />
+      ) : topic.basic &&
+        measure.id === "error_share" &&
+        Number.isFinite(topic.measure.value) ? (
+        <Box
+          sx={{
+            height: 10,
+            borderRadius: "3px",
+            display: "flex",
+            width: "100%",
+            overflow: "hidden",
+            bgcolor: alpha(color, 0.32),
+          }}
+        >
           <Box
             sx={{
-              ...caption,
-              px: 0.75,
-              bgcolor: "action.hover",
-              borderRadius: "4px",
+              ml: "auto",
+              bgcolor: "status.danger.solid",
+              width: `${topic.measure.value * 100}%`,
             }}
-          >
-            New
-          </Box>
-        )}
-      </Stack>
-      <Stack {...horizontal} alignItems="baseline">
-        <Box sx={number}>
-          {count
-            ? formatCount(topic.sessions)
-            : metric(topic.measure.value, measure.unit)}
-        </Box>
-        <Box sx={caption}>
-          {count ? "sessions" : measure.label.toLowerCase()}
-        </Box>
-        {!count && (
-          <Delta
-            reading={topic.measure}
-            measure={measure}
-            comparison={topic.comparison}
           />
-        )}
-      </Stack>
-      <Box
+        </Box>
+      ) : (
+        <OutcomeBar
+          topic={topic}
+          max={topic.sessions || 1}
+          soft={Boolean(live)}
+          muted={Boolean(live)}
+        />
+      );
+  return (
+    <Box sx={{ position: "relative", display: "flex", minWidth: 0 }}>
+      <ButtonBase
+        onClick={() => onOpen(topic)}
+        aria-label={`Open topic: ${topic.name}`}
         sx={{
-          mt: "auto",
-          minHeight: 24,
+          ...panel,
+          flex: 1,
           display: "flex",
-          alignItems: "center",
+          flexDirection: "column",
+          alignItems: "stretch",
+          textAlign: "left",
+          p: 1.75,
+          gap: 0.75,
+          "&:hover": { borderColor: "text.disabled", bgcolor: "action.hover" },
+          "&.Mui-focusVisible": { borderColor: "border.focus" },
         }}
       >
-        {count && values.length > 1 ? (
-          <Stack
-            direction="row"
-            alignItems="end"
-            gap={0.5}
-            sx={{ height: 30, width: "100%" }}
+        <Stack {...horizontal} sx={{ pr: menu ? 3.5 : 0 }}>
+          <Typography
+            noWrap
+            title={topic.name}
+            sx={{ ...titleStyle, flex: 1 }}
           >
-            {values.map((d) => (
-              <Box
-                key={d.date}
-                title={`${shortDay(d.date)} · ${d.value}`}
-                sx={{
-                  flex: 1,
-                  bgcolor: alpha(color, 0.65),
-                  borderRadius: "2px 2px 0 0",
-                  height: `${(100 * d.value) / top}%`,
-                }}
+            {topic.name}
+          </Typography>
+          {chips.map((id) => (
+            <TopicChip key={id} id={id} tip={story || undefined} />
+          ))}
+        </Stack>
+        <Stack {...horizontal} alignItems="baseline">
+          {figure ? (
+            <>
+              <Box sx={number}>{figure[0]}</Box>
+              <Box sx={caption}>{figure[1]}</Box>
+            </>
+          ) : (
+            <>
+              <Box sx={number}>
+                {metric(topic.measure.value, measure.unit)}
+              </Box>
+              <Box sx={caption}>{measure.label.toLowerCase()}</Box>
+              <Delta
+                reading={topic.measure}
+                measure={measure}
+                comparison={topic.comparison}
+                compact={Boolean(live)}
               />
-            ))}
-          </Stack>
-        ) : topic.basic &&
-          measure.id === "error_share" &&
-          Number.isFinite(topic.measure.value) ? (
-          <Box
-            sx={{
-              height: 10,
-              borderRadius: "3px",
-              display: "flex",
-              width: "100%",
-              overflow: "hidden",
-              bgcolor: alpha(color, 0.32),
-            }}
-          >
-            <Box
-              sx={{
-                ml: "auto",
-                bgcolor: "status.danger.solid",
-                width: `${topic.measure.value * 100}%`,
-              }}
-            />
-          </Box>
-        ) : (
-          <OutcomeBar topic={topic} max={topic.sessions || 1} />
-        )}
-      </Box>
-      <Stack
-        direction="row"
-        alignItems="center"
-        gap={0.5}
-        sx={{ ...caption, mt: 0.5 }}
-      >
-        Open topic
-        <Iconify icon="solar:arrow-right-linear" width={14} />
-      </Stack>
-    </ButtonBase>
+            </>
+          )}
+        </Stack>
+        <Box
+          sx={{
+            mt: "auto",
+            minHeight: 24,
+            display: "flex",
+            alignItems: "center",
+          }}
+        >
+          {chart}
+        </Box>
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.5}
+          sx={{ ...caption, mt: 0.5 }}
+        >
+          Open topic
+          <Iconify icon="solar:arrow-right-linear" width={14} />
+        </Stack>
+      </ButtonBase>
+      {menu && (
+        <Box sx={{ position: "absolute", top: 8, right: 8 }}>
+          <CardMenu topic={topic} />
+        </Box>
+      )}
+    </Box>
   );
 }
 Side.propTypes = {
@@ -530,6 +747,68 @@ Side.propTypes = {
   volume: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
 };
+
+function Heading({ onMore }) {
+  return (
+    <Stack {...horizontal} sx={{ mb: 1.25 }}>
+      <Typography component="h2" sx={{ ...titleStyle, flex: 1 }}>
+        Worth your attention
+      </Typography>
+      <Button
+        size="small"
+        onClick={onMore}
+        endIcon={<Iconify icon="solar:arrow-down-linear" width={15} />}
+      >
+        More views
+      </Button>
+    </Stack>
+  );
+}
+Heading.propTypes = { onMore: PropTypes.func.isRequired };
+
+// The cards' shapes while the server ranks them: one lead and two beside it.
+function Loading({ onMore }) {
+  return (
+    <Box component="section" aria-label="Worth your attention">
+      <Heading onMore={onMore} />
+      <Box
+        role="progressbar"
+        aria-busy="true"
+        aria-label="Loading what changed"
+        sx={{
+          display: "grid",
+          gridTemplateColumns: {
+            xs: "minmax(0,1fr)",
+            md: "minmax(0,2fr) minmax(240px,1fr)",
+          },
+          gap: 1.5,
+          "& .MuiSkeleton-root": { bgcolor: "divider" },
+        }}
+      >
+        <Stack sx={{ ...panel, p: 2, minHeight: 262, gap: 1.5 }}>
+          <Skeleton variant="rounded" width="45%" height={14} />
+          <Skeleton variant="rounded" sx={{ flex: 1, minHeight: 180 }} />
+        </Stack>
+        <Box
+          sx={{
+            display: "grid",
+            gap: 1.5,
+            gridAutoRows: { md: "1fr" },
+          }}
+        >
+          {[0, 1].map((i) => (
+            <Stack key={i} sx={{ ...panel, p: 1.75, gap: 1 }}>
+              <Skeleton variant="rounded" width="60%" height={12} />
+              <Skeleton variant="rounded" width="35%" height={20} />
+              <Skeleton variant="rounded" height={30} />
+            </Stack>
+          ))}
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+Loading.propTypes = { onMore: PropTypes.func.isRequired };
 
 export default function TopicAttention({
   topics,
@@ -543,10 +822,14 @@ export default function TopicAttention({
   busy,
   onMore,
 }) {
+  // Live Topics passes null while the server ranks its cards, so a guessed
+  // lead never swaps for the server's one.
+  if (ranked === null) return <Loading onMore={onMore} />;
   const [lead, ...others] = ranked?.length
     ? ranked
     : highlights(topics, measure);
   if (!lead) return null;
+  const live = Boolean(lead.live);
   const volume = lead.measure.value == null;
   const declining =
     Number.isFinite(lead.measure.delta) &&
@@ -554,20 +837,35 @@ export default function TopicAttention({
     (measure.higher_is_better
       ? lead.measure.delta < 0
       : lead.measure.delta > 0);
+  const goal = !volume && Number.isFinite(lead.goal) ? lead.goal : null;
+  const goalText =
+    goal == null
+      ? null
+      : `goal ${measure.higher_is_better === false ? "< " : ""}${metric(goal, measure.unit)}`;
+  const simulate = Boolean(onFix) && !NO_SIMULATION.has(lead.kind);
+  // The title already says a drop, a cost or where it is concentrated.
+  const chips = lead.chip
+    ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
+    : [];
+  const story = [lead.tooltip, lead.filteredNote].filter(Boolean).join(" ");
+  const title = (
+    <Typography
+      component="h3"
+      sx={{
+        ...titleStyle,
+        flex: "1 1 145px",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {lead.headline || lead.name}
+      {!lead.headline && declining && measure.id === "resolution_rate"
+        ? " · Resolution fell"
+        : ""}
+    </Typography>
+  );
   return (
     <Box component="section" aria-label="Worth your attention">
-      <Stack {...horizontal} sx={{ mb: 1.25 }}>
-        <Typography component="h2" sx={{ ...titleStyle, flex: 1 }}>
-          Worth your attention
-        </Typography>
-        <Button
-          size="small"
-          onClick={onMore}
-          endIcon={<Iconify icon="solar:arrow-down-linear" width={15} />}
-        >
-          More views
-        </Button>
-      </Stack>
+      <Heading onMore={onMore} />
       <Box
         sx={{
           display: "grid",
@@ -582,20 +880,23 @@ export default function TopicAttention({
       >
         <Stack sx={{ ...panel, p: 2, minHeight: 262 }}>
           <Stack {...horizontal} flexWrap="wrap">
-            <Typography
-              component="h3"
-              sx={{
-                ...titleStyle,
-                flex: "1 1 145px",
-                overflowWrap: "anywhere",
-              }}
-            >
-              {lead.headline || lead.name}
-              {!lead.headline && declining && measure.id === "resolution_rate"
-                ? " · Resolution fell"
-                : ""}
-            </Typography>
-            {!volume &&
+            {story ? (
+              <Tooltip
+                title={story}
+                arrow
+                describeChild
+                placement="top-start"
+              >
+                {title}
+              </Tooltip>
+            ) : (
+              title
+            )}
+            {chips.map((id) => (
+              <TopicChip key={id} id={id} />
+            ))}
+            {!live &&
+              !volume &&
               Number.isFinite(lead.measure.previous) &&
               Number.isFinite(lead.measure.delta) &&
               Math.abs(lead.measure.delta) > 1e-8 && (
@@ -628,7 +929,22 @@ export default function TopicAttention({
               reading={lead.measure}
               measure={measure}
               comparison={lead.comparison}
+              compact={live}
             />
+            {goalText && (
+              <Tooltip title="Suggested goal" arrow describeChild>
+                <Box
+                  component="span"
+                  sx={{
+                    typography: "s1",
+                    color: "text.tertiary",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {goalText}
+                </Box>
+              </Tooltip>
+            )}
           </Stack>
           <Trend key={lead.id} topic={lead} measure={measure} />
           <Stack
@@ -637,7 +953,7 @@ export default function TopicAttention({
             justifyContent="flex-end"
             sx={{ mt: 1.5 }}
           >
-            {onFix && (
+            {simulate && (
               <Button
                 size="small"
                 variant="contained"
@@ -655,9 +971,11 @@ export default function TopicAttention({
                 size="small"
                 color="inherit"
                 disabled={busy || !lead.sessions}
-                variant="outlined"
+                variant={live ? "text" : "outlined"}
                 startIcon={
-                  <Iconify icon="solar:graph-down-linear" width={15} />
+                  live ? undefined : (
+                    <Iconify icon="solar:graph-down-linear" width={15} />
+                  )
                 }
                 onClick={() => onWhy(lead)}
               >
@@ -706,6 +1024,7 @@ export default function TopicAttention({
                 sm: others.length > 1 ? "repeat(2,minmax(0,1fr))" : "1fr",
                 md: "minmax(0,1fr)",
               },
+              gridAutoRows: { md: "1fr" },
               gap: 1.5,
             }}
           >
@@ -731,6 +1050,7 @@ TopicAttention.propTypes = {
   onExplain: PropTypes.func,
   onFix: PropTypes.func,
   onWhy: PropTypes.func,
+  // Live Topics' server-ranked cards; null while they load.
   ranked: PropTypes.array,
   onCompare: PropTypes.func,
   busy: PropTypes.bool,

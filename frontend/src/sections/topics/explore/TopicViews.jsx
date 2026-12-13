@@ -20,7 +20,13 @@ import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import TopicTrend from "./TopicTrend";
 import TopicTimeline from "./TopicTimeline";
 import { metric, shortDay } from "./exploreModel";
-import { Delta, panel, titleStyle } from "./TopicAttention";
+import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
+import {
+  compactCount,
+  shownChips,
+  strongChange,
+  worsened,
+} from "./live/liveModel";
 
 const row = { direction: "row", alignItems: "center", gap: 1 };
 const small = { typography: "s1", fontSize: 11, color: "text.secondary" };
@@ -92,6 +98,13 @@ function TopicGrid({
   const matrix = split || view === "matrix" || view === "time";
   const table = view === "table";
   const bars = !matrix && !table;
+  // Live Topics reads calmer: no trend column, short counts, a change chip
+  // only for a big change, and full colour only on the rows that got worse.
+  // A saved report's table stays as it was.
+  const live = model.source === "live";
+  const trend = bars && !live;
+  // A fixed slot for the change chip, so every value ends at the same x.
+  const slot = measure.unit === "pct" ? 44 : 64;
   const days = useMemo(
     () =>
       [...new Set(topics.flatMap((t) => t.sparkline.map((p) => p.date)))]
@@ -129,7 +142,9 @@ function TopicGrid({
         ? model.basic
           ? "minmax(180px,2fr) 78px 68px 85px 105px 115px"
           : "minmax(180px,2fr) 78px 68px 85px 85px 100px 88px 115px"
-        : "minmax(150px,1.35fr) 68px minmax(135px,2.5fr) minmax(105px,.8fr) 60px",
+        : trend
+          ? "minmax(150px,1.35fr) 68px minmax(135px,2.5fr) minmax(105px,.8fr) 60px"
+          : "minmax(150px,1.35fr) 68px minmax(135px,2.5fr) minmax(120px,.8fr)",
     ...(bars && {
       "@media (max-width: 800px)": {
         gridTemplateColumns: "minmax(0,1fr) 54px minmax(74px,auto)",
@@ -191,10 +206,16 @@ function TopicGrid({
               ) : (
                 <span className="topic-bar" />
               )}
-              <Box sx={{ textAlign: "right", overflowWrap: "anywhere" }}>
+              <Box
+                sx={{
+                  textAlign: "right",
+                  overflowWrap: "anywhere",
+                  ...(live && { pr: `${slot + 6}px` }),
+                }}
+              >
                 {measure.label}
               </Box>
-              {bars && <span className="topic-trend" />}
+              {trend && <span className="topic-trend" />}
             </>
           )}
         </Box>
@@ -202,7 +223,23 @@ function TopicGrid({
           <Box sx={{ p: 2, ...small }}>No daily readings in this period</Box>
         )}
         {!empty &&
-          topics.slice(0, limit).map((topic) => (
+          topics.slice(0, limit).map((topic) => {
+            const strong =
+              !live || strongChange(topic.measure, measure.unit);
+            // On live rows the change chip already says the topic got worse.
+            const chips = shownChips(
+              topic.chips,
+              live && strong ? ["got_worse"] : [],
+            );
+            const delta = strong && (
+              <Delta
+                reading={topic.measure}
+                measure={measure}
+                comparison={topic.comparison}
+                compact={live}
+              />
+            );
+            return (
             <Box
               key={topic.id}
               sx={{
@@ -243,18 +280,9 @@ function TopicGrid({
                   >
                     {topic.name}
                   </Typography>
-                  {topic.chips.includes("new") && (
-                    <Box
-                      sx={{
-                        ...small,
-                        bgcolor: "action.hover",
-                        px: 0.5,
-                        borderRadius: "4px",
-                      }}
-                    >
-                      New
-                    </Box>
-                  )}
+                  {chips.map((id) => (
+                    <TopicChip key={id} id={id} dense />
+                  ))}
                 </Stack>
                 {matrix ? (
                   <Cells
@@ -267,9 +295,18 @@ function TopicGrid({
                   />
                 ) : (
                   <>
-                    <Box sx={{ ...right, color: "text.secondary" }}>
-                      {formatCount(topic.sessions)}
-                    </Box>
+                    {live && bars ? (
+                      <Box
+                        sx={{ ...right, color: "text.secondary" }}
+                        title={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
+                      >
+                        {compactCount(topic.sessions)}
+                      </Box>
+                    ) : (
+                      <Box sx={{ ...right, color: "text.secondary" }}>
+                        {formatCount(topic.sessions)}
+                      </Box>
+                    )}
                     {table ? (
                       <>
                         <Box sx={right}>{formatPercent(topic.share)}</Box>
@@ -313,24 +350,44 @@ function TopicGrid({
                               )}
                           </Box>
                         ) : (
-                          <OutcomeBar topic={topic} max={max} onOpen={onOpen} />
+                          <OutcomeBar
+                            topic={topic}
+                            max={max}
+                            onOpen={onOpen}
+                            soft={live}
+                            muted={live && !worsened(topic.measure, measure)}
+                          />
                         )}
                       </Box>
                     )}
-                    <Stack
-                      {...row}
-                      justifyContent="flex-end"
-                      flexWrap="wrap"
-                      gap={0.5}
-                    >
-                      <span>{metric(topic.measure.value, measure.unit)}</span>
-                      <Delta
-                        reading={topic.measure}
-                        measure={measure}
-                        comparison={topic.comparison}
-                      />
-                    </Stack>
-                    {bars && (
+                    {live ? (
+                      <Box
+                        sx={{
+                          display: "grid",
+                          gridTemplateColumns: `minmax(0,1fr) ${slot}px`,
+                          columnGap: "6px",
+                          alignItems: "center",
+                        }}
+                      >
+                        <Box sx={right}>
+                          {metric(topic.measure.value, measure.unit)}
+                        </Box>
+                        <Box sx={{ display: "flex", minWidth: 0 }}>
+                          {delta}
+                        </Box>
+                      </Box>
+                    ) : (
+                      <Stack
+                        {...row}
+                        justifyContent="flex-end"
+                        flexWrap="wrap"
+                        gap={0.5}
+                      >
+                        <span>{metric(topic.measure.value, measure.unit)}</span>
+                        {delta}
+                      </Stack>
+                    )}
+                    {trend && (
                       <Box className="topic-trend">
                         <TopicTrend sparkline={topic.sparkline} />
                       </Box>
@@ -353,7 +410,8 @@ function TopicGrid({
                 )}
               </Box>
             </Box>
-          ))}
+            );
+          })}
       </Box>
     </Box>
   );
@@ -430,7 +488,10 @@ export function Results({ lens, ...props }) {
                 )}
               </Stack>
             ) : (
-              <OutcomeLegend topics={topics} />
+              <OutcomeLegend
+                topics={topics}
+                soft={model.source === "live"}
+              />
             )}
           </Box>
         )}

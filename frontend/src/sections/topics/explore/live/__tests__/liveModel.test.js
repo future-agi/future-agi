@@ -1,14 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { displayGroup, spatialLabels } from "../mapDisplay";
 import {
+  CHIP_LABELS,
+  compactCount,
+  featureRequest,
   liveCsv,
   liveLenses,
   liveRows,
   liveTopicPath,
   measureChoices,
+  newTopicDays,
   rankedHighlights,
   reportWindow,
   scopeParams,
+  shownChips,
+  strongChange,
+  worsened,
 } from "../liveModel";
 import {
   semanticCloud,
@@ -115,6 +122,64 @@ describe("live Topics", () => {
       marker: { date: "2026-06-01", label: "Version 7" },
     });
     expect(topics[1].daily).toEqual(changes.cards[1].series);
+  });
+
+  it("carries each card's kind, chip, action and explanation onto its topic", () => {
+    const unmet = {
+      id: "c3",
+      kind: "unmet",
+      chip: "no_tool",
+      topic_id: "a",
+      tooltip: "Users ask for it, but the agent has no tool that can do it.",
+      filtered_note: "Worked out on every session",
+      action: { id: "copy_request", label: "Open topic" },
+      value: { unit: "pct" },
+      series: [],
+    };
+    const [a, b] = liveRows(overview, { hero_id: null, cards: [unmet] });
+    expect(a).toMatchObject({
+      live: true,
+      kind: "unmet",
+      chip: "no_tool",
+      action: { id: "copy_request", label: "Open topic" },
+      tooltip: unmet.tooltip,
+      filteredNote: "Worked out on every session",
+      // Not a drop: no goal, series or headline of its own.
+      goal: null,
+      daily: [],
+      headline: "=Refunds",
+    });
+    // A topic with no card says so, rather than borrowing another's.
+    expect(b).toMatchObject({
+      live: true,
+      kind: null,
+      chip: null,
+      action: null,
+      tooltip: null,
+      filteredNote: null,
+    });
+    const [hero] = liveRows(overview, changes).filter((t) => t.id === "b");
+    expect(hero).toMatchObject({
+      kind: "regression",
+      action: null,
+      filteredNote: null,
+    });
+  });
+
+  it("has no lead while the cards load, and falls back when they fail", () => {
+    const topics = liveRows(overview, undefined);
+    // Loading: nothing to show yet, so no guessed lead swaps out later.
+    expect(rankedHighlights(topics, undefined, "resolution_rate")).toBeNull();
+    // Failed (null) or empty: the page falls back to the topics themselves.
+    expect(rankedHighlights(topics, null, "resolution_rate")).toEqual([]);
+    expect(
+      rankedHighlights(topics, { hero_id: null, cards: [] }, "resolution_rate"),
+    ).toEqual([]);
+    // Basic error counts never wait for cards: that read is never made.
+    const basic = liveRows(overview, undefined, null, true);
+    expect(
+      rankedHighlights(basic, undefined, "error_share").map((t) => t.id),
+    ).toEqual(["a", "b"]);
   });
 
   it("suppresses small cohorts, preserves split ordering and guards CSV text", () => {
@@ -273,6 +338,114 @@ describe("overlapping map samples", () => {
         if (i) expect(b.top - boxes[i - 1].top).toBeGreaterThanOrEqual(28);
       }
     }
+  });
+});
+
+describe("calm topics table", () => {
+  const rate = { unit: "pct", higher_is_better: true };
+  it("shows a change chip only for 5 points or more on a rate", () => {
+    expect(strongChange({ delta: -0.31, previous: 0.92 }, "pct")).toBe(true);
+    // 85% → 80% is 5 points, whatever the float error.
+    expect(strongChange({ delta: 0.8 - 0.85, previous: 0.85 }, "pct")).toBe(
+      true,
+    );
+    expect(strongChange({ delta: -0.049, previous: 0.9 }, "pct")).toBe(false);
+    expect(strongChange({ delta: 0.02, previous: 0.5 }, "pct")).toBe(false);
+    expect(strongChange({ delta: null, previous: 0.5 }, "pct")).toBe(false);
+    expect(strongChange({ delta: 0, previous: 0.5 }, "pct")).toBe(false);
+  });
+  it("shows a change chip for a tenth or more of any other measure", () => {
+    expect(strongChange({ delta: 0.01, previous: 0.1 }, "usd")).toBe(true);
+    expect(strongChange({ delta: 0.009, previous: 0.1 }, "usd")).toBe(false);
+    expect(strongChange({ delta: 120, previous: 900 }, "ms")).toBe(true);
+    expect(strongChange({ delta: 50, previous: null }, "ms")).toBe(false);
+  });
+  it("keeps full colour only for a strong change the wrong way", () => {
+    expect(worsened({ delta: -0.31, previous: 0.92 }, rate)).toBe(true);
+    expect(worsened({ delta: 0.31, previous: 0.5 }, rate)).toBe(false);
+    expect(worsened({ delta: -0.02, previous: 0.9 }, rate)).toBe(false);
+    expect(
+      worsened(
+        { delta: 0.1, previous: 0.1 },
+        { unit: "pct", higher_is_better: false },
+      ),
+    ).toBe(true);
+    // A measure with no better direction never flags a row.
+    expect(
+      worsened(
+        { delta: -0.3, previous: 0.9 },
+        { unit: "pct", higher_is_better: null },
+      ),
+    ).toBe(false);
+  });
+  it("names every chip the server sends, two at most, none unknown", () => {
+    for (const id of [
+      "new",
+      "got_worse",
+      "no_tool",
+      "silent_failure",
+      "no_errors",
+      "expected_handoff",
+      "costs_most",
+      "concentrated",
+      "grew",
+      "fewer",
+      "worth_a_look",
+      "sorting",
+      "from_reports",
+      "from_review",
+      "from_ask",
+    ])
+      expect(CHIP_LABELS[id]).toEqual(expect.any(String));
+    expect(CHIP_LABELS.no_tool).toBe("No tool");
+    expect(CHIP_LABELS.silent_failure).toBe("No errors");
+    expect(shownChips(["new", "no_tool", "grew"])).toEqual(["new", "no_tool"]);
+    expect(shownChips(["mystery", "new"])).toEqual(["new"]);
+    expect(shownChips(["got_worse", "no_tool"], ["got_worse"])).toEqual([
+      "no_tool",
+    ]);
+    expect(shownChips(undefined)).toEqual([]);
+  });
+  it("writes counts short enough for the table", () => {
+    expect(compactCount(47900)).toBe("47.9k");
+    expect(compactCount(184000)).toBe("184k");
+    expect(compactCount(12500)).toBe("12.5k");
+    expect(compactCount(508)).toBe("508");
+    expect(compactCount(null)).toBe("–");
+  });
+});
+
+describe("attention side cards", () => {
+  it("reads a new topic's last day and its days since it appeared", () => {
+    const sparkline = [
+      { date: "2026-11-24", value: 0 },
+      { date: "2026-11-25", value: 0 },
+      { date: "2026-11-26", value: 1100 },
+      { date: "2026-11-27", value: 0 },
+      { date: "2026-12-01", value: 1240 },
+    ];
+    const { last, days } = newTopicDays(sparkline);
+    expect(last).toEqual({ date: "2026-12-01", value: 1240 });
+    expect(days.map((d) => d.value)).toEqual([1100, 0, 1240]);
+    expect(newTopicDays([])).toEqual({ last: null, days: [] });
+  });
+  it("copies a feature request with the topic, the gap and its sessions", () => {
+    expect(
+      featureRequest({
+        name: "Change delivery address",
+        tooltip: "Users ask for it, but the agent has no tool that can do it.",
+        sessions: 1234,
+      }),
+    ).toBe(
+      [
+        "Feature request: Change delivery address",
+        "Users ask for it, but the agent has no tool that can do it.",
+        "1,234 sessions in this period.",
+      ].join("\n"),
+    );
+    expect(featureRequest({ name: "Refunds", tooltip: null })).toBe(
+      "Feature request: Refunds",
+    );
   });
 });
 
