@@ -241,4 +241,50 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
       }),
     );
   });
+
+  it("links tracing after create without setting content capture, and says so when the link is not saved", async () => {
+    const accepted = detailView({
+      status: "queued",
+      revision: 1,
+      liveRevision: null,
+      url: null,
+      studioUrl: null,
+    });
+    const api = fakeApi({
+      list: vi.fn(async () => []),
+      create: vi.fn(async () => accepted),
+    });
+    api.updateTracing = vi.fn(async () => {
+      throw new Error("observe link failed");
+    });
+
+    renderDeployments(<DeploymentNewPage />, {
+      api,
+      route: "/dashboard/deployments/new",
+    });
+
+    await userEvent.click(
+      await screen.findByTestId("preflight-tracing-checkbox"),
+    );
+    await userEvent.click(screen.getByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    expect(screen.getByTestId("tracing-enable-switch")).toBeChecked();
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+
+    await waitFor(() => expect(api.updateTracing).toHaveBeenCalledTimes(1));
+    const [id, payload] = api.updateTracing.mock.calls[0];
+    expect(id).toBe(accepted.id);
+    expect(payload).toEqual(expect.objectContaining({ enabled: true }));
+    expect(payload).not.toHaveProperty("captureContent");
+    expect(payload.projectName).toMatch(/^deploy-/);
+    expect(
+      await screen.findByText(
+        new RegExp(
+          `^Deployed, but tracing isn't linked to ${payload.projectName} yet\\.`,
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
 });
