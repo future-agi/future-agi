@@ -533,6 +533,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 if col_id == "environment"
                 else self._release_expr()
             )
+            inner: str | None
             if filter_op == "is_null":
                 inner = (
                     f"({expr} = '' OR {expr} = 'default')"

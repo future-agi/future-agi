@@ -16,7 +16,9 @@ from tfc.middleware.jwt_auth import INVALID_TOKEN_CLOSE_CODE, JWTAuthMiddleware
 
 @pytest.mark.django_db(transaction=True)
 class TestJWTAuthMiddlewareTicketRedemption:
-    def _make_user_and_token(self, email: str, *, is_active: bool = True, auth_origin: str = ""):
+    def _make_user_and_token(
+        self, email: str, *, is_active: bool = True, auth_origin: str = ""
+    ):
         org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:8]}")
         user = User.objects.create_user(
             email=email,
@@ -71,13 +73,13 @@ class TestJWTAuthMiddlewareTicketRedemption:
             },
         )
 
-        scope, sent = self._run_middleware(
-            "/ws/connect/", f"ticket={ticket}".encode()
-        )
+        scope, sent = self._run_middleware("/ws/connect/", f"ticket={ticket}".encode())
         assert scope["user"].id == user.id
         assert str(scope["auth_token_id"]) == str(token.id)
         assert scope["support_session"] is False
-        assert scope["query_string"] == f"organization_id={user.organization_id}".encode()
+        assert (
+            scope["query_string"] == f"organization_id={user.organization_id}".encode()
+        )
         assert sent == [{"type": "websocket.accept"}]
 
         # Replaying the same single-use ticket must close with 4003.
@@ -126,9 +128,7 @@ class TestJWTAuthMiddlewareTicketRedemption:
                 "query": {},
             },
         )
-        scope, sent = self._run_middleware(
-            "/ws/connect/", f"ticket={ticket}".encode()
-        )
+        scope, sent = self._run_middleware("/ws/connect/", f"ticket={ticket}".encode())
         assert "user" not in scope
         assert any(
             m.get("type") == "websocket.close"

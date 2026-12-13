@@ -418,6 +418,7 @@ class UserEnrichmentLimitExceeded(ReadDeadlineExceeded):
 class _TraceRootReplayV2:
     """CH25 physical replacement and hydration, independent of acquisition policy."""
 
+    TABLE: str
     filters: list[dict]
 
     @staticmethod
