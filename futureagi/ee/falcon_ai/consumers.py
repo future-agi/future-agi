@@ -23,6 +23,7 @@ from ee.usage.services.emitter import emit
 from ee.usage.services.metering import check_usage
 from sockets.membership import (
     MEMBERSHIP_CLOSE_CODE,
+    TOKEN_REVOKED_CLOSE_CODE,
     MembershipSocketGuard,
     user_socket_group,
 )
@@ -838,6 +839,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     async def membership_changed(self, event):
         """Revalidate now; one of this user's memberships has changed."""
+
+        revoked_token_ids = event.get("revoked_token_ids")
+        if revoked_token_ids is not None:
+            token_id = self.scope.get("auth_token_id")
+            if token_id is not None and str(token_id) in revoked_token_ids:
+                await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+            return
 
         organization_id = event.get("organization_id")
         if organization_id is not None and organization_id != self.organization_id:
