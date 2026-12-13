@@ -3113,8 +3113,8 @@ class TestAcceptedInviteRecordsTheAccount:
     def test_inviting_back_a_removed_member_records_the_account(
         self, owner_client, org, default_ws
     ):
-        # An active account whose membership here was turned off is let back
-        # in at once, and its invite is marked accepted for it.
+        # An active account whose membership here was turned off gets an
+        # invite bound to it, pending until it follows the invite's link.
         email = "returning_member@test.com"
         member = _make_user(org, email, "Member", Level.MEMBER, default_ws)
         OrganizationMembership.all_objects.filter(user=member, organization=org).update(
@@ -3129,6 +3129,14 @@ class TestAcceptedInviteRecordsTheAccount:
         assert resp.status_code == status.HTTP_200_OK, resp.content
         assert resp.data["result"]["invited"] == [email]
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id == member.id
+        assert not _has_active_membership(member, org)
+
+        # Following the link accepts the invite, as the link's POST does.
+        invite.accept(member)
+
+        invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id
         assert _has_active_membership(member, org)

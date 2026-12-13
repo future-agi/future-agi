@@ -728,16 +728,14 @@ class InviteCreateAPIView(APIView):
                     and not awaiting_accept
                 )
                 if target_user.is_active:
-                    # For an account that is active elsewhere, only a member
-                    # who was removed from this org comes back at once. A
-                    # membership still waiting on an earlier invite, or one
-                    # whose invite was cancelled, waits for the user to accept.
-                    membership_active = (
-                        allow_active_grant
-                        and existing_membership is not None
-                        and not existing_membership.deleted
-                        and not awaiting_accept
-                    )
+                    # An account that can sign in joins only from the link in
+                    # its invite email: one with no membership here, one
+                    # still waiting on an earlier invite or whose invite was
+                    # cancelled, and a member who was removed or left. Its
+                    # membership stays inactive until it follows the link.
+                    # Reactivate on the Members page is the way to turn a
+                    # removed member back on directly.
+                    membership_active = False
                 OrganizationMembership.all_objects.update_or_create(
                     user=target_user,
                     organization=organization,
