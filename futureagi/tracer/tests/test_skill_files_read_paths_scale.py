@@ -13,7 +13,6 @@ the bounded ordinals and counts the namespace may serve.
 import json
 import re
 import threading
-import time
 import uuid
 from contextlib import ExitStack, nullcontext
 from dataclasses import replace
@@ -108,7 +107,7 @@ from tracer.utils.skill_files_read import (
 MARKER = "reported-text-" + uuid.uuid4().hex
 PROJECT_ID = str(uuid.uuid4())
 ORG_ID = str(uuid.uuid4())
-BASE_TIME = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+BASE_TIME = datetime(2026, 8, 1, 12, 30, tzinfo=UTC)
 
 SPAN_CAP = trace_detail_reads._MAX_PHYSICAL_SPANS
 TRACE_SPAN_COUNTS = {"capped": SPAN_CAP, "over": SPAN_CAP + 1}
@@ -350,11 +349,13 @@ def test_trace_detail_one_span_past_the_cap_is_refused(evidence_store):
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "trace,status_code",
-    [("capped", 200), ("over", 503)],
+    "trace,status_code,expected_code",
+    [("capped", 200, None), ("over", 503, "span_limit_exceeded")],
     ids=["at-span-cap", "one-past-span-cap"],
 )
-def test_span_detail_at_and_past_the_span_cap(evidence_store, trace, status_code):
+def test_span_detail_at_and_past_the_span_cap(
+    evidence_store, trace, status_code, expected_code
+):
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.views.observation_span import ObservationSpanView
@@ -389,6 +390,8 @@ def test_span_detail_at_and_past_the_span_cap(evidence_store, trace, status_code
 
     assert response.status_code == status_code, response.data
     _assert_no_evidence(response.data)
+    if expected_code is not None:
+        assert response.data["code"] == expected_code
     if status_code == 200:
         span = response.data["result"]["observation_span"]
         assert span["metadata"] == KEPT_NONSPAN
@@ -1224,6 +1227,7 @@ CONCURRENT_BASE = trace_detail_reads._CONTENT_BATCH_SIZE
 CONCURRENT_BATCH = 100
 CONCURRENT_BATCHES = 4
 CONCURRENT_READERS = 4
+CONCURRENT_BARRIER_TIMEOUT = 120
 
 
 @pytest.mark.integration
@@ -1240,6 +1244,14 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
     stop = threading.Event()
     errors = []
     seen = {position: [] for position in range(CONCURRENT_READERS)}
+    barriers = [
+        threading.Barrier(CONCURRENT_READERS + 1)
+        for _ in range(CONCURRENT_BATCHES)
+    ]
+
+    def abort_barriers():
+        for barrier in barriers:
+            barrier.abort()
 
     def detail_count(analytics):
         result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), trace_id, analytics)
@@ -1262,6 +1274,15 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
                 values.read_values([PROJECT_ID], key)
         return len(spans)
 
+    def wait_for_phase(barrier):
+        try:
+            barrier.wait(timeout=CONCURRENT_BARRIER_TIMEOUT)
+        except threading.BrokenBarrierError:
+            if stop.is_set():
+                return False
+            raise
+        return True
+
     def read(position):
         # One client per thread: neither driver runs concurrent queries.
         try:
@@ -1273,28 +1294,34 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
                 analytics = _NativeAnalytics(native)
                 reader = _reader(http)
                 values = AttributeReadSelector(Mock())
-                while True:
-                    last = stop.is_set()
+                for barrier in barriers:
                     seen[position].append(detail_count(analytics))
                     seen[position].append(attribute_count(reader, values))
-                    if last:
+                    if not wait_for_phase(barrier):
                         return
+                    if not wait_for_phase(barrier):
+                        return
+                seen[position].append(detail_count(analytics))
+                seen[position].append(attribute_count(reader, values))
         except BaseException as exc:  # noqa: BLE001 - reported below
             errors.append(exc)
+            abort_barriers()
 
     def write():
         try:
-            for batch in range(CONCURRENT_BATCHES):
+            for batch, barrier in enumerate(barriers):
+                if not wait_for_phase(barrier):
+                    return
                 first = CONCURRENT_BASE + batch * CONCURRENT_BATCH
                 _insert(
                     evidence_store.http,
                     _trace_rows(trace_id, tag, range(first, first + CONCURRENT_BATCH)),
                 )
-                time.sleep(0.05)
+                if not wait_for_phase(barrier):
+                    return
         except BaseException as exc:  # noqa: BLE001 - reported below
             errors.append(exc)
-        finally:
-            stop.set()
+            abort_barriers()
 
     with ExitStack() as stack:
         _patch_detail_read(stack)
@@ -1307,12 +1334,16 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
             thread.start()
         writer.start()
         writer.join(timeout=120)
+        stop.set()
+        for barrier in barriers:
+            barrier.abort()
         for thread in readers:
             thread.join(timeout=300)
 
     assert not errors, errors
     assert not writer.is_alive()
     assert not any(thread.is_alive() for thread in readers)
+    assert any(count < final for counts in seen.values() for count in counts)
     for position, counts in seen.items():
         assert counts, position
         # Every read sees whole insert batches, never fewer spans than the
