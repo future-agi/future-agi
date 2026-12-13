@@ -129,4 +129,37 @@ describe("PathAnalysisView", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("2/2 steps")).not.toBeInTheDocument();
   });
+
+  it("shows the analysis as unavailable instead of every step missed when no path was identified", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        analysis: {
+          current_path: [],
+          expected_path: [],
+          new_nodes: [],
+          new_edges: [],
+          analysis_summary: "Path analysis unavailable.",
+        },
+      },
+    });
+
+    renderWithQueryClient(
+      <PathAnalysisView
+        data={pathAnalysisData}
+        scenarioId="scenario-1"
+        openedExecutionId="call-1"
+        testExecutionId="test-execution-1"
+        enabled
+        viewMode="checklist"
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        "This call does not have enough data to analyze its flow.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("0/2 steps")).not.toBeInTheDocument();
+    expect(screen.queryByText("2 missed")).not.toBeInTheDocument();
+  });
 });

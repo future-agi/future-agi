@@ -62,6 +62,33 @@ class MembersTests(unittest.TestCase):
         with self.assertRaises(mc.NotAChain):
             mc.members(fake(chain(101)), REPO, "base", "m100")
 
+    def test_with_an_author_every_merge_must_be_signed_by_github_for_it(self):
+        def signed(message, *parents, verified=True, committer="web-flow", author="train[bot]", kind="Bot"):
+            return {
+                **commit(message, *parents),
+                "commit": {"message": message, "verification": {"verified": verified}},
+                "committer": {"login": committer},
+                "author": {"login": author, "type": kind},
+            }
+
+        subject = mc.merge_subject(11, "org", "a")
+        good = signed(subject, "base", "h11")
+        self.assertEqual(mc.members(fake({"m": good}), REPO, "base", "m", author="train"), [(11, "h11")])
+        # Without an author nothing is checked, as before.
+        self.assertEqual(mc.members(fake({"m": commit(subject, "base", "h11")}), REPO, "base", "m"), [(11, "h11")])
+        for bad in (
+            signed(subject, "base", "h11", verified=False),
+            signed(subject, "base", "h11", committer="mallory"),
+            signed(subject, "base", "h11", author="mallory"),
+            # A person who renamed to the bot's plain login.
+            signed(subject, "base", "h11", author="train", kind="User"),
+            commit(subject, "base", "h11"),
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(mc.NotAChain):
+                    mc.members(fake({"m": bad}), REPO, "base", "m", author="train[bot]")
+        self.assertFalse(mc.signed_by(good, ""))
+
     def test_the_subject_the_train_writes_matches(self):
         self.assertEqual(mc.MERGE_SUBJECT.match(mc.merge_subject(4493, "org", "chore/x"))[1], "4493")
 

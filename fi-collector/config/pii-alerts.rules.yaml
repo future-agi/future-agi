@@ -1,0 +1,18 @@
+groups:
+  - name: fi-collector-pii
+    rules:
+      - alert: FiCollectorPIIStaleRedacts
+        # A project's first scrape can already include its first decision.
+        expr: |
+          increase(fi_collector_pii_project_stale_redacts_total[5m]) > 0
+          or (fi_collector_pii_project_stale_redacts_total > 0
+              unless fi_collector_pii_project_stale_redacts_total offset 5m)
+        annotations:
+          summary: "Collector redacted spans because a project's off setting was too old"
+      - alert: FiCollectorPIIRefusals
+        expr: |
+          rate(fi_collector_pii_refusals_total[5m]) > 0
+          or (fi_collector_pii_refusals_total > 0
+              unless fi_collector_pii_refusals_total offset 5m)
+        annotations:
+          summary: "Collector returned retryable redaction refusals"

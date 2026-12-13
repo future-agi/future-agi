@@ -168,6 +168,7 @@ describe("RunDialog run budgets integration", () => {
     expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
       "Covers ~5 of 6 calls",
     );
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent("6");
 
     await user.clear(input);
     await user.type(input, "250");

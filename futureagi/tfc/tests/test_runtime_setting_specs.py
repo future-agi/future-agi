@@ -72,6 +72,43 @@ def test_span_export_row_cap_has_a_bounded_integer_override():
             spec.parse(name, invalid)
 
 
+@pytest.mark.parametrize(
+    ("name", "default", "minimum", "maximum"),
+    (
+        (
+            "EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ",
+            250_000_000,
+            1_000_000,
+            2_000_000_000,
+        ),
+        ("EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS", 60_000, 1_000, 120_000),
+    ),
+)
+def test_session_member_usage_bounds_are_registered(name, default, minimum, maximum):
+    spec = INTERACTIVE_READ_SETTING_SPECS[name]
+    assert (spec.default, spec.minimum, spec.maximum) == (default, minimum, maximum)
+    assert spec.parse(name) == default
+    assert spec.parse(name, "") == default
+    assert spec.parse(name, str(minimum)) == minimum
+    assert spec.parse(name, str(maximum)) == maximum
+    for invalid in (str(minimum - 1), str(maximum + 1), "1.5", True):
+        with pytest.raises(ValueError, match=name):
+            spec.parse(name, invalid)
+
+
+@pytest.mark.parametrize("offset", (0, 1))
+def test_session_member_execution_cap_stays_below_the_background_wall(offset):
+    values = load_numeric_settings(INTERACTIVE_READ_SETTING_SPECS, source={})
+    values["GRAPH_BACKGROUND_WALL_MS"] = 90_000
+    values["EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS"] = 90_000 + offset
+
+    with pytest.raises(ValueError, match="EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS"):
+        validate_interactive_read_settings(values)
+
+    values["EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS"] = 89_999
+    validate_interactive_read_settings(values)
+
+
 def test_population_worker_budget_is_separate_and_can_be_lowered():
     defaults = load_numeric_settings(INTERACTIVE_READ_SETTING_SPECS, source={})
     assert defaults["FILTER_SELECTOR_MAX_THREADS"] == 1

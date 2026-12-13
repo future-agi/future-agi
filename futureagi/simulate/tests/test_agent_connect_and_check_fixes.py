@@ -443,6 +443,7 @@ class TestFailedVersionReuseAndReconnectValidation:
         settings.HARNESS_VERSIONING_ENABLED = True
         definition = AgentDefinition.objects.create(
             agent_name="Offline LiveKit",
+            description="Answer incoming calls.",
             agent_type="voice",
             provider="livekit_bridge",
             websocket_url="wss://lk.example.test",

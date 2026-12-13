@@ -26,6 +26,7 @@ from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
 PROJECT_ID = "3f7d5b3a-2c41-4f8e-9b0d-5a1c7e2f4d60"
 ORG_ID = "6a2b1c4d-8e3f-4a5b-9c7d-0e1f2a3b4c5d"
+WORKSPACE_ID = "8c4d3e6f-0a5b-4c7d-8e9f-2a3b4c5d6e7f"
 
 GRAPH_COLUMNS = [
     "time_bucket",
@@ -1558,7 +1559,8 @@ def test_the_users_graph_view_never_sees_the_expired_wall_from_the_gate(
             "interval": "day",
             "req_data_config": {"id": "active_users", "type": "SYSTEM_METRIC"},
         },
-        workspace=SimpleNamespace(id=None, is_default=False),
+        # A resolved workspace, as every request that may schedule carries.
+        workspace=SimpleNamespace(id=WORKSPACE_ID, is_default=False),
         user=SimpleNamespace(organization=SimpleNamespace(id=ORG_ID)),
     )
     view.request = request

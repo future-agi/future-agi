@@ -86,9 +86,13 @@ def test_keyset_binds_integer_microseconds(monkeypatch):
     assert f"{ARRIVAL} AS arrival_order" in first[0]
     assert f"{ARRIVAL} >= %(arrival_floor_us)s" in first[0]
     assert first[1]["arrival_floor_us"] == 1_796_346_000_250_000
-    assert f"{ARRIVAL} > %(relation_after_order)s" in second[0]
-    assert second[1]["relation_after_order"] == arrival_us
-    assert second[1]["relation_after_id"] == ids[PAGE - 1]
+    assert second[1]["relation_after"] == (
+        arrival_us,
+        ids[PAGE - 1],
+        f"t{PAGE - 1}",
+        "",
+        "",
+    )
 
 
 @pytest.mark.unit
@@ -313,7 +317,8 @@ def test_live_bursts_in_one_second_are_read_once(ch, monkeypatch, precision):
     )
     second = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)
     same_micro = second + timedelta(microseconds=123_456)
-    rows = [(uuid.uuid4(), uuid.uuid4(), None, None, same_micro) for _ in range(250)]
+    relation = uuid.uuid4()
+    rows = [(relation, uuid.uuid4(), None, None, same_micro) for _ in range(250)]
     rows += [
         (uuid.uuid4(), uuid.uuid4(), None, None, second + timedelta(microseconds=n))
         for n in range(PAGE)
@@ -371,3 +376,194 @@ def test_live_remap_burst_in_one_microsecond_is_read_once(ch):
 
     assert set(ids) == {str(value) for row in rows for value in row[:2]}
     assert analytics.queries == 3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source", ["eval", "annotation"])
+def test_cdc_window_falls_back_inside_one_parenthesized_predicate(
+    monkeypatch, settings, source
+):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    monkeypatch.setattr(
+        "tracer.selectors.eval_tasks.row_resolver.project_eval_config_ids",
+        lambda _, *, include_retired: (str(uuid.uuid4()),),
+    )
+    calls = []
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            calls.append((query, dict(params)))
+            return _Result([])
+
+    read = getattr(pager, f"_read_changed_{source}_refs")
+    floor = datetime(2026, 12, 4, 1, 0, 0, 250_000, tzinfo=UTC)
+    read(
+        Analytics(),
+        project_id=str(uuid.uuid4()),
+        floor=floor,
+        ceiling=floor + timedelta(seconds=1),
+        budget=_budget(),
+    )
+
+    # One statement per page, as before: the fallback is a predicate only.
+    ((query, params),) = calls
+    fallback = "toUnixTimestamp64Micro(updated_at)"
+    # The whole window is one parenthesized term, so the tenant and keyset
+    # predicates ANDed after it bound both of its branches.
+    where = query.split("WHERE", 1)[1].lstrip()
+    assert where.startswith(f"(({ARRIVAL} >= %(arrival_floor_us)s")
+    assert f"{ARRIVAL} < {pager._CDC_UNSET_SYNCED_AT_BEFORE_US}" in query
+    assert f"{fallback} >= %(arrival_floor_us)s" in query
+    assert f"{fallback} < %(arrival_ceiling_us)s" in query
+    expected = {
+        "arrival_floor_us",
+        "arrival_ceiling_us",
+        "project_id",
+        "nil_uuid",
+        "relation_page_size",
+    }
+    if source == "eval":
+        expected.add("relation_config_ids")
+    assert set(params) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_only_owned_retired_results_revisit_project_spans(
+    ch, custom_eval_config, observe_project, settings
+):
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.selectors.eval_tasks.row_resolver import project_eval_config_ids
+
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    project_id = custom_eval_config.project_id
+    foreign = CustomEvalConfig.objects.create(
+        project=observe_project, eval_template=custom_eval_config.eval_template
+    )
+    custom_eval_config.delete()
+    foreign.delete()
+    assert str(custom_eval_config.pk) not in project_eval_config_ids(str(project_id))
+
+    ch.execute(
+        "CREATE TABLE tracer_eval_logger (id UUID, custom_eval_config_id UUID, "
+        "deleted UInt8, trace_id Nullable(UUID), observation_span_id Nullable(String), "
+        "trace_session_id Nullable(UUID), updated_at DateTime64(6), "
+        "_peerdb_synced_at DateTime64(6)) ENGINE = MergeTree ORDER BY id"
+    )
+    ch.execute(
+        "CREATE TABLE spans (project_id UUID, trace_id String, id String, "
+        "trace_session_id Nullable(UUID)) ENGINE = MergeTree ORDER BY id"
+    )
+    floor = datetime(2026, 12, 4, tzinfo=UTC)
+    ch.execute(
+        "INSERT INTO tracer_eval_logger "
+        "(id, custom_eval_config_id, deleted, observation_span_id, updated_at) VALUES",
+        [
+            (uuid.uuid4(), custom_eval_config.pk, 1, "owned", floor),
+            (uuid.uuid4(), foreign.pk, 1, "shared", floor),
+        ],
+    )
+    ch.execute(
+        "INSERT INTO spans (project_id, trace_id, id) VALUES",
+        [(project_id, "trace", span) for span in ("owned", "shared")],
+    )
+    assert pager._read_changed_eval_refs(
+        _LiveAnalytics(ch),
+        project_id=str(project_id),
+        floor=floor,
+        ceiling=floor + timedelta(seconds=1),
+        budget=_budget(),
+    ) == [("trace", "owned", pager.NIL_UUID)]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", ["eval", "annotation"])
+def test_live_row_without_landing_time_is_windowed_on_its_change_time(
+    ch, custom_eval_config, observe_project, monkeypatch, settings, source
+):
+    """A CDC row whose landing time was never filled keeps the 1970 column
+    zero. It is read when its own ``updated_at`` is in the window; a row with
+    a real landing time is judged on that time alone."""
+
+    monkeypatch.setattr(
+        pager, "_expand_relation_ref_page", lambda *_, refs, **__: list(refs)
+    )
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    table = "tracer_eval_logger" if source == "eval" else "model_hub_score"
+    owner_column = "custom_eval_config_id" if source == "eval" else "tracer_project_id"
+    # No DEFAULT on the landing time: an insert that omits it stores 1970.
+    ch.execute(
+        f"CREATE TABLE {table} (id UUID, trace_id Nullable(UUID), "
+        "observation_span_id Nullable(String), trace_session_id Nullable(UUID), "
+        f"{owner_column} UUID, updated_at DateTime64(6, 'UTC'), "
+        "_peerdb_synced_at DateTime64(6, 'UTC')) "
+        "ENGINE = MergeTree ORDER BY id"
+    )
+    project = custom_eval_config.project_id
+    owner = custom_eval_config.pk if source == "eval" else project
+    other_owner = observe_project.id
+    if source == "eval":
+        from tracer.models.custom_eval_config import CustomEvalConfig
+
+        other_owner = CustomEvalConfig.objects.create(
+            project=observe_project, eval_template=custom_eval_config.eval_template
+        ).pk
+    floor = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)
+    ceiling = floor + timedelta(minutes=10)
+    inside, outside = floor + timedelta(minutes=3), floor - timedelta(hours=1)
+    names = (
+        "unset_inside",
+        "unset_outside",
+        "unset_at_ceiling",
+        "real_inside",
+        "real_outside_fallback_inside",
+        "other_project_unset_inside",
+        "other_project_real_inside",
+    )
+    traces = {name: uuid.uuid4() for name in names}
+    unset = [
+        ("unset_inside", owner, inside),
+        ("unset_outside", owner, outside),
+        ("unset_at_ceiling", owner, ceiling),
+        ("other_project_unset_inside", other_owner, inside),
+    ]
+    ch.execute(
+        f"INSERT INTO {table} (id, trace_id, {owner_column}, updated_at) VALUES",
+        [(uuid.uuid4(), traces[name], proj, at) for name, proj, at in unset],
+    )
+    real = [
+        ("real_inside", owner, inside, outside),
+        ("real_outside_fallback_inside", owner, outside, inside),
+        ("other_project_real_inside", other_owner, inside, inside),
+    ]
+    ch.execute(
+        f"INSERT INTO {table} "
+        f"(id, trace_id, {owner_column}, _peerdb_synced_at, updated_at) VALUES",
+        [
+            (uuid.uuid4(), traces[name], proj, synced, updated)
+            for name, proj, synced, updated in real
+        ],
+    )
+    # The omitted landing time really is the 1970 column zero.
+    unset_rows = ch.execute(
+        f"SELECT count() FROM {table} "
+        "WHERE toUnixTimestamp64Micro(_peerdb_synced_at) = 0"
+    )
+    assert unset_rows == [(len(unset),)]
+    analytics = _LiveAnalytics(ch)
+    read = getattr(pager, f"_read_changed_{source}_refs")
+
+    refs = read(
+        analytics,
+        project_id=str(project),
+        floor=floor,
+        ceiling=ceiling,
+        budget=_budget(),
+    )
+
+    expected = {"unset_inside", "real_inside"}
+    assert sorted(trace for trace, _, _ in refs) == sorted(
+        str(traces[name]) for name in expected
+    )
+    assert analytics.queries == 1

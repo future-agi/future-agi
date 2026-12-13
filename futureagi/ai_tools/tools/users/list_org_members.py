@@ -30,11 +30,19 @@ class ListOrgMembersTool(BaseTool):
     def execute(self, params: ListOrgMembersInput, context: ToolContext) -> ToolResult:
 
         from accounts.models.user import User
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            org_role_expression,
+        )
 
         org = context.organization
 
-        qs = User.objects.filter(organization=org).order_by(
-            "-is_active", "organization_role", "email"
+        # Current members of this organization, as User.get_membership_level,
+        # with their role in it.
+        qs = (
+            User.objects.filter(id__in=org_member_user_ids(org))
+            .annotate(org_role=org_role_expression(org))
+            .order_by("-is_active", "org_role", "email")
         )
 
         total = qs.count()
@@ -44,12 +52,13 @@ class ListOrgMembersTool(BaseTool):
         data_list = []
         for user in users:
             status = "active" if user.is_active else "inactive"
+            org_role = getattr(user, "org_role", None)
             rows.append(
                 [
                     format_uuid(user.id),
                     user.email,
                     user.name or "—",
-                    user.organization_role or "—",
+                    org_role or "—",
                     format_status(status),
                     format_datetime(user.last_login),
                 ]
@@ -59,7 +68,7 @@ class ListOrgMembersTool(BaseTool):
                     "id": str(user.id),
                     "email": user.email,
                     "name": user.name,
-                    "organization_role": user.organization_role,
+                    "organization_role": org_role,
                     "is_active": user.is_active,
                     "last_login": str(user.last_login) if user.last_login else None,
                 }

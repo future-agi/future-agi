@@ -19,15 +19,42 @@ const CLAIMED_ID = /^['"]([A-Z]+-E2E-\d{3})['"]/;
 
 // The source with comments and the contents of strings and regex literals
 // blanked to spaces (delimiters and line breaks kept), so offsets still match
-// and only code is read.
+// and only code is read. The ${...} of a template literal is code, read like
+// any other, so a template nested inside it is masked on its own.
 function codeOnly(text) {
   const out = text.split("");
   const blank = (from, to) => {
     for (let k = from; k < to; k++) if (text[k] !== "\n") out[k] = " ";
   };
+  // One entry per open ${, innermost last: the braces opened inside it and
+  // not yet closed, so the } that closes it resumes the template around it.
+  const subs = [];
+  // Blanks template text from `from` to the closing backtick or the next ${,
+  // and returns the index of that backtick or of the {.
+  const template = (from) => {
+    let j = from;
+    for (; j < text.length && text[j] !== "`"; j++) {
+      if (text[j] === "\\") j++;
+      else if (text[j] === "$" && text[j + 1] === "{") {
+        blank(from, j);
+        subs.push(0);
+        return j + 1;
+      }
+    }
+    blank(from, Math.min(j, text.length));
+    return j;
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === "'" || c === '"' || c === "`") {
+    if (c === "`") i = template(i + 1);
+    else if (c === "{" && subs.length) subs[subs.length - 1]++;
+    else if (c === "}" && subs.length) {
+      if (subs[subs.length - 1] > 0) subs[subs.length - 1]--;
+      else {
+        subs.pop();
+        i = template(i + 1);
+      }
+    } else if (c === "'" || c === '"') {
       let j = i + 1;
       while (j < text.length && text[j] !== c) j += text[j] === "\\" ? 2 : 1;
       blank(i + 1, Math.min(j, text.length));
@@ -61,11 +88,19 @@ function codeOnly(text) {
 }
 
 // A slash opens a regex where a value is expected: after an operator or an
-// opening bracket, or after a keyword such as return. Elsewhere it divides.
+// opening bracket, or after a keyword such as return. Elsewhere it divides,
+// as after a postfix ++ or --, which ends a value (`x++ / 2`).
 function startsRegex(text, at) {
   let k = at - 1;
   while (k >= 0 && /\s/.test(text[k])) k--;
-  if (k < 0 || "(,=:[!&|?{};+-*%<>~^".includes(text[k])) return true;
+  if (text[k] === "+" || text[k] === "-") {
+    // A run of one sign reads as pairs from the left: an even run ends in
+    // ++ or --, an odd one in a lone + or -, an operator.
+    let run = 0;
+    while (text[k - run] === text[k]) run++;
+    return run % 2 === 1;
+  }
+  if (k < 0 ||"(,=:[!&|?{};+-*%<>~^".includes(text[k])) return true;
   const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(Math.max(0, k - 11), k + 1));
   return !!word && ["return", "typeof", "case", "in", "of", "await", "yield", "void", "delete", "new"].includes(word[1]);
 }

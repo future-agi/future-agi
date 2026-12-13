@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Autocomplete,
+  Button,
   Stack,
   TextField,
   Typography,
@@ -11,13 +13,19 @@ import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 import {
   useAgentDetail,
   useLinkObserveProject,
 } from "src/api/agents/agentDetail";
-import { linkedEnvironmentsKey } from "src/api/simulate-environments/evidenceReview";
+import {
+  linkedEnvironmentsKey,
+  type LinkedEnvironment,
+} from "src/api/simulate-environments/evidenceReview";
 import { useCodeAgentEnvironments } from "src/api/errorFeed/epochFromIssue";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { AGENT_WAY_PREFIX, BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { HANDOFF_COPY } from "./reviewCopy";
 
 interface EnvironmentRow {
@@ -33,8 +41,15 @@ interface AgentChoice {
   environmentId: string;
 }
 
+export interface LinkedAgentRef {
+  id: string;
+  name?: string | null;
+}
+
 interface LinkProjectModalProps {
   projectId: string;
+  linkedAgent?: LinkedAgentRef | null;
+  nonReadyEnvironments?: LinkedEnvironment[];
   onClose: () => void;
   // The project is linked: go on into this environment's drawer.
   onLinked: (environmentId: string) => void;
@@ -61,10 +76,16 @@ const agentsOf = (environments: EnvironmentRow[]): AgentChoice[] => {
 // on. No toast and no page sends them elsewhere.
 export default function LinkProjectModal({
   projectId,
+  linkedAgent = null,
+  nonReadyEnvironments = [],
   onClose,
   onLinked,
 }: LinkProjectModalProps) {
-  const environments = useCodeAgentEnvironments({ enabled: true });
+  const navigate = useNavigate();
+  const hasLinkedAgent = Boolean(linkedAgent?.id);
+  const hasNonReadyEnv = nonReadyEnvironments.length > 0;
+  const alreadyLinked = hasLinkedAgent || hasNonReadyEnv;
+  const environments = useCodeAgentEnvironments({ enabled: !alreadyLinked });
   const agents = useMemo(
     () => agentsOf((environments.data as EnvironmentRow[] | undefined) ?? []),
     [environments.data],
@@ -80,7 +101,20 @@ export default function LinkProjectModal({
   )?.observeProject;
   const moving = current && current.id !== projectId ? current : null;
 
+  const buildEnvironmentTarget = hasLinkedAgent
+    ? `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=${AGENT_WAY_PREFIX}${linkedAgent!.id}`
+    : `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=1`;
+
+  const onBuildEnvironment = () => {
+    onClose();
+    navigate(buildEnvironmentTarget);
+  };
+
   const onSubmit = () => {
+    if (alreadyLinked) {
+      onBuildEnvironment();
+      return;
+    }
     if (!picked) return;
     link.mutate(
       { projectId },
@@ -98,9 +132,47 @@ export default function LinkProjectModal({
     );
   };
 
-  const none = environments.isSuccess && !agents.length;
+  const none = !alreadyLinked && environments.isSuccess && !agents.length;
   let body;
-  if (environments.isLoading) {
+  if (alreadyLinked) {
+    const agentName = linkedAgent?.name || "This agent";
+    const firstNonReady = nonReadyEnvironments[0];
+    const message = firstNonReady
+      ? hasLinkedAgent
+        ? HANDOFF_COPY.existingNotReadyBody(
+            agentName,
+            firstNonReady.name || firstNonReady.id,
+            firstNonReady.status,
+          )
+        : HANDOFF_COPY.unlinkedNotReadyBody(
+            firstNonReady.name || firstNonReady.id,
+            firstNonReady.status,
+          )
+      : HANDOFF_COPY.noReadyEnvBody(agentName);
+    body = (
+      <Stack spacing={1.5} data-testid="linked-no-ready-env">
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {message}
+        </Typography>
+        {nonReadyEnvironments.length > 0 ? (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {nonReadyEnvironments.slice(0, 3).map((env) => (
+              <Button
+                key={env.id}
+                size="small"
+                variant="outlined"
+                component={RouterLink}
+                href={paths.dashboard.simulate.environments.detail(env.id)}
+                onClick={onClose}
+              >
+                {HANDOFF_COPY.openEnvironment(env.name || env.id)}
+              </Button>
+            ))}
+          </Stack>
+        ) : null}
+      </Stack>
+    );
+  } else if (environments.isLoading) {
     body = <ContentSkeleton variant="rows" rows={2} />;
   } else if (environments.isError) {
     body = (
@@ -145,7 +217,7 @@ export default function LinkProjectModal({
         ) : null}
         {link.error ? (
           <Alert severity="error">
-            {errorMessage(link.error) || HANDOFF_COPY.linkError}
+            {errorMessage(link.error, HANDOFF_COPY.linkError)}
           </Alert>
         ) : null}
       </Stack>
@@ -159,16 +231,18 @@ export default function LinkProjectModal({
       title={HANDOFF_COPY.linkTitle}
       // With nothing to link, Close is the only way out.
       actionBtnTitle={
-        none
-          ? HANDOFF_COPY.close
-          : moving
-            ? HANDOFF_COPY.moveAndContinue
-            : HANDOFF_COPY.linkAndContinue
+        alreadyLinked
+          ? HANDOFF_COPY.buildEnvironment
+          : none
+            ? HANDOFF_COPY.close
+            : moving
+              ? HANDOFF_COPY.moveAndContinue
+              : HANDOFF_COPY.linkAndContinue
       }
       hideCancelBtn={none}
       // The picked agent's current link must be known before it moves.
-      isValid={none || Boolean(picked && detail.isSuccess)}
-      isLoading={link.isPending}
+      isValid={alreadyLinked || none || Boolean(picked && detail.isSuccess)}
+      isLoading={!alreadyLinked && link.isPending}
       onSubmit={none ? onClose : onSubmit}
     >
       {body}

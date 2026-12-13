@@ -15,6 +15,7 @@ from .base import (
     SandboxCommandStep,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -76,14 +77,20 @@ class E2BFilesystem:
     def download_file_stream(
         self, path: str, timeout: int | None = None
     ) -> Iterator[bytes]:
-        with _call(
-            self._sandbox.files.read,
-            path,
-            format="stream",
-            request_timeout=timeout,
-            user=self._os_user,
-        ) as reader:
-            yield from reader
+        # Translated as download_file does, whether the read fails as it opens or
+        # part way, so a missing file reads as missing here too.
+        try:
+            with self._sandbox.files.read(
+                path, format="stream", request_timeout=timeout, user=self._os_user
+            ) as reader:
+                yield from reader
+        except Exception as exc:
+            if _is_file_not_found(exc):
+                raise SandboxFileNotFoundError(str(exc)) from exc
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            raise translated from exc
 
 
 class E2BProcess:
@@ -143,6 +150,10 @@ class E2BProcess:
         self, _session_id: str, request: SandboxCommandRequest
     ) -> SandboxCommand:
         if not request.run_async:
+            if request.require_isolation:
+                raise SandboxIsolationUnavailable(
+                    "synchronous session commands cannot isolate"
+                )
             result = self.exec(request.command, env=request.env)
             return SandboxCommand(
                 cmd_id=uuid.uuid4().hex,
@@ -156,6 +167,8 @@ class E2BProcess:
         if request.steps:
             isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
             if not isolate:
+                if request.require_isolation:
+                    raise SandboxIsolationUnavailable("isolation marker missing")
                 # An image the platform expects to isolate: one without the marker is a pin moved back.
                 logger.warning(
                     "hosted_isolation_marker_missing",
@@ -341,6 +354,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "ALK_E2B_TEMPLATE_REFERENCE must pin ALK_E2B_TEMPLATE_BUILD_ID"
             )
         self.template_reference = self.runtime_name
+        self.desktop_template_reference = (
+            str(getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or "")
+            or self.template_reference
+        )
         (
             self.template_cpu_units,
             self.template_memory_mb,
@@ -388,6 +405,22 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 f"runtime, but the job requires a {ttl_seconds}-second sandbox lifetime"
             )
 
+    def template_reference_for_needs(
+        self, environment_needs: list[str] | tuple[str, ...] | set[str] | str | None
+    ) -> str:
+        """Select the E2B desktop template when ``desktop`` is requested (P1-7)."""
+        if isinstance(environment_needs, str):
+            needs = {
+                part.strip().lower()
+                for part in environment_needs.split(",")
+                if part.strip()
+            }
+        else:
+            needs = {str(n).strip().lower() for n in (environment_needs or ())}
+        if "desktop" in needs:
+            return self.desktop_template_reference
+        return self.template_reference
+
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> E2BSandbox:
         from e2b import Sandbox
 
@@ -403,9 +436,17 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             network["deny_out"] = ["0.0.0.0/0"]
             if allow_out:
                 network["allow_out"] = allow_out
+        needs_template = self.template_reference_for_needs(
+            (spec.labels or {}).get("environment_needs")
+        )
+        template = (
+            spec.runtime_name
+            if spec.runtime_name and spec.runtime_name != self.template_reference
+            else needs_template
+        )
         sandbox = _call(
             Sandbox.create,
-            template=spec.runtime_name or self.template_reference,
+            template=template,
             timeout=spec.ttl_seconds,
             secure=True,
             allow_internet_access=True,

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -528,13 +529,14 @@ func spanToRow(
 	attrsBool := make(map[string]uint8, 4)
 	overflow := make(map[string]any, 4)
 
+	adapter.DeriveSkillRead(span, attrsStr)
 	adapter.Split(span.Attributes(), attrsStr, attrsNum, attrsBool, overflow)
 	hot := adapter.DeriveHotKeys(attrsStr, attrsNum)
 
 	// Cost — Django _convert_single_span parity: a user-supplied
 	// gen_ai.cost.*/llm.cost.* value (already promoted onto hot.Cost, even an
-	// explicit 0) wins; otherwise price from tokens (litellm table → per-org
-	// CustomAIModel via the injected Pricer). A sender's billed
+	// explicit 0) wins; otherwise price from tokens (per-org CustomAIModel,
+	// then the litellm table via the injected Pricer). A sender's billed
 	// gen_ai.usage.*_cost (OpenRouter Broadcast) counts as user-supplied when
 	// no gen_ai.cost.*/llm.cost.* key is present. Each span is priced on its
 	// own attributes only, so a root that carries no cost or usage keys adds
@@ -560,12 +562,19 @@ func spanToRow(
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
 			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
 		} {
-			if _, exists := attrsNum[key]; exists {
+			// A sender may report the count as a string; Split keeps it in
+			// attrsStr, so check both maps or it would be priced as uncached.
+			_, inNum := attrsNum[key]
+			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
 				unknownDetailedCost = true
 				break
 			}
 		}
 	}
+	// estimated is earned by this conversion's own pricer result, never taken
+	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
+	// or could not price stays unknown whatever label the sender sent.
+	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
 		var c float64
 		var ok bool
@@ -574,18 +583,26 @@ func spanToRow(
 		} else {
 			c, ok = pricer.TokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
-		if ok {
+		// Only a finite, nonnegative amount is a price: a finite rate times
+		// many tokens can overflow, and such a row could not be encoded.
+		if ok && !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
 			cost = c
-			if trackCost {
-				attrsStr["fi.cost.kind"] = "estimated"
-			}
+			priced = true
 		}
 	}
 	if trackCost {
-		if nonAdditive || (!hot.CostUserSet && attrsStr["fi.cost.kind"] != "estimated") {
-			attrsStr["fi.cost.kind"] = "unknown"
-		} else if hot.CostUserSet && attrsStr["fi.cost.kind"] == "" {
+		// The derived label is the only one: a sender's non-string
+		// fi.cost.kind would otherwise override it when the maps are merged.
+		delete(attrsNum, "fi.cost.kind")
+		delete(attrsBool, "fi.cost.kind")
+		delete(overflow, "fi.cost.kind")
+		switch {
+		case !nonAdditive && hot.CostUserSet:
 			attrsStr["fi.cost.kind"] = "provider_reported"
+		case priced:
+			attrsStr["fi.cost.kind"] = "estimated"
+		default:
+			attrsStr["fi.cost.kind"] = "unknown"
 		}
 	}
 
@@ -804,15 +821,18 @@ type spanIdentity struct {
 //	  - user.id must be present AND truthy (Python's `if attributes.get(USER_ID):`
 //	    — empty-string / numeric-zero are falsy and produce no end_user).
 //
-// SESSION gate (mirror of create_otel_span.py L170 / otel.py L820):
+// SESSION gate (mirror of otel.py session_name_from_attributes, used by
+// create_otel_span.py and trace_ingestion.py):
 //
-//	session_name = attributes.get(SESSION_ID)
+//	session_name = session_name_from_attributes(attributes)
 //	if session_name is not None:
 //	    ts_id = deterministic_trace_session_id(project.id, session_name)
 //
-//	  - PRESENT session.id (even empty-string "") stamps; ABSENT does not — so
-//	    presence (comma-ok), NOT truthiness. No project_type gate (Django stamps
-//	    the session for any project type; only end_user is observe-gated).
+//	  - An ABSENT session.id does not stamp. A PRESENT session.id stamps unless
+//	    normalization.NoSession says it means "no session": an empty string,
+//	    an int or double 0, false, or a valueless attribute. The strings "0"
+//	    and "false" still stamp. No project_type gate (Django stamps the
+//	    session for any project type; only end_user is observe-gated).
 //
 // The user.id / session.id values are coerced with AsString() so a numeric id
 // matches Python's f-string str() (and never loses precision via the float64
@@ -850,7 +870,7 @@ func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) sp
 
 	// ── session half (independent gate; no project_type requirement) ────────
 	if pid, ok := canonicalUUID(projectID); ok {
-		if v, ok := attrs.Get(attrSessionID); ok {
+		if v, ok := attrs.Get(attrSessionID); ok && !normalization.NoSession(v) {
 			name := v.AsString()
 			id.hasSession = true
 			id.sessionID = detid.TraceSessionID(pid, name).String()

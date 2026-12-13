@@ -34,14 +34,17 @@ pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 @pytest.fixture
 def protocol_client(user, workspace, monkeypatch):
     @asynccontextmanager
-    async def connect(key_workspace=None, expires_at=None):
+    async def connect(
+        key_workspace=None, expires_at=None, key_user=None, *, with_http=False
+    ):
+        bound = key_workspace or workspace
         credentials = await sync_to_async(OrgApiKey.objects.create)(
             name="MCP transport test",
             api_key=f"mcp-transport-{uuid4().hex}",
             secret_key=uuid4().hex,
-            organization=user.organization,
-            workspace=key_workspace or workspace,
-            user=user,
+            organization_id=bound.organization_id,
+            workspace=bound,
+            user=key_user or user,
             type="mcp",
             expires_at=expires_at,
         )
@@ -64,7 +67,7 @@ def protocol_client(user, workspace, monkeypatch):
         ):
             async with ClientSession(streams[0], streams[1]) as session:
                 await session.initialize()
-                yield session
+                yield (session, http_client) if with_http else session
 
     return connect
 
@@ -308,9 +311,10 @@ async def _issue_access_token(user, workspace):
     await sync_to_async(cache.set)(
         f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL
     )
-    issued = await _oauth_provider().exchange_authorization_code(
-        _REVOCATION_CLIENT, code
-    )
+    provider = _oauth_provider()
+    if await provider.get_client(_REVOCATION_CLIENT.client_id) is None:
+        await provider.register_client(_REVOCATION_CLIENT)
+    issued = await provider.exchange_authorization_code(_REVOCATION_CLIENT, code)
     return issued.access_token
 
 
@@ -448,9 +452,12 @@ async def test_streamable_http_accepts_an_api_key_before_its_expiry(
 async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
     oauth_protocol_client, user, workspace
 ):
-    """The Bearer path carries no OrgApiKey, so the executor's tenant guards
-    are the only thing preventing a fallback into another tenant."""
+    """The Bearer path carries no OrgApiKey and resolves the tenant from the
+    token claim, so once the user's membership of that organization is
+    revoked the same token must be refused at authentication with a 401,
+    before any tool runs or any fallback tenant is resolved."""
     from accounts.models.organization_membership import OrganizationMembership
+    from mcp_server.oauth_utils import generate_oauth_token
     from model_hub.models.develop_dataset import Dataset
 
     membership = await sync_to_async(
@@ -460,24 +467,56 @@ async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
     )()
     assert membership is not None, "expected an organization membership to revoke"
 
-    async with oauth_protocol_client() as client:
+    token, _ = await sync_to_async(generate_oauth_token)(
+        user.id,
+        user.organization_id,
+        workspace.id,
+        "test-client",
+        "context datasets",
+        expires_in=3600,
+    )
+
+    async with oauth_protocol_client(token=token) as client:
         before = await client.call_tool(
             "create_dataset", {"new_dataset_name": "oauth before revoke"}
         )
         assert before.isError is False, before
 
-        membership.is_active = False
-        await sync_to_async(membership.save)(update_fields=["is_active"])
+    membership.is_active = False
+    await sync_to_async(membership.save)(update_fields=["is_active"])
 
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "oauth after revoke"}
-        )
-        listed = await client.call_tool("list_datasets", {})
+    # The refusal happens in the auth middleware, before the MCP app or any
+    # session is reached, so raw requests observe the 401 and its challenge.
+    after = await _post_raw_body(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_dataset",
+                    "arguments": {"new_dataset_name": "oauth after revoke"},
+                },
+            }
+        ).encode(),
+        f"Bearer {token}",
+    )
+    listed = await _post_raw_body(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "list_datasets", "arguments": {}},
+            }
+        ).encode(),
+        f"Bearer {token}",
+    )
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
+    for refused in (after, listed):
+        assert refused.status_code == 401
+        assert refused.json()["error"] == "invalid_token"
+        assert "oauth-protected-resource" in refused.headers["WWW-Authenticate"]
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="oauth after revoke").exists
     )()
@@ -508,6 +547,39 @@ async def test_streamable_http_lists_and_executes_generated_tools(
         assert result.isError is False
         assert result.structuredContent["id"] == str(user.id)
         assert result.structuredContent["default_workspace_id"] == str(workspace.id)
+
+
+async def test_streamable_http_replaces_an_idle_session(
+    protocol_client, auth_client, user
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from mcp_server.models.session import MCPSession
+
+    now = timezone.now()
+    async with protocol_client() as client:
+        for instant in (now - timedelta(minutes=31), now):
+            with patch.object(timezone, "now", return_value=instant):
+                result = await client.call_tool("whoami", {})
+            assert not result.isError, result
+
+    older, newer = [
+        session
+        async for session in MCPSession.objects.filter(user=user).order_by("started_at")
+    ]
+    assert older.status == "disconnected"
+    assert older.ended_at is not None
+
+    get = sync_to_async(auth_client.get)
+    summary = await get("/mcp/analytics/summary/", {"days": 7})
+    assert summary.status_code == 200
+    assert summary.data["result"]["total_sessions"] == 2
+    assert summary.data["result"]["active_sessions"] == 1
+    listed = await get("/mcp/sessions/", {"status": "active"})
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.data["result"]] == [str(newer.id)]
 
 
 async def test_protocol_rejects_oversized_pages_before_api_dispatch(protocol_client):
@@ -602,7 +674,7 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
         is_active=True,
         created_by=user,
     )
-    async with protocol_client(key_workspace=other) as client:
+    async with protocol_client(key_workspace=other, with_http=True) as (client, http):
         before = await client.call_tool(
             "create_dataset", {"new_dataset_name": "keyed before deactivation"}
         )
@@ -615,15 +687,19 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
         other.is_active = False
         await sync_to_async(other.save)(update_fields=["is_active"])
 
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "keyed after deactivation"}
-        )
-        listed = await client.call_tool("list_datasets", {})
+        create = {
+            "name": "create_dataset",
+            "arguments": {"new_dataset_name": "keyed after deactivation"},
+        }
+        for method, params in (("tools/list", {}), ("tools/call", create)):
+            response = await http.post(
+                "/mcp",
+                headers={"Accept": "application/json, text/event-stream"},
+                json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+            )
+            assert response.status_code == 403
+            assert response.json()["error"] == "access_denied"
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="keyed after deactivation").exists
     )()
@@ -777,7 +853,27 @@ async def test_protocol_builds_and_reads_a_dashboard(protocol_client, user, work
         assert dashboard_id in {d["id"] for d in listing.structuredContent["result"]}
 
 
-async def test_protocol_applies_tool_group_changes(protocol_client, user, workspace):
+@pytest.mark.requires_ee
+async def test_protocol_daily_limit_uses_enterprise_plan(
+    protocol_client, subscription_plan, seed_call_counts, user
+):
+    _, day = seed_call_counts(5000)
+    async with protocol_client() as client:
+        result = await client.call_tool("whoami", {})
+
+    if subscription_plan == "enterprise":
+        assert not result.isError, result
+        assert result.structuredContent["id"] == str(user.id)
+        assert cache.get(day) == 5001
+    else:
+        assert result.isError
+        assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
+        assert cache.get(day) == 5000
+
+
+async def test_protocol_applies_tool_group_changes(
+    protocol_client, user, workspace, other_workspace_member, seed_call_counts
+):
     async with protocol_client() as client:
         first = await client.call_tool("list_datasets", {})
         assert not first.isError, first
@@ -795,9 +891,24 @@ async def test_protocol_applies_tool_group_changes(protocol_client, user, worksp
         await sync_to_async(disable_datasets)()
         listing = await client.list_tools()
         assert "list_datasets" not in {tool.name for tool in listing.tools}
+        minute, day = seed_call_counts(4999)
         denied = await client.call_tool("list_datasets", {})
         assert denied.isError
         assert "disabled" in denied.content[0].text.lower()
+        assert denied.structuredContent["error"]["code"] == "FORBIDDEN"
+        assert cache.get(minute) is None
+        assert cache.get(day) == 4999
+
+    member, other = other_workspace_member
+    async with protocol_client(key_workspace=other, key_user=member) as client:
+        admitted = await client.call_tool("whoami", {})
+        assert not admitted.isError, admitted
+        assert admitted.structuredContent["id"] == str(member.id)
+        assert cache.get(day) == 5000
+        limited = await client.call_tool("whoami", {})
+        assert limited.isError
+        assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
+        assert cache.get(day) == 5000
 
 
 async def test_protocol_dataset_columns_and_evaluation_setup(

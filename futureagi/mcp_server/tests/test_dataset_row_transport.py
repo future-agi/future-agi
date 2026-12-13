@@ -4,7 +4,9 @@ from unittest.mock import patch
 
 import pytest
 from asgiref.sync import sync_to_async
+from django.db import DatabaseError
 
+from mcp_server.models.session import MCPSession
 from mcp_server.tests.test_streamable_transport import (
     protocol_client as protocol_client,
 )
@@ -14,26 +16,59 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def _dataset_id(user, workspace):
+    dataset = Dataset.objects.create(
+        name="MCP row validation",
+        user=user,
+        organization=workspace.organization,
+        workspace=workspace,
+    )
+    Column.objects.create(
+        dataset=dataset,
+        name="trace_id",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    return str(dataset.id)
+
+
+def test_stdio_row_append_succeeds_when_usage_insert_fails(
+    auth_client, user, workspace
+):
+    dataset_id = _dataset_id(user, workspace)
+    row = {"cells": [{"column_name": "trace_id", "value": "first"}]}
+    with (
+        patch(
+            "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
+            None,
+        ),
+        patch(
+            "mcp_server.views.transport.record_usage",
+            side_effect=[DatabaseError("audit unavailable"), None],
+        ) as audit,
+    ):
+        response = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "add_dataset_rows",
+                "params": {"dataset_id": dataset_id, "rows": [row]},
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.data["result"]["is_error"] is False
+    assert Row.objects.filter(dataset_id=dataset_id).count() == 1
+    assert Cell.objects.get(dataset_id=dataset_id).value == "first"
+    session = MCPSession.objects.get(pk=response.data["session_id"])
+    assert (session.tool_call_count, session.error_count) == (1, 0)
+    audit.assert_called_once()
+
+
 @pytest.mark.asyncio
 async def test_mcp_rejects_invalid_rows_and_preserves_75_valid_rows(
     protocol_client, user, workspace
 ):
-    @sync_to_async
-    def setup_dataset():
-        dataset = Dataset.objects.create(
-            name="MCP row validation",
-            user=user,
-            organization=user.organization,
-            workspace=workspace,
-        )
-        Column.objects.create(
-            dataset=dataset,
-            name="trace_id",
-            data_type=DataTypeChoices.TEXT.value,
-            source=SourceChoices.OTHERS.value,
-        )
-        return str(dataset.id)
-
     @sync_to_async
     def contents(dataset_id):
         return (
@@ -45,7 +80,7 @@ async def test_mcp_rejects_invalid_rows_and_preserves_75_valid_rows(
             ),
         )
 
-    dataset_id = await setup_dataset()
+    dataset_id = await sync_to_async(_dataset_id)(user, workspace)
     valid = {"cells": [{"column_name": "trace_id", "value": "first"}]}
     invalid_rows = [
         {"trace_id": "legacy flat row"},

@@ -116,6 +116,8 @@ export default function FixRunPage({ fixId, runTestId }) {
         log={fixLog}
         loading={fixLogQuery.isLoading}
         error={fixLogQuery.error}
+        onRetry={fixLogQuery.refetch}
+        retrying={Boolean(fixLogQuery.isFetching)}
         title={`${fixName(fix)} · logs`}
         subtitle={
           fixLog?.sandbox?.id

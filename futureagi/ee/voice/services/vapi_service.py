@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -25,19 +25,13 @@ try:
     )
 except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
-from ee.voice.exceptions import VapiApiError
-from simulate.pydantic_schemas.chat import (
-    ChatMessage,
-    ChatRole,
-    ChatSessionResponse,
-    ChatSessionSendMessageResponse,
+
+from ee.voice.exceptions import (
+    VapiApiError,
+    VapiCallDataFetchError,
+    VapiPermanentCallDataFetchError,
 )
 from ee.voice.semantics import FAGICallData, RecordingPayload
-from simulate.semantics import (
-    CallExecutionStatus,
-    CallType,
-    ToolCallingSupportedProviders,
-)
 from ee.voice.services.types.voice import (
     CallResult,
     CostBreakdown,
@@ -53,7 +47,22 @@ from ee.voice.services.types.voice import (
     RecordingUrls,
     TranscriptMessage,
 )
-from ee.voice.services.voice_engine import VoiceServiceBlueprint
+from ee.voice.services.voice_engine import (
+    CALL_RESULT_READ_ATTEMPTS,
+    DEFAULT_REQUEST_ATTEMPTS,
+    VoiceServiceBlueprint,
+)
+from simulate.pydantic_schemas.chat import (
+    ChatMessage,
+    ChatRole,
+    ChatSessionResponse,
+    ChatSessionSendMessageResponse,
+)
+from simulate.semantics import (
+    CallExecutionStatus,
+    CallType,
+    ToolCallingSupportedProviders,
+)
 from tfc.utils.slack import send_critical_slack_notification
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
@@ -110,14 +119,74 @@ VAPI_STATUS_MESSAGES: dict[int, str] = {
 _VAPI_DEFAULT_ERROR_MESSAGE = "An unexpected error occurred while communicating with VAPI. Please try again later."
 
 
+# A stored call-result read gets one GET within this wall-clock budget. The
+# requests timeouts are per phase, so a slow socket is bounded here instead.
+CALL_RESULT_READ_BUDGET_SECONDS = 45.0
+# Fewer seconds than this before the activity deadline: write nothing, retry.
+CALL_RESULT_WRITE_MARGIN_SECONDS = 15.0
+
+
+class VapiCallIdentityError(ValueError):
+    """A call read answered with a body that does not identify the requested call."""
+
+
+def _is_permanent_status(status: int) -> bool:
+    # A redirect is never followed and never retried; 408 and 429 are transient.
+    return 300 <= status < 500 and status not in (408, 429)
+
+
+def _is_permanent_call_read_error(exc: Exception) -> bool:
+    if isinstance(exc, VapiApiError):
+        status = exc.status_code
+    elif isinstance(exc, requests.HTTPError) and exc.response is not None:
+        status = exc.response.status_code
+    else:
+        return isinstance(exc, (ValueError, KeyError, TypeError, AttributeError))
+    return _is_permanent_status(status)
+
+
+def is_permanent_call_read_error(exc: Exception) -> bool:
+    """True when retrying the same call read cannot succeed."""
+    return _is_permanent_call_read_error(exc)
+
+
+def is_permanent_call_rejection(exc: Exception) -> bool:
+    """True for an exact-ID read the provider answered for good.
+
+    An identity mismatch, a redirect or a 4xx other than 408 and 429. Retrying
+    the same read cannot change the answer.
+    """
+    if isinstance(exc, VapiCallIdentityError):
+        return True
+    if isinstance(exc, VapiApiError):
+        return _is_permanent_status(exc.status_code)
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        return _is_permanent_status(exc.response.status_code)
+    return False
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def write_deadline_reached(write_deadline: datetime | None) -> bool:
+    """True when too little time remains before ``write_deadline`` to write."""
+    if write_deadline is None:
+        return False
+    remaining = (write_deadline - _utc_now()).total_seconds()
+    return remaining < CALL_RESULT_WRITE_MARGIN_SECONDS
+
+
 def _extract_vapi_message_content(item: dict, role: str) -> str:
     """Extract display content from a Vapi artifact message."""
     if role == "tool_calls":
         calls = item.get("toolCalls") or []
         return ", ".join(tc.get("function", {}).get("name", "") for tc in calls)
-    if role == "tool_call_result":
-        return item.get("name", "")
-    return item.get("message", "")
+    field = "name" if role == "tool_call_result" else "message"
+    content = item.get(field, "")
+    if not isinstance(content, str):
+        raise ValueError("Transcript message content must be a string.")
+    return content
 
 
 class VapiService(VoiceServiceBlueprint):
@@ -635,9 +704,14 @@ class VapiService(VoiceServiceBlueprint):
             logger.error(f"Error creating call: {str(e)}")
             raise
 
-    def fetch_call(self, call_id: str) -> dict[str, Any]:
+    def fetch_call(
+        self, call_id: str, *, max_attempts: int = DEFAULT_REQUEST_ATTEMPTS
+    ) -> dict[str, Any]:
         """
         Fetch raw call data from Vapi API (unprocessed).
+
+        Every by-id read goes through here. A redirect is never followed, and
+        a body whose top-level ``id`` is not ``call_id`` is refused.
         """
         try:
             response = self._make_api_request_with_retry(
@@ -645,12 +719,28 @@ class VapiService(VoiceServiceBlueprint):
                 f"{self.base_url}/call/{call_id}",
                 headers=self.headers,
                 timeout=30,
+                max_retries=max_attempts,
+                allow_redirects=False,
             )
 
-            if response.status_code == 200:
-                return response.json()
-            else:
+            if response.status_code != 200:
                 self._handle_error_response(response, "get call")
+            try:
+                call_data = response.json()
+            except ValueError:
+                raise VapiCallIdentityError(
+                    "The call result must identify the requested call."
+                ) from None
+            if not isinstance(call_data, dict):
+                raise VapiCallIdentityError(
+                    "The call result must identify the requested call."
+                )
+            identified: dict[str, Any] = call_data
+            if not call_id or identified.get("id") != call_id:
+                raise VapiCallIdentityError(
+                    "The call result must identify the requested call."
+                )
+            return identified
 
         except Exception as e:
             logger.error(f"Error getting call: {str(e)}")
@@ -1513,9 +1603,11 @@ class VapiService(VoiceServiceBlueprint):
 
     # -- Call lifecycle --------------------------------------------------------
 
-    def get_call(self, input: GetCallInput) -> FAGICallData:
+    def get_call(
+        self, input: GetCallInput, *, max_attempts: int = DEFAULT_REQUEST_ATTEMPTS
+    ) -> FAGICallData:
         """Fetch call from VAPI and return normalized FAGICallData."""
-        call_data = self.fetch_call(call_id=input.call_id)
+        call_data = self.fetch_call(call_id=input.call_id, max_attempts=max_attempts)
         return self._normalize_to_fagi_call_data(
             call_data=call_data, call_data_stored=input.call_data_stored
         )
@@ -2418,7 +2510,13 @@ class VapiService(VoiceServiceBlueprint):
         call = await CallExecution.objects.aget(id=call_execution_id)
         provider_call_data = call.provider_call_data or {}
         provider_data = provider_call_data.get(ProviderChoices.VAPI.value, {})
+        return self.normalize_transcript_data(provider_data)
 
+    @staticmethod
+    def normalize_transcript_data(
+        provider_data: dict[str, Any],
+    ) -> NormalizedTranscriptData:
+        """Extract transcript messages and token usage from one Vapi payload."""
         # Extract messages from VAPI artifact
         artifact = provider_data.get("artifact") or {}
         raw_messages = artifact.get("messages", [])
@@ -2464,9 +2562,18 @@ class VapiService(VoiceServiceBlueprint):
         return NormalizedTranscriptData(messages=messages, token_usage=token_usage)
 
     async def extract_and_persist_recordings(
-        self, call_execution_id: str
+        self,
+        call_execution_id: str,
+        *,
+        expected_provider_call_id: str | None = None,
     ) -> RecordingUrls:
-        """Extract VAPI recordings and persist to S3."""
+        """Extract VAPI recordings and persist to S3.
+
+        With ``expected_provider_call_id``, a stored payload of any other call
+        yields nothing: no recording is copied and no storage usage is recorded.
+        The object key and the usage event id carry the payload's call id, so a
+        rerun that reuses the row stores and meters its own recording.
+        """
         from simulate.models.test_execution import CallExecution
         from simulate.temporal.utils.async_storage import (
             convert_audio_url_to_s3_async_with_size,
@@ -2479,6 +2586,15 @@ class VapiService(VoiceServiceBlueprint):
         ).aget(id=call_execution_id)
         provider_call_data = call.provider_call_data or {}
         provider_data = provider_call_data.get(ProviderChoices.VAPI.value, {})
+        if expected_provider_call_id is not None and (
+            not isinstance(provider_data, dict)
+            or provider_data.get("id") != expected_provider_call_id
+        ):
+            logger.warning(
+                "vapi_recordings_skipped_for_other_call",
+                call_id=str(call_execution_id),
+            )
+            return RecordingUrls()
 
         recording_urls_raw = self._extract_recording_urls(provider_data)
         fagi = self._normalize_to_fagi_call_data(provider_data, call_data_stored=True)
@@ -2498,10 +2614,17 @@ class VapiService(VoiceServiceBlueprint):
             str(observability_provider.project_id) if observability_provider else None
         )
         organization_id = str(call.test_execution.run_test.organization_id)
+        # The provider call of this run: constant within the run, so retries and
+        # the cleanup path reuse one object and one usage event per artifact.
+        run_call_id: str | None = str(vapi_call_id) if vapi_call_id else None
+        event_scope = (
+            f"{call_execution_id}:{run_call_id}" if run_call_id else call_execution_id
+        )
 
         def emit_recording_storage_usage(url_type: str, payload_bytes: int) -> None:
             if not payload_bytes:
                 return
+            event_name = f"futureagi:simulate-recording:{event_scope}:{url_type}"
             try:
                 from ee.usage.schemas.event_types import BillingEventType
                 from ee.usage.schemas.events import UsageEvent
@@ -2509,12 +2632,7 @@ class VapiService(VoiceServiceBlueprint):
 
                 emit(
                     UsageEvent(
-                        event_id=str(
-                            uuid.uuid5(
-                                uuid.NAMESPACE_URL,
-                                f"futureagi:simulate-recording:{call_execution_id}:{url_type}",
-                            )
-                        ),
+                        event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, event_name)),
                         org_id=organization_id,
                         event_type=BillingEventType.VOICE_RECORDING_STORAGE,
                         amount=payload_bytes,
@@ -2540,6 +2658,7 @@ class VapiService(VoiceServiceBlueprint):
                     vapi_call_id=vapi_call_id,
                     artifact_type=VapiArtifactType.MONO,
                     project_id=project_id,
+                    provider_call_id=run_call_id,
                 )
                 result.recording_url = s3_url
                 emit_recording_storage_usage("recording", payload_bytes)
@@ -2563,6 +2682,7 @@ class VapiService(VoiceServiceBlueprint):
                     vapi_call_id=vapi_call_id,
                     artifact_type=VapiArtifactType.STEREO,
                     project_id=project_id,
+                    provider_call_id=run_call_id,
                 )
                 result.stereo_recording_url = s3_url
                 emit_recording_storage_usage("stereo_recording", payload_bytes)
@@ -2586,6 +2706,7 @@ class VapiService(VoiceServiceBlueprint):
                     vapi_call_id=vapi_call_id,
                     artifact_type=VapiArtifactType.ASSISTANT,
                     project_id=project_id,
+                    provider_call_id=run_call_id,
                 )
                 result.assistant_recording_url = s3_url
                 emit_recording_storage_usage("assistant_recording", payload_bytes)
@@ -2609,6 +2730,7 @@ class VapiService(VoiceServiceBlueprint):
                     vapi_call_id=vapi_call_id,
                     artifact_type=VapiArtifactType.CUSTOMER,
                     project_id=project_id,
+                    provider_call_id=run_call_id,
                 )
                 result.customer_recording_url = s3_url
                 emit_recording_storage_usage("customer_recording", payload_bytes)
@@ -2646,7 +2768,32 @@ class VapiService(VoiceServiceBlueprint):
             if call.provider_call_data
             else {}
         )
+        return self._stored_cost_breakdown(provider_data)
 
+    async def extract_verified_costs(
+        self, call_execution_id: str, expected_provider_call_id: str
+    ) -> CostBreakdown | None:
+        """Costs from the stored payload of ``expected_provider_call_id``.
+
+        None when the stored payload belongs to any other call, so no cost
+        column is written from it.
+        """
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        provider_data = (call.provider_call_data or {}).get(ProviderChoices.VAPI.value)
+        if (
+            not isinstance(provider_data, dict)
+            or provider_data.get("id") != expected_provider_call_id
+        ):
+            logger.warning(
+                "vapi_costs_skipped_for_other_call", call_id=str(call_execution_id)
+            )
+            return None
+        return self._stored_cost_breakdown(provider_data)
+
+    @staticmethod
+    def _stored_cost_breakdown(provider_data: dict[str, Any]) -> CostBreakdown:
         total_cost = float(provider_data.get("cost") or 0.0)
         cost_breakdown_raw = provider_data.get("costBreakdown") or {}
 
@@ -2666,34 +2813,67 @@ class VapiService(VoiceServiceBlueprint):
         duration_seconds: float | None = None,
         end_reason: str | None = None,
         provider_data: dict[str, Any] | None = None,
+        *,
+        cleanup: bool = False,
+        write_deadline: datetime | None = None,
     ) -> tuple[int, bool, bool]:
         """Fetch call data from VAPI API, store to CallExecution, save transcripts.
 
+        The read is one GET of ``provider_call_id`` within
+        ``CALL_RESULT_READ_BUDGET_SECONDS``; Temporal retries the activity. A
+        failed read writes nothing. With ``write_deadline``, too little time
+        before it also writes nothing and raises a retryable error.
+
+        Transcripts are written once per call execution and run: the main read
+        replaces the rows it finds, and a ``cleanup`` read inserts rows only
+        when there are none, both under the call execution's row lock.
+
         Returns (message_count, has_agent_message, has_customer_message).
         """
+        from asgiref.sync import sync_to_async
+        from django.db import transaction
+
         from simulate.models.test_execution import CallExecution, CallTranscript
 
         call = await CallExecution.objects.aget(id=call_execution_id)
         update_fields: list[str] = []
+        unavailable = "VAPI call data unavailable."
 
         # Fetch from VAPI API
         fagi_call_data = None
         if provider_call_id:
+            if write_deadline_reached(write_deadline):
+                raise VapiCallDataFetchError(unavailable)
             try:
-                loop = asyncio.get_running_loop()
-                fagi_call_data = await loop.run_in_executor(
-                    None,
-                    lambda: self.get_call(
-                        GetCallInput(call_id=provider_call_id, call_data_stored=True)
+                fagi_call_data = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self.get_call,
+                        GetCallInput(call_id=provider_call_id, call_data_stored=True),
+                        max_attempts=CALL_RESULT_READ_ATTEMPTS,
                     ),
+                    timeout=CALL_RESULT_READ_BUDGET_SECONDS,
                 )
-            except Exception as e:
-                logger.warning(
-                    "vapi_fetch_call_data_failed",
-                    call_id=call_execution_id,
-                    error=str(e),
-                )
+            except TimeoutError:
+                # The read outlived its budget. Its thread is left to finish on
+                # its own and its answer is discarded; nothing is written.
+                raise VapiCallDataFetchError(unavailable) from None
+            except (
+                VapiApiError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                # A failed read or a malformed payload: nothing is written. The
+                # workflow stores the monitored duration before this read.
+                if _is_permanent_call_read_error(exc):
+                    raise VapiPermanentCallDataFetchError(unavailable) from None
+                raise VapiCallDataFetchError(unavailable) from None
+            if write_deadline_reached(write_deadline):
+                raise VapiCallDataFetchError(unavailable)
 
+        transcript_records: list[Any] = []
         message_count = 0
         has_agent_message = False
         has_customer_message = False
@@ -2795,7 +2975,6 @@ class VapiService(VoiceServiceBlueprint):
             customer_roles = frozenset({CallTranscript.SpeakerRole.USER, "customer"})
 
             if messages:
-                transcript_records = []
                 for msg in messages:
                     raw_role = msg.get("speaker_role") or msg.get("role", "unknown")
                     content = msg.get("content") or msg.get("message", "")
@@ -2818,7 +2997,6 @@ class VapiService(VoiceServiceBlueprint):
                         )
                     )
 
-                await CallTranscript.objects.abulk_create(transcript_records)
                 message_count = len(messages)
 
         else:
@@ -2847,6 +3025,24 @@ class VapiService(VoiceServiceBlueprint):
         call.message_count = message_count
         update_fields.extend(["transcript_available", "message_count"])
 
-        await call.asave(update_fields=update_fields)
+        def persist() -> None:
+            with transaction.atomic():
+                # One writer at a time per call execution, so retries of this
+                # read and the cleanup read never leave two transcript sets.
+                list(
+                    CallExecution.objects.select_for_update()
+                    .filter(pk=call.pk)
+                    .values_list("pk", flat=True)
+                )
+                if fagi_call_data:
+                    stored = CallTranscript.objects.filter(call_execution_id=call.pk)
+                    if not cleanup:
+                        stored.delete()
+                        CallTranscript.objects.bulk_create(transcript_records)
+                    elif transcript_records and not stored.exists():
+                        CallTranscript.objects.bulk_create(transcript_records)
+                call.save(update_fields=update_fields)
+
+        await sync_to_async(persist)()
 
         return message_count, has_agent_message, has_customer_message

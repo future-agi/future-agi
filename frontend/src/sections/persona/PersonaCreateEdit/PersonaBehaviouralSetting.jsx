@@ -22,6 +22,7 @@ const PersonaBehavioralSetting = ({
   multiple = true,
   showClearButton = false,
   type = AGENT_TYPES.VOICE,
+  personalityRequired = true,
 }) => {
   const { control } = useFormContext();
   return (
@@ -43,11 +44,13 @@ const PersonaBehavioralSetting = ({
               options={PersonalityOptions}
               multiple={multiple}
               showClearButton={showClearButton}
+              required={personalityRequired}
             />
             <FormSearchSelectFieldControl
               control={control}
               fieldName="communicationStyle"
               label="Select communication style"
+              required
               fullWidth
               placeholder="Direct and concise"
               size="small"
@@ -61,6 +64,7 @@ const PersonaBehavioralSetting = ({
                 control={control}
                 fieldName="accent"
                 label="Accent"
+                required
                 fullWidth
                 placeholder="American"
                 size="small"
@@ -81,6 +85,7 @@ PersonaBehavioralSetting.propTypes = {
   multiple: PropTypes.bool,
   showClearButton: PropTypes.bool,
   type: PropTypes.string,
+  personalityRequired: PropTypes.bool,
 };
 
 export default PersonaBehavioralSetting;

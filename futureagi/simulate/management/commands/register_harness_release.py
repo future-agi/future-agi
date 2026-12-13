@@ -37,6 +37,11 @@ class Command(BaseCommand):
         parser.add_argument("--suite", type=Path)
         parser.add_argument("--organization")
         parser.add_argument("--from-design")
+        parser.add_argument(
+            "--lock",
+            action="store_true",
+            help="Verify and publish this system release with immutable train/test splits.",
+        )
 
     def handle(self, *args, **options):
         if options["from_design"]:
@@ -50,6 +55,8 @@ class Command(BaseCommand):
             else None
         )
         try:
+            if options["lock"] and organization is not None:
+                raise CommandError("--lock publishes system releases only")
             if options["from_design"]:
                 environment, suite = publish_design(
                     HostedHarnessJob.no_workspace_objects.get(id=options["from_design"])
@@ -58,6 +65,10 @@ class Command(BaseCommand):
                 environment, suite = register_release(
                     options["environment"], options["suite"], organization=organization
                 )
+            if options["lock"]:
+                from simulate.services.harness_release_locks import lock_release
+
+                lock_release(suite, require_declared=True)
         except HostedHarnessError as exc:
             raise CommandError(f"{exc.code}: {exc.message}") from exc
         self.stdout.write(

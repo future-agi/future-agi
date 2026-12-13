@@ -2,14 +2,15 @@ package guardrails
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -29,9 +30,34 @@ type GuardrailPlugin struct {
 	tenantStore    *tenant.Store // nil-safe; per-org guardrail overrides
 	defaultTimeout time.Duration
 
-	// Cache for dynamically created guardrails (e.g., FI Eval with per-org API keys).
+	// Cache for dynamically created key-policy guardrails (e.g., FI Eval with
+	// per-org API keys). Keys include a hash of each check's config.
 	dynamicMu    sync.RWMutex
-	dynamicCache map[string]map[string]Guardrail // org_id -> check_name -> guardrail
+	dynamicCache map[string]map[string]Guardrail // org_id -> cache key -> guardrail
+
+	// Org checks are served from per-org snapshots (org_snapshot.go).
+	// snapshotMu guards orgSlots and lastRevision; each slot's published
+	// snapshot is swapped atomically.
+	snapshotMu   sync.RWMutex
+	orgSlots     map[string]*orgSlot
+	lastRevision uint64
+
+	// metrics receives the snapshot counters; nil when Prometheus is off.
+	// Set once at startup (SetMetrics).
+	metrics *metrics.Registry
+
+	// Background rebuild schedule (org_snapshot.go); zero values use the
+	// defaults there. rebuildDone, if set, is called when a background
+	// rebuild worker exits, and rebuildSleep, if set, replaces time.Sleep
+	// for its waits. All are set before the plugin serves requests.
+	retryFirst    time.Duration
+	retryMax      time.Duration
+	retryAttempts int
+	rebuildDone   func(orgID string)
+	rebuildSleep  func(time.Duration)
+
+	// standIn marks a plugin built by NewStandInPlugin.
+	standIn bool
 }
 
 // NewPlugin creates a new guardrail pipeline plugin.
@@ -48,7 +74,29 @@ func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory Dyn
 		tenantStore:    tenantStore,
 		defaultTimeout: timeout,
 		dynamicCache:   make(map[string]map[string]Guardrail),
+		orgSlots:       make(map[string]*orgSlot),
 	}
+}
+
+// NewStandInPlugin creates the plugin a speech relay binds its session with
+// when the pipeline has no guardrail plugin (guardrails disabled in the
+// gateway config). It has no checker registry or dynamic factory, and it
+// receives no org config changes, so nothing is published into its slots
+// after a bind: the realtime sessions it binds compare against the tenant
+// store on every check instead of a published snapshot
+// (RealtimePolicy.Current), and end once the store's config changes what
+// they bind from.
+func NewStandInPlugin(engine *Engine, policyStore *policy.Store, tenantStore *tenant.Store) *GuardrailPlugin {
+	p := NewPlugin(engine, nil, nil, policyStore, tenantStore)
+	p.standIn = true
+	return p
+}
+
+// SetMetrics gives the plugin the gateway's metrics registry for its org
+// snapshot counters. Call it once at startup, before the plugin serves
+// requests or receives config changes; a nil registry records nothing.
+func (p *GuardrailPlugin) SetMetrics(reg *metrics.Registry) {
+	p.metrics = reg
 }
 
 func (p *GuardrailPlugin) Name() string  { return "guardrails" }
@@ -64,6 +112,16 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
 	preserveSelectedProjection(rc, StagePre)
 	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
+	// With no view of the body every check below would run on nil and several
+	// pass it. When a block check applies, refuse as key policies do instead.
+	// Scoped to native Messages (the ruled route); other endpoints keep their
+	// existing behaviour.
+	if rc.EndpointType == "anthropic_messages" && rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && p.BlocksPreStage(rc) {
+		rc.Inspection.Require(models.InspectionInput)
+		rc.Flags.GuardrailTriggered = true
+		return pipeline.ResultError(models.ErrGuardrailBlocked("input_guardrail_unsupported",
+			"input_guardrail_unsupported: "+rc.GuardrailInputUnsupported))
+	}
 	// 1. Run static engine rules (self-hosted / config.yaml rules).
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
@@ -89,6 +147,49 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		return pipeline.ResultError(err)
 	}
 	return pipeline.ResultContinue()
+}
+
+// BlocksPreStage reports whether a static pre rule or an enabled org pre check
+// with a block action applies to this request, resolved as ProcessRequest runs
+// them. Warn and log actions, async rules and key policies (see
+// AdmitSelectedOperation, which skips monitor mode) do not count here.
+func (p *GuardrailPlugin) BlocksPreStage(rc *models.RequestContext) bool {
+	if p.engine.PreCount() > 0 {
+		kp, rp, err := p.resolvePolicy(rc)
+		if err == nil && rp != policy.RequestPolicyDisabled {
+			for _, r := range p.engine.preGuardrails {
+				action := r.action
+				if kp != nil {
+					if ov, ok := kp.Overrides[r.guardrail.Name()]; ok {
+						if ov.Disabled {
+							continue
+						}
+						if ov.Action != "" {
+							action = parseAction(ov.Action)
+						}
+					}
+				}
+				if rp == policy.RequestPolicyLogOnly {
+					action = ActionLog
+				} else if rp == policy.RequestPolicyStrict {
+					action = ActionBlock
+				}
+				if action == ActionBlock && r.mode != "async" {
+					return true
+				}
+			}
+		}
+	}
+	orgID := rc.Metadata["org_id"]
+	if p.tenantStore == nil || orgID == "" {
+		return false
+	}
+	for _, c := range p.collectOrgChecks(p.orgSnapshotFor(rc, orgID), StagePre) {
+		if parseAction(c.check.Action) == ActionBlock {
+			return true
+		}
+	}
+	return false
 }
 
 // ProcessResponse runs post-stage guardrails.
@@ -134,7 +235,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 				storeGuardrailResults(rc, result)
 			}
 			if result.Unavailable {
-				return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+				return pipeline.ResultError(resultFailureReply(result, p.buildBlockMessage(result)))
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked(
 				"content_blocked",
@@ -183,13 +284,15 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		return pipeline.ResultContinue()
 	}
 
-	orgCfg := p.tenantStore.Get(orgID)
-	if orgCfg == nil || orgCfg.Guardrails == nil {
+	// Settings and checks come from one snapshot, which this request keeps
+	// for every stage.
+	snap := p.orgSnapshotFor(rc, orgID)
+	gcfg := snap.guardrailConfig()
+	if gcfg == nil {
 		return pipeline.ResultContinue()
 	}
-	gcfg := orgCfg.Guardrails
 
-	checks := p.collectOrgChecks(orgID, gcfg, stage)
+	checks := p.collectOrgChecks(snap, stage)
 	if len(checks) == 0 {
 		return pipeline.ResultContinue()
 	}
@@ -237,8 +340,8 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		if stage == StagePost && rc.Response != nil {
 			rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 		}
-		if outcomes[blockIdx].Err != nil {
-			return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+		if err := outcomes[blockIdx].Err; err != nil {
+			return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))
 		}
 		return pipeline.ResultError(models.ErrGuardrailBlocked(
 			"content_blocked",
@@ -254,14 +357,17 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	return pipeline.ResultContinue()
 }
 
-// collectOrgChecks returns the org's enabled checks for this stage, sorted by
-// name so execution order (sequential) and result order are deterministic.
-func (p *GuardrailPlugin) collectOrgChecks(orgID string, gcfg *tenant.GuardrailConfig, stage Stage) []orgCheck {
-	names := make([]string, 0, len(gcfg.Checks))
-	for name := range gcfg.Checks {
-		names = append(names, name)
+// collectOrgChecks returns the snapshot's enabled checks for this stage, sorted
+// by name so execution order (sequential) and result order are deterministic.
+// Every implementation comes from the snapshot, built from the same config as
+// the check's settings.
+func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []orgCheck {
+	gcfg := snap.guardrailConfig()
+	if gcfg == nil {
+		return nil
 	}
-	sort.Strings(names)
+	orgID := snap.orgID
+	names := sortedCheckNames(gcfg.Checks)
 
 	checks := make([]orgCheck, 0, len(names))
 	for _, name := range names {
@@ -275,7 +381,7 @@ func (p *GuardrailPlugin) collectOrgChecks(orgID string, gcfg *tenant.GuardrailC
 			continue
 		}
 
-		g := p.getGuardrail(orgID, name, check)
+		g := snap.checks[name]
 		if g == nil {
 			slog.Debug("guardrail implementation not found",
 				"name", name,
@@ -312,6 +418,10 @@ func (p *GuardrailPlugin) runOrgChecksSequential(ctx context.Context, checks []o
 	return outcomes, -1
 }
 
+// errShortCircuited is the cancellation cause for checks still running when
+// another check in the same parallel run blocks the request.
+var errShortCircuited = errors.New("another guardrail check blocked the request")
+
 // runOrgChecksParallel runs remediators first in deterministic order, then
 // read-only checks concurrently against independent snapshots of the remediated
 // content. As soon as one blocks, pending checks are cancelled, but already
@@ -321,8 +431,8 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 		return p.runOrgChecksSequential(ctx, checks, input, timeout, failOpen)
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	type outcome struct {
 		idx int
@@ -361,7 +471,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 		if orgCheckBlocks(checks[o.idx], o.cr) {
 			// Remaining checks are cancelled; anything they report now would
 			// be an artefact of the cancellation, so drop it.
-			cancel()
+			cancel(errShortCircuited)
 			return outcomes, o.idx
 		}
 	}
@@ -419,53 +529,6 @@ func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 		}
 	}
 	return input
-}
-
-// getGuardrail resolves a guardrail implementation by name.
-// Checks the static registry first, then the dynamic cache, and finally
-// tries to create a new dynamic guardrail from the check config.
-func (p *GuardrailPlugin) getGuardrail(orgID, name string, check *tenant.GuardrailCheck) Guardrail {
-	return p.getGuardrailScoped(orgID, name, name, check)
-}
-
-// getGuardrailScoped isolates per-policy dynamic configurations while retaining
-// the original registry lookup and factory name.
-func (p *GuardrailPlugin) getGuardrailScoped(orgID, name, cacheKey string, check *tenant.GuardrailCheck) Guardrail {
-	preferDynamic := check != nil && len(check.Config) > 0 && p.dynamicFactory != nil
-
-	if preferDynamic {
-		if g := p.getCachedDynamicGuardrail(orgID, cacheKey); g != nil {
-			return g
-		}
-
-		if g := p.createDynamicGuardrailScoped(orgID, name, cacheKey, check.Config); g != nil {
-			return g
-		}
-	}
-
-	// 1. Try static registry (built-in guardrails like pii-detection, prompt-injection, etc.).
-	if p.registry != nil {
-		if g, ok := p.registry[name]; ok {
-			return g
-		}
-	}
-
-	// 2. Try dynamic cache (previously created external guardrails).
-	if g := p.getCachedDynamicGuardrail(orgID, cacheKey); g != nil {
-		return g
-	}
-
-	// 3. Create dynamic guardrail from check config (FI Eval, webhooks, etc.).
-	if check.Config == nil || p.dynamicFactory == nil {
-		return nil
-	}
-
-	g := p.createDynamicGuardrailScoped(orgID, name, cacheKey, check.Config)
-	if g == nil {
-		return nil
-	}
-
-	return g
 }
 
 func (p *GuardrailPlugin) getCachedDynamicGuardrail(orgID, name string) Guardrail {
@@ -544,11 +607,18 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	// A context-aware check can return a cancellation result at the same
 	// instant the deadline fires. Apply the same org policy in either case.
 	if checkCtx.Err() != nil {
-		slog.Warn("dynamic guardrail timed out",
-			"guardrail", g.Name(),
-			"timeout", timeout,
-			"fail_open", failOpen,
-		)
+		if errors.Is(context.Cause(checkCtx), errShortCircuited) {
+			// Another check already decided the request; this one did not time out.
+			slog.Info("dynamic guardrail cancelled after short-circuit",
+				"guardrail", g.Name(),
+			)
+		} else {
+			slog.Warn("dynamic guardrail timed out",
+				"guardrail", g.Name(),
+				"timeout", timeout,
+				"fail_open", failOpen,
+			)
+		}
 		return &CheckResult{
 			FailureAdmitted: failOpen,
 			Pass:            false,
@@ -570,7 +640,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 			FailureAdmitted: failOpen,
 			Pass:            false,
 			Score:           1.0,
-			Message:         fmt.Sprintf("guardrail_unavailable: %q", g.Name()),
+			Message:         failureMessage(g.Name(), res.err),
 			Err:             res.err,
 		}
 	}
@@ -583,7 +653,8 @@ func (p *GuardrailPlugin) resolvePolicy(rc *models.RequestContext) (*policy.Poli
 	// 1. Look up per-org guardrail policy from tenant store.
 	var orgPolicy *policy.Policy
 	if orgID := rc.Metadata["org_id"]; orgID != "" && p.tenantStore != nil {
-		if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil {
+		// The same snapshot as the request's org checks.
+		if orgCfg := p.orgSnapshotFor(rc, orgID).orgConfig(); orgCfg != nil {
 			orgPolicy = orgCfg.GuardrailPolicy()
 		}
 	}
@@ -661,7 +732,7 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		// Store structured results even for blocks, so logs capture which guardrails fired.
 		storeGuardrailResults(rc, result)
 		if result.Unavailable {
-			return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+			return pipeline.ResultError(resultFailureReply(result, p.buildBlockMessage(result)))
 		}
 		return pipeline.ResultError(models.ErrGuardrailBlocked(
 			"content_blocked",
@@ -731,10 +802,17 @@ func (p *GuardrailPlugin) buildBlockMessage(result *PipelineResult) string {
 	return "Request blocked by guardrail"
 }
 
-// InvalidateDynamicCache removes cached dynamic guardrails for an org.
-// Call this when an org's guardrail config changes.
+// InvalidateDynamicCache is called after an org's config changes. It removes
+// the org's cached key-policy guardrails and reloads its org checks: every
+// check of the new config is built first, and only a complete build is
+// published, under a newer revision, in one swap. A failed build is logged,
+// the previous revision keeps serving, and the build is retried in the
+// background (see ReloadOrg and rebuildBehind).
 func (p *GuardrailPlugin) InvalidateDynamicCache(orgID string) {
 	p.dynamicMu.Lock()
 	delete(p.dynamicCache, orgID)
 	p.dynamicMu.Unlock()
+	if p.tenantStore != nil && orgID != "" {
+		_, _ = p.reloadOrg(orgID, false)
+	}
 }

@@ -90,8 +90,8 @@ func TestChatCostFollowsTheServingProvider(t *testing.T) {
 }
 
 // A caller's metadata cannot choose the price table its request is billed
-// from: a non-chat request, which pins nothing, is priced from the table of
-// the provider that serves it, whatever the header or body metadata says.
+// from: a request with no pinned table is priced from the table of the
+// provider that serves it, whatever the header or body metadata says.
 func TestCallerMetadataCannotChooseThePriceTable(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Providers["google"] = config.ProviderConfig{BaseURL: "https://generativelanguage.googleapis.com", APIFormat: "gemini"}

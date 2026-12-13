@@ -6,6 +6,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
 )
 
 
@@ -69,6 +70,11 @@ class BaseModelManager(models.Manager):
         current_workspace = get_current_workspace()
         if current_workspace and _has_db_field(model, "workspace"):
             queryset = queryset.filter(workspace_scope_q(model, current_workspace))
+        elif no_workspace_access_bound() and _has_db_field(model, "workspace"):
+            # With no workspace bound, a context marked no_workspace_access
+            # gets no row of a model with a workspace field. Other contexts
+            # (tasks, jobs, management commands) are left unchanged.
+            queryset = queryset.none()
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -85,6 +91,10 @@ class AllObjectsManager(models.Manager):
         current_workspace = get_current_workspace()
         if current_workspace and _has_db_field(model, "workspace"):
             queryset = queryset.filter(workspace_scope_q(model, current_workspace))
+        elif no_workspace_access_bound() and _has_db_field(model, "workspace"):
+            # The same rule as BaseModelManager: no workspace row for a
+            # context marked no_workspace_access.
+            queryset = queryset.none()
 
         # Note: No soft delete filter for all_objects
         return queryset

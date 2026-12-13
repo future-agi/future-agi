@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from simulate.credential_validation import check_credential_values
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,
@@ -8,7 +9,6 @@ from simulate.models.agent_definition import (
 from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
     SecretReferenceSerializer,
-    check_credential_values,
 )
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 

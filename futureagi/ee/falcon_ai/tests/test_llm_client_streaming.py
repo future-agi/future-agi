@@ -122,6 +122,109 @@ async def test_managed_stream_forwards_incremental_tool_calls_usage_and_metadata
     assert client._gateway_cost == 0.25
 
 
+def _usage_frames(*relayed, final_usage=None, cost=0.25):
+    """A gateway stream: one frame per relayed usage, then the final frame."""
+    frames = [{"choices": [{"delta": {"content": "Hi"}, "finish_reason": None}]}]
+    for index, usage in enumerate(relayed):
+        finish = "stop" if index == len(relayed) - 1 else None
+        choice = {"delta": {}, "finish_reason": finish}
+        frames.append({"choices": [choice], "usage": dict(usage)})
+    final = {"choices": [], "agentcc_metadata": {"cost": cost, "latency_ms": 9}}
+    if final_usage is not None:
+        final["usage"] = dict(final_usage)
+    frames.append(final)
+    return frames
+
+
+async def _summed_usage(client, frames):
+    async def managed_stream(payload):
+        for frame in frames:
+            yield frame
+
+    totals = {"prompt_tokens": 0, "completion_tokens": 0}
+    with patch(
+        "ee.licensing.managed_ai.stream_chat_completion",
+        new=managed_stream,
+    ):
+        async for chunk in client.stream_completion(
+            [{"role": "user", "content": "Hello"}]
+        ):
+            usage = chunk.get("usage") or {}
+            for key in totals:
+                totals[key] += usage.get(key, 0)
+    return totals
+
+
+@pytest.mark.asyncio
+async def test_managed_stream_counts_each_model_call_usage_once():
+    usage = {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}
+    client = FalconLLMClient()
+
+    first = await _summed_usage(client, _usage_frames(usage, final_usage=usage))
+    assert first == {"prompt_tokens": 10, "completion_tokens": 20}
+    assert client._gateway_cost == 0.25
+
+    # A second call with the same usage is a separate call and still counts.
+    second = await _summed_usage(client, _usage_frames(usage, final_usage=usage))
+    assert second == {"prompt_tokens": 10, "completion_tokens": 20}
+    assert client._gateway_cost == 0.5
+
+
+@pytest.mark.asyncio
+async def test_managed_stream_reports_final_usage_when_relayed_more_than_once():
+    partial = {"prompt_tokens": 10, "completion_tokens": 5}
+    usage = {"prompt_tokens": 10, "completion_tokens": 20}
+
+    totals = await _summed_usage(
+        FalconLLMClient(), _usage_frames(partial, usage, final_usage=usage)
+    )
+
+    assert totals == {"prompt_tokens": 10, "completion_tokens": 20}
+
+
+@pytest.mark.asyncio
+async def test_managed_stream_keeps_relayed_usage_when_final_frame_lacks_it():
+    usage = {"prompt_tokens": 10, "completion_tokens": 20}
+
+    totals = await _summed_usage(FalconLLMClient(), _usage_frames(usage))
+
+    assert totals == {"prompt_tokens": 10, "completion_tokens": 20}
+
+
+@pytest.mark.asyncio
+async def test_managed_stream_reports_relayed_usage_once_without_final_frame():
+    usage = {"prompt_tokens": 10, "completion_tokens": 20}
+    frames = _usage_frames(usage)[:-1]
+    client = FalconLLMClient()
+
+    totals = await _summed_usage(client, frames)
+
+    assert totals == {"prompt_tokens": 10, "completion_tokens": 20}
+    assert client._gateway_cost == 0
+
+
+@pytest.mark.asyncio
+async def test_managed_stream_counts_relayed_usage_before_a_failure():
+    usage = {"prompt_tokens": 10, "completion_tokens": 20}
+
+    async def managed_stream(payload):
+        for frame in _usage_frames(usage)[:-1]:
+            yield frame
+        raise RuntimeError("stream interrupted")
+
+    seen = []
+    with (
+        patch("ee.licensing.managed_ai.stream_chat_completion", new=managed_stream),
+        pytest.raises(RuntimeError, match="interrupted"),
+    ):
+        async for chunk in FalconLLMClient().stream_completion(
+            [{"role": "user", "content": "Hello"}]
+        ):
+            seen.append(chunk.get("usage"))
+
+    assert [u for u in seen if u] == [usage]
+
+
 @pytest.mark.asyncio
 async def test_managed_stream_inlines_ref_tool_schemas():
     import json

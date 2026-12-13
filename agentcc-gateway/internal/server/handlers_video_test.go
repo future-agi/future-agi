@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	rbacplugin "github.com/futureagi/agentcc-gateway/internal/plugins/rbac"
@@ -307,7 +308,11 @@ func TestVideoAllowedProvidersAndRBAC(t *testing.T) {
 	f := newVideoHTTP(t)
 	_, key := f.s.keyStore.Create("provider-denied", "owner", nil, []string{"openai"}, map[string]string{"org_id": "a"})
 	w := f.request("POST", "/v1/videos", key, "denied", videoTestBody)
-	if w.Code != 403 || !strings.Contains(w.Body.String(), "provider_not_allowed") {
+	var denied models.ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &denied); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 403 || denied.Error.Code != "provider_not_allowed" || denied.Error.Type != models.ErrTypeInvalidRequest || denied.Error.Message != "provider not allowed" {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	// The actual RBAC plugin must run even though no chat provider is resolved.

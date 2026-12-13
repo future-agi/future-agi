@@ -198,7 +198,10 @@ class BayesianSearchOptimizer(BaseOptimizer):
         self.study_name = study_name
         # runtime state
         self._runtime_example_template: Optional[str] = None
-        self.api_key = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -224,6 +227,8 @@ class BayesianSearchOptimizer(BaseOptimizer):
         # Update api_key from kwargs so it can be used in _infer_example_template
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
         stepper_config = {"n_trials": self.n_trials}
@@ -450,6 +455,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
 
         if self.api_key:
             self.teacher_model_kwargs["api_key"] = self.api_key
+            self.teacher_model_kwargs["api_key_provider"] = self.api_key_provider
 
         last_err: Optional[Exception] = None
         for attempt in range(self.teacher_infer_max_retries + 1):
@@ -496,6 +502,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
         teacher = LiteLLMGenerator(self.teacher_model_name, "{prompt}")
         if self.api_key:
             self.teacher_model_kwargs["api_key"] = self.api_key
+            self.teacher_model_kwargs["api_key_provider"] = self.api_key_provider
 
         try:
             return teacher.generate({"prompt": prompt}, **self.teacher_model_kwargs)

@@ -258,6 +258,16 @@ def engine(tmp_path):
     session.close()
 
 
+def add_span_metadata(execute):
+    """Add the stored ``metadata`` and ``resource_attrs`` columns of the
+    deployed spans table (v2 schema 002), which the table above leaves out. The
+    span list's content read selects ``metadata``, as JSON text, for the
+    simulation call link a span may hold, and tests its resource paths for the
+    resource-mark flag; a test that runs that read adds them first."""
+    execute("ALTER TABLE spans ADD COLUMN metadata Map(String, String)")
+    execute("ALTER TABLE spans ADD COLUMN resource_attrs JSON(max_dynamic_paths=512)")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "replacement",
@@ -338,6 +348,7 @@ def test_engine_separate_physical_keys_and_tie_pagination(engine):
 @pytest.mark.parametrize("new_pv", [None, OTHER_PROJECT])
 def test_engine_project_version_applies_after_latest(engine, new_pv):
     execute, insert = engine
+    add_span_metadata(execute)
     insert(project_version_id=PV)
     insert(_version=2, project_version_id=new_pv)
     target = builder(project_version_id=PV)
@@ -367,6 +378,7 @@ def test_engine_project_version_applies_after_latest(engine, new_pv):
 @pytest.mark.parametrize("old_minute,new_minute", [(20, 10), (10, 20), (20, 40)])
 def test_engine_boundary_replay_and_null_content(engine, old_minute, new_minute):
     execute, insert = engine
+    add_span_metadata(execute)
     insert(start_time=START + timedelta(minutes=old_minute), latency_ms=9, input="old")
     latest = START + timedelta(minutes=new_minute)
     insert(
@@ -402,6 +414,7 @@ def test_engine_boundary_replay_and_null_content(engine, old_minute, new_minute)
 @pytest.mark.integration
 def test_engine_cross_hour_and_equal_version_winner_coherence(engine):
     execute, insert = engine
+    add_span_metadata(execute)
     insert(input="first", output="first", attrs_string={"tag": "first"})
     insert(input="second", output="second", attrs_string={"tag": "second"})
     insert(start_time=START + timedelta(hours=1, minutes=20), input="next-hour")
