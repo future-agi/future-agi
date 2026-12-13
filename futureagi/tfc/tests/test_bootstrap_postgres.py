@@ -29,6 +29,7 @@ def test_migrate_and_seed_postgres_runs_steps_in_entrypoint_order(monkeypatch):
     assert seen == [
         ("createcachetable", {"database": "default"}),
         ("migrate", {"interactive": False, "verbosity": 1}),
+        ("sync_billing_config", {}),
         ("seed_system_evals", {}),
         ("seed_system_personas", {}),
         ("seed_ready_environments", {"lock": True}),
@@ -53,6 +54,7 @@ def test_migrate_and_seed_postgres_treats_createcachetable_and_ready_envs_as_non
     assert seen == [
         ("createcachetable", {"database": "default"}),
         ("migrate", {"interactive": False, "verbosity": 1}),
+        ("sync_billing_config", {}),
         ("seed_system_evals", {}),
         ("seed_system_personas", {}),
         ("seed_ready_environments", {"lock": True}),

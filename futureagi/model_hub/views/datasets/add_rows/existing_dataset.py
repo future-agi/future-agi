@@ -7,6 +7,7 @@ from django.db.models import Q
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentDatasetTable
 from model_hub.serializers.contracts import (
@@ -183,7 +184,7 @@ class AddRowsFromExistingView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---

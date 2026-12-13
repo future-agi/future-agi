@@ -16,6 +16,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from model_hub.models.choices import (
     SourceChoices,
     StatusType,
@@ -235,7 +236,7 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             or call_log_row.status
                             == APICallStatusChoices.RESOURCE_LIMIT.value
                         ):
-                            return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                            return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                         call_log_row.status = APICallStatusChoices.SUCCESS.value
                         call_log_row.save()
 

@@ -12,6 +12,9 @@ Pattern:
 
 # Config (no temporalio)
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES
+from tfc.temporal.schedules.managed_tool_pricing import (
+    MANAGED_TOOL_PRICING_SCHEDULES,
+)
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
 from tfc.temporal.schedules.deployment_telemetry import (
@@ -38,6 +41,7 @@ ALL_SCHEDULES = [
     *SIMULATE_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
+    *MANAGED_TOOL_PRICING_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *RETENTION_SCHEDULES,
     *DEPLOYMENT_TELEMETRY_SCHEDULES,
@@ -84,6 +88,7 @@ __all__ = [
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
+    "MANAGED_TOOL_PRICING_SCHEDULES",
     "MARKETPLACE_SCHEDULES",
     "RETENTION_SCHEDULES",
     "DEPLOYMENT_TELEMETRY_SCHEDULES",

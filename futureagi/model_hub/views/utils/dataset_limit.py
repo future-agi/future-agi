@@ -69,3 +69,14 @@ def dataset_limit_reached_response() -> Response:
         get_error_message("DATASET_CREATE_LIMIT_REACHED")
     )
     return response
+
+
+def dataset_row_limit_reached_response(message: str) -> Response:
+    """OME-1623: Return HTTP 403 with code ``plan_limit`` (not 429 too_many_requests)
+    when a dataset row upload/generation exceeds the plan's row limit."""
+    response: Response = _gm.custom_error_response(
+        status.HTTP_403_FORBIDDEN,
+        message,
+        code="plan_limit",
+    )
+    return response

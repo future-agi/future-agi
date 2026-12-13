@@ -1,5 +1,6 @@
 import structlog
 from django.apps import AppConfig
+from django.db import DatabaseError
 from django.db.models.signals import post_migrate
 
 logger = structlog.get_logger(__name__)
@@ -25,12 +26,31 @@ class UsageConfig(AppConfig):
         """
         from ee.usage.utils.usage_entries import create_usage_entries
 
+        from django.core.management import call_command, get_commands
+        from django.db import connection
+
+        from ee.usage.models.usage import PlanEntitlement
+        from ee.usage.services.config import BillingConfigError
+
         try:
             create_usage_entries()
             logger.info("Usage entries created successfully after migration")
-        except Exception as e:
+        except (DatabaseError, RuntimeError, ValueError) as e:
             logger.exception(
                 f"Failed to create usage entries after migration: {str(e)}"
+            )
+
+        try:
+            existing_tables = set(connection.introspection.table_names())
+            if (
+                PlanEntitlement._meta.db_table in existing_tables
+                and "sync_billing_config" in get_commands()
+            ):
+                call_command("sync_billing_config")
+        except (BillingConfigError, DatabaseError, RuntimeError, ValueError) as e:
+            logger.exception(
+                "sync_billing_config_after_migrate_failed",
+                error=str(e),
             )
 
     # def update_stripe_keys(self):

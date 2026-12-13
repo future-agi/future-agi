@@ -92,8 +92,17 @@ def seed_ready_environments(log: Callable[[str], None]) -> None:
         log(f"ready environments skipped ({type(exc).__name__}: {exc})")
 
 
+def sync_billing_config_if_installed(log: Callable[[str], None]) -> None:
+    """Sync billing.yaml plan entitlements on deploy when ee.usage is present."""
+    from django.apps import apps
+
+    if not apps.is_installed("ee.usage"):
+        return
+    call("sync_billing_config", log)
+
+
 def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
-    """Run cache table, migrations, and built-in seeds in entrypoint.sh order."""
+    """Run cache table, migrations, billing sync, and built-in seeds in entrypoint.sh order."""
     try:
         call("createcachetable", log, database="default")
     except BootstrapError:
@@ -101,6 +110,7 @@ def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
     except Exception as exc:  # noqa: BLE001 - non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
+    sync_billing_config_if_installed(log)
     call("seed_system_evals", log)
     call("seed_system_personas", log)
     seed_ready_environments(log)

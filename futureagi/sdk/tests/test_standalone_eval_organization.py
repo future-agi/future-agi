@@ -206,3 +206,109 @@ def test_sync_run_reads_ground_truth_from_the_request_organization(
     assert retrieve.call_args.kwargs["gt"].id == gt.id
     run.assert_called_once()
     assert run.call_args.args[0].inputs["ground_truth_blocks"] == blocks
+
+
+def test_standalone_eval_emits_consistent_credits_amount(
+    user,
+    request_org,
+    eval_template,
+    standalone_eval_result,
+    metered,
+    monkeypatch,
+):
+    from sdk.utils import evaluations
+
+    class HighCreditBillingConfig:
+        @classmethod
+        def get(cls) -> "HighCreditBillingConfig":
+            return cls()
+
+        def get_eval_per_run_fee(self) -> float:
+            return 0.0005
+
+        def calculate_ai_credits(self, cost_usd: float) -> float:
+            return 50.0
+
+    emitted = []
+    monkeypatch.setattr(
+        "ee.usage.services.config.BillingConfig", HighCreditBillingConfig
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.emitter.emit",
+        lambda event, *args, **kwargs: emitted.append(event),
+    )
+
+    with (
+        restored_workspace_context(
+            workspace=request_org.workspace,
+            organization=request_org.organization,
+            user=user,
+        ),
+        patch("evaluations.engine.run_eval", return_value=standalone_eval_result),
+    ):
+        evaluations._run_eval(
+            eval_template, dict(INPUTS), None, user, request_org.workspace
+        )
+
+    assert len(emitted) == 1
+    standalone_event = emitted[0]
+    assert standalone_event.amount == 50.0
+    assert "unit" not in standalone_event.properties
+    assert "count_is_runs" not in standalone_event.properties
+    assert "legacy_credits" not in standalone_event.properties
+
+
+def test_protect_eval_emits_consistent_credits_amount(
+    user,
+    request_org,
+    eval_template,
+    standalone_eval_result,
+    metered,
+    monkeypatch,
+):
+    from sdk.utils import evaluations
+
+    class HighCreditBillingConfig:
+        @classmethod
+        def get(cls) -> "HighCreditBillingConfig":
+            return cls()
+
+        def get_eval_per_run_fee(self) -> float:
+            return 0.0005
+
+        def calculate_ai_credits(self, cost_usd: float) -> float:
+            return 50.0
+
+    emitted = []
+    monkeypatch.setattr(
+        "ee.usage.services.config.BillingConfig", HighCreditBillingConfig
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.emitter.emit",
+        lambda event, *args, **kwargs: emitted.append(event),
+    )
+
+    with (
+        restored_workspace_context(
+            workspace=request_org.workspace,
+            organization=request_org.organization,
+            user=user,
+        ),
+        patch("evaluations.engine.run_eval", return_value=standalone_eval_result),
+    ):
+        evaluations._run_protect(
+            dict(INPUTS),
+            {},
+            True,
+            eval_template.eval_id,
+            user,
+            "sdk-protect-unit-test",
+            workspace=request_org.workspace,
+        )
+
+    assert len(emitted) == 1
+    protect_event = emitted[0]
+    assert protect_event.amount == 50.0
+    assert "unit" not in protect_event.properties
+    assert "count_is_runs" not in protect_event.properties
+    assert "legacy_credits" not in protect_event.properties

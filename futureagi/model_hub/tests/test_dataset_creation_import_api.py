@@ -1227,7 +1227,8 @@ def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
         format="json",
     )
 
-    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.data.get("code") == "plan_limit"
     assert len(usage_calls) == 1
     assert queued_tasks == []
     dataset.refresh_from_db()

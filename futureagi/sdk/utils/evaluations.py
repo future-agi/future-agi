@@ -460,7 +460,18 @@ def _run_eval(
         if billing_config is not None:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            llm_cost = eval_cost.get("total_cost", 0)
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = raw_llm_cost or 0
+            cost_unknown = (
+                raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
+            )
+            if cost_unknown:
+                logger.warning(
+                    "eval_unknown_model_pricing",
+                    source="standalone_v2",
+                    model=model,
+                    pricing_source="unknown",
+                )
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -483,29 +494,34 @@ def _run_eval(
                     ),
                 )
             ):
+                event_type = _get_billing_event_type(
+                    api_call_type,
+                    # The caller's model counts only while the run
+                    # keeps its Jev label.
+                    model
+                    if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                    else None,
+                    getattr(result, "model_used", None),
+                    evaluator=evaluator,
+                )
+                event_props = {
+                    "source": "standalone_v2",
+                    "source_id": str(eval_template.id),
+                    "log_id": str(api_call_log_row.log_id)
+                    if api_call_log_row
+                    else None,
+                    **token_usage_properties(token_usage),
+                }
+                if cost_unknown:
+                    event_props["pricing_source"] = "unknown"
+                else:
+                    event_props["raw_cost_usd"] = str(actual_cost)
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
-                        event_type=_get_billing_event_type(
-                            api_call_type,
-                            # The caller's model counts only while the run
-                            # keeps its Jev label.
-                            model
-                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
-                            else None,
-                            getattr(result, "model_used", None),
-                            evaluator=evaluator,
-                        ),
+                        event_type=event_type,
                         amount=credits,
-                        properties={
-                            "source": "standalone_v2",
-                            "source_id": str(eval_template.id),
-                            "raw_cost_usd": str(actual_cost),
-                            "log_id": str(api_call_log_row.log_id)
-                            if api_call_log_row
-                            else None,
-                            **token_usage_properties(token_usage),
-                        },
+                        properties=event_props,
                     )
                 )
 
@@ -939,13 +955,33 @@ def _run_protect(
                         )
                     except ImportError:
                         protect_model = f"protect_{eval_template.name}"
-                cost_info = calculate_total_cost(protect_model, token_usage)
-                llm_cost = cost_info.get("total_cost", 0)
+                cost_info = calculate_total_cost(protect_model, token_usage) or {}
+                raw_llm_cost = cost_info.get("total_cost")
+                llm_cost = raw_llm_cost or 0
+                cost_unknown = (
+                    raw_llm_cost is None
+                    and cost_info.get("pricing_source") == "unknown"
+                )
+                if cost_unknown:
+                    logger.warning(
+                        "protect_unknown_model_pricing",
+                        model=protect_model,
+                        pricing_source="unknown",
+                    )
                 per_run_fee = billing_config.get_eval_per_run_fee()
                 actual_cost = llm_cost + per_run_fee
                 credits = billing_config.calculate_ai_credits(actual_cost)
 
                 if emit is not None and UsageEvent is not None:
+                    prot_props = {
+                        "source": "standalone_v2",
+                        "source_id": str(eval_template.id),
+                        **token_usage_properties(token_usage),
+                    }
+                    if cost_unknown:
+                        prot_props["pricing_source"] = "unknown"
+                    else:
+                        prot_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),
@@ -953,12 +989,7 @@ def _run_protect(
                                 "protect_flash" if protect_flash else "protect"
                             ),
                             amount=credits,
-                            properties={
-                                "source": "standalone_v2",
-                                "source_id": str(eval_template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(token_usage),
-                            },
+                            properties=prot_props,
                         )
                     )
 
