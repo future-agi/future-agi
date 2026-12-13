@@ -22,10 +22,7 @@ from simulate.services.hosted_harness import (
     provision_scenarios,
     register_attempt,
 )
-from simulate.services.hosted_harness_ingestion import (
-    ingest_event_batch,
-    ingest_result_receipt,
-)
+from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.tests.test_hosted_harness_channels import _payload
 
 
@@ -199,62 +196,52 @@ def test_harness_consumption_skips_receipt_query_when_no_usage_reports(organizat
 
 
 @pytest.mark.django_db
-def test_event_and_receipt_ingestion_lock_only_attempt_row(organization):
+def test_ingest_result_receipt_query_count_stays_constant_as_receipts_grow(
+    organization,
+):
     job, attempt, scenario_reg = _setup_provisioned_job(organization)
-    _create_execution(job, scenario_reg, exec_key="exec-lock-1", trial_index=1)
-
-    event_payload = {"message": "running"}
-    now_dt = datetime.now(UTC)
-    event = {
-        "event_id": str(uuid4()),
-        "job_id": str(attempt.job_id),
-        "attempt_id": str(attempt.id),
-        "attempt_number": attempt.attempt_number,
-        "sequence": 1,
-        "type": "log",
-        "stage": "running",
-        "emitted_at": now_dt,
-        "payload": event_payload,
-        "digest": canonical_digest(event_payload),
-    }
-    with CaptureQueriesContext(connection) as event_ctx:
-        ingest_event_batch(attempt, [event])
-
-    attempt_lock_sql = [
-        q["sql"]
-        for q in event_ctx
-        if "simulate_hosted_harness_attempt" in q["sql"] and "FOR UPDATE" in q["sql"]
-    ]
-    assert attempt_lock_sql
-    assert all(
-        'FOR UPDATE OF "simulate_hosted_harness_attempt"' in sql
-        for sql in attempt_lock_sql
-    )
-    job_lock_sql = [
-        q["sql"]
-        for q in event_ctx
-        if 'FROM "simulate_hosted_harness_job"' in q["sql"] and "FOR UPDATE" in q["sql"]
-    ]
-    assert job_lock_sql == []
-
-    body = _signed_receipt_body(
-        attempt, scenario_id=scenario_reg.scenario_id, scenario_key="exec-lock-1"
-    )
-    with CaptureQueriesContext(connection) as receipt_ctx:
-        _, created = ingest_result_receipt(
-            attempt, body, digest_body=body, replay_usage=False
+    for idx in range(12):
+        _create_execution(
+            job, scenario_reg, exec_key=f"exec-scale-{idx}", trial_index=idx + 1
         )
 
-    assert created is True
-    receipt_attempt_locks = [
-        q["sql"]
-        for q in receipt_ctx
-        if "simulate_hosted_harness_attempt" in q["sql"] and "FOR UPDATE" in q["sql"]
-    ]
-    assert receipt_attempt_locks
-    assert all(
-        'FOR UPDATE OF "simulate_hosted_harness_attempt"' in sql
-        for sql in receipt_attempt_locks
+    early_body = _signed_receipt_body(
+        attempt, scenario_id=scenario_reg.scenario_id, scenario_key="exec-scale-0"
+    )
+    ingest_result_receipt(
+        attempt, early_body, digest_body=early_body, replay_usage=False
+    )
+
+    body_second = _signed_receipt_body(
+        attempt, scenario_id=scenario_reg.scenario_id, scenario_key="exec-scale-1"
+    )
+    with CaptureQueriesContext(connection) as small_ctx:
+        _, created_small = ingest_result_receipt(
+            attempt, body_second, digest_body=body_second, replay_usage=False
+        )
+    assert created_small is True
+
+    for idx in range(2, 11):
+        mid_body = _signed_receipt_body(
+            attempt,
+            scenario_id=scenario_reg.scenario_id,
+            scenario_key=f"exec-scale-{idx}",
+        )
+        ingest_result_receipt(
+            attempt, mid_body, digest_body=mid_body, replay_usage=False
+        )
+
+    body_last = _signed_receipt_body(
+        attempt, scenario_id=scenario_reg.scenario_id, scenario_key="exec-scale-11"
+    )
+    with CaptureQueriesContext(connection) as large_ctx:
+        _, created_large = ingest_result_receipt(
+            attempt, body_last, digest_body=body_last, replay_usage=False
+        )
+    assert created_large is True
+    assert len(large_ctx) == len(small_ctx), (
+        f"expected constant SQL count on receipt ingestion, got "
+        f"{len(small_ctx)} at 2 receipts vs {len(large_ctx)} at 12 receipts"
     )
 
 

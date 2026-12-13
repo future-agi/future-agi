@@ -318,7 +318,7 @@ def ingest_event_batch(
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
         attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update(of=("self",))
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
             .get(id=attempt.id)
         )
@@ -378,7 +378,7 @@ def ingest_result_receipt(
         receipt_call_times(body["call"])
     with transaction.atomic():
         attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update(of=("self",))
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
             .get(id=attempt.id)
         )
@@ -502,10 +502,10 @@ def ingest_result_receipt(
         _apply_receipt_to_call(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
+        update_execution_counts(attempt.job)
+        if replay_usage:
+            transaction.on_commit(lambda: replay_harness_usage(attempt))
         job = attempt.job
-    update_execution_counts(job)
-    if replay_usage:
-        transaction.on_commit(lambda: replay_harness_usage(attempt))
     metadata = (job.payload or {}).get("metadata") or {}
     if not metadata.get("policy_routed_seen"):
         from simulate.models.hosted_harness import TaskSplit
