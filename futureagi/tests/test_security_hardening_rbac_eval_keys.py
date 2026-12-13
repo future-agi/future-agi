@@ -383,7 +383,7 @@ class TestUnacceptedInviteOrgIsolation:
         membership_a.refresh_from_db()
         assert membership_a.is_active is False
 
-        # Signing in (issue_tokens) must NOT silently auto-accept the invite
+        # Issuing tokens does not accept the invite
         issue_tokens(existing_user)
         membership_a.refresh_from_db()
         assert membership_a.is_active is False
