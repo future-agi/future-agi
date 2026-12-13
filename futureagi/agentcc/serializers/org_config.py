@@ -26,6 +26,7 @@ from agentcc.org_config_defaults import (
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
+    mask_guardrail_secrets,
     mask_org_config_secrets,
 )
 from agentcc.services.outbound_settings import (
@@ -257,6 +258,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             {"section": section, "keys": [first, later]}
             for section, first, later in guardrail_check_collisions(data["guardrails"])
         ]
+        data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
         return data
 
     class Meta:

@@ -82,9 +82,55 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
             logger.exception("guardrail_feedback_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    _EDITABLE_FIELDS = ("feedback", "comment")
+
+    def _check_reviewer_owner(self, instance, user, action_verb="change"):
+        if instance.created_by_id is None or instance.created_by_id != user.id:
+            return self._gm.custom_error_response(
+                403,
+                f"Only the reviewer who gave this answer can {action_verb} it.",
+                code="feedback_not_yours",
+            )
+        return None
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        try:
+            instance = self.get_object()
+            denied = self._check_reviewer_owner(instance, request.user, "change")
+            if denied is not None:
+                return denied
+
+            data = request.data if isinstance(request.data, dict) else {}
+            payload = {
+                field: data[field] for field in self._EDITABLE_FIELDS if field in data
+            }
+            serializer = AgentccGuardrailFeedbackSerializer(
+                instance, data=payload, partial=partial or True
+            )
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            for field in self._EDITABLE_FIELDS:
+                if field in serializer.validated_data:
+                    setattr(instance, field, serializer.validated_data[field])
+            instance.save(update_fields=[*self._EDITABLE_FIELDS, "updated_at"])
+            return self._gm.success_response(
+                AgentccGuardrailFeedbackSerializer(instance).data
+            )
+        except Exception as e:
+            logger.exception("guardrail_feedback_update_error", error=str(e))
+            return self._gm.bad_request(str(e))
+
+    def partial_update(self, request, *args, **kwargs):
+        kwargs["partial"] = True
+        return self.update(request, *args, **kwargs)
+
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            denied = self._check_reviewer_owner(instance, request.user, "delete")
+            if denied is not None:
+                return denied
             instance.deleted = True
             instance.save(update_fields=["deleted", "updated_at"])
             return self._gm.success_response({"deleted": True})

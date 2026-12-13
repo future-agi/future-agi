@@ -5524,14 +5524,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         added, new_status = _finalize_bulk_add(queue, items_to_create)
 
-        return self._gm.success_response(
-            {
-                "added": added,
-                "duplicates": duplicates,
-                "errors": errors,
-                "queue_status": new_status,
-            }
-        )
+        result_payload = {
+            "added": added,
+            "duplicates": duplicates,
+            "errors": errors,
+            "queue_status": new_status,
+        }
+        if added == 0 and duplicates == 0 and errors:
+            body = self._gm._error_response_body(
+                errors[0], status_code=status.HTTP_400_BAD_REQUEST
+            )
+            body["result"] = result_payload
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
+
+        return self._gm.success_response(result_payload)
 
     def _add_items_filter_mode(self, request, queue, selection, *, deadline=None):
         """Add QueueItems for every source row matching ``selection.filter``

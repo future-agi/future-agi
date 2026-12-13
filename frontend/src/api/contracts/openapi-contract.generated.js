@@ -148457,6 +148457,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "retell",
             "retell_chat",
             "phone",
+            "http",
             "auto",
             "hosted_agent",
             "mcp_client",

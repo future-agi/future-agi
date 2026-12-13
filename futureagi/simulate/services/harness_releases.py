@@ -96,6 +96,7 @@ COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
     ("vapi", "provider_import"),
+    ("http", "connect_only"),
     (HOSTED_AGENT, None),
     (MCP_CLIENT, None),
 }
@@ -103,6 +104,7 @@ MODALITY = {
     "retell_chat": "text",
     "retell": "voice",
     "vapi": "voice",
+    "http": "text",
     HOSTED_AGENT: "text",
     MCP_CLIENT: "text",
 }
@@ -861,7 +863,7 @@ def _checked_binding(
     if document["prompt_changes"]:
         raise _error("binding_invalid", "prompt_changes must be empty")
     mode = document["mode"]
-    if mode == "conversation_only":
+    if mode == "conversation_only" and agent.get("connector") != "http":
         raise _error(
             "compose_unsupported",
             "a conversation_only binding reaches no environment tool and is not composed",
@@ -893,6 +895,14 @@ def _checked_binding(
             raise _error(
                 "binding_unproved",
                 "a tool_routed binding needs a passing proof against this suite",
+            )
+    elif mode == "conversation_only":
+        if any(
+            document[field] for field in ("agent_tools", "tools", "fixtures", "aliases")
+        ):
+            raise _error(
+                "binding_invalid",
+                "a conversation_only binding maps no agent tools",
             )
     elif mode != "canonical":
         raise _error("binding_invalid", f"unknown binding mode {mode!r}")
@@ -1048,9 +1058,9 @@ def create_composition(
     binding = _checked_binding(
         binding,
         agent=agent_reference(agent_version, connector, config),
-        # Our hosted agent is its own target: the agent version that holds its spec.
+        # Our hosted agent and HTTP chat endpoints bind to the agent version itself.
         target_id=str(agent_version.id)
-        if connector == HOSTED_AGENT
+        if connector in (HOSTED_AGENT, "http")
         else str(config.get(target_key) or ""),
         environment_digest=chain[-1].digest,
         suite_digest=suite.digest,
@@ -1679,10 +1689,32 @@ def connected_agent_connection(
 
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
+    if (
+        provider == "others"
+        and str(definition.agent_type or "").strip().lower() == "text"
+    ):
+        endpoint_url = _http_endpoint_url(agent_version)
+        if not endpoint_url:
+            raise _error(
+                "adaptation_agent_unsupported",
+                "the chat endpoint agent has no http(s) URL; add one on the Agents page",
+                409,
+            )
+        secret_values = _version_values(organization.id, agent_version.id) or {}
+        if not secret_values:
+            secret_values = _row_values(_own_provider_row(agent_version.id)) or {}
+        return (
+            {
+                "connector": "http",
+                "mode": "connect_only",
+                "config": {"url": endpoint_url},
+            },
+            dict(secret_values),
+        )
     if provider not in ("retell", "vapi"):
         raise _error(
             "adaptation_agent_unsupported",
-            "only Retell and Vapi agents can be adapted to a ready environment yet",
+            "only Retell, Vapi, and HTTP chat endpoint agents can be adapted to a ready environment",
             409,
         )
     target = str(definition.assistant_id or "").strip()
@@ -1713,7 +1745,24 @@ def connected_agent_connection(
     )
 
 
-_PROVIDER_CONNECTORS = {"vapi": {"vapi"}, "retell": {"retell", "retell_chat"}}
+_PROVIDER_CONNECTORS = {
+    "vapi": {"vapi"},
+    "retell": {"retell", "retell_chat"},
+    "others": {"http"},
+}
+
+
+def _http_endpoint_url(agent_version: AgentVersion) -> str:
+    definition = agent_version.agent_definition
+    snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
+    raw = str(
+        getattr(definition, "websocket_url", "")
+        or (snapshot.get("url") if isinstance(snapshot, dict) else "")
+        or (snapshot.get("endpoint") if isinstance(snapshot, dict) else "")
+        or (snapshot.get("endpoint_url") if isinstance(snapshot, dict) else "")
+        or ""
+    ).strip()
+    return raw if raw.startswith(("http://", "https://")) else ""
 
 
 def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
@@ -1722,10 +1771,30 @@ def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
     reaches, while the composition and its results are recorded under the version."""
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
-    target = str(definition.assistant_id or "").strip()
     agent = agent if isinstance(agent, dict) else {}
     connector = str(agent.get("connector") or "").strip().lower()
     config = agent.get("config") if isinstance(agent.get("config"), dict) else {}
+    if provider == "others" and connector == "http":
+        expected_url = _http_endpoint_url(agent_version).rstrip("/")
+        given_url = (
+            str(
+                config.get("url")
+                or config.get("endpoint")
+                or config.get("endpoint_url")
+                or ""
+            )
+            .strip()
+            .rstrip("/")
+        )
+        if not expected_url or not given_url or given_url != expected_url:
+            raise _error(
+                "agent_connection_mismatch",
+                "the connection given does not reach the selected agent version's own "
+                "chat endpoint URL; leave it out to use the version's connection",
+                409,
+            )
+        return
+    target = str(definition.assistant_id or "").strip()
     given = str(
         config.get("assistant_id" if connector == "vapi" else "agent_id") or ""
     ).strip()
@@ -2085,7 +2154,10 @@ def _adapt(
         "binding_digest": binding.get("digest"),
         "mode": mode,
     }
-    if mode == "conversation_only":
+    job_connector = (
+        str((job.payload.get("agent") or {}).get("connector") or "").strip().lower()
+    )
+    if mode == "conversation_only" and job_connector != "http":
         # Recorded, not composed: no world-state claim can be made for such an agent.
         adaptation_result["compose"] = {
             "code": "compose_unsupported",

@@ -337,18 +337,25 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         if not isinstance(check, dict):
             continue
         pid = check.get("_policy")
-        cfg = check.get("config")
-        if not pid or not check_name or not isinstance(cfg, dict):
+        if not pid or not check_name:
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
-        for key, value in list(cfg.items()):
+        cfg = check.get("config")
+        if isinstance(cfg, dict):
+            for key, value in list(cfg.items()):
+                if value == ENCRYPTED_SENTINEL:
+                    if key in check_secrets:
+                        cfg[key] = check_secrets[key]
+                    else:
+                        # No decrypted value available — remove sentinel
+                        del cfg[key]
+        for key, value in list(check.items()):
             if value == ENCRYPTED_SENTINEL:
                 if key in check_secrets:
-                    cfg[key] = check_secrets[key]
+                    check[key] = check_secrets[key]
                 else:
-                    # No decrypted value available — remove sentinel
-                    del cfg[key]
+                    del check[key]
 
 
 class GuardrailCheckCollision(ValueError):

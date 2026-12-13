@@ -3028,7 +3028,12 @@ class HostedHarnessProvider:
                     organization, agent_version
                 )
             read = agent_of(agent_version)
-            if not read["tools"]:
+            connector_name = (
+                str((agent or {}).get("connector") if isinstance(agent, dict) else "")
+                .strip()
+                .lower()
+            )
+            if not read["tools"] and connector_name != "http":
                 # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
                 raise HostedHarnessError(
                     "agent_has_no_tools",
