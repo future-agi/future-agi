@@ -22,12 +22,13 @@ const defaultAnthropicVersion = "2023-06-01"
 
 // Provider implements the Provider interface for the Anthropic Messages API.
 type Provider struct {
-	id         string
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
-	semaphore  chan struct{}
-	headers    map[string]string
+	id           string
+	baseURL      string
+	apiKey       string
+	httpClient   *http.Client
+	nativeClient *http.Client
+	semaphore    chan struct{}
+	headers      map[string]string
 }
 
 // New creates a new Anthropic provider.
@@ -63,8 +64,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			Transport: transport,
 			Timeout:   timeout,
 		},
-		semaphore: make(chan struct{}, maxConcurrent),
-		headers:   cfg.Headers,
+		nativeClient: common.NewNativeRelayClient(transport, timeout),
+		semaphore:    make(chan struct{}, maxConcurrent),
+		headers:      cfg.Headers,
 	}, nil
 }
 
@@ -292,21 +294,14 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic request failed: %v", err))
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading anthropic response")
-	}
-
-	return respBody, resp.StatusCode, nil
+	return common.ReadNativeRelayResponse(resp, "reading anthropic response")
 }
 
 // CountAnthropicTokens sends a raw Anthropic count_tokens request.
@@ -323,21 +318,14 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic count_tokens request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic count_tokens request failed: %v", err))
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading anthropic count_tokens response")
-	}
-
-	return respBody, resp.StatusCode, nil
+	return common.ReadNativeRelayResponse(resp, "reading anthropic count_tokens response")
 }
 
 // StreamAnthropicMessage sends a streaming native Anthropic Messages API request.
@@ -355,7 +343,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -365,10 +353,9 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 
 	if resp.StatusCode >= 400 {
-		defer resp.Body.Close()
+		resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, string(respBody))
+		return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil

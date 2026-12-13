@@ -10,6 +10,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,12 +26,16 @@ type Sink interface {
 	Insert(context.Context, Batch) error
 }
 
+// KafkaConfig describes the topic and group. Retention is the topic's
+// retention.ms as a duration, used only to express consumer lag as a share of
+// retention; zero means unknown.
 type KafkaConfig struct {
-	Brokers  []string
-	Topic    string
-	Group    string
-	ClientID string
-	Timeout  time.Duration
+	Brokers   []string
+	Topic     string
+	Group     string
+	ClientID  string
+	Timeout   time.Duration
+	Retention time.Duration
 }
 
 func (c KafkaConfig) normalized() (KafkaConfig, error) {
@@ -59,6 +64,9 @@ func (c KafkaConfig) normalized() (KafkaConfig, error) {
 	}
 	if len(c.ClientID) > 255 || strings.TrimSpace(c.ClientID) != c.ClientID {
 		return c, errors.New("observedcatalog: invalid Kafka client ID")
+	}
+	if c.Retention < 0 {
+		return c, errors.New("observedcatalog: invalid Kafka retention")
 	}
 	return c, nil
 }
@@ -143,7 +151,34 @@ type Consumer struct {
 	processedRecords uint64
 	committedBatches uint64
 	committedOffsets map[int32]int64 // last confirmed next offset per partition in this reporting interval
+
+	// NewConsumer enables lag reporting; lagInterval is the least spacing
+	// between lag lines, lagClock (nil selects time.Now) supplies the current
+	// time, and lag holds per-partition state since the last group join.
+	// lastPoll is when the latest PollRecords returned. lagMu guards lag,
+	// lastLagLine and lastPoll, which the poll loop and the lag ticker share.
+	lagReporting bool
+	lagInterval  time.Duration
+	lagClock     func() time.Time
+	lag          map[int32]*partitionLag
+	lastLagLine  time.Time
+	lastPoll     time.Time
+	lagMu        sync.Mutex
 }
+
+// partitionLag is the reporting state of one partition: the high watermark of
+// the latest poll, the next offset confirmed by a commit, and the timestamp
+// of the last confirmed record.
+type partitionLag struct {
+	highWatermark int64
+	committed     int64
+	committedAt   time.Time
+	hasHighWater  bool
+	hasCommit     bool
+}
+
+// defaultLagInterval is the least spacing between consumer lag lines.
+const defaultLagInterval = time.Minute
 
 const (
 	defaultRetryCeiling      = 2 * time.Hour
@@ -164,7 +199,7 @@ func NewConsumer(cfg KafkaConfig, sink Sink) (*Consumer, error) {
 	if sink == nil {
 		return nil, errors.New("observedcatalog: sink required")
 	}
-	c := &Consumer{sink: sink, cfg: cfg}
+	c := &Consumer{sink: sink, cfg: cfg, lagReporting: true, lagInterval: defaultLagInterval}
 	if err := c.openSource(); err != nil {
 		return nil, err
 	}
@@ -184,6 +219,10 @@ func (c *Consumer) openSource() error {
 		return err
 	}
 	c.source, c.joined = source, joined
+	// A new member may own different partitions; lag is rebuilt from its polls.
+	c.lagMu.Lock()
+	c.lag = nil
+	c.lagMu.Unlock()
 	return nil
 }
 
@@ -212,8 +251,10 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
 		limit = maxPollRecords
 	}
 	fetches := c.source.PollRecords(pollCtx, limit)
+	c.notePoll()
 	defer c.source.AllowRebalance()
 	records := fetches.Records()
+	c.noteHighWatermarks(fetches)
 	if len(records) == 0 && ctx.Err() == nil && pollCtx.Err() != nil {
 		if err := fetches.Err(); err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return errRecoveryPoll
@@ -223,6 +264,10 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
 		return kafkaFailure(err)
 	}
 	if len(records) == 0 {
+		// An idle consumer still reports its lag.
+		if ctx.Err() == nil {
+			c.reportLag(ctx)
+		}
 		return ctx.Err()
 	}
 	if len(records) > limit {
@@ -272,6 +317,7 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
 	if len(records) == limit && time.Since(start) < budget/2 {
 		c.pollLimit = min(limit+1, maxPollRecords)
 	}
+	c.reportLag(ctx)
 	return nil
 }
 
@@ -280,6 +326,158 @@ type consumerBatch struct {
 	bytes   int
 	offsets map[int32]kgo.EpochOffset
 	counts  map[int32]uint64
+	stamps  map[int32]time.Time
+}
+
+// noteHighWatermarks records each healthy partition's high watermark from a
+// poll. It only observes the fetches.
+func (c *Consumer) noteHighWatermarks(fetches kgo.Fetches) {
+	if !c.lagReporting {
+		return
+	}
+	c.lagMu.Lock()
+	defer c.lagMu.Unlock()
+	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
+		if p.Err != nil || p.HighWatermark < 0 {
+			return
+		}
+		state := c.lagState(p.Partition)
+		state.highWatermark, state.hasHighWater = p.HighWatermark, true
+	})
+}
+
+// noteCommit records a confirmed commit: the next offset of the partition and
+// the timestamp of the last record it covers.
+func (c *Consumer) noteCommit(partition int32, next int64, last time.Time) {
+	if !c.lagReporting {
+		return
+	}
+	c.lagMu.Lock()
+	defer c.lagMu.Unlock()
+	state := c.lagState(partition)
+	state.committed, state.committedAt, state.hasCommit = next, last, true
+}
+
+// notePoll records that a poll returned, with or without records.
+func (c *Consumer) notePoll() {
+	if !c.lagReporting {
+		return
+	}
+	c.lagMu.Lock()
+	defer c.lagMu.Unlock()
+	c.lastPoll = c.lagNow()
+}
+
+func (c *Consumer) lagNow() time.Time {
+	if c.lagClock != nil {
+		return c.lagClock()
+	}
+	return time.Now()
+}
+
+// lagState requires lagMu.
+func (c *Consumer) lagState(partition int32) *partitionLag {
+	if c.lag == nil {
+		c.lag = make(map[int32]*partitionLag)
+	}
+	state := c.lag[partition]
+	if state == nil {
+		state = new(partitionLag)
+		c.lag[partition] = state
+	}
+	return state
+}
+
+// lagSummary covers the partitions with both a high watermark and a confirmed
+// commit. A partition's lag is its high watermark minus the next committed
+// offset; its age is the time since the last committed record's timestamp,
+// and zero when the partition is caught up or the record has no timestamp.
+// It requires lagMu.
+func (c *Consumer) lagSummary(now time.Time) (partitions int, maxRecords int64, maxSeconds float64) {
+	for _, state := range c.lag {
+		if !state.hasCommit || !state.hasHighWater {
+			continue
+		}
+		partitions++
+		records := max(0, state.highWatermark-state.committed)
+		maxRecords = max(maxRecords, records)
+		if records > 0 && !state.committedAt.IsZero() {
+			maxSeconds = max(maxSeconds, now.Sub(state.committedAt).Seconds())
+		}
+	}
+	return partitions, maxRecords, maxSeconds
+}
+
+// reportLag emits one lag line, at most once per lagInterval across the poll
+// loop and the lag ticker. It only reports and never affects commits or the
+// outcome of a poll.
+func (c *Consumer) reportLag(ctx context.Context) {
+	if !c.lagReporting {
+		return
+	}
+	c.lagMu.Lock()
+	defer c.lagMu.Unlock()
+	now := c.lagNow()
+	if !c.lastLagLine.IsZero() && now.Sub(c.lastLagLine) < c.lagInterval {
+		return
+	}
+	c.lastLagLine = now
+	partitions, maxRecords, maxSeconds := c.lagSummary(now)
+	retention := c.cfg.Retention.Seconds()
+	ratio := 0.0
+	if retention > 0 {
+		ratio = maxSeconds / retention
+	}
+	sincePoll := 0.0
+	if !c.lastPoll.IsZero() {
+		sincePoll = max(0, now.Sub(c.lastPoll).Seconds())
+	}
+	slog.LogAttrs(ctx, slog.LevelInfo, "observed catalog consumer lag",
+		slog.String("topic", c.cfg.Topic), slog.Int("partitions", partitions),
+		slog.Int64("max_lag_records", maxRecords), slog.Float64("max_lag_seconds", maxSeconds),
+		slog.Float64("retention_seconds", retention), slog.Float64("lag_retention_ratio", ratio),
+		slog.Float64("seconds_since_last_poll", sincePoll))
+}
+
+// startLagTicker reports lag from the last computed state while a poll blocks
+// on an idle topic. The returned stop function ends the ticker and waits for
+// it; the ticker also ends with ctx. It never polls or commits.
+func (c *Consumer) startLagTicker(ctx context.Context) (stop func()) {
+	if !c.lagReporting {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	// A consumer that never completes its first poll still shows a growing
+	// time since the last poll.
+	c.lagMu.Lock()
+	if c.lastPoll.IsZero() {
+		c.lastPoll = c.lagNow()
+	}
+	c.lagMu.Unlock()
+	// Ticking at half the interval keeps lines within 1.5 intervals of each
+	// other when a poll-driven line lands between ticks.
+	period := c.lagInterval / 2
+	if period <= 0 {
+		period = defaultLagInterval / 2
+	}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(period)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				c.reportLag(ctx)
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // Validate the whole poll before any write. Keep records intact and in fetch
@@ -302,6 +500,7 @@ func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch
 				rows:    rows,
 				offsets: make(map[int32]kgo.EpochOffset),
 				counts:  make(map[int32]uint64),
+				stamps:  make(map[int32]time.Time),
 			})
 			batch = &batches[len(batches)-1]
 		} else {
@@ -312,6 +511,7 @@ func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch
 		batch.counts[record.Partition]++
 		if next := record.Offset + 1; next > batch.offsets[record.Partition].Offset {
 			batch.offsets[record.Partition] = kgo.EpochOffset{Epoch: record.LeaderEpoch, Offset: next}
+			batch.stamps[record.Partition] = record.Timestamp
 		}
 	}
 	return batches, nil
@@ -365,6 +565,7 @@ func (c *Consumer) commitBatch(ctx context.Context, batch consumerBatch) error {
 			c.committedOffsets = make(map[int32]int64)
 		}
 		c.committedOffsets[partition] = offset.Offset
+		c.noteCommit(partition, offset.Offset, batch.stamps[partition])
 		c.processedRecords += batch.counts[partition]
 	}
 	if failure != nil {
@@ -401,6 +602,7 @@ func kafkaFailure(err error) error {
 }
 
 func (c *Consumer) Run(ctx context.Context) error {
+	defer c.startLagTicker(ctx)()
 	ceiling := c.retryCeiling
 	if ceiling <= 0 {
 		ceiling = defaultRetryCeiling

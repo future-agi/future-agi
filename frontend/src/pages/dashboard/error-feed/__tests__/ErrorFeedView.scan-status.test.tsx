@@ -338,4 +338,36 @@ describe("ErrorFeedView scanning status empty states", () => {
       "https://docs.futureagi.com/docs/error-feed/guides/turn-on-error-feed",
     );
   });
+
+  it("scopes scan status checks to all selected comma-joined projects", async () => {
+    useErrorFeedStore.setState({ selectedProject: "p-1,p-2" });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Support bot", last_30_days_vol: 10 },
+      { id: "p-2", name: "Billing bot", last_30_days_vol: 5 },
+      { id: "p-3", name: "Unused bot", last_30_days_vol: 20 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/feed/issues/stats/") {
+        return Promise.resolve({ data: { status: true, result: {} } });
+      }
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: { result: { id: "p-1", name: "Support bot", sampling_rate: 0 } },
+        });
+      }
+      if (url === "/tracer/project/p-2/") {
+        return Promise.resolve({
+          data: { result: { id: "p-2", name: "Billing bot", sampling_rate: 0 } },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Scanning is turned off (0% sampling)"),
+    ).toBeInTheDocument();
+  });
 });

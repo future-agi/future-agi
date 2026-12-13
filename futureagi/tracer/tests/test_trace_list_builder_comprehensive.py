@@ -661,6 +661,41 @@ class TestOuterWindowStartTime:
         assert params["created_at_ceiling"] == ceil
 
 
+def _has_eval_filter(value=True):
+    return {
+        "column_id": "has_eval",
+        "filter_config": {
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": value,
+        },
+    }
+
+
+@pytest.mark.unit
+class TestIdQueryProjectEvalConfigScope:
+    def test_id_query_binds_eval_membership_to_project_configs(
+        self, project_id, settings
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        config_id = str(uuid.uuid4())
+        builder = TraceListQueryBuilder(
+            project_id=project_id, filters=[_has_eval_filter(True)]
+        )
+        query, params = builder.build_id_query(project_eval_config_ids=(config_id,))
+        assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in query
+        assert params["project_eval_cfg_1"] == (config_id,)
+
+    def test_id_query_empty_project_configs_match_no_eval(self, project_id, settings):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        builder = TraceListQueryBuilder(
+            project_id=project_id, filters=[_has_eval_filter(True)]
+        )
+        query, params = builder.build_id_query(project_eval_config_ids=())
+        assert "00000000-0000-0000-0000-000000000000" in query
+        assert not any(key.startswith("project_eval_cfg") for key in params)
+
+
 # ---------------------------------------------------------------------------
 # build_eval_query — rewrite-safe deletion predicate (fix #1) guard
 # ---------------------------------------------------------------------------

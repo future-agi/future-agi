@@ -624,11 +624,14 @@ class TestImportExportAnnotations:
             name=f"Other Org {uuid.uuid4().hex[:8]}"
         )
         other_org_user = _second_user(other_org)
-        # Active member of this organization with no workspace row: the
-        # organization-only check accepts them.
-        org_member = _second_user(organization)
+        # Active member of this organization with a row in the queue's
+        # workspace: in scope even though the request carries no workspace.
+        org_member = _second_user(organization, workspace)
+        # Active member of this organization with no row in the queue's
+        # workspace: refused, the queue's workspace decides.
+        no_row_member = _second_user(organization)
         assert not WorkspaceMembership.no_workspace_objects.filter(
-            user=org_member
+            user=no_row_member
         ).exists()
 
         def _payload(annotator):
@@ -651,6 +654,16 @@ class TestImportExportAnnotations:
         assert "Annotator not found" in str(legacy_resp.data)
         assert not Score.no_workspace_objects.filter(
             queue_item=item, annotator__in=[legacy, other_org_user]
+        ).exists()
+
+        no_row_resp = self._import_without_workspace(
+            user, organization, queue_id, item, _payload(no_row_member)
+        )
+        assert no_row_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert no_row_resp.data == legacy_resp.data
+        assert "Annotator not found" in str(no_row_resp.data)
+        assert not Score.no_workspace_objects.filter(
+            queue_item=item, annotator=no_row_member
         ).exists()
 
         roleless_resp = self._import_without_workspace(

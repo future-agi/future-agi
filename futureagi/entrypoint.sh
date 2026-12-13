@@ -287,6 +287,12 @@ create_cache_table() {
 
 # Function to collect static files with error handling
 collect_static() {
+    local marker="${STATIC_COLLECTED_MARKER:-/etc/futureagi/static-collected}"
+    local static_dir="${STATIC_ROOT_DIR:-${ENV_PROJECT_ROOT:-/app/backend}/static}"
+    if [ -f "$marker" ] && [ -d "$static_dir" ] && [ -n "$(ls -A "$static_dir" 2>/dev/null)" ]; then
+        echo "Static files already collected ($marker); skipping collectstatic"
+        return 0
+    fi
     echo "Collecting static files..."
     if ! python manage.py collectstatic --noinput --clear; then
         echo "WARNING: Static file collection failed, continuing..."

@@ -977,7 +977,7 @@ export default function LogViewer({
             onClick={() => setDownloadError(null)}
             sx={{ color: "status.danger.fg" }}
           >
-            <Iconify icon="mingcute:close-line" width={14} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
       )}

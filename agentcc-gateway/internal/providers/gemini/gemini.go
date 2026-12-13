@@ -29,6 +29,7 @@ type Provider struct {
 	vertexAI      bool
 	tokenProvider *gauth.TokenProvider
 	httpClient    *http.Client
+	nativeClient  *http.Client
 	semaphore     chan struct{}
 	headers       map[string]string
 }
@@ -78,8 +79,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			Timeout:       timeout,
 			CheckRedirect: keepCredentialInOrigin,
 		},
-		semaphore: make(chan struct{}, maxConcurrent),
-		headers:   cfg.Headers,
+		nativeClient: common.NewNativeRelayClient(transport, timeout),
+		semaphore:    make(chan struct{}, maxConcurrent),
+		headers:      cfg.Headers,
 	}
 
 	// Operator-configured Vertex AI without a bearer key uses ambient
@@ -600,7 +602,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	p.setNativeGenAIHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -610,10 +612,9 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	}
 
 	if resp.StatusCode >= 400 {
-		defer resp.Body.Close()
+		resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, string(respBody))
+		return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -635,21 +636,14 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 
 	p.setNativeGenAIHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %v", err))
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "gemini: reading native response")
-	}
-
-	return respBody, resp.StatusCode, nil
+	return common.ReadNativeRelayResponse(resp, "gemini: reading native response")
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests.
