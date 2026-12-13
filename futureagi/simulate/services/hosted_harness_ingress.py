@@ -149,7 +149,43 @@ def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
             }
         )
 
+    if not _simulator_model_configured():
+        blockers.append(
+            {
+                "code": "simulator_model_not_configured",
+                "message": _SIMULATOR_MODEL_UNCONFIGURED_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+
     return blockers
+
+
+def _simulator_model_configured() -> bool:
+    """Return True when either the platform AI Gateway or direct simulator LLM
+    credentials are configured in settings or the process environment."""
+    import os
+
+    def _val(name: str) -> str:
+        return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
+
+    gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
+    gateway_key = _val("AGENTCC_HARNESS_API_KEY") or _val("AGENTCC_INTERNAL_API_KEY")
+    if gateway_url and gateway_key:
+        return True
+
+    direct_keys = (
+        "SIMULATOR_LLM_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "VERTEX_PROJECT",
+        "GOOGLE_CLOUD_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+    )
+    return any(_val(name) for name in direct_keys)
 
 
 def _trusted_self_hosted_https_fallback() -> str:

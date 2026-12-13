@@ -131,6 +131,22 @@ def _canonical_playground_output(
     return payload
 
 
+def _resolve_test_output_type(config, template):
+    """Output type for a test run.
+
+    The request parser stores the type in the nested config, not at the top
+    level, so a request without a top-level ``output`` would otherwise be
+    formatted as "choices" and return the raw judge label.
+    """
+    nested = config.get("config")
+    nested_output = nested.get("output") if isinstance(nested, dict) else None
+    template_config = getattr(template, "config", None)
+    template_output = (
+        template_config.get("output") if isinstance(template_config, dict) else None
+    )
+    return config.get("output") or nested_output or template_output or "choices"
+
+
 def _build_eval_setup(
     config,
     template,
@@ -144,6 +160,7 @@ def _build_eval_setup(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     call_type = config.get("call_type", None)
     protect = False
@@ -192,6 +209,9 @@ def _build_eval_setup(
         workspace_id=workspace.id if workspace else None,
         use_working_copy=use_working_copy,
     )
+    # The authenticated user the agent evaluator's tools run as. Read by the
+    # evaluator's set-up below, so set first.
+    runner.actor_user_id = actor_user_id
     # Ground-truth and feedback examples join the evaluator's message. A caller
     # that measured that message before sending passes ``with_examples=False``,
     # so what it measured is what is sent.
@@ -350,6 +370,8 @@ def run_eval_func(
             with_examples=with_examples,
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
+            # The authenticated user the agent evaluator's tools run as.
+            actor_user_id=getattr(kwargs.get("user"), "id", None),
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
@@ -581,7 +603,7 @@ def run_eval_func(
             "output": (
                 template.config.get("output", "score")
                 if not kwargs.get("test", False)
-                else config.get("output", "choices")
+                else _resolve_test_output_type(config, template)
             ),
         }
         if partial_input_warning:

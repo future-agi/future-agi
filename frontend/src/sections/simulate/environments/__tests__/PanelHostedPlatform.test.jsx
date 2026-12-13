@@ -131,7 +131,10 @@ describe("PanelHostedPlatform", () => {
     // Chat defaults to Retell (the only chat connector); OpenAI Assistants is a
     // coming-soon chip. Switching agent type clears the id/key.
     expect(screen.getByText("OpenAI Assistants")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("agent_9f2c…").value).toBe("");
+    expect(
+      screen.getByPlaceholderText("https://api.example.com/v1/chat/completions")
+        .value,
+    ).toBe("");
     expect(screen.getByPlaceholderText("sk-…").value).toBe("");
   });
 

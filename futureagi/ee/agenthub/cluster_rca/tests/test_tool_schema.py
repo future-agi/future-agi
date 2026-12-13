@@ -2,6 +2,7 @@
 
 import pytest
 
+from ee.agenthub.cluster_rca.prompts import SYSTEM_PROMPT
 from ee.agenthub.cluster_rca.tools import CLUSTER_RCA_TOOLS
 
 
@@ -39,6 +40,22 @@ class TestAggregateToolSchema:
         desc = agg["parameters"]["properties"]["group_by"]["description"]
         assert "'hour'" not in desc
         assert "'day'" not in desc
+
+    def test_prompt_and_schema_condition_grouping_on_actual_rollups(self):
+        agg = _tool_by_name("aggregate")
+        desc = agg["parameters"]["properties"]["group_by"]["description"]
+        for guidance in (SYSTEM_PROMPT, desc):
+            assert "Scanner clusters reject scan_issue_category" in guidance
+            assert "scan_issue_group and scan_issue_fix_layer" in guidance
+            assert "only when a single bucket covers the entire selection" in guidance
+            assert "repeats the cluster value" in guidance
+            assert "Eval clusters reject eval_metric under the same" in guidance
+            assert "Mixed values remain available" in guidance
+            assert "group_by='scan_issue_category'" not in guidance
+
+        assert "group_by='scan_issue_confidence'" in SYSTEM_PROMPT
+        assert "metric='span_count'" in agg["description"]
+        assert "group_by='span_tool_name'" in agg["description"]
 
 
 class TestAllToolsHaveRequiredFields:

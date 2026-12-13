@@ -320,7 +320,11 @@ from model_hub.views.utils.utils import (
     validate_file_url,
 )
 from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    APICallStatusChoices,
+    APICallTypeChoices,
+)
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
@@ -3549,7 +3553,7 @@ class GetDatasetTableView(APIView):
                             or dataset_config.get("synthetic_generation_error")
                             or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
                         )
-                    elif synthetic_progress == 100 or synthetic_progress == 100.0:
+                    elif response_data["synthetic_dataset_percentage"] in (100, 100.0):
                         response_data["synthetic_dataset_status"] = "completed"
                         response_data["synthetic_dataset_error"] = None
                     else:
@@ -9742,7 +9746,9 @@ class PreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
                 protect_flash=protect_flash,
@@ -16137,7 +16143,9 @@ class ComparePreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
             )

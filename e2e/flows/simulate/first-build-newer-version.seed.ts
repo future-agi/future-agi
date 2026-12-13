@@ -21,13 +21,27 @@ django.setup()
 
 from django.utils import timezone
 
-from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
+from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob, HostedHarnessSecret
 from simulate.services.harness_agent_versions import create_agent_version
 from simulate.services.hosted_harness import BUILD_PIN_KEY
 
 environment = HostedHarnessJob.no_workspace_objects.get(
     id=os.environ["SEED_ENVIRONMENT_ID"], organization_id=os.environ["SEED_ORG_ID"]
 )
+# lib/environment-seed.ts writes platform-vault secret_refs without creating secret rows;
+# resolve_secret_reference needs them when create_agent_version copies from legacy v1.
+_DEFAULT_SECRETS = {
+    "LIVEKIT_URL": "wss://lk.e2e.invalid",
+    "LIVEKIT_API_KEY": "e2e-lk-key",
+    "LIVEKIT_API_SECRET": "e2e-lk-secret",
+}
+for alias, ref in (((environment.payload or {}).get("agent") or {}).get("secret_refs") or {}).items():
+    HostedHarnessSecret.objects.get_or_create(
+        organization=environment.organization,
+        name=ref["key"],
+        version=ref.get("version") or "1",
+        defaults={"encrypted_value": _DEFAULT_SECRETS.get(alias, f"e2e-{alias.lower()}")},
+    )
 v1 = environment.agent_version
 v2 = create_agent_version(
     v1.agent_definition,

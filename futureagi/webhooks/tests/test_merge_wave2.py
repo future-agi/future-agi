@@ -63,6 +63,7 @@ def _session_for(user, workspace=None):
         c.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
     return c
 
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 

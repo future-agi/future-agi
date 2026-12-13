@@ -192,7 +192,7 @@ it("clears stale counts, planner and shared summary on a 503 without changing th
     "Preview: 1 of 2 sessions; 4 spans × 1 evaluator = 4 runs",
   );
   expect(screen.getByLabelText("Sampling preview summary")).toHaveTextContent(
-    "1 conversations · 4 spans evaluated",
+    "1 conversation · 4 spans evaluated",
   );
   await userEvent.click(preview);
   expect(await screen.findByRole("alert")).toHaveTextContent(

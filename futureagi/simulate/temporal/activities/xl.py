@@ -838,6 +838,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
     from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
     from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
     from simulate.models import Scenarios
+    from simulate.models.scenarios import run_test_scenario_scope
 
     try:
         close_old_connections()
@@ -850,7 +851,11 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         # Get scenario column order
         scenario_ids = call_execution.test_execution.scenario_ids or []
         scenario_column_order_qs = (
-            Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            Scenarios.objects.filter(
+                run_test_scenario_scope(call_execution.test_execution.run_test),
+                id__in=scenario_ids,
+                deleted=False,
+            )
             .select_related("dataset")
             .values_list("dataset__column_order", flat=True)
             if scenario_ids
@@ -912,7 +917,15 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
         metadata = call_execution.call_metadata or {}
-        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
+        detached_template = metadata.get("persona_attribution") in (
+            "mapped",
+            "unknown",
+        )
+        row_id = (
+            None
+            if detached_template
+            else (getattr(call_execution, "row_id", None) or metadata.get("row_id"))
+        )
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
@@ -933,14 +946,19 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         ]
         scenario_by_dataset = {}
         if dataset_ids:
-            for scn in Scenarios.objects.filter(dataset_id__in=dataset_ids):
+            for scn in Scenarios.objects.filter(
+                run_test_scenario_scope(call_execution.test_execution.run_test),
+                dataset_id__in=dataset_ids,
+            ):
                 scenario_by_dataset[scn.dataset_id] = scn
 
         # Pre-fetch test scenario names (used in mismatch error messages)
         test_scenarios = (
             list(
                 Scenarios.objects.filter(
-                    id__in=scenario_ids, deleted=False
+                    run_test_scenario_scope(call_execution.test_execution.run_test),
+                    id__in=scenario_ids,
+                    deleted=False,
                 ).values_list("name", flat=True)
             )
             if scenario_ids

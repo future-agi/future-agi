@@ -63,10 +63,14 @@ from simulate.services.hosted_harness_conversation import serialize_conversation
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
 
     from accounts.models import Workspace
-    from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
+    from simulate.models import (
+        HarnessAgentVersionRuntime,
+        HarnessSourceReview,
+        HarnessSuiteVersion,
+    )
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_credential_probes import ProbeResult
     from simulate.services.harness_scenario_lifecycle import (
@@ -852,7 +856,7 @@ def listed_environments(request):
     )
 
 
-def _scoped_job(request, pk):
+def _scoped_job(request, pk, *, preview_cache=False):
     """One job, or None, resolved under the caller's organization and workspace."""
     try:
         job_id = uuid.UUID(str(pk))
@@ -861,12 +865,23 @@ def _scoped_job(request, pk):
     organization = request_organization(request)
     if organization is None:
         return None
-    return scope_jobs(
+    jobs = scope_jobs(
         HostedHarnessJob.no_workspace_objects.filter(
             id=job_id, organization=organization
         ),
         request,
-    ).first()
+    )
+    if preview_cache:
+        from simulate.services.harness_releases import with_world_preview_cache
+
+        # The bounded preview's SQL only changes a job that holds a release
+        # environment; any other job reads its column as stored, without planning
+        # that expression.
+        if jobs.filter(
+            stage_outputs__contains=[{"id": "release-environment"}]
+        ).exists():
+            jobs = with_world_preview_cache(jobs)
+    return jobs.first()
 
 
 def _per_case_readable(job):
@@ -1040,7 +1055,117 @@ def _is_environment_build(job: HostedHarnessJob) -> bool:
     )
 
 
-def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+def _source_review_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def _source_reviews_for_jobs(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[uuid.UUID, HarnessSourceReview]:
+    """Batch-load the source review needed by ``_metadata_for_read`` and ``job_stage_for``."""
+    from simulate.models import HarnessSourceReview
+    from simulate.services.harness_environment import (
+        _SOURCE_REVIEW_OWNERS,
+        _job_waits_on_source_review,
+    )
+
+    wanted_by_job: dict[uuid.UUID, uuid.UUID] = {}
+    fallback_owner_ids: list[uuid.UUID] = []
+    for job in jobs:
+        metadata = (job.payload or {}).get("metadata") or {}
+        has_selection = isinstance(metadata, dict) and bool(
+            metadata.get("design_source_selection")
+            or metadata.get("build_source_selection")
+        )
+        waiting = _job_waits_on_source_review(job)
+        if not has_selection and not waiting:
+            continue
+        review_id = (
+            _source_review_uuid(metadata.get("source_review_id"))
+            if isinstance(metadata, dict)
+            else None
+        )
+        if review_id is not None:
+            wanted_by_job[job.id] = review_id
+        elif waiting:
+            fallback_owner_ids.append(job.id)
+
+    if not wanted_by_job and not fallback_owner_ids:
+        return {}
+
+    query = Q()
+    if wanted_by_job:
+        query |= Q(pk__in=list(set(wanted_by_job.values())))
+    if fallback_owner_ids:
+        query |= Q(
+            owner_id__in=fallback_owner_ids,
+            owner_kind__in=_SOURCE_REVIEW_OWNERS,
+            state__in=(
+                HarnessSourceReview.State.READING,
+                HarnessSourceReview.State.NEEDS_REPAIR,
+                HarnessSourceReview.State.ACCEPTING,
+            ),
+        )
+    rows = list(
+        HarnessSourceReview.objects.filter(query).only(
+            "id",
+            "owner_id",
+            "owner_kind",
+            "organization_id",
+            "workspace_id",
+            "state",
+            "revision",
+            "draft_digest",
+            "basis",
+            "preview",
+        )
+    )
+    rows_by_id = {row.id: row for row in rows}
+    fallback_by_owner: dict[uuid.UUID, HarnessSourceReview] = {}
+    for row in rows:
+        if row.owner_kind in _SOURCE_REVIEW_OWNERS and row.state in (
+            HarnessSourceReview.State.READING,
+            HarnessSourceReview.State.NEEDS_REPAIR,
+            HarnessSourceReview.State.ACCEPTING,
+        ):
+            fallback_by_owner.setdefault(row.owner_id, row)
+
+    by_job: dict[uuid.UUID, HarnessSourceReview] = {}
+    for job in jobs:
+        wanted_id = wanted_by_job.get(job.id)
+        if wanted_id is not None:
+            matched = rows_by_id.get(wanted_id)
+            if (
+                matched is not None
+                and matched.organization_id == job.organization_id
+                and matched.workspace_id == job.workspace_id
+            ):
+                by_job[job.id] = matched
+        elif job.id in fallback_by_owner:
+            by_job[job.id] = fallback_by_owner[job.id]
+    return by_job
+
+
+def _metadata_for_read(
+    job: HostedHarnessJob,
+    outputs: list[Any] | None = None,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> dict[str, Any]:
     metadata = _public_metadata(job.payload.get("metadata", {}))
     if (
         isinstance(metadata, dict)
@@ -1050,24 +1175,61 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
             or job.payload["metadata"].get("build_source_selection")
         )
     ):
-        from simulate.models import HarnessSourceReview
+        summary: Mapping[str, Any] | None = None
+        if not isinstance(source_review, _Unset):
+            if (
+                source_review is not None
+                and str(source_review.id) == str(metadata["source_review_id"])
+                and source_review.organization_id == job.organization_id
+                and source_review.workspace_id == job.workspace_id
+            ):
+                summary = {
+                    "state": source_review.state,
+                    "revision": source_review.revision,
+                    "draft_digest": source_review.draft_digest,
+                    "basis__schema_digest": (source_review.basis or {}).get(
+                        "schema_digest"
+                    ),
+                    "preview": source_review.preview,
+                }
+        else:
+            from simulate.models import HarnessSourceReview
 
-        summary = (
-            HarnessSourceReview.objects.filter(
-                pk=metadata["source_review_id"],
-                organization_id=job.organization_id,
-                workspace=job.workspace_id,
+            summary = (
+                HarnessSourceReview.objects.filter(
+                    pk=metadata["source_review_id"],
+                    organization_id=job.organization_id,
+                    workspace=job.workspace_id,
+                )
+                .values(
+                    "state",
+                    "revision",
+                    "draft_digest",
+                    "basis__schema_digest",
+                    "preview",
+                )
+                .first()
             )
-            .values("state", "revision", "draft_digest", "basis__schema_digest")
-            .first()
-        )
         if summary:
+            from simulate.services.harness_source_preview import (
+                blocking_diagnostic_codes,
+                is_applying_source_review,
+                is_failed_source_review,
+            )
+
             metadata["source_review"] = {
                 "id": str(metadata["source_review_id"]),
                 "state": summary["state"],
                 "revision": summary["revision"],
                 "draft_digest": summary["draft_digest"],
                 "schema_digest": summary["basis__schema_digest"],
+                "applying": is_applying_source_review(
+                    summary["state"], summary["preview"], summary["draft_digest"]
+                ),
+                "failed": is_failed_source_review(
+                    summary["state"], summary["preview"], summary["draft_digest"]
+                ),
+                "blocking_codes": blocking_diagnostic_codes(summary["preview"]),
             }
     if isinstance(metadata, dict) and isinstance(metadata.get("design_review"), dict):
         from simulate.services.harness_design_review import has_review_sources
@@ -1093,7 +1255,8 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
         from simulate.services.browser_surface import has_live_sites
         from simulate.services.hosted_harness import authored_contract_data
 
-        if has_live_sites(job.payload, authored_contract_data(job), is_payload=True):
+        contract = authored_contract_data(job, outputs)
+        if has_live_sites(job.payload, contract, is_payload=True):
             metadata = {**metadata, "rl_blocked_reason": "live_site"}
         elif metadata.get("rl_blocked_reason") == "live_site":
             metadata = {k: v for k, v in metadata.items() if k != "rl_blocked_reason"}
@@ -1243,11 +1406,15 @@ def serialize_job(
     events_after: int | None = None,
     turn_totals: dict[uuid.UUID, float] | None = None,
     audience: str = "customer",
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
 ) -> dict[str, Any]:
     from simulate.services.harness_build_checkpoint import build_input_request_of
     from simulate.services.harness_build_diagnosis import diagnose_build_failure
     from simulate.services.harness_cancel import cancel_status
-    from simulate.services.harness_designs import design_phase
+    from simulate.services.harness_environment import (
+        _SOURCE_REVIEW_OWNERS,
+        job_stage_for,
+    )
     from simulate.services.harness_failure_attribution import (
         attribution_enabled,
         public_failure,
@@ -1310,17 +1477,37 @@ def serialize_job(
         for so in stage_outputs_qs
     ]
     if not stage_outputs:
-        stage_outputs = list(job.stage_outputs or [])
-    if not stage_outputs and job.state == HostedHarnessJob.State.COMPLETED:
-        from simulate.services.harness_releases import composition_stage_outputs
+        from simulate.services.harness_releases import (
+            bounded_cached_world,
+            composition_stage_outputs,
+            numeric_sample_cell_dropped,
+            stored_large_integer_cells,
+            world_cache_value,
+        )
 
-        # A composition authored nothing: its tabs describe its agent and released world,
-        # read from the releases once and kept (without touching updated_at).
-        stage_outputs = composition_stage_outputs(job)
-        if stage_outputs:
-            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-                stage_outputs=stage_outputs
-            )
+        preview_cache = getattr(job, "world_preview_cache", None)
+        if preview_cache is None:
+            cached, trimmed = job.stage_outputs, False
+        else:
+            cached, trimmed = preview_cache
+        cached = cached or []
+        stage_outputs = [bounded_cached_world(output) for output in cached]
+        if job.state == HostedHarnessJob.State.COMPLETED:
+            if not stage_outputs:
+                stage_outputs = composition_stage_outputs(job, cache=True)
+            elif trimmed or stage_outputs != cached:
+                # A trimmed read fetches only where the stored samples hold
+                # large integers, so no sample left out of the budget crosses.
+                offsets = stored_large_integer_cells(job.id) if trimmed else []
+                if numeric_sample_cell_dropped(offsets, stage_outputs):
+                    # The cache was written without the REAL marker and the
+                    # projection nulled a valid number; rebuild from the sealed
+                    # world rather than writing the nulls back.
+                    stage_outputs = composition_stage_outputs(job, cache=True)
+                else:
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        id=job.id, updated_at=job.updated_at
+                    ).update(stage_outputs=world_cache_value(stage_outputs))
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
         HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
@@ -1439,7 +1626,27 @@ def serialize_job(
     conversation = HostedHarnessConversation.no_workspace_objects.filter(
         job=job
     ).first()
-    public_metadata = _metadata_for_read(job)
+    if conversation is not None:
+        conversation.job = job
+    resolved_review: HarnessSourceReview | None = (
+        _source_reviews_for_jobs([job]).get(job.id)
+        if isinstance(source_review, _Unset)
+        else source_review
+    )
+    stage_review: HarnessSourceReview | None = (
+        resolved_review
+        if resolved_review is not None
+        and resolved_review.owner_id == job.pk
+        and resolved_review.owner_kind in _SOURCE_REVIEW_OWNERS
+        else None
+    )
+    # The contract comes from the bounded preview when the column is deferred.
+    preview = getattr(job, "world_preview_cache", None)
+    public_metadata = _metadata_for_read(
+        job,
+        None if preview is None else (preview[0] or []),
+        source_review=resolved_review,
+    )
     if public_metadata.get("customization"):
         from simulate.services.harness_releases import recoverable_customization
 
@@ -1468,7 +1675,18 @@ def serialize_job(
             "source": job.payload["source"],
             "metadata": public_metadata,
             **(
-                {"source_review": public_metadata["source_review"]}
+                {
+                    "source_review": {
+                        key: public_metadata["source_review"][key]
+                        for key in (
+                            "id",
+                            "state",
+                            "revision",
+                            "draft_digest",
+                            "schema_digest",
+                        )
+                    }
+                }
                 if public_metadata.get("source_review")
                 else {}
             ),
@@ -1491,7 +1709,7 @@ def serialize_job(
         },
         "status": {
             "state": job.state,
-            "stage": design_phase(job) or job.current_stage,
+            "stage": job_stage_for(job, source_review=stage_review),
             "updated_at": job.updated_at.isoformat(),
             "attempt": attempt.attempt_number if attempt else 0,
             "attempt_started_at": attempt.created_at.isoformat() if attempt else None,
@@ -4900,6 +5118,7 @@ class HostedHarnessProvider:
         )
 
     def list(self, request) -> Response:
+        from simulate.services.harness_releases import with_world_preview_cache
         from simulate.services.harness_usage import builder_turn_credit_totals
 
         organization = request_organization(request)
@@ -4961,15 +5180,21 @@ class HostedHarnessProvider:
                     (last["created_at"].isoformat(), str(last["id"])), salt=salt
                 )
             return Response({"results": rows, "next_cursor": next_cursor})
-        jobs = jobs[:100]
-        turn_totals = builder_turn_credit_totals([job.id for job in jobs])
+        job_list = list(with_world_preview_cache(jobs)[:100])
+        turn_totals = builder_turn_credit_totals([job.id for job in job_list])
+        source_reviews = _source_reviews_for_jobs(job_list)
         from simulate.services.harness_failure_attribution import viewer_audience
 
         audience = viewer_audience(request)
         return Response(
             [
-                serialize_job(job, turn_totals=turn_totals, audience=audience)
-                for job in jobs
+                serialize_job(
+                    job,
+                    turn_totals=turn_totals,
+                    audience=audience,
+                    source_review=source_reviews.get(job.id),
+                )
+                for job in job_list
             ]
         )
 
@@ -5260,7 +5485,7 @@ class HostedHarnessProvider:
     def retrieve(self, request, pk) -> Response:
         from simulate.selectors.held_back import coding_agent_key, verify_result
 
-        job = self._job(request, pk)
+        job = self._job(request, pk, preview_cache=True)
         if job is not None and job.verify_of_id is not None:
             # A verify run reads as its counts only, as the environment's verify read
             # gives them; a coding agent key does not read it at all.
@@ -5883,6 +6108,10 @@ class HostedHarnessProvider:
                 status_code=409,
             )
         environment = job.environment or job
+        from simulate.services.harness_usage import refuse_call_run_over_usage
+
+        # Same refusal as the Run endpoint, before any row or sandbox exists.
+        refuse_call_run_over_usage(environment)
         # Before a Run, a stored value or a new agent version exists.
         _refuse_paused_run(
             environment,
@@ -5931,6 +6160,8 @@ class HostedHarnessProvider:
             max_credits=inherited_max_credits,
             apply_policy=True,
             clamp_to_policy=True,
+            # The same seed draws the same personas and variations again.
+            seed=job.seed,
         )
 
         if environment_values and credentials_agent is None:
@@ -6626,6 +6857,8 @@ class HostedHarnessProvider:
             receipts: list[AmendReceipt] = []
             touched = False
             changed: set[str] = set()
+            # Fields set earlier in this batch: an equal value repeats that edit.
+            fields_set: set[tuple[str, str]] = set()
             # One change may name many scenarios; each gets its own receipt.
             spread = []
             for change in changes:
@@ -6764,7 +6997,6 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
-                        _store_edited_sources(job, target, change.get("value"))
                     if field == "must_pass" and not isinstance(
                         change.get("value"), bool
                     ):
@@ -6835,8 +7067,10 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
-                    if not on_draft and _same_field_value(
-                        target, field, change.get("value")
+                    if (
+                        not on_draft
+                        and (name, field) not in fields_set
+                        and _same_field_value(target, field, change.get("value"))
                     ):
                         # Nothing to save: the archive, and the Runs keyed to it, stay.
                         # Drafts never rewrite the archive; _amend_draft answers there.
@@ -6845,12 +7079,15 @@ class HostedHarnessProvider:
                                 "scenario": name,
                                 "outcome": "applied",
                                 "why": f"{field} unchanged: it already has that value",
-                                "code": "applied",
+                                "code": "unchanged",
                                 "field": field,
                             }
                         )
                         continue
+                    if field == "sources":
+                        _store_edited_sources(job, target, change.get("value"))
                     target[field] = change.get("value")
+                    fields_set.add((name, field))
                     touched = True
                     changed.add(name)
                     receipts.append(
@@ -6996,7 +7233,7 @@ class HostedHarnessProvider:
                                     "why": f"nothing changed: {kept}",
                                     "code": "not_saved",
                                 }
-                                if one.get("outcome") == "applied"
+                                if one.get("code") == "applied"
                                 else one
                                 for one in receipts
                             ]
@@ -7029,7 +7266,7 @@ class HostedHarnessProvider:
                 if delivered:
                     receipts = [
                         AmendReceipt(**{**one, "outcome": "queued"})
-                        if one.get("outcome") == "applied"
+                        if one.get("code") == "applied"
                         else one
                         for one in receipts
                     ]
@@ -7215,7 +7452,10 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
-                from simulate.services.harness_usage import require_harness_authoring
+                from simulate.services.harness_usage import (
+                    require_harness_authoring,
+                    require_harness_call_usage,
+                )
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))
@@ -7224,6 +7464,7 @@ class HostedHarnessProvider:
                         request, job, count, guidance, client_request_id
                     )
                 # The rerun below would be refused; refuse before the request is saved.
+                require_harness_call_usage(job.environment or job)
                 _refuse_paused_run(
                     job.environment or job,
                     rerun_of=job if job.environment_id is not None else None,
@@ -7361,8 +7602,8 @@ class HostedHarnessProvider:
             "public_ingress": True,
         }
 
-    def _job(self, request, pk):
-        return _scoped_job(request, pk)
+    def _job(self, request, pk, *, preview_cache=False):
+        return _scoped_job(request, pk, preview_cache=preview_cache)
 
 
 class SandboxHarnessProvider:

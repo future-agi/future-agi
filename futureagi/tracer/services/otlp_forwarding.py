@@ -12,6 +12,7 @@ import socket
 import ssl
 import threading
 import time
+from typing import Any
 from urllib.parse import urlsplit
 
 from integrations.services.credentials import CredentialManager
@@ -64,12 +65,12 @@ def _getaddrinfo(host, port, timeout):
     """
     if timeout is None:
         return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    box = {}
+    box: dict[str, Any] = {}
 
-    def run():
+    def run() -> None:
         try:
             box["infos"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except BaseException as exc:  # re-raised on the caller's thread
+        except BaseException as exc:  # noqa: BLE001 - marshaled and re-raised on the caller thread
             box["error"] = exc
 
     worker = threading.Thread(target=run, daemon=True)
@@ -134,9 +135,9 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """Connects to a pre-validated IP while keeping SNI/cert checks on the hostname."""
 
     def __init__(self, host, port, ip, timeout):
-        super().__init__(
-            host, port, timeout=timeout, context=ssl.create_default_context()
-        )
+        ssl_context = ssl.create_default_context()
+        super().__init__(host, port, timeout=timeout, context=ssl_context)
+        self._ssl_context = ssl_context
         self._ip = ip
         self._raw = None
 
@@ -145,7 +146,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self._raw = sock
         # wrap_socket detaches ``sock``; handshake after assigning self.sock so
         # abort() (the overall deadline) can interrupt a stalled handshake.
-        self.sock = self._context.wrap_socket(
+        self.sock = self._ssl_context.wrap_socket(
             sock, server_hostname=self.host, do_handshake_on_connect=False
         )
         self.sock.do_handshake()
@@ -259,7 +260,7 @@ def send_test_span(config) -> dict:
             body=body,
             timeout=remaining,
         )
-    except Exception as exc:  # message may echo request data; report the type only
+    except Exception as exc:  # noqa: BLE001 - outbound OTLP test boundary; report error type only to avoid echoing request data
         return {"ok": False, "error": f"Request failed ({type(exc).__name__})"}
     if 200 <= status < 300:
         return {"ok": True, "status_code": status}
