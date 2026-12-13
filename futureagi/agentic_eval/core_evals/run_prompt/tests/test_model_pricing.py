@@ -1069,8 +1069,9 @@ class TestGatewayLitellmPricingParity:
             / "modeldb"
             / "litellm.json"
         )
-        if not litellm_path.exists():
-            pytest.skip("agentcc-gateway litellm.json not present in checkout")
+        assert litellm_path.exists(), (
+            "agentcc-gateway/internal/modeldb/litellm.json must be present in checkout"
+        )
 
         gw = json.loads(litellm_path.read_text())
         for model_name in ("gpt-4o-mini", "gpt-4o", "o3"):
