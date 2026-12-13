@@ -101,7 +101,13 @@ def _kept_calls(organization, workspace):
 def _fields_payload(serializer):
     """The payload as the serializer's fields alone build it, with no step of
     its own after them: what a run that keeps its recordings is served."""
-    return serializers.Serializer.to_representation(serializer, serializer.instance)
+    payload = serializers.Serializer.to_representation(serializer, serializer.instance)
+    meta = payload.get("call_metadata")
+    if isinstance(meta, dict) and "user_api_key" in meta:
+        payload["call_metadata"] = {
+            k: v for k, v in meta.items() if k != "user_api_key"
+        }
+    return payload
 
 
 def _rendered(payload):
