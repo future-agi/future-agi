@@ -1298,26 +1298,32 @@ class GithubCallbackView(APIView):
 
             github_user = user_response.json()
 
-            # Optionally get the user's email (in some cases the primary email is not in the main user object)
-            if not github_user.get("email"):
-                emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
-                emails_response = requests.get(
-                    emails_api_url, headers=user_headers, timeout=10
-                )
-                if emails_response.status_code == 200:
-                    emails = emails_response.json()
+            # Always read the verified primary email from /user/emails rather
+            # than trusting the profile email field on /user.
+            emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
+            emails_response = requests.get(
+                emails_api_url, headers=user_headers, timeout=10
+            )
+            user_email = None
+            if emails_response.status_code == 200:
+                emails = emails_response.json()
+                if isinstance(emails, list):
                     primary_emails = [
-                        e for e in emails if e.get("primary") and e.get("verified")
+                        e["email"].strip()
+                        for e in emails
+                        if isinstance(e, dict)
+                        and e.get("primary") is True
+                        and e.get("verified") is True
+                        and isinstance(e.get("email"), str)
+                        and e["email"].strip()
                     ]
                     if primary_emails:
-                        github_user["email"] = primary_emails[0]["email"]
+                        user_email = primary_emails[0]
 
             # Process the user data: create or update a local user
-            user_email = github_user.get("email")
             if not user_email:
-                logger.error("GitHub did not provide an email address.")
-                # return self._gm.bad_request("Email address not available.", status=400)
-                raise Exception("Email address not available.")
+                logger.error("GitHub did not provide a verified primary email address.")
+                raise Exception("Verified primary email address not available.")
 
             name = github_user.get("name")
             if not name:
