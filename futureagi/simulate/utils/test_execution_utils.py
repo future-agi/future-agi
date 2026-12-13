@@ -18,6 +18,7 @@ from django.utils.dateparse import parse_date
 
 from model_hub.models.develop_dataset import Column, Row
 from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_fix import AgentFixEvalTopUp
 from simulate.models.agent_version import AgentVersion
 from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.utils.persona_filtering import (
@@ -45,29 +46,36 @@ def eval_source(test_execution_id: uuid.UUID, default: str = "simulate") -> str:
     return FIX_CHECK_RUN_EVAL_SOURCE if is_fix_check_run(test_execution_id) else default
 
 
-def accrue_run_eval_cost(test_execution_id, credits) -> None:
+def accrue_run_eval_cost(test_execution_id, credits, *, top_up_for=None) -> None:
     """Add what one platform eval billed to its run, in US dollars (a credit is $0.01).
 
     Applies to every hosted run (ordinary runs and fix check runs alike) as well as native
     runs that track ``run_budget`` in ``TestExecution.execution_metadata``. If the run's cost
     was already finalized, ``cost_adjusted_at`` is stamped so late usage is visible. The eval
     has billed the organization already, so a failure here is logged and the eval goes on.
+
+    ``top_up_for`` names the fix whose winner queued this eval on a check run another fix
+    claimed (``AgentFixEvalTopUp``): the run still counts it, and that fix pays for it.
     """
     usd = (Decimal(str(credits or 0)) * Decimal("0.01")).quantize(Decimal("0.0001"))
     if usd <= 0:
         return
     try:
         now = timezone.now()
-        updated = HostedHarnessJob._base_manager.filter(
-            test_execution_id=test_execution_id
-        ).update(
-            fix_eval_cost_usd=F("fix_eval_cost_usd") + usd,
-            cost_adjusted_at=Case(
-                When(cost_final_at__isnull=False, then=Value(now)),
-                default=F("cost_adjusted_at"),
-                output_field=DateTimeField(),
-            ),
-        )
+        # The run's count and its payer's top-up move together, or neither does.
+        with transaction.atomic():
+            updated = HostedHarnessJob._base_manager.filter(
+                test_execution_id=test_execution_id
+            ).update(
+                fix_eval_cost_usd=F("fix_eval_cost_usd") + usd,
+                cost_adjusted_at=Case(
+                    When(cost_final_at__isnull=False, then=Value(now)),
+                    default=F("cost_adjusted_at"),
+                    output_field=DateTimeField(),
+                ),
+            )
+            if updated and top_up_for:
+                _accrue_top_up(test_execution_id, top_up_for, usd)
         if not updated:
             from simulate.models.test_execution import TestExecution
             from simulate.services.harness_usage import (
@@ -102,6 +110,22 @@ def accrue_run_eval_cost(test_execution_id, credits) -> None:
         logger.exception(
             "run_eval_cost_not_counted",
             test_execution_id=str(test_execution_id),
+            usd=str(usd),
+        )
+
+
+def _accrue_top_up(test_execution_id, fix_run_id, usd: Decimal) -> None:
+    """Charge a top-up eval to the fix that queued it. The fix's row exists from the moment
+    its winner's grading queued the top-up; without it the run's owner pays, as it did before
+    the top-up was tracked, and the miss is logged."""
+    charged = AgentFixEvalTopUp.no_workspace_objects.filter(
+        fix_run_id=fix_run_id, run__test_execution_id=test_execution_id
+    ).update(eval_cost_usd=F("eval_cost_usd") + usd)
+    if not charged:
+        logger.error(
+            "agent_fix_top_up_not_charged",
+            test_execution_id=str(test_execution_id),
+            fix_run=str(fix_run_id),
             usd=str(usd),
         )
 
