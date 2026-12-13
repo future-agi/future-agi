@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import posixpath
 import uuid
 import zlib
 from contextlib import closing
@@ -403,21 +404,103 @@ def _validate_office_parts(
             raise _OfficeArchiveError("Unsupported Office archive compression")
 
 
-def _office_part_is_xml(stream, filename: str, content_type: str) -> bool:
-    # Part declarations take precedence over file suffixes. VML is Excel's
-    # legacy drawing format for comments and controls, not an XML document.
+_VML_REL_SUFFIX = "/vmldrawing"
+_MEDIA_REL_SUFFIXES = (
+    "/image",
+    "/audio",
+    "/video",
+    "/thumbnail",
+    "/oleobject",
+    "/package",
+    _VML_REL_SUFFIX,
+)
+
+
+def _normalize_office_part_name(name: str) -> str:
+    """Normalize an archive or manifest part path to a lowercase leading-slash key."""
+    normalized = posixpath.normpath("/" + name.replace("\\", "/").lstrip("/"))
+    return normalized.lower()
+
+
+def _office_part_extension(filename: str) -> str:
+    """Return the lowercase file extension, or empty string for extensionless entries."""
+    base = posixpath.basename(filename.replace("\\", "/"))
+    if "." not in base:
+        return ""
+    return base.rsplit(".", 1)[1].lower()
+
+
+def _resolve_office_rel_target(rels_filename: str, target: str) -> str:
+    """Resolve a relative or absolute relationship target against its .rels owner."""
+    cleaned = target.strip().replace("\\", "/")
+    if cleaned.startswith("/"):
+        return _normalize_office_part_name(cleaned)
+    rels_dir = posixpath.dirname(rels_filename.replace("\\", "/"))
+    if posixpath.basename(rels_dir).lower() == "_rels":
+        owner_dir = posixpath.dirname(rels_dir)
+    else:
+        owner_dir = rels_dir
+    joined = posixpath.join(owner_dir, cleaned) if owner_dir else cleaned
+    return _normalize_office_part_name(joined)
+
+
+def _peek_office_head(stream) -> tuple[bytes, bytes]:
+    """Return raw leading bytes and ASCII-normalized non-whitespace prefix."""
+    raw = stream.peek(128)
+    head = raw
+    for bom in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff", b"\xef\xbb\xbf"):
+        if head.startswith(bom):
+            head = head[len(bom) :]
+            break
+    else:
+        if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+            head = head[2:].replace(b"\x00", b"")
+        elif b"\x00" in head[:8]:
+            head = head.replace(b"\x00", b"")
+    return raw, head.lstrip(b" \t\r\n")
+
+
+def _office_part_is_xml(
+    stream,
+    filename: str,
+    content_type: str,
+    *,
+    rel_types: set[str] | None = None,
+) -> bool:
+    # Part declarations and relationship targets take precedence over suffixes.
+    # VML is Excel's legacy drawing format for comments and controls; keep
+    # genuine .vml drawing parts unparsed unless they carry a DTD declaration
+    # or are referenced by a non-VML relationship.
+    lower_name = filename.lower()
     if content_type.endswith(("+xml", "/xml")):
         return True
-    if filename.lower().endswith((".xml", ".rels")):
+    if lower_name.endswith((".xml", ".rels")):
         return True
-    if content_type == _VML_TYPE or content_type.startswith(
-        ("image/", "audio/", "video/")
+    rels = rel_types or set()
+    vml_only_rel = bool(rels) and all(t.endswith(_VML_REL_SUFFIX) for t in rels)
+    raw_head, stripped_head = _peek_office_head(stream)
+    is_genuine_vml = (
+        content_type == _VML_TYPE
+        and lower_name.endswith(".vml")
+        and (not rels or vml_only_rel)
+    )
+    if is_genuine_vml:
+        lowered_head = stripped_head.lower()
+        return b"<!doctype" in lowered_head or b"<!entity" in lowered_head
+    if stripped_head.startswith(b"<"):
+        return True
+    if (
+        rels
+        and not all(t.endswith(_MEDIA_REL_SUFFIXES) for t in rels)
+        and not raw_head.startswith(_BINARY_HEADERS)
     ):
+        return True
+    if content_type.startswith(("image/", "audio/", "video/")):
         return False
-    if content_type and filename.lower().endswith(".bin"):
+    if content_type and lower_name.endswith(".bin"):
         return False
     # For unclassified parts only recognize familiar binary signatures.
-    return not stream.peek(8).startswith(_BINARY_HEADERS)
+    return not raw_head.startswith(_BINARY_HEADERS)
 
 
 def _validate_office_xml_part(
@@ -425,9 +508,12 @@ def _validate_office_xml_part(
     *,
     remaining_elements: int,
     max_xml_depth: int,
-    manifest: dict[str, str] | None = None,
+    overrides: dict[str, str] | None = None,
+    defaults: dict[str, str] | None = None,
+    rels_filename: str | None = None,
+    rel_targets: dict[str, set[str]] | None = None,
 ) -> int:
-    """Stream an XML part, collecting the package's type declarations once."""
+    """Stream an XML part, collecting manifest types and relationship targets."""
     stack: list[Element] = []
     for event, element in iterparse(stream, ("start", "end"), forbid_dtd=True):
         if event == "end":
@@ -441,15 +527,27 @@ def _validate_office_xml_part(
         remaining_elements -= 1
         if remaining_elements < 0:
             raise _OfficeArchiveError("Office file exceeds XML element limit")
-        if manifest is not None and len(stack) == 1:
-            # Override keys are absolute part names. Default keys are extensions.
+        if len(stack) == 1:
             tag = element.tag.rsplit("}", 1)[-1]
-            if tag == "Override":
-                name = element.attrib["PartName"]
-                manifest[name] = element.attrib["ContentType"].lower()
-            elif tag == "Default":
-                extension = element.attrib["Extension"].lower()
-                manifest[extension] = element.attrib["ContentType"].lower()
+            if overrides is not None and defaults is not None:
+                # Override keys are normalized absolute part names; Default keys are extensions.
+                if tag == "Override":
+                    name = _normalize_office_part_name(element.attrib["PartName"])
+                    overrides[name] = element.attrib["ContentType"].lower()
+                elif tag == "Default":
+                    extension = element.attrib["Extension"].strip().lstrip(".").lower()
+                    defaults[extension] = element.attrib["ContentType"].lower()
+            if (
+                rels_filename is not None
+                and rel_targets is not None
+                and tag == "Relationship"
+            ):
+                mode = element.attrib.get("TargetMode", "").strip().lower()
+                target = element.attrib.get("Target", "").strip()
+                if mode != "external" and target:
+                    resolved = _resolve_office_rel_target(rels_filename, target)
+                    rel_type = element.attrib.get("Type", "").strip().lower()
+                    rel_targets.setdefault(resolved, set()).add(rel_type)
         stack.append(element)
     return remaining_elements
 
@@ -509,20 +607,38 @@ def _prepare_office_archive(
 
         checked.seek(0)
         try:
-            manifest: dict[str, str] = {}
+            overrides: dict[str, str] = {}
+            defaults: dict[str, str] = {}
+            rel_targets: dict[str, set[str]] = {}
             xml_left = max_xml_elements
             worksheet_left = max_worksheet_elements
+            content_types_key = _normalize_office_part_name(_CONTENT_TYPES)
             with ZipFile(checked) as archive:
-                # Office writers often append the manifest last.
-                parts = sorted(
-                    archive.infolist(), key=lambda p: p.filename != _CONTENT_TYPES
-                )
+                # Validate [Content_Types].xml first, then .rels parts so every
+                # relationship target is known before inspecting other entries.
+                def _part_order(info: ZipInfo) -> int:
+                    norm = _normalize_office_part_name(info.filename)
+                    if norm == content_types_key:
+                        return 0
+                    if norm.endswith(".rels"):
+                        return 1
+                    return 2
+
+                parts = sorted(archive.infolist(), key=_part_order)
                 for part in parts:
                     name = part.filename
-                    extension = name.rpartition(".")[2].lower()
-                    kind = manifest.get(f"/{name}", manifest.get(extension, ""))
+                    norm_name = _normalize_office_part_name(name)
+                    extension = _office_part_extension(name)
+                    kind = overrides.get(norm_name, defaults.get(extension, ""))
+                    is_manifest = norm_name == content_types_key
+                    is_rels = norm_name.endswith(".rels")
                     with archive.open(part) as stream:
-                        if not _office_part_is_xml(stream, name, kind):
+                        if not _office_part_is_xml(
+                            stream,
+                            name,
+                            kind,
+                            rel_types=rel_targets.get(norm_name),
+                        ):
                             continue
                         worksheet = (
                             max_worksheet_elements > 0 and kind == _WORKSHEET_TYPE
@@ -532,7 +648,10 @@ def _prepare_office_archive(
                             stream,
                             remaining_elements=remaining,
                             max_xml_depth=max_xml_depth,
-                            manifest=manifest if name == _CONTENT_TYPES else None,
+                            overrides=overrides if is_manifest else None,
+                            defaults=defaults if is_manifest else None,
+                            rels_filename=name if is_rels else None,
+                            rel_targets=rel_targets if is_rels else None,
                         )
                         if worksheet:
                             worksheet_left = left

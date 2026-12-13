@@ -927,6 +927,89 @@ class TestFileUploadView:
         assert FakeStorageSDK.instances == []
         xlsx_loader.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("sheet_name", "declared_type"),
+        [
+            ("xl/worksheets/sheet1.bin", "application/octet-stream"),
+            ("xl/worksheets/sheet1.img", "image/png"),
+            ("xl/worksheets/sheet1.vml", falcon_views._VML_TYPE),
+        ],
+    )
+    def test_xlsx_upload_validates_rels_target_even_with_non_xml_content_type(
+        self, auth_client, monkeypatch, storage, sheet_name, declared_type
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        base_raw = self._small_xlsx_bytes()
+        rel_target = sheet_name.removeprefix("xl/")
+        dtd_sheet = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<!DOCTYPE worksheet [<!ENTITY a "b">]>'
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            b'<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>ok</t></is></c></row></sheetData>'
+            b"</worksheet>"
+        )
+        out = io.BytesIO()
+        with (
+            ZipFile(io.BytesIO(base_raw)) as src,
+            ZipFile(out, "w", compression=ZIP_DEFLATED) as dst,
+        ):
+            for item in src.infolist():
+                payload = src.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    dst.writestr(sheet_name, dtd_sheet)
+                    continue
+                if item.filename == "[Content_Types].xml":
+                    text = payload.decode()
+                    text = text.replace(
+                        'PartName="/xl/worksheets/sheet1.xml" '
+                        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"',
+                        f'PartName="/{sheet_name}" ContentType="{declared_type}"',
+                    )
+                    payload = text.encode()
+                elif item.filename == "xl/_rels/workbook.xml.rels":
+                    payload = payload.replace(
+                        b"worksheets/sheet1.xml", rel_target.encode()
+                    )
+                dst.writestr(item.filename, payload)
+
+        upload = SimpleUploadedFile(
+            "sheet.xlsx",
+            out.getvalue(),
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+        assert FakeStorageSDK.instances == []
+
+    def test_prepare_office_archive_case_insensitive_manifest_and_extensionless_part(
+        self,
+    ):
+        manifest = (
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="bin" ContentType="application/octet-stream"/>'
+            '<Override PartName="/XL/WORKSHEETS/SHEET1.BIN" ContentType="image/png"/>'
+            "</Types>"
+        )
+        xml_payload = (
+            b"<worksheet><sheetData><row/><row/><row/></sheetData></worksheet>"
+        )
+        raw = self._minimal_zip_bytes(
+            {
+                "xl/worksheets/sheet1.bin": xml_payload,
+                "xl/bin": b"\x89PNG\r\n\x1a\nrest",
+                "[Content_Types].xml": manifest.encode(),
+            }
+        )
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw,
+                max_expanded_bytes=4096,
+                max_parts=4,
+                max_xml_elements=4,
+                max_xml_depth=8,
+            )
+
     def test_office_upload_rejects_dtd_xml_before_storage_or_parser(
         self, auth_client, monkeypatch, storage
     ):
