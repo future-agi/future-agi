@@ -104487,6 +104487,50 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
 });
 
 /**
+ * What the RL access tab shows for one environment: whether it can be trained on, its
+lock, train and test task counts, the address and name a trainer uses, and its sessions.
+ */
+export const SimulateApiRlAccessReadParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlAccessReadResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  locked: zod.boolean(),
+  lock: zod.object({
+    label: zod.string().optional(),
+    train_tasks: zod.number(),
+    test_tasks: zod.number(),
+    servable_train_tasks: zod.number(),
+    unserved_count: zod.number(),
+    served_to_trainers: zod.boolean(),
+    env_name: zod.string().min(1).optional(),
+    model_env_name: zod.string().min(1).optional(),
+    base_url: zod.string().min(1),
+    reward_version: zod.string().min(1).optional(),
+  }),
+  surface: zod.record(zod.string(), zod.string()).optional(),
+  sessions: zod.array(
+    zod.object({
+      kind: zod.string().min(1).optional(),
+      run_id: zod.string().min(1).optional(),
+      episode_id: zod.string().min(1).optional(),
+      session_id: zod.string().min(1),
+      task: zod.string().min(1).optional(),
+      split: zod.string().min(1).optional(),
+      status: zod.string().min(1).optional(),
+      ended: zod.string().min(1).optional(),
+      reward: zod.number().optional(),
+      scored: zod.boolean().optional(),
+      cancel_reason: zod.string().min(1).optional(),
+      opened_at: zod.string().min(1).optional(),
+      finished_at: zod.string().min(1).optional(),
+      ended_at: zod.string().min(1).optional(),
+    }),
+  ),
+});
+
+/**
  * Start a blind evaluation of a checkpoint on the environment's whole test split.
  */
 export const simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax = 128;

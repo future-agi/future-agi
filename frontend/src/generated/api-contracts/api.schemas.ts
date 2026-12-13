@@ -43537,6 +43537,70 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export type RlAccessResponseApiSurface = { [key: string]: string };
+
+export interface RlAccessLockApi {
+  label?: string;
+  train_tasks: number;
+  test_tasks: number;
+  servable_train_tasks: number;
+  unserved_count: number;
+  served_to_trainers: boolean;
+  /** @minLength 1 */
+  env_name?: string;
+  /** @minLength 1 */
+  model_env_name?: string;
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  reward_version?: string;
+}
+
+export interface RlAccessSessionApi {
+  /** @minLength 1 */
+  kind?: string;
+  /** @minLength 1 */
+  run_id?: string;
+  /** @minLength 1 */
+  episode_id?: string;
+  /** @minLength 1 */
+  session_id: string;
+  /** @minLength 1 */
+  task?: string;
+  /** @minLength 1 */
+  split?: string;
+  /** @minLength 1 */
+  status?: string;
+  /** @minLength 1 */
+  ended?: string;
+  reward?: number;
+  scored?: boolean;
+  /** @minLength 1 */
+  cancel_reason?: string;
+  /** @minLength 1 */
+  opened_at?: string;
+  /** @minLength 1 */
+  finished_at?: string;
+  /** @minLength 1 */
+  ended_at?: string;
+}
+
+export interface RlAccessResponseApi {
+  environment_id: string;
+  locked: boolean;
+  lock: RlAccessLockApi;
+  surface?: RlAccessResponseApiSurface;
+  sessions: RlAccessSessionApi[];
+}
+
+export interface RlAccessErrorApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
+}
+
 export type RlEvaluationRequestApiMode =
   (typeof RlEvaluationRequestApiMode)[keyof typeof RlEvaluationRequestApiMode];
 
