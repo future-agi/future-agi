@@ -831,6 +831,14 @@ class WorkspaceMembershipView(APIView):
             if refusal is not None:
                 return refusal
 
+        emails = [
+            email
+            for user_data in users_data
+            if (email := (user_data.get("email") or "").strip().lower())
+        ]
+        if workspace_invite_has_deactivated_account(emails):
+            return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+
         # Define organization-level and workspace-level roles
         organization_level_roles = [
             OrganizationRoles.OWNER,
