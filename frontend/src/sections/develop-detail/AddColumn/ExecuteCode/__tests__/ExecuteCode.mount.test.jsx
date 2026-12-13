@@ -71,21 +71,21 @@ describe("ExecuteCode drawer mounting", () => {
     expect(screen.queryByText("Execute Custom Code")).toBeNull();
   });
 
-  it("mounts the editor on first open and keeps it mounted across close and reopen", () => {
+  it("shows the disabled notice on open without mounting the code editor across close and reopen", () => {
     renderExecuteCode();
 
     setOpen(true);
-    expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
-    expect(screen.getByText("Execute Custom Code")).toBeInTheDocument();
-    expect(monaco.mounts).toBe(1);
+    expect(screen.getByTestId("execute-code-disabled")).toBeInTheDocument();
+    expect(screen.queryByTestId("monaco-editor")).toBeNull();
+    expect(monaco.mounts).toBe(0);
 
-    // Closing hides the drawer but keeps the form, so a draft is not lost.
     setOpen(false);
-    expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
-    expect(monaco.mounts).toBe(1);
+    expect(screen.queryByTestId("monaco-editor")).toBeNull();
+    expect(monaco.mounts).toBe(0);
 
     setOpen(true);
-    expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
-    expect(monaco.mounts).toBe(1);
+    expect(screen.getByTestId("execute-code-disabled")).toBeInTheDocument();
+    expect(screen.queryByTestId("monaco-editor")).toBeNull();
+    expect(monaco.mounts).toBe(0);
   });
 });

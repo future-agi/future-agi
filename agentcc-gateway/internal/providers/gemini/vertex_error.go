@@ -29,6 +29,32 @@ func vertexRefusalStatus(status int) bool {
 // access token or a configured Authorization header), either an HTTP or a
 // mapped 401/403 calls for a gateway-owned message. The mapped status still
 // determines the public error code, including for mid-stream events.
+// ShouldWithholdStreamError reports whether a mid-stream SSE error event from a
+// Vertex provider should be replaced with a fixed gateway error rather than
+// relaying upstream text (for example 401/403 refusals, oversized envelopes, or
+// events echoing the active bearer token).
+func (p *Provider) ShouldWithholdStreamError(data []byte) bool {
+	if !p.vertexAI {
+		return false
+	}
+	if len(data) > maxVertexErrorInspectionBytes {
+		return true
+	}
+	effectiveStatus := effectiveGeminiErrorStatus(http.StatusBadGateway, data)
+	if vertexRefusalStatus(effectiveStatus) {
+		if effectiveStatus == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(p.tokenProvider.Token())
+		}
+		return true
+	}
+	if p.tokenProvider != nil {
+		if tok := strings.TrimSpace(p.tokenProvider.Token()); tok != "" && errorBodyEchoesSecret(data, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Provider) shouldWithholdError(status int, body []byte, sentSecret string) bool {
 	if strings.TrimSpace(sentSecret) == "" {
 		return false

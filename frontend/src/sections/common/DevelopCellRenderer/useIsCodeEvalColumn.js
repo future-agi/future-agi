@@ -11,7 +11,9 @@ const isEvalListQuery = (queryKey) =>
 // cached saved-evals lists. The cache stores the raw axios response, so both
 // that shape and a select-transformed one are accepted.
 export const isCodeEvalSource = (queryClient, sourceId) => {
-  if (!sourceId) return false;
+  if (!sourceId || typeof queryClient?.getQueriesData !== "function") {
+    return false;
+  }
   const queries = queryClient.getQueriesData({ queryKey: EVAL_LIST_PREFIX });
   for (const [, raw] of queries) {
     const evals =
@@ -35,10 +37,12 @@ export const isCodeEvalSource = (queryClient, sourceId) => {
 export const useIsCodeEvalColumn = (sourceId) => {
   const queryClient = useQueryClient();
   const subscribe = useCallback(
-    (onChange) =>
-      queryClient.getQueryCache().subscribe((event) => {
+    (onChange) => {
+      if (typeof queryClient?.getQueryCache !== "function") return () => {};
+      return queryClient.getQueryCache().subscribe((event) => {
         if (isEvalListQuery(event?.query?.queryKey)) onChange();
-      }),
+      });
+    },
     [queryClient],
   );
   const getSnapshot = useCallback(

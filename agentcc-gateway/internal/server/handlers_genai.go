@@ -635,7 +635,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if len(ev.Raw) > 0 {
 			upstreamErr := genaiUpstreamStreamError(ev.Raw, providerSecrets...)
 			if upstreamErr != nil {
-				ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+				if gemProv, ok := gp.(*geminiprov.Provider); ok && gemProv.ShouldWithholdStreamError(ev.Data()) {
+					withheld := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream reported an error in the stream")
+					withheld.ProviderRejected = true
+					withheld.UpstreamStatus = upstreamErr.UpstreamStatus
+					upstreamErr = withheld
+					ev.Raw = genaifmt.StreamErrorEvent(withheld)
+				} else {
+					ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+				}
 			} else {
 				// Error text in a shape the check above does not know, and
 				// bytes that are not SSE framing, are relayed as sent too,
