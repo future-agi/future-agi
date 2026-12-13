@@ -158,7 +158,8 @@ When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uni
 #### Bootstrap a rollout operator without SQL or `manage.py shell`
 
 Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
-`manage.py shell` is refused by design. Use the management commands
+`manage.py shell` is refused, except for the self-hosted break-glass recovery
+shell described below. Use the management commands
 `create_user` (records an audit entry with the OS invoker for `--staff`/`--superuser` grants)
 and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
 
