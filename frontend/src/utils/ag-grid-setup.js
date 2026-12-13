@@ -33,11 +33,16 @@ const enterpriseModules = [
   CellSelectionModule,
 ];
 
-// Only register AG Grid Enterprise modules when a license key is configured.
-// OSS/self-hosted builds without a key run in pure Community mode, avoiding
-// spurious console license banners and trial watermarks on non-localhost origins.
+// Register Enterprise modules unless Community-only mode is explicitly requested
+// via VITE_AG_GRID_COMMUNITY_ONLY=true (the 36 serverSide rowModelType grids
+// require ServerSideRowModelModule to avoid AG Grid error #200 until migrated).
+const communityOnly =
+  (typeof window !== "undefined" &&
+    window._env_?.VITE_AG_GRID_COMMUNITY_ONLY === "true") ||
+  import.meta.env?.VITE_AG_GRID_COMMUNITY_ONLY === "true";
+
 ModuleRegistry.registerModules(
-  AG_GRID_LICENSE_KEY
+  !communityOnly || AG_GRID_LICENSE_KEY
     ? [AllCommunityModule, ...enterpriseModules]
     : [AllCommunityModule],
 );

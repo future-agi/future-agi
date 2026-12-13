@@ -1058,3 +1058,48 @@ class TestSkillListView:
         # URL import can seed built-in skills on first request; only assert
         # that this rejected request did not create its unique skill.
         assert not Skill.objects.filter(name=skill_name).exists()
+
+
+def test_message_serializer_mints_fresh_signed_download_url_for_history_files(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from ee.falcon_ai.models import FalconFile
+    from ee.falcon_ai.serializers import MessageSerializer
+
+    fake_file = SimpleNamespace(id="file-uuid-1", organization_id="org-uuid-1")
+    fake_msg = SimpleNamespace(
+        id="msg-1",
+        conversation_id="conv-1",
+        role="user",
+        content="See attached",
+        thoughts=None,
+        tool_calls=[],
+        completion_card=None,
+        files=[
+            {
+                "id": "file-uuid-1",
+                "name": "notes.txt",
+                "size": 12,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/falcon-ai/org/id/notes.txt?X-Amz-Signature=stale",
+            }
+        ],
+        feedback=None,
+        input_tokens=0,
+        output_tokens=0,
+        model_used="",
+        latency_ms=0,
+        created_at=None,
+        updated_at=None,
+    )
+
+    with patch.object(FalconFile.objects, "filter", return_value=[fake_file]):
+        data = MessageSerializer(fake_msg).data
+
+    assert len(data["files"]) == 1
+    rewritten_url = data["files"][0]["url"]
+    assert rewritten_url.startswith("/falcon-ai/files/download/")
+    assert "X-Amz-Signature" not in rewritten_url
