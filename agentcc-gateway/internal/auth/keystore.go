@@ -549,9 +549,6 @@ func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []strin
 }
 
 func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
-	if ks.controlPlane && !personMetadata(metadata) {
-		return nil, ""
-	}
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
 	for name, value := range metadata {
@@ -564,6 +561,13 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
+
+	// In control-plane mode, require org_id and user_id unless the store has
+	// applied a pre-733 key list and has not yet latched 733 semantics.
+	// Checked under ks.mu so a concurrent 733 sync cannot race with Create.
+	if ks.controlPlane && (!ks.pre733 || ks.latched733) && !personMetadata(metadata) {
+		return nil, ""
+	}
 
 	id := newKeyID()
 	for ks.byID[id] != nil {
@@ -840,6 +844,26 @@ func (ks *KeyStore) AddCredits(id string, amountUSD float64) (float64, bool) {
 	return newBalance, true
 }
 
+// SetAllowedIPs replaces a key's allowed IP/CIDR list copy-on-write.
+func (ks *KeyStore) SetAllowedIPs(id string, allowedIPs []string) (*APIKey, error) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	key, ok := ks.byID[id]
+	if !ok {
+		return nil, ErrKeyNotFound
+	}
+	if len(allowedIPs) == 0 {
+		key.AllowedIPs = nil
+	} else {
+		cp := make([]string, len(allowedIPs))
+		copy(cp, allowedIPs)
+		key.AllowedIPs = cp
+	}
+	key.UpdatedAt = ks.now()
+	return key, nil
+}
+
 // Count returns the number of keys.
 func (ks *KeyStore) Count() int {
 	ks.mu.RLock()
@@ -859,6 +883,7 @@ type SyncedKey struct {
 	KeyPrefix           string
 	Models              []string
 	Providers           []string
+	AllowedIPs          []string
 	Metadata            map[string]string
 	CreatedAt           *time.Time
 	ExpiresAt           *time.Time
@@ -875,11 +900,12 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 		return SyncedKey{}, errors.New("invalid metadata_enforcement")
 	}
 	key := SyncedKey{
-		ID:        k.ID,
-		KeyHash:   strings.ToLower(k.KeyHash),
-		Models:    k.Models,
-		Providers: k.Providers,
-		Metadata:  k.Metadata,
+		ID:         k.ID,
+		KeyHash:    strings.ToLower(k.KeyHash),
+		Models:     k.Models,
+		Providers:  k.Providers,
+		AllowedIPs: k.AllowedIps,
+		Metadata:   k.Metadata,
 	}
 	if k.MetadataEnforcement != nil {
 		key.MetadataEnforcement = *k.MetadataEnforcement
@@ -940,6 +966,7 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		Source:              "sync",
 		AllowedModels:       sk.Models,
 		AllowedProviders:    sk.Providers,
+		AllowedIPs:          sk.AllowedIPs,
 		Metadata:            withoutNotPlatformSetMetadata(sk.Metadata),
 		MetadataEnforcement: metadataEnforcementOrOff(sk.MetadataEnforcement),
 		ExpiresAt:           sk.ExpiresAt,

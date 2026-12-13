@@ -45,10 +45,11 @@ def _finite(value):
 def get_threshold_preview(monitor, *, now=None, deadline=None):
     """Return metric values, effective thresholds and fires without persisting.
 
-    Common static metrics use one grouped query. Rolling daily metrics and
-    historical bands use the same aggregate queries as the evaluator, with at
-    most two reads per bucket and a single shared request deadline. A timeout
-    fails the entire preview rather than returning a misleading partial count.
+    Common static metrics and aligned rolling daily metrics use one grouped
+    query. Non-aligned rolling daily frequencies and historical bands use the
+    same aggregate queries as the evaluator under a single shared request
+    deadline. A timeout fails the entire preview rather than returning a
+    misleading partial count.
     """
     deadline = deadline or start_monitor_graph_deadline()
     now = now or timezone.now()
@@ -124,20 +125,64 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
             MonitorMetricTypeChoices.DAILY_COST,
         )
         if daily:
-            rows = []
-            for index in range(count):
-                timestamp = start + timedelta(seconds=index * seconds)
-                bucket_end = timestamp + timedelta(seconds=seconds)
-                metric_start = bucket_end - timedelta(days=1)
-                if metric_start < read_start:
-                    continue
-                data = execute(
-                    builder.build_metric_value_query(
-                        monitor.metric_type, metric_start, bucket_end
+            first_timestamp = next(
+                (
+                    start + timedelta(seconds=index * seconds)
+                    for index in range(count)
+                    if start
+                    + timedelta(seconds=(index + 1) * seconds)
+                    - timedelta(days=1)
+                    >= read_start
+                ),
+                None,
+            )
+            build_rolling_daily = getattr(
+                builder, "build_rolling_daily_time_series_query", None
+            )
+            supports_rolling = getattr(
+                builder, "supports_rolling_daily_frequency", None
+            )
+            can_use_rolling = (
+                first_timestamp is not None
+                and callable(build_rolling_daily)
+                and (
+                    bool(supports_rolling(seconds))
+                    if callable(supports_rolling)
+                    else seconds % 3600 == 0 or 86400 % seconds == 0
+                )
+            )
+            if first_timestamp is None:
+                rows = []
+            elif can_use_rolling and callable(build_rolling_daily):
+                scan_start = (
+                    first_timestamp + timedelta(seconds=seconds) - timedelta(days=1)
+                )
+                rows = execute(
+                    build_rolling_daily(
+                        monitor.metric_type,
+                        scan_start,
+                        end,
+                        first_bucket_start=first_timestamp,
+                        frequency_seconds=seconds,
                     )
                 )
-                if data:
-                    rows.append({"timestamp": timestamp, "value": data[0].get("value")})
+            else:
+                rows = []
+                for index in range(count):
+                    timestamp = start + timedelta(seconds=index * seconds)
+                    bucket_end = timestamp + timedelta(seconds=seconds)
+                    metric_start = bucket_end - timedelta(days=1)
+                    if metric_start < read_start:
+                        continue
+                    data = execute(
+                        builder.build_metric_value_query(
+                            monitor.metric_type, metric_start, bucket_end
+                        )
+                    )
+                    if data:
+                        rows.append(
+                            {"timestamp": timestamp, "value": data[0].get("value")}
+                        )
         else:
             rows = execute(
                 builder.build_time_series_query(
@@ -204,17 +249,20 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                             history_end,
                             interval_kind=get_interval_kind(monitor),
                         )
-                    else:
-                        periods = (
-                            baseline_periods(monitor, history_end - history_start)
-                            if baseline_periods is not None
-                            else None
-                        )
-                        query = builder.build_historical_stats_query(
+                    elif baseline_periods is not None:
+                        periods = baseline_periods(monitor, history_end - history_start)
+                        query = cast(Any, builder).build_historical_stats_query(
                             monitor.metric_type,
                             history_start,
                             history_end,
                             periods=periods,
+                        )
+                    else:
+                        query = builder.build_historical_stats_query(
+                            monitor.metric_type,
+                            history_start,
+                            history_end,
+                            interval_kind=get_interval_kind(monitor),
                         )
                     stats = execute(query)
                     mean = stats[0].get("mean") if stats else None

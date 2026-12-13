@@ -1,5 +1,6 @@
 """Shared helpers for MCP usage tracking (used by both transport.py and mcp_app.py)."""
 
+import hashlib
 import json
 import uuid
 
@@ -160,6 +161,14 @@ class _UUIDEncoder(json.JSONEncoder):
 
 REDACTED = "[Filtered]"
 
+# The tool-argument check in the executor starts its error text with this.
+ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
+# Tools whose ``files`` argument carries whole file texts.
+FILE_TEXT_TOOLS = frozenset({"publish_skill"})
+# Argument names such a tool does not define are never stored, only counted
+# under this key: a name can itself be text or a key.
+FILTERED_NAMES_KEY = "[Filtered names]"
+
 
 def _param_name(key: object) -> str:
     return str(key).lower().replace("-", "_")
@@ -245,6 +254,131 @@ def _sanitize_params(params):
     return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
 
 
+def _file_text_tool_keys(tool_name: str) -> frozenset[str]:
+    """The tool's own non-file argument names, from its input schema."""
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return frozenset()
+    properties = tool.input_schema.get("properties") or {}
+    return frozenset(name for name in properties if name != "files")
+
+
+def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
+    """Whether a value is valid for the tool's own schema of that argument."""
+    from jsonschema import Draft7Validator
+    from jsonschema.exceptions import SchemaError
+    from referencing.exceptions import Unresolvable
+
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return False
+    schema = tool.input_schema
+    prop = (schema.get("properties") or {}).get(key)
+    if not isinstance(prop, dict):
+        return False
+    single = {
+        "type": "object",
+        "properties": {key: prop},
+        "definitions": schema.get("definitions", {}),
+    }
+    try:
+        # check_schema turns a malformed keyword into SchemaError before any
+        # value is evaluated; a dangling $ref is Unresolvable during validation.
+        Draft7Validator.check_schema(single)
+        valid = Draft7Validator(single).is_valid({key: value})
+    except (SchemaError, Unresolvable):
+        # A schema that cannot be evaluated accepts nothing.
+        return False
+    if not valid:
+        return False
+    # Format keywords are not enforced by the validator, so check uuids here.
+    return prop.get("format") != "uuid" or _is_uuid_string(value)
+
+
+def _without_secrets(text: str) -> str:
+    """The text with each match of the skills checker's secret patterns redacted.
+
+    Only known token shapes are caught: the checker also redacts secrets it found
+    elsewhere in the files, which this does not see.
+    """
+    from model_hub.services.skills_hub.checks import _redact
+
+    return _redact(text)
+
+
+def _file_summary(item: object) -> object:
+    """A file argument reduced to its path, size and sha256.
+
+    Only a path the skills API accepts is kept, with known token shapes in it
+    redacted.
+    """
+    from model_hub.services.skills_hub.checks import path_is_valid
+
+    if not isinstance(item, dict):
+        return REDACTED
+    path = item.get("path")
+    if isinstance(path, str) and path_is_valid(path):
+        path = _without_secrets(path)
+    else:
+        path = REDACTED
+    summary: dict[str, object] = {"path": path}
+    content = item.get("content")
+    if isinstance(content, str):
+        data = content.encode("utf-8", "surrogatepass")
+        summary["size_bytes"] = len(data)
+        summary["sha256"] = hashlib.sha256(data).hexdigest()
+    return summary
+
+
+def _file_summaries(files: object) -> object:
+    """A summary of each file, for at most as many files as one publish may
+    carry; past that, one REDACTED entry stands for the rest."""
+    from model_hub.services.skills_hub.limits import MAX_FILES
+
+    if not isinstance(files, list):
+        return REDACTED
+    summaries = [_file_summary(item) for item in files[:MAX_FILES]]
+    if len(files) > MAX_FILES:
+        summaries.append(REDACTED)
+    return summaries
+
+
+def _keep_file_digests_only(tool_name: str, params: object) -> object:
+    """Drop the text of the files a publishing tool was called with.
+
+    The usage record is an audit log, not a copy of the skill. Text that a
+    secret warning flagged would otherwise be stored verbatim. Dry runs send the
+    same files, so they are covered too. Neither transport validates the
+    arguments before recording, so only the tool's own argument names keep
+    their values, and only when the value fits that argument's schema (``note``
+    is free text, kept as sent within its schema's length); any other value is
+    stored as REDACTED. A name the tool does not define is not stored at all,
+    only counted under FILTERED_NAMES_KEY. Each file keeps its path (only a
+    valid one, and redacted, as in _file_summary), size and sha256.
+    """
+    if tool_name not in FILE_TEXT_TOOLS:
+        return params
+    if not isinstance(params, dict):
+        return params if not params else REDACTED
+    allowed = _file_text_tool_keys(tool_name)
+    kept: dict[object, object] = {}
+    filtered_names = 0
+    for key, value in params.items():
+        if key == "files":
+            kept[key] = _file_summaries(value)
+        elif key in allowed:
+            kept[key] = value if _schema_accepts(tool_name, key, value) else REDACTED
+        else:
+            filtered_names += 1
+    if filtered_names:
+        kept[FILTERED_NAMES_KEY] = filtered_names
+    return kept
+
+
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):
     """Record a tool call in MCPUsageRecord."""
     sanitized = _sanitize_params(params)
@@ -256,6 +390,13 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_msg = (
             "Tool call failed; credential-bearing details omitted from audit log."
         )
+    elif (
+        error_msg
+        and tool_name in FILE_TEXT_TOOLS
+        and error_msg.startswith(ARGUMENT_ERROR_PREFIX)
+    ):
+        # Argument validation quotes the offending value, here a file's text.
+        error_msg = "Tool call failed; invalid arguments omitted from audit log."
     record = MCPUsageRecord.objects.create(
         session=session,
         organization=session.organization,
@@ -263,39 +404,55 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         user=session.user,
         tool_name=tool_name,
         tool_group=tool_group,
-        request_params=sanitized,
+        request_params=_keep_file_digests_only(tool_name, sanitized),
         response_status=status,
         error_message=error_msg,
         latency_ms=latency_ms,
     )
     org_id = getattr(session, "organization_id", None)
-    if org_id:
-        try:
-            from uuid import NAMESPACE_URL, uuid5
+    status_norm = str(status or "").strip().lower()
+    is_success_call = (not error_msg) and status_norm in ("success", "ok", "completed")
+    if org_id and is_success_call:
+        record_id = record.id
+        workspace_id = str(getattr(session, "workspace_id", "") or "")
 
-            from ee.usage.schemas.event_types import V2BillingEventType
-            from ee.usage.schemas.events import UsageEvent
-            from ee.usage.services.emitter import emit
+        def _emit_after_commit():
+            try:
+                from uuid import NAMESPACE_URL, uuid5
 
-            emit(
-                UsageEvent(
-                    event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record.id}")),
-                    org_id=str(org_id),
-                    event_type=V2BillingEventType.MCP_BYO_CALLS.value,
-                    amount=1,
-                    properties={
-                        "source": "mcp_server",
-                        "tool_name": str(tool_name or ""),
-                        "tool_group": str(tool_group or ""),
-                        "workspace_id": str(getattr(session, "workspace_id", "") or ""),
-                        "status": str(status or ""),
-                    },
+                from ee.usage.schemas.event_types import V2BillingEventType
+                from ee.usage.schemas.events import UsageEvent
+                from ee.usage.services.emitter import emit
+
+                emit(
+                    UsageEvent(
+                        event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record_id}")),
+                        org_id=str(org_id),
+                        event_type=V2BillingEventType.MCP_BYO_CALLS.value,
+                        amount=1,
+                        properties={
+                            "source": "mcp_server",
+                            "tool_name": str(tool_name or ""),
+                            "tool_group": str(tool_group or ""),
+                            "workspace_id": workspace_id,
+                            "status": str(status or ""),
+                        },
+                    )
                 )
-            )
-        except ImportError:
-            pass
-        except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
-            logger.debug("mcp_usage_event_emit_failed", exc_info=True)
+            except ImportError:
+                pass
+            except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
+                logger.debug("mcp_usage_event_emit_failed", exc_info=True)
+
+        try:
+            from django.db import transaction
+
+            if transaction.get_connection().in_atomic_block:
+                transaction.on_commit(_emit_after_commit)
+            else:
+                _emit_after_commit()
+        except Exception:  # noqa: BLE001 - never emit pre-commit when DB state is uncertain
+            logger.debug("mcp_usage_event_schedule_failed", exc_info=True)
 
 
 def update_session_counters(session, is_error: bool):

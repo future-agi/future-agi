@@ -30,6 +30,7 @@ from typing import Any
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
+from django.db.models import Q
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -168,25 +169,25 @@ def reconcile_datasets(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         null_fixed += qs.filter(column_config__isnull=True).update(column_config={})
         null_fixed += qs.filter(eval_reasons__isnull=True).update(eval_reasons=[])
 
-    chunk: list[tuple[Any, list[Any], list[uuid.UUID]]] = []
-    for dataset in (
-        qs.exclude(column_order=[])
-        .only("id", "column_order")
-        .iterator(chunk_size=BATCH_SIZE)
-    ):
-        raw_order = list(dataset.column_order or [])
-        valid_uuids: list[uuid.UUID] = []
-        for entry in raw_order:
-            try:
-                valid_uuids.append(uuid.UUID(str(entry)))
-            except (ValueError, TypeError):
-                continue
-        chunk.append((dataset.pk, raw_order, valid_uuids))
-        if len(chunk) >= BATCH_SIZE:
-            order_pruned += _prune_dataset_column_order_chunk(qs, chunk, using=using)
-            chunk.clear()
-
-    if chunk:
+    last_pk: Any = None
+    while True:
+        page_qs = qs.exclude(column_order=[]).only("id", "column_order").order_by("pk")
+        if last_pk is not None:
+            page_qs = page_qs.filter(pk__gt=last_pk)
+        batch = list(page_qs[:BATCH_SIZE])
+        if not batch:
+            break
+        last_pk = batch[-1].pk
+        chunk: list[tuple[Any, list[Any], list[uuid.UUID]]] = []
+        for dataset in batch:
+            raw_order = list(dataset.column_order or [])
+            valid_uuids: list[uuid.UUID] = []
+            for entry in raw_order:
+                try:
+                    valid_uuids.append(uuid.UUID(str(entry)))
+                except (ValueError, TypeError):
+                    continue
+            chunk.append((dataset.pk, raw_order, valid_uuids))
         order_pruned += _prune_dataset_column_order_chunk(qs, chunk, using=using)
 
     return {"null_json_normalized": null_fixed, "column_order_pruned": order_pruned}
@@ -224,23 +225,39 @@ def reconcile_evals(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     if not hasattr(EvalTemplate, "eval_type"):
         return {"eval_templates_normalized": 0}
 
-    candidates = qs.filter(eval_type__in=["", None]).only(
-        "id", "config", "eval_type", "eval_tags"
-    )
-    for tpl in candidates.iterator(chunk_size=BATCH_SIZE):
-        cfg = tpl.config if isinstance(tpl.config, dict) else {}
-        type_id = str(cfg.get("eval_type_id") or "").strip()
-        tags = {str(tag).lower() for tag in (tpl.eval_tags or []) if tag}
-        if tags & _AGENT_EVAL_TAGS or type_id in _AGENT_EVAL_TYPE_IDS:
-            inferred = "agent"
-        elif type_id in _CODE_EVAL_TYPE_IDS:
-            inferred = "code"
-        else:
-            inferred = "llm"
+    blank_eval_type_q = Q(eval_type="") | Q(eval_type__isnull=True)
+    last_pk: Any = None
+    while True:
+        page_qs = (
+            qs.filter(blank_eval_type_q)
+            .only("id", "config", "eval_type", "eval_tags")
+            .order_by("pk")
+        )
+        if last_pk is not None:
+            page_qs = page_qs.filter(pk__gt=last_pk)
+        batch = list(page_qs[:BATCH_SIZE])
+        if not batch:
+            break
+        last_pk = batch[-1].pk
+        grouped_pks: dict[str, list[Any]] = {}
+        for tpl in batch:
+            cfg = tpl.config if isinstance(tpl.config, dict) else {}
+            type_id = str(cfg.get("eval_type_id") or "").strip()
+            tags = {str(tag).lower() for tag in (tpl.eval_tags or []) if tag}
+            if tags & _AGENT_EVAL_TAGS or type_id in _AGENT_EVAL_TYPE_IDS:
+                inferred = "agent"
+            elif type_id in _CODE_EVAL_TYPE_IDS:
+                inferred = "code"
+            else:
+                inferred = "llm"
+            grouped_pks.setdefault(inferred, []).append(tpl.pk)
         with transaction.atomic(using=using):
-            updated += qs.filter(pk=tpl.pk, eval_type__in=["", None]).update(
-                eval_type=inferred
-            )
+            for inferred, pks in grouped_pks.items():
+                updated += (
+                    qs.filter(pk__in=pks)
+                    .filter(blank_eval_type_q)
+                    .update(eval_type=inferred)
+                )
 
     return {"eval_templates_normalized": updated}
 
@@ -302,65 +319,76 @@ def reconcile_monitor_delivery_credentials(
     conn = connections[using]
     tbl_ident = sql.Identifier(UserAlertMonitor._meta.db_table)
     pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
-    with conn.cursor() as cursor:
-        cursor.execute(
-            sql.SQL(
-                "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
-            ).format(pk=pk_ident, tbl=tbl_ident)
-        )
-        raw_rows = cursor.fetchall()
-
-    pending: list[tuple[Any, dict[str, str]]] = []
-    for pk, slack_raw, webhook_raw in raw_rows:
-        updates: dict[str, str] = {}
-        if (
-            isinstance(slack_raw, str)
-            and slack_raw
-            and not slack_raw.startswith(resolved_prefix)
-        ):
-            updates["slack_webhook_url"] = slack_raw
-        if (
-            isinstance(webhook_raw, str)
-            and webhook_raw
-            and not webhook_raw.startswith(resolved_prefix)
-        ):
-            updates["webhook_url"] = webhook_raw
-        if updates:
-            pending.append((pk, updates))
-
-    if not pending:
-        return {"monitor_rows_encrypted": 0, "status": "clean"}
-
-    if encrypt_fn is None and _is_ephemeral_integration_key():
-        return {
-            "monitor_rows_encrypted": 0,
-            "pending_plaintext_rows": len(pending),
-            "status": "skipped_ephemeral_key",
-        }
-
+    ephemeral_key = encrypt_fn is None and _is_ephemeral_integration_key()
+    pending_count = 0
     encrypted_rows = 0
-    for idx in range(0, len(pending), BATCH_SIZE):
-        chunk = pending[idx : idx + BATCH_SIZE]
+    last_pk: Any = None
+
+    while True:
+        with conn.cursor() as cursor:
+            if last_pk is None:
+                cursor.execute(
+                    sql.SQL(
+                        "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
+                        "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL "
+                        "ORDER BY {pk} LIMIT %s"
+                    ).format(pk=pk_ident, tbl=tbl_ident),
+                    [BATCH_SIZE],
+                )
+            else:
+                cursor.execute(
+                    sql.SQL(
+                        "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
+                        "WHERE {pk} > %s AND (slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL) "
+                        "ORDER BY {pk} LIMIT %s"
+                    ).format(pk=pk_ident, tbl=tbl_ident),
+                    [last_pk, BATCH_SIZE],
+                )
+            raw_rows = cursor.fetchall()
+
+        if not raw_rows:
+            break
+        last_pk = raw_rows[-1][0]
+
+        batch_pks: list[Any] = []
+        for pk, slack_raw, webhook_raw in raw_rows:
+            needs_enc = (
+                isinstance(slack_raw, str)
+                and bool(slack_raw)
+                and not slack_raw.startswith(resolved_prefix)
+            ) or (
+                isinstance(webhook_raw, str)
+                and bool(webhook_raw)
+                and not webhook_raw.startswith(resolved_prefix)
+            )
+            if needs_enc:
+                batch_pks.append(pk)
+
+        if not batch_pks:
+            continue
+
+        pending_count += len(batch_pks)
+        if ephemeral_key:
+            continue
+
         with transaction.atomic(using=using):
-            pks = [pk for pk, _ in chunk]
             with conn.cursor() as cursor:
                 cursor.execute(
                     sql.SQL(
                         "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                        "WHERE {pk} = ANY(%s) FOR UPDATE"
+                        "WHERE {pk} = ANY(%s) ORDER BY {pk} FOR UPDATE"
                     ).format(pk=pk_ident, tbl=tbl_ident),
-                    [pks],
+                    [batch_pks],
                 )
                 locked = {
                     r[0]: {"slack_webhook_url": r[1], "webhook_url": r[2]}
                     for r in cursor.fetchall()
                 }
-            for pk, _ in chunk:
+            for pk in batch_pks:
                 row = locked.get(pk)
                 if row is None:
                     continue
-                updates = {}
+                updates: dict[str, str] = {}
                 for field in ("slack_webhook_url", "webhook_url"):
                     val = row.get(field)
                     if (
@@ -372,6 +400,16 @@ def reconcile_monitor_delivery_credentials(
                 if updates:
                     qs.filter(pk=pk).update(**updates)
                     encrypted_rows += 1
+
+    if pending_count == 0:
+        return {"monitor_rows_encrypted": 0, "status": "clean"}
+
+    if ephemeral_key:
+        return {
+            "monitor_rows_encrypted": 0,
+            "pending_plaintext_rows": pending_count,
+            "status": "skipped_ephemeral_key",
+        }
 
     return {"monitor_rows_encrypted": encrypted_rows, "status": "encrypted"}
 

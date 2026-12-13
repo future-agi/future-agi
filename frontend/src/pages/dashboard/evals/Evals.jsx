@@ -86,7 +86,7 @@ const Evals = () => {
         PaperProps={{
           "data-testid": "evaluation-detail-drawer",
           sx: (theme) => ({
-            width: { xs: "100vw", md: "min(1120px, 88vw)" },
+            width: { xs: "100vw", md: 960 },
             maxWidth: "100vw",
             height: "100vh",
             borderRadius: "0px !important",

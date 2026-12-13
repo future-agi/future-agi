@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -20,6 +21,7 @@ type StreamGuardrailChecker struct {
 	requestPolicy policy.RequestPolicy
 	request       *models.ChatCompletionRequest
 	metadata      map[string]string
+	callerKeys    []string
 	checkInterval int    // chars between checks (0 = only check at end)
 	failureAction string // "stop" or "disclaimer"
 	accumulated   strings.Builder
@@ -60,6 +62,14 @@ func NewStreamChecker(
 		failureAction: action,
 		arguments:     newArgumentsCacheFor(request),
 	}
+}
+
+// WithCallerMetadataKeys records which metadata entries the caller sent as its
+// own dimensions (models.RequestContext.CustomMetadataKeys), for checks that
+// send metadata out of the gateway. It keeps its own copy of keys.
+func (sc *StreamGuardrailChecker) WithCallerMetadataKeys(keys []string) *StreamGuardrailChecker {
+	sc.callerKeys = slices.Clone(keys)
+	return sc
 }
 
 // StreamCheckResult indicates the outcome of processing a chunk.
@@ -148,6 +158,7 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 		},
 		Metadata: sc.metadata,
 	}
+	input.CallerMetadataKeys = sc.callerKeys
 
 	result := sc.engine.RunPost(withCache(ctx, sc.arguments), input, sc.rulePolicy, sc.requestPolicy)
 	if !result.Blocked {

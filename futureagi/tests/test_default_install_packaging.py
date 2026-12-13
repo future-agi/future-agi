@@ -8,15 +8,17 @@ fallback runner is the exception: it runs real (tiny) subprocesses."""
 from __future__ import annotations
 
 import configparser
-import contextlib
 import ctypes
 import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -238,7 +240,9 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    assert "chmod 700 /data " in start
+    # prepare_object_store_dirs, called with /data: 0700 without `objects`.
+    assert "prepare_object_store_dirs /data\n" in start
+    assert 'chmod 700 "$data" "${dirs[@]}"' in start
     assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
     assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
     assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
@@ -1161,72 +1165,6 @@ def _landlock_abi() -> int:
     return libc.syscall(ctypes.c_long(444), None, ctypes.c_long(0), ctypes.c_long(1))
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie is dead for our purposes.
-    try:
-        with open(f"/proc/{pid}/stat") as stat:
-            return stat.read().split(")")[-1].split()[0] != "Z"
-    except OSError:
-        return True
-
-
-# SIGKILL is sent at once, but a killed process can take seconds to be torn
-# down on a busy shared runner.
-KILLED_PROCESS_EXIT_SECONDS = 60
-
-# The run's child sleeps far longer than the wait above, so only a kill can
-# end it inside that wait; a child that exits on its own proves nothing.
-CHILD_SLEEP_SECONDS = 10 * KILLED_PROCESS_EXIT_SECONDS
-CHILD_SLEEP = f"time.sleep({CHILD_SLEEP_SECONDS})"
-SLEEPING_CHILD = (
-    "    child = subprocess.Popen("
-    f"[sys.executable, '-c', 'import time; {CHILD_SLEEP}'])\n"
-)
-
-
-def _wait_until_gone(pid: int) -> bool:
-    """True once ``pid`` has exited (or is a zombie), polled for up to a minute."""
-    deadline = time.monotonic() + KILLED_PROCESS_EXIT_SECONDS
-    while _alive(pid):
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.1)
-    return True
-
-
-def _is_sleeping_child(pid: int) -> bool:
-    """Whether ``pid`` is still alive and still the run's sleeping child, not a
-    reused pid. Without /proc (macOS) a live pid is taken to be the child."""
-    if not _alive(pid):
-        return False
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
-            return CHILD_SLEEP.encode() in cmdline.read()
-    except OSError:
-        return True
-
-
-@pytest.fixture()
-def child_pid_file(tmp_path):
-    """Where the run writes its child's pid. A child still alive when the test
-    ends, passed or failed, is killed, so no test leaves it running."""
-    pid_file = tmp_path / "child.pid"
-    yield pid_file
-    try:
-        pid = int(pid_file.read_text())
-    except (OSError, ValueError):
-        return
-    if _is_sleeping_child(pid):
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(pid, signal.SIGKILL)
-
-
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
     code = (
         "import os, resource\n"
@@ -1249,42 +1187,118 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
     assert not os.path.exists(cwd)
 
 
+# The eval starts a child that connects back to the test and waits. Asked
+# after the run, a child that is still running answers; one the run's kill
+# reached never does, and its socket ends when it exits, however long that
+# takes on a busy machine. No clock decides either way.
+_CHILD = (
+    "import os, socket, sys\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.connect(sys.argv[1])\n"
+    "os.write(int(sys.argv[2]), b'1')\n"
+    "s.recv(1)\n"
+    "s.sendall(b'alive')\n"
+)
+
+
+def _eval_starting_a_child(address: str, ready: Path, then: str) -> str:
+    """User code whose evaluate() starts _CHILD, waits until it has connected,
+    creates `ready` and then runs `then`."""
+    return (
+        "import os, subprocess, sys, time\n"
+        "def evaluate(**kwargs):\n"
+        "    r, w = os.pipe()\n"
+        f"    subprocess.Popen([sys.executable, '-c', {_CHILD!r}, {address!r}, str(w)], pass_fds=(w,))\n"
+        "    os.close(w)\n"
+        "    if os.read(r, 1) != b'1':\n"
+        "        raise RuntimeError('the child did not connect')\n"
+        f"    open({str(ready)!r}, 'w').close()\n"
+        f"    {then}\n"
+    )
+
+
+@pytest.fixture()
+def child_listener():
+    # AF_UNIX paths are short (104 bytes on macOS), so not under tmp_path.
+    directory = tempfile.mkdtemp(prefix="fb-", dir="/tmp")
+    address = os.path.join(directory, "s")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(address)
+    listener.listen(1)
+    try:
+        yield address, listener
+    finally:
+        listener.close()
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _child_answers(listener: socket.socket) -> bool:
+    """Whether the eval's child is still running. Its connection was queued
+    before the eval went on, so accept() does not wait."""
+    conn, _ = listener.accept()
+    with conn:
+        try:
+            conn.sendall(b"?")
+        except OSError:
+            return False  # Already gone.
+        try:
+            return conn.recv(16) != b""
+        except ConnectionResetError:
+            return False
+
+
+def _untimed_popen(executor, monkeypatch, *, time_out_once_ready: Path | None):
+    """Take the clock out of the run: wait(timeout=...) never times out on a
+    slow machine. With `time_out_once_ready` it times out exactly once that
+    file exists, so the timeout path runs after the eval's child is up."""
+    started = []
+
+    class Untimed(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
+            if time_out_once_ready is None:
+                return super().wait()
+            while not time_out_once_ready.exists():
+                if self.poll() is not None:
+                    return self.returncode
+                time.sleep(0.01)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    monkeypatch.setattr(executor.subprocess, "Popen", Untimed)
+    return started
+
+
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, child_pid_file
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = child_pid_file
-    code = (
-        "import subprocess, sys, time\n"
-        "def evaluate(**kwargs):\n"
-        f"{SLEEPING_CHILD}"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    time.sleep(60)\n"
-    )
-    started = time.monotonic()
+    address, listener = child_listener
+    ready = tmp_path / "ready"
+    started = _untimed_popen(executor, monkeypatch, time_out_once_ready=ready)
+    code = _eval_starting_a_child(address, ready, "time.sleep(60)")
     result = executor._execute_python_fallback(code, {}, 2)
     assert result == {"status": "error", "data": "Timed out (2s)"}
-    assert time.monotonic() - started < 20
-    child = int(pid_file.read_text())
-    assert _wait_until_gone(child), f"process {child} the run started is still alive"
+    # The eval was killed, not left to finish its sleep.
+    [run] = started
+    assert run.returncode == -signal.SIGKILL
+    assert not _child_answers(listener)
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, child_pid_file
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = child_pid_file
-    code = (
-        "import subprocess, sys\n"
-        "def evaluate(**kwargs):\n"
-        f"{SLEEPING_CHILD}"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    return True\n"
-    )
+    address, listener = child_listener
+    _untimed_popen(executor, monkeypatch, time_out_once_ready=None)
+    code = _eval_starting_a_child(address, tmp_path / "ready", "return True")
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
-    child = int(pid_file.read_text())
-    assert _wait_until_gone(child), f"process {child} the run started is still alive"
+    assert not _child_answers(listener)
 
 
 def test_fallback_caps_output(executor) -> None:
@@ -1338,6 +1352,15 @@ def evaluate(ports, **kwargs):
 """
 
 
+def _landlock_alone(executor, monkeypatch) -> None:
+    """Network access on, as these Landlock checks need, and the run's
+    in-process guard left out, so the kernel alone decides what it reaches
+    (the guard would stop the probe's 127.0.0.1 first). Set after loading, so
+    no nftables table is loaded."""
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+
+
 @pytest.mark.skipif(
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
@@ -1348,20 +1371,49 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
+        _landlock_alone(executor, monkeypatch)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "connected EACCES EACCES"
 
 
-def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
-    executor, monkeypatch
+@pytest.mark.skipif(
+    _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
+)
+def test_fallback_connects_to_no_port_with_outbound_access_off(monkeypatch) -> None:
+    """With outbound access off, Landlock gives a run no port, the listed
+    egress ports included."""
+    with _listening() as allowed, _listening() as internal:
+        ports = [allowed.getsockname()[1], internal.getsockname()[1]]
+        monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
+        executor = _load_executor(monkeypatch)
+        monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", False)
+        monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+        result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
+    assert result["status"] == "success", result
+    assert result["data"]["reason"] == "EACCES EACCES EACCES"
+
+
+@pytest.mark.parametrize(
+    ("allow_network", "refusal"),
+    [
+        (False, "Outbound network access is disabled in code evaluation"),
+        (True, "EACCES"),
+    ],
+)
+def test_fallback_refuses_loopback_where_the_kernel_cannot_restrict_it(
+    executor, monkeypatch, allow_network, refusal
 ) -> None:
+    """Without Landlock's TCP rules, the eval script's own network guard
+    refuses connecting to and listening on loopback, whether or not outbound
+    network access is allowed."""
     monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", False)
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow_network)
     with _listening() as internal:
         port = internal.getsockname()[1]
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": [port]}, 10)
     assert result["status"] == "success", result
-    assert result["data"]["reason"] == "connected listened"
+    assert result["data"]["reason"] == f"{refusal} {refusal}"
 
 
 @pytest.mark.parametrize(

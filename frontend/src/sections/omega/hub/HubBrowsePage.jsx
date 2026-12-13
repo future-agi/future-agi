@@ -439,8 +439,16 @@ export default function HubBrowsePage() {
 
   const entries = useHubEntries({ ...params, page_size: PAGE_SIZE });
   const picks = useHubPicks();
-  const starter = useHubEntry(STARTER.publisher, STARTER.name);
   const results = entries.data?.results || [];
+  const hasRegistryEntries =
+    (picks.data || []).length > 0 ||
+    results.length > 0 ||
+    (entries.data?.count || 0) > 0;
+  const starter = useHubEntry(
+    STARTER.publisher,
+    STARTER.name,
+    hasRegistryEntries,
+  );
   const pages = Math.max(1, Math.ceil((entries.data?.count || 0) / PAGE_SIZE));
   const pageNumber = Number(params.page) || 1;
   // False while the list query shows the last answer as a placeholder for

@@ -35,6 +35,12 @@ func NewClientWithEgress(agent *Agent, guard *egress.Dialer) *Client {
 	var httpClient *http.Client
 	if guard != nil {
 		httpClient = guard.HTTPClient(120 * time.Second)
+		// A task may run the whole 120 s before its response starts: only
+		// the client's own timeout bounds it, not the guard's 30 s wait for
+		// response headers.
+		if transport, ok := httpClient.Transport.(*http.Transport); ok {
+			transport.ResponseHeaderTimeout = 0
+		}
 	} else {
 		httpClient = &http.Client{
 			Timeout: 120 * time.Second,
@@ -85,6 +91,10 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		c.agent.healthy.Store(false)
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("http request: %w", refused)
+		}
 		return nil, fmt.Errorf("http request: %w", models.RedactURLError(err))
 	}
 	defer resp.Body.Close()
@@ -136,6 +146,10 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, refused
+		}
 		return nil, models.RedactURLError(err)
 	}
 	defer resp.Body.Close()

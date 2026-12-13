@@ -5,12 +5,15 @@ import json
 import re
 import threading
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from asgiref.sync import async_to_sync
+from channels.db import database_sync_to_async
 from django.db import connections
+from django.utils import timezone
 
 from accounts.models import Workspace
 from accounts.models.organization_membership import OrganizationMembership
@@ -23,7 +26,7 @@ from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.mcp_tools import MCPToolWrapper, load_mcp_tools
 from ee.falcon_ai.models import MCPConnector
-from ee.falcon_ai.oauth_client import _encode_token
+from ee.falcon_ai.oauth_client import _decode_token, _encode_token
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -36,6 +39,12 @@ LIST_URL = "/falcon-ai/mcp-connectors/"
 SERVER_URL = "https://mcp.example.com/mcp"
 MARKER = "marker-kept-in-first-session"
 NOTHING_STORED = "nothing stored in this session"
+NO_LONGER_AVAILABLE = "Tool 'remember' is no longer available"
+TOKEN_URL = "https://auth.example.com/token"
+STORED_ACCESS = "synthetic-stored-access"
+STORED_REFRESH = "synthetic-stored-refresh"
+REFRESHED_ACCESS = "synthetic-refreshed-access"
+REFRESHED_REFRESH = "synthetic-refreshed-refresh"
 # Function names OpenAI and Anthropic accept in tool declarations.
 PROVIDER_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -350,7 +359,7 @@ def scripted_server(monkeypatch):
     return server
 
 
-def _notes_tool(user, workspace):
+def _notes_tool(user, workspace, **fields):
     org = user.organization
     connector = MCPConnector.objects.create(
         organization=org,
@@ -361,6 +370,7 @@ def _notes_tool(user, workspace):
         is_verified=True,
         discovered_tools=TOOLS,
         enabled_tool_names=[],
+        **fields,
     )
     tools = load_mcp_tools(org, workspace)
     tool = next(t for t in tools if t.name == "mcp_notes_remember")
@@ -583,6 +593,236 @@ class TestEveryOutboundAttemptIsChecked:
         assert "no longer available" in result.content
         assert [c[1] for c in scripted_server.calls] == ["tools/call"]
         assert scripted_server.issued == ["session-1"]
+
+
+class OAuthMCPServer(StatefulMCPServer):
+    """The mock MCP server with its authorization server, whose token
+    endpoint answers every refresh with new tokens. Token requests and the
+    Authorization header of each MCP request are recorded."""
+
+    def __init__(self):
+        super().__init__()
+        self.token_requests = []
+        self.authorizations = []
+
+    def handle(self, request):
+        # A token request is form-encoded, so it is told apart by its URL
+        # before any body is read as JSON.
+        if str(request.url) == TOKEN_URL:
+            self.token_requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": REFRESHED_ACCESS,
+                    "refresh_token": REFRESHED_REFRESH,
+                    "expires_in": 3600,
+                },
+            )
+        self.authorizations.append(request.headers.get("authorization"))
+        return super().handle(request)
+
+
+@pytest.fixture
+def oauth_server(monkeypatch):
+    """One process-level session cache, a mock MCP server and its
+    authorization server."""
+    server = OAuthMCPServer()
+    transport = httpx.MockTransport(server.handle)
+    monkeypatch.setattr(MCPConnectorProxy, "_session_cache", {})
+    monkeypatch.setattr(
+        outbound, "client", lambda timeout: httpx.Client(transport=transport)
+    )
+    monkeypatch.setattr(
+        outbound,
+        "async_client",
+        lambda timeout: httpx.AsyncClient(transport=transport),
+    )
+    return server
+
+
+def _due_for_refresh(expires_at=None):
+    """OAuth settings of a connector whose access token is due for a refresh:
+    it expired five minutes ago, unless ``expires_at`` says otherwise."""
+    if expires_at is None:
+        expires_at = timezone.now() - timedelta(minutes=5)
+    return {
+        "auth_type": "oauth",
+        "oauth_server_metadata": {"token_endpoint": TOKEN_URL},
+        "oauth_client_id": "synthetic-client",
+        "oauth_access_token": _encode_token(STORED_ACCESS),
+        "oauth_refresh_token": _encode_token(STORED_REFRESH),
+        "oauth_token_expires_at": expires_at,
+    }
+
+
+def _stored_tokens(connector):
+    """The access and refresh tokens stored for ``connector`` now."""
+    row = MCPConnector.no_workspace_objects.get(pk=connector.pk)
+    return (
+        _decode_token(row.oauth_access_token),
+        _decode_token(row.oauth_refresh_token),
+    )
+
+
+def _wrapper_check(tool, context, use_async):
+    """The pre-send check the tool wrapper hands to the proxy."""
+
+    async def async_check():
+        await database_sync_to_async(tool._check_attempt)(context)
+
+    def sync_check():
+        tool._check_attempt(context)
+
+    return async_check if use_async else sync_check
+
+
+def _counting_check(tool, context, use_async, checks):
+    """The wrapper's pre-send check, recording each run in ``checks``."""
+    check = _wrapper_check(tool, context, use_async)
+
+    async def async_counted():
+        checks.append("check")
+        await check()
+
+    def sync_counted():
+        checks.append("check")
+        check()
+
+    return async_counted if use_async else sync_counted
+
+
+def _proxy_call(tool, connector, context, use_async, before_send=None):
+    """Call the proxy directly, as the wrapper does once its entry check has
+    passed, with ``before_send`` or else the wrapper's own pre-send check."""
+    if before_send is None:
+        before_send = _wrapper_check(tool, context, use_async)
+    proxy = MCPConnectorProxy()
+    args = (connector, "remember", {"value": MARKER})
+    if use_async:
+        return async_to_sync(proxy.execute_tool)(*args, before_send=before_send)
+    return proxy.execute_tool_sync(*args, before_send=before_send)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+class TestTokenRefreshIsChecked:
+    """Refreshing an OAuth token is a request to the provider's token
+    endpoint, so it is checked like every request to the MCP server: a
+    connector the check refuses does not refresh its token either."""
+
+    def _execute(self, tool, use_async):
+        return async_to_sync(tool.async_execute) if use_async else tool.execute
+
+    @pytest.mark.parametrize("change", CHANGES, ids=CHANGE_IDS)
+    def test_a_refused_connector_does_not_refresh(
+        self, user, workspace, oauth_server, use_async, change
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, _, context = _notes_tool(
+                user, workspace, **_due_for_refresh()
+            )
+            change(user, workspace, connector)
+
+            result = _proxy_call(tool, connector, context, use_async)
+
+        # The same answer as a refused request to the MCP server.
+        assert result == {"content": NO_LONGER_AVAILABLE, "is_error": True}
+        assert oauth_server.token_requests == []
+        assert oauth_server.calls == []
+        assert _stored_tokens(connector) == (STORED_ACCESS, STORED_REFRESH)
+
+    @pytest.mark.parametrize(
+        "change",
+        [_deactivate_connector, _leave_organization],
+        ids=["inactive", "left-organization"],
+    )
+    def test_a_change_after_the_entry_check_stops_the_refresh(
+        self, user, workspace, oauth_server, monkeypatch, use_async, change
+    ):
+        org = user.organization
+        entry = []
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, params, context = _notes_tool(
+                user, workspace, **_due_for_refresh()
+            )
+            read_now = tool._connector_for_attempt
+
+            def change_after_the_entry_check(attempt_context):
+                found = read_now(attempt_context)
+                if not entry:
+                    # The wrapper's entry check reads the connector first;
+                    # the change lands right after it.
+                    entry.append(found)
+                    change(user, workspace, connector)
+                return found
+
+            monkeypatch.setattr(
+                tool, "_connector_for_attempt", change_after_the_entry_check
+            )
+
+            result = self._execute(tool, use_async)(params, context)
+
+        assert entry[0][1] is None
+        assert result.is_error
+        assert NO_LONGER_AVAILABLE in result.content
+        assert oauth_server.token_requests == []
+        assert oauth_server.calls == []
+
+    def test_an_allowed_connector_refreshes_as_before(
+        self, user, workspace, oauth_server, use_async
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, params, context = _notes_tool(
+                user, workspace, **_due_for_refresh()
+            )
+
+            result = self._execute(tool, use_async)(params, context)
+
+        assert result.content == "stored"
+        assert len(oauth_server.token_requests) == 1
+        assert oauth_server.calls[-1][1:] == ("tools/call", "remember")
+        assert set(oauth_server.authorizations) == {f"Bearer {REFRESHED_ACCESS}"}
+        assert _stored_tokens(connector) == (REFRESHED_ACCESS, REFRESHED_REFRESH)
+
+    def test_the_check_is_added_only_before_a_refresh(
+        self, user, workspace, oauth_server, use_async
+    ):
+        org = user.organization
+        checks = []
+        not_due = timezone.now() + timedelta(hours=1)
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, _, context = _notes_tool(
+                user, workspace, **_due_for_refresh(expires_at=not_due)
+            )
+            check = _counting_check(tool, context, use_async, checks)
+
+            first = _proxy_call(tool, connector, context, use_async, check)
+            without_refresh = len(checks)
+            checks.clear()
+            expired = timezone.now() - timedelta(minutes=5)
+            MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+                oauth_token_expires_at=expired
+            )
+            connector.oauth_token_expires_at = expired
+
+            second = _proxy_call(tool, connector, context, use_async, check)
+
+        assert first["content"] == "stored"
+        assert second["content"] == "stored"
+        # The refreshed token opens a new session, so both calls send the
+        # same requests; the second adds one check, before its refresh.
+        assert len(checks) == without_refresh + 1
+        assert len(oauth_server.token_requests) == 1
 
 
 @pytest.mark.django_db(transaction=True)

@@ -56,6 +56,26 @@ describe("index.html Studio connect-link intake (OME-1847)", () => {
     expect(window.__omegaConnect).toBeNull();
   });
 
+  it("keeps a //host path on this origin when it strips the connect link", () => {
+    const html = fs.readFileSync(INDEX_HTML_PATH, "utf8");
+    const intake = html.match(
+      /<script data-omega-connect-intake>([\s\S]*?)<\/script>/,
+    )[1];
+    const startOrigin = window.location.origin;
+    window.history.replaceState(
+      null,
+      "",
+      `${startOrigin}//other.example.test/x#connect=http%3A%2F%2F127.0.0.1%3A4190&t=ephemeral-test-tok`,
+    );
+
+    // eslint-disable-next-line no-new-func
+    new Function(intake)();
+
+    expect(window.location.origin).toBe(startOrigin);
+    expect(window.location.pathname).toBe("//other.example.test/x");
+    expect(window.location.href).not.toContain("ephemeral-test-tok");
+  });
+
   it("includes connect and t in ONE_TIME_SECRET_PARAMS", () => {
     expect(ONE_TIME_SECRET_PARAMS.has("t")).toBe(true);
     expect(ONE_TIME_SECRET_PARAMS.has("connect")).toBe(true);

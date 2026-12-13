@@ -150,12 +150,71 @@ def _caller_connector_permissions(
             id=workspace_id,
             organization_id=connector.organization_id,
             is_active=True,
+            deleted=False,
         ).first()
         if live is None or not user.can_access_workspace(live):
             return False, False
         if not user.can_write_to_workspace(live):
             can_write = False
     return True, can_write
+
+
+def _caller_has_connector_access(
+    connector: Any, caller: Any, workspace: Any = None
+) -> bool:
+    """Whether ``caller`` can still use ``connector``'s organization and
+    workspace, and ``workspace`` when given."""
+    can_access, _ = _caller_connector_permissions(connector, caller, workspace)
+    return can_access
+
+
+def check_connector_tool_attempt(
+    connector_id: Any,
+    tool_name: str,
+    caller: Any,
+    workspace: Any = None,
+    organization_id: Any = None,
+    expected_target: tuple[str, str] | None = None,
+) -> str | None:
+    """Return an unavailable message if ``connector_id``, ``tool_name``, or
+    ``caller`` access is no longer valid right now, else ``None``."""
+    from ee.falcon_ai.models import MCPConnector
+
+    qs = MCPConnector.objects.select_related("organization")
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+    if workspace is not None:
+        from model_hub.utils.workspace_scope import workspace_filter
+
+        qs = qs.filter(workspace_filter(workspace, field_name="workspace"))
+    try:
+        connector = qs.get(id=connector_id)
+    except MCPConnector.DoesNotExist:
+        return f"Tool '{tool_name}' is no longer available"
+
+    if (
+        expected_target is not None
+        and (connector.server_url, connector.transport) != expected_target
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    if not (
+        connector.is_active
+        and connector.is_verified
+        and any(
+            schema.get("name") == tool_name
+            for schema in _enabled_tool_schemas(connector)
+        )
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    can_access, can_write = _caller_connector_permissions(connector, caller, workspace)
+    if not can_access or (
+        not can_write and not _tool_name_is_read_only(connector, tool_name)
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    return None
 
 
 class MCPToolWrapper(BaseTool):
@@ -217,6 +276,18 @@ class MCPToolWrapper(BaseTool):
             return True
         return _tool_name_is_read_only(connector, self._remote_tool_name)
 
+    def _connector_for_attempt(self, context: ToolContext):
+        """Return ``(connector, None)`` when the connector, tool, and caller
+        permissions are valid right now, else ``(None, refusal_message)``."""
+        connector = connector_for_execution(
+            self._connector.pk, self._remote_tool_name, context
+        )
+        # A user who cannot write to the connector's or the turn's workspace
+        # may run only tools whose current schema is annotated read-only.
+        if connector is None or not self._caller_has_access(connector, context):
+            return None, f"Tool '{self._remote_tool_name}' is no longer available"
+        return connector, None
+
     def _check_attempt(self, context: ToolContext) -> None:
         """Recheck connector/workspace/background authorization and the caller's
         role for this tool before each attempt."""
@@ -232,15 +303,9 @@ class MCPToolWrapper(BaseTool):
         guard = getattr(context, "background_analysis", None)
         if guard is not None:
             guard.check()
-        connector = connector_for_execution(
-            self._connector.pk, self._remote_tool_name, context
-        )
-        # A user who cannot write to the connector's or the turn's workspace
-        # may run only tools whose current schema is annotated read-only.
-        if connector is None or not self._caller_has_access(connector, context):
-            raise AttemptRefused(
-                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
-            )
+        _, unavailable = self._connector_for_attempt(context)
+        if unavailable is not None:
+            raise AttemptRefused(unavailable)
 
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
@@ -284,17 +349,11 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector = await database_sync_to_async(connector_for_execution)(
-            self._connector.pk, self._remote_tool_name, context
-        )
-        if connector is not None:
-            caller_has_access = database_sync_to_async(self._caller_has_access)
-            if not await caller_has_access(connector, context):
-                connector = None
-        if connector is None:
-            return ToolResult.permission_denied(
-                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
-            )
+        connector, unavailable = await database_sync_to_async(
+            self._connector_for_attempt
+        )(context)
+        if unavailable is not None:
+            return ToolResult.permission_denied(unavailable)
 
         proxy = MCPConnectorProxy()
         guard = getattr(context, "background_analysis", None)
@@ -329,12 +388,10 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector = connector_for_execution(
-            self._connector.pk, self._remote_tool_name, context
-        )
-        if connector is None or not self._caller_has_access(connector, context):
+        connector, unavailable = self._connector_for_attempt(context)
+        if unavailable is not None:
             return {
-                "content": f"Tool '{self._remote_tool_name}' is no longer available in this workspace.",
+                "content": unavailable,
                 "is_error": True,
             }
 

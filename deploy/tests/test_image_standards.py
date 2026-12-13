@@ -1761,7 +1761,7 @@ BUNDLED_BINARIES = (
     "fi-collector",
     "agentcc-gateway",
     "temporal",
-    "minio",
+    "versitygw",
     "redis-server",
     "nginx",
     "supervisord",
@@ -1811,13 +1811,13 @@ class StandaloneVerifyBinaries(unittest.TestCase):
     def test_a_missing_foreign_or_broken_binary_fails(self):
         binaries = dict.fromkeys(BUNDLED_BINARIES, STARTS)
         del binaries["nginx"]
-        binaries["minio"] = elf_header(0xB7)  # aarch64 on an x86_64 host
+        binaries["versitygw"] = elf_header(0xB7)  # aarch64 on an x86_64 host
         binaries["temporal"] = elf_header(0x3E)  # right machine, cannot exec
         code, out = self.run_script(binaries)
         failures = code.splitlines()
         self.assertEqual(len(failures), 3, code)
         self.assertIn("nginx: not on PATH", failures)
-        self.assertIn("minio: built for another architecture", failures)
+        self.assertIn("versitygw: built for another architecture", failures)
         self.assertTrue(any(line.startswith("temporal: ") for line in failures))
         self.assertEqual(out.count("ok  "), len(BUNDLED_BINARIES) - 3)
 
@@ -2753,8 +2753,9 @@ class NginxAccessLog(unittest.TestCase):
         self.assertEqual(len(mapping), 1)
         for page in ("verify", "invitation/accept", "invitation/set-password"):
             self.assertIn(page, mapping[0])
+        self.assertIn("/invite/join/", mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertEqual(mapping[0].count('"$1:token"'), 3)
         self.assertIn("default $uri;", mapping[0])
 
 

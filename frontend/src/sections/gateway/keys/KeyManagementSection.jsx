@@ -1,4 +1,3 @@
-import Alert from "@mui/material/Alert";
 import {
   GATEWAY_AUTHENTICATION_REMEDY,
   getGatewayAuthenticationErrorMessage,
@@ -451,13 +450,11 @@ export default function KeyManagementSection() {
   const { orgLevel, currentOrganizationId, isReady } = useOrganization();
   const parsedOrgLevel =
     orgLevel != null && orgLevel !== "" ? Number(orgLevel) : NaN;
-  const isViewerOnly =
-    Number.isFinite(parsedOrgLevel) && parsedOrgLevel < 2 && !canWrite;
   const canCreate = Boolean(
     isReady &&
       currentOrganizationId &&
       Number.isFinite(parsedOrgLevel) &&
-      parsedOrgLevel >= 2,
+      parsedOrgLevel >= 1,
   );
   const {
     gatewayId,
@@ -969,8 +966,7 @@ export default function KeyManagementSection() {
         <>
           <CreditBalanceChip />
           <GatewayAdminOnly allowed={canWrite}>
-            {!isViewerOnly && (
-<Button
+            <Button
               ref={syncButtonRef}
               variant="outlined"
               startIcon={<FaIcon name="reload" />}
@@ -983,7 +979,6 @@ export default function KeyManagementSection() {
             >
               {syncMutation.isPending ? "Syncing..." : "Sync from gateway"}
             </Button>
-)}
           </GatewayAdminOnly>
           {!noKeys && (
             <Button
@@ -1000,11 +995,6 @@ export default function KeyManagementSection() {
         </>
       }
     >
-      {isViewerOnly && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Viewers have read-only access and cannot create gateway keys.
-        </Alert>
-      )}
       {body}
 
       <KeyDetailDrawer

@@ -90,7 +90,7 @@ test('SET-E2E-004: a link to the TypeSafe key opens AI Providers on that provide
   await test.step('UI + API: add the TypeSafe key', async () => {
     const saved = page.waitForResponse(r => new URL(r.url()).pathname === API_KEYS
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByLabel('API Key').fill(TYPESAFE_KEY);
+    await page.getByLabel('API Key', { exact: true }).fill(TYPESAFE_KEY);
     await page.getByRole('button', { name: 'save' }).click();
     expect((await saved).status()).toBeLessThan(300);
 
