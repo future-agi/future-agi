@@ -407,9 +407,9 @@ def test_launch_options_returns_quotas_and_peek_blocks_without_consuming_rate(
             "max_queued": 5,
             "monthly_runs_used": 1,
             "monthly_runs_limit": 3,
-            "monthly_spend_credits": 250.0,
+            "monthly_spend_credits": 2.5,
             "monthly_spend_limit_credits": 1500,
-            "remaining_spend_credits": 1250.0,
+            "remaining_spend_credits": 1497.5,
         }
 
 
@@ -790,8 +790,8 @@ def test_launch_options_unlimited_spend_returns_null_remaining_and_zero_remainin
     assert resp_unlimited.json()["quotas"]["remaining_spend_credits"] is None
     assert resp_unlimited.json()["blocked"] is None
 
-    # Now cap spend at 200 credits and spend $2.00 -> remaining is 0 -> blocked at preflight.
-    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 200
+    # Now cap spend at 2 credits ($2.00 @ 1 credit = $1, OME-1975) and spend $2.00 -> remaining is 0 -> blocked at preflight.
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 2
     _fix_run(source_run, state=AgentFixRun.State.READY, spent_usd=Decimal("2.0000"))
     resp_exhausted = auth_client.get(
         f"{BASE}/launch-options/",

@@ -66,7 +66,7 @@ def test_unstubbed_retention_deletion_worker_probe_and_admin_guard(monkeypatch):
 
     monkeypatch.delitem(sys.modules, "ee.usage.tasks.retention", raising=False)
     monkeypatch.delattr(_usage_tasks, "retention", raising=False)
-    monkeypatch.delitem(sys.modules, "ee.cloud.tasks.retention", raising=False)
+    monkeypatch.setitem(sys.modules, "ee.cloud.tasks.retention", None)
     assert rp._retention_deletion_worker_available() is False
     readonly = rp.get_retention_admin_readonly_fields(("created_at", "updated_at"))
     assert "retention_days" in readonly

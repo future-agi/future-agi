@@ -320,7 +320,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         v2_result = _check_cloud_v2_usage_admission(
             org_id, dimension, resolved_amount, period
         )
-        if v2_result is not None:
+        if v2_result is not None and not v2_result.allowed:
             return v2_result
 
         dim_config = config.get_dimension(dimension)
@@ -330,7 +330,14 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             free_allowance_native = float(
                 configured_allowance * dim_config.native_to_display_divisor
             )
-            usage_key = lifetime_usage_key(org_id, dimension)
+            lt_key = lifetime_usage_key(org_id, dimension)
+            if is_v2_first_plan_hint(plan):
+                usage_key = lt_key
+            else:
+                period_key = f"usage:{org_id}:{dimension}:{period}"
+                usage_key = (
+                    lt_key if get_redis().get(lt_key) is not None else period_key
+                )
             result = _eval_check_quota(
                 usage_key, free_allowance_native, resolved_amount
             )
@@ -339,6 +346,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             if current == -1:
                 # Over limit (includes explicit 0 allowance on hard-cap plans)
                 actual_current = float(get_redis().get(usage_key) or 0)
+                is_v2_plan = is_v2_first_plan_hint(plan)
                 return CheckResult(
                     allowed=False,
                     error_code="FREE_TIER_LIMIT",
@@ -350,8 +358,12 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
                     current_usage=actual_current,
                     limit=free_allowance_native,
                     upgrade_cta=UpgradeCTA(
-                        text="Upgrade to Team for pay-as-you-go usage",
-                        plan="team",
+                        text=(
+                            "Upgrade to Team for pay-as-you-go usage"
+                            if is_v2_plan
+                            else "Upgrade to Pay-as-you-go"
+                        ),
+                        plan="team" if is_v2_plan else "payg",
                     ),
                 )
 
