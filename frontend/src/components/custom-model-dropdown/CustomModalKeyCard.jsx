@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import axios, { endpoints } from "src/utils/axios";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
-import { ShowComponent } from "../show";
 import APIKeyReadOnlyView from "./APIKeyReadOnlyView";
 import { Icon } from "@iconify/react";
 import CustomModalAvatar from "./CustomModalAvatar";
@@ -153,26 +152,25 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
           </Button>
         )}
       </Box>
-      <ShowComponent condition={hasConfigJson}>
-        <APIKeyReadOnlyView
-          isJsonKey={true}
-          showJsonField={true}
-          openModal={openModal}
-          setOpenModal={setOpenModal}
-          keyValue={configJson}
-          provider={{
-            ...data,
-            maskedKey: configJson,
-            logoUrl: "",
-            displayName: modelName,
-            display_name: modelName,
-            type: "json",
-            hasKey: true,
-          }}
-          onSubmit={handleFormSubmit}
-          onDeleteClick={onDeleteClick}
-        />
-      </ShowComponent>
+      {/* Always mounted: it also hosts the dialog that "Add" opens. */}
+      <APIKeyReadOnlyView
+        isJsonKey={true}
+        showJsonField={hasConfigJson}
+        openModal={openModal}
+        setOpenModal={setOpenModal}
+        keyValue={configJson}
+        provider={{
+          ...data,
+          maskedKey: configJson,
+          logoUrl: "",
+          displayName: modelName,
+          display_name: modelName,
+          type: "json",
+          hasKey: true,
+        }}
+        onSubmit={handleFormSubmit}
+        onDeleteClick={onDeleteClick}
+      />
     </Box>
   );
 };
