@@ -4,6 +4,7 @@ import asyncio
 import json
 import multiprocessing
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, call
 from uuid import uuid4
 
@@ -368,14 +369,43 @@ def test_schema_worker_without_a_result_is_cleaned_up(monkeypatch, polls, messag
     receiver.poll.side_effect = polls
     receiver.recv.side_effect = messages
     process = context.Process.return_value
-    process.is_alive.return_value = True
+    process.is_alive.side_effect = [True, False]
 
     assert bounded_schema_matches({"type": "integer"}, 20) is None
     assert receiver.poll.call_args_list == [call(5.0), call(1.0)][: len(polls)]
     process.terminate.assert_called_once()
     process.join.assert_called_once_with(timeout=1)
+    process.kill.assert_not_called()
     process.close.assert_called_once()
     receiver.close.assert_called_once()
+
+
+def test_schema_worker_that_ignores_terminate_is_killed_before_close(monkeypatch):
+    context = Mock()
+    receiver, sender = Mock(), Mock()
+    context.Pipe.return_value = receiver, sender
+    monkeypatch.setattr(multiprocessing, "get_context", lambda method: context)
+    receiver.poll.return_value = False
+    process = context.Process.return_value
+    process.is_alive.return_value = True
+
+    assert bounded_schema_matches({"type": "integer"}, 20) is None
+    process.terminate.assert_called_once()
+    process.kill.assert_called_once()
+    assert process.join.call_args_list == [call(timeout=1), call()]
+    process.close.assert_called_once()
+
+
+def test_schema_workers_can_run_from_concurrent_threads():
+    # Grading runs in a shared thread pool; multiprocessing start()/close()
+    # raced there before they were serialized.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda _: bounded_schema_matches({"type": "integer"}, 20), range(40)
+            )
+        )
+    assert results == [True] * 40
 
 
 def test_schema_rejects_external_ref_and_bounds_local_evaluation():

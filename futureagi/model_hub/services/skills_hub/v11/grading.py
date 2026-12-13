@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -83,6 +84,10 @@ def validate_schema(schema: dict) -> None:
 _SCHEMA_STARTUP_SECONDS = 5.0
 _SCHEMA_EVALUATION_SECONDS = 1.0
 _SCHEMA_READY = "ready"
+# multiprocessing's process registry is not thread-safe: start() reaps
+# finished children that close() on another thread may be tearing down.
+# Grading runs in a shared thread pool, so serialize both calls.
+_SCHEMA_PROCESS_LOCK = threading.Lock()
 
 
 def _schema_worker(schema: dict, value: object, sender) -> None:
@@ -119,7 +124,8 @@ def bounded_schema_matches(schema: dict, value: object) -> bool | None:
         target=_schema_worker, args=(schema, value, sender), daemon=True
     )
     try:
-        process.start()
+        with _SCHEMA_PROCESS_LOCK:
+            process.start()
         sender.close()
         if not receiver.poll(_SCHEMA_STARTUP_SECONDS):
             return None
@@ -129,14 +135,19 @@ def bounded_schema_matches(schema: dict, value: object) -> bool | None:
             return None
         result = receiver.recv()
         return result if isinstance(result, bool) else None
-    except EOFError:
+    except (EOFError, OSError):
+        # A closed pipe or a failed spawn leaves the check unverifiable.
         return None
     finally:
         if process.pid is not None:
             if process.is_alive():
                 process.terminate()
             process.join(timeout=1)
-            process.close()
+            if process.is_alive():
+                process.kill()
+                process.join()
+            with _SCHEMA_PROCESS_LOCK:
+                process.close()
         receiver.close()
         sender.close()
 
