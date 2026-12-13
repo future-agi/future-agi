@@ -147,13 +147,6 @@ const SUPERSEDE_BY_REF = {
     "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
   group: BY_REF.group,
 };
-// E2E CI also cancels a superseded run of a push to dev (one group, "dev-push"),
-// and supersedes in the merge queue as SUPERSEDE_BY_REF does.
-const E2E_BY_REF = {
-  cancel:
-    "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
-  group: BY_REF.group,
-};
 // A re-run (attempt 2 or later) of a pull request run never cancels. The
 // ready_for_review run is attempt 1, so it still cancels a draft's run.
 const FRONTEND_BY_REF = {
@@ -211,6 +204,8 @@ const WORKFLOWS = {
       // The GCE shard run exists for merge groups only; its results and reruns wait on it.
       "gce-result": ["gce", "needs.gce.result == 'success'"],
       "gce-rerun": ["gce", "needs.gce.result == 'success'"],
+      // Log only (BACKEND_IMPACT_MODE=log): it reads the shards' results.
+      "impact-log": ["test", "needs.test.result == 'success'"],
     },
     elsewhere: {
       timings: "github.event_name == 'push'",
@@ -221,12 +216,11 @@ const WORKFLOWS = {
   },
   "e2e-ci.yml": {
     types: TYPES,
-    concurrency: E2E_BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: true,
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
       "skill-packages",
-      "application-wheels",
       "lock-wheels",
       "e2e",
       "skills",
@@ -247,6 +241,13 @@ const WORKFLOWS = {
     elsewhere: {
       "queue-pool": "github.event_name == 'merge_group'",
       "queue-forks": "github.event_name == 'merge_group'",
+      // A pull request's legs read the shared layer cache and build their own.
+      ...Object.fromEntries(
+        ["e2e-images", "e2e-images-frontend"].map((id) => [
+          id,
+          `contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)`,
+        ]),
+      ),
     },
   },
   "frontend-develop.yml": {

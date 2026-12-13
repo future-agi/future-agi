@@ -453,13 +453,90 @@ def test_inputs_holding_no_recording_of_the_call_are_allowed(
 # --- Contexts the server builds from span, trace and session ids ---------------
 
 
+def evidence_execute_for(spans_by_trace, sent=None):
+    """Stands in for ``simulation_recordings.evidence_execute``, which the
+    evidence read looks up when it runs.
+
+    Answers the size probe and the evidence statements for the traces of
+    ``spans_by_trace`` (``{trace id: [(attributes, metadata[, resources]),
+    ...]}``), each span read by the link resolver as the store's extraction
+    reads it. A trace it holds no span of has no row. Each statement is
+    recorded in ``sent`` when given.
+    """
+    from tracer.services.simulation_recordings import (
+        _mark_and_runs,
+        span_call_links,
+    )
+
+    def element(attributes, metadata=None, resources=None):
+        links, provider = span_call_links(attributes, metadata=metadata)
+        marked, refs = _mark_and_runs(attributes, metadata, resources)
+        if not (links or provider or marked):
+            return None
+        return (
+            tuple(sorted(links)),
+            str(provider or ""),
+            int(marked),
+            tuple(sorted(refs)) if marked else (),
+            0,
+            (),
+            (),
+            (),
+            "",
+        )
+
+    def execute(sql, params, settings, timeout_ms):
+        if sent is not None:
+            sent.append((sql, params, settings, timeout_ms))
+        rows = []
+        for project_id, trace_id in params["ev_pairs"]:
+            spans = spans_by_trace.get(trace_id)
+            if not spans:
+                continue
+            key = {"ev_project_id": project_id, "ev_trace_id": trace_id}
+            if "AS ev_rows" in sql:
+                rows.append({**key, "ev_rows": len(spans)})
+                continue
+            found = [item for span in spans if (item := element(*span)) is not None]
+            rows.append(
+                {
+                    **key,
+                    "evidence_rows": len(found),
+                    "evidence": list(dict.fromkeys(found)),
+                }
+            )
+        return rows
+
+    return execute
+
+
+def _stand_in_trace_store(monkeypatch, span, trace_spans=None):
+    """Stand in for the trace store: its reader serves ``span`` and
+    ``trace_spans`` (the spans of its trace, the span alone unless given),
+    and the evidence read of the trace answers from those spans."""
+    spans = list(trace_spans) if trace_spans is not None else [span]
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader",
+        lambda: _Reader(span, trace_spans),
+    )
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.evidence_execute",
+        evidence_execute_for(
+            {
+                str(span.trace_id): [
+                    (other.span_attributes, other.metadata, other.resource_attributes)
+                    for other in spans
+                ]
+            }
+        ),
+    )
+
+
 class _Reader:
     """Stands in for the trace store's reader."""
 
     def __init__(self, span=None, trace_spans=None):
         self.span = span
-        # Not ``self.trace_spans``: that name is the reader's bounded read
-        # below, which an attribute would hide.
         self.spans_of_trace = trace_spans
 
     def __enter__(self):
@@ -481,22 +558,6 @@ class _Reader:
         self, trace_ids, *, project_id=None, include_heavy=True, limit=None
     ):
         return self.list_by_trace(trace_ids[0], project_id=project_id)[:limit]
-
-    def trace_spans(self, trace_ids, *, project_id=None, columns, per_trace_limit):
-        # The span context's bounded read of the span's trace, its link-bearing
-        # columns only.
-        spans = self.list_by_trace(trace_ids[0], project_id=project_id)
-        return [
-            {
-                "trace_id": trace_ids[0],
-                "attrs_string": span.span_attributes,
-                "attrs_number": {},
-                "attrs_bool": {},
-                "attributes_extra": "{}",
-                "metadata": span.metadata,
-            }
-            for span in spans
-        ][:per_trace_limit]
 
     def _resolve_session_ids_to_canonical(self, session_ids):
         return {session_id: session_id for session_id in session_ids}
@@ -544,9 +605,7 @@ def server_context(monkeypatch, organization, workspace):
                 metadata={},
                 tags=[],
             )
-            monkeypatch.setattr(
-                "tracer.services.clickhouse.v2.get_reader", lambda: _Reader(span)
-            )
+            _stand_in_trace_store(monkeypatch, span)
             monkeypatch.setattr(
                 playground, "_chspan_to_eval_playground_view", lambda s: s
             )
@@ -1070,9 +1129,7 @@ def linked_span(monkeypatch, organization, workspace):
 
     def seed(call_execution_id):
         span = _linked_span(project, call_execution_id)
-        monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.get_reader", lambda: _Reader(span)
-        )
+        _stand_in_trace_store(monkeypatch, span)
         monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
         return {"span_id": span.id}
 
@@ -1191,9 +1248,7 @@ def row_linked_span(monkeypatch, organization, workspace):
             name="Voice trace",
             metadata={"call_execution_id": str(call_execution_id)},
         )
-        monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.get_reader", lambda: _Reader(span)
-        )
+        _stand_in_trace_store(monkeypatch, span)
         monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
         return {"span_id": span.id}
 
@@ -1253,10 +1308,7 @@ def child_span(monkeypatch, organization, workspace):
                 "span_attributes": {"tts.audio": RECORDING_URL, "tts.voice": "alloy"},
             }
         )
-        monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.get_reader",
-            lambda: _Reader(child, [root, child]),
-        )
+        _stand_in_trace_store(monkeypatch, child, [root, child])
         monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
         return {"span_id": child.id}
 
@@ -1295,20 +1347,43 @@ def test_a_child_span_of_a_trace_whose_call_keeps_recordings_is_unchanged(
     }
 
 
-def test_a_span_of_a_trace_over_the_bound_is_not_handed_over(
+def test_a_span_whose_trace_evidence_read_fails_is_not_handed_over(
     preview, call_execution, child_span, monkeypatch
 ):
-    # The trace detail's bound, read when the span's trace is read: the
-    # child's trace holds two spans, one more than the bound.
-    from tracer.services.clickhouse.v2 import trace_detail_reads
+    # The evidence read of the child's trace runs out of time: no verdict is
+    # reached, so no span context is handed over.
+    from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
-    monkeypatch.setattr(trace_detail_reads, "_MAX_PHYSICAL_SPANS", 1)
+    fields = child_span(call_execution.id)
+
+    def unavailable(sql, params, settings, timeout_ms):
+        raise ReadDeadlineExceeded("read deadline exceeded")
+
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", unavailable)
+
+    call_args, _ = preview(call_execution, **NO_CALL_ID, **fields)
+
+    assert call_args.kwargs["span_context"] is None
+
+
+def test_a_span_of_a_trace_over_the_evidence_bound_is_handed_over_with_no_url(
+    preview, call_execution, artifact_level, child_span, monkeypatch
+):
+    # The child's trace holds two rows, one more than the evidence bound: it
+    # is served in strict mode, though its call keeps recordings.
+    from tracer.services import simulation_recordings
+
+    artifact_level("full")
+    monkeypatch.setattr(simulation_recordings, "EVIDENCE_MAX_ROWS", 1)
 
     call_args, _ = preview(
         call_execution, **NO_CALL_ID, **child_span(call_execution.id)
     )
 
-    assert call_args.kwargs["span_context"] is None
+    span_context = call_args.kwargs["span_context"]
+    assert span_context["span_attributes"]["tts.voice"] == "alloy"
+    assert "://" not in str(span_context)
 
 
 @pytest.fixture

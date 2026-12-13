@@ -69,6 +69,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     split_held_back,
     split_seed,
+    usage_blocker,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import (
@@ -84,6 +85,7 @@ from simulate.services.agent_fix_engine import (
     archive_files,
     run_source_archive,
 )
+from simulate.services.agent_fix_tree import tree_blocker
 from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.harness_verify import (
     preview_held_back,
@@ -517,12 +519,18 @@ def hidden_launch_options(options: LaunchOptions, held_back: set[str]) -> Launch
     and protected cases, and the list of the cases an Epoch would hold back (empty, as on
     a hidden Epoch read)."""
     suggested = options.suggested
+    visible = [one for one in options.scenarios if one.key not in held_back]
     return options.model_copy(
         update={
             "held_back_scenario_keys": (
                 None if options.held_back_scenario_keys is None else []
             ),
-            "scenarios": [one for one in options.scenarios if one.key not in held_back],
+            "scenarios": visible,
+            "excluded_without_sub_goal_count": sum(
+                1
+                for one in visible
+                if one.passed is False and not one.failing_sub_goals
+            ),
             "suggested": suggested.model_copy(
                 update={
                     "target_scenario_keys": [
@@ -646,6 +654,10 @@ def attempt_budget_credits(
     return credits
 
 
+# An active-epoch lock delays submission, not reading: permanent brief refusals still win.
+_ACTIVE_EPOCH_CODES = frozenset({"fix_run_active", "issue_epoch_measuring"})
+
+
 def coding_agent_brief(
     source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
 ) -> CodingAgentBrief:
@@ -658,19 +670,30 @@ def coding_agent_brief(
     used = len(used_attempts(source_run))
     previous = attempts[-1] if attempts else None
     blocked = options.blocked
+    permanent: HostedHarnessError | None = None
+    if blocked is not None and blocked.code in _ACTIVE_EPOCH_CODES:
+        # launch_blocker stops at an active Epoch before usage_limit and tree_blocker;
+        # check both now so a brief is not shown when launch itself is permanently blocked.
+        permanent = usage_blocker(source_run) or tree_blocker(source_run)
+        if permanent is not None:
+            blocked = LaunchBlocked(code=permanent.code, message=permanent.message)
     request, files = None, []
     try:
-        if source_run.state in FINISHED_RUN_STATES:
-            request = _attempt_scope(
-                source_run,
-                previous,
-                readable_cases(source_run, reader=reader),
-            )
-            attempt_budget_credits(source_run, request, previous)
-        files = sorted(archive_files(run_source_archive(source_run)))
+        if permanent is None:
+            if source_run.state in FINISHED_RUN_STATES:
+                request = _attempt_scope(
+                    source_run,
+                    previous,
+                    readable_cases(source_run, reader=reader),
+                )
+                attempt_budget_credits(source_run, request, previous)
+            files = sorted(archive_files(run_source_archive(source_run)))
     except HostedHarnessError as exc:
-        blocked = blocked or LaunchBlocked(code=exc.code, message=exc.message)
-    if blocked is None and (refused := attempts_used(used, reader=reader)):
+        if blocked is None or blocked.code in _ACTIVE_EPOCH_CODES:
+            blocked = LaunchBlocked(code=exc.code, message=exc.message)
+    if (blocked is None or blocked.code in _ACTIVE_EPOCH_CODES) and (
+        refused := attempts_used(used, reader=reader)
+    ):
         blocked = LaunchBlocked(code=refused.code, message=refused.message)
     held_back = set(request.held_back_scenario_keys) if request else set()
     scenarios = {one.key: one for one in options.scenarios}

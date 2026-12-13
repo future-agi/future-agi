@@ -112,7 +112,7 @@ func newReplicaPair(t *testing.T) *replicaPair {
 		},
 	}
 	p.bus = &replicaBus{subscribers: []redisstate.KeyNoticeHandlers{keyNoticeHandlers(p.b, nil)}}
-	p.handlers = server.NewKeyHandlers(p.a, "admin-secret")
+	p.handlers = server.NewKeyHandlers(p.a, func(header string) (bool, bool) { return true, header == "Bearer admin-secret" })
 	p.handlers.SetRevocationPublisher(p.bus)
 	return p
 }

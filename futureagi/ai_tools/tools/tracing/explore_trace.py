@@ -7,8 +7,11 @@ Chauffeur + outline builder did — one cheap tool call that replaces dozens of
 get_trace + read_trace_span calls.
 """
 
+import copy
 import json
 import os
+from collections.abc import Sequence
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -23,6 +26,100 @@ from ai_tools.tools.tracing._scope import project_scope_q
 
 class ExploreTraceInput(PydanticBaseModel):
     trace_id: UUID = Field(description="The UUID of the trace to explore")
+
+
+class _SpanGateRow(NamedTuple):
+    span: Any
+    attributes: dict[str, Any]
+    metadata: dict[str, Any]
+    resources: Any
+    trace_key: tuple[str, str]
+
+
+def _span_attributes(span: Any) -> dict[str, Any]:
+    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+
+    span_input = getattr(span, "input", None)
+    span_output = getattr(span, "output", None)
+    attributes = merge_span_attributes(
+        getattr(span, "attrs_string", None),
+        getattr(span, "attrs_number", None),
+        getattr(span, "attrs_bool", None),
+        getattr(span, "attributes_extra", None),
+        span_input=span_input if isinstance(span_input, str) else None,
+        span_output=span_output if isinstance(span_output, str) else None,
+    )
+    if not attributes:
+        fallback = getattr(span, "span_attributes", None)
+        if isinstance(fallback, dict):
+            return {str(k): v for k, v in fallback.items()}
+    return attributes
+
+
+def _spans_content_as_served(
+    spans: Sequence[Any], trace: Any, organization: Any
+) -> dict[int, dict[str, Any]]:
+    """Gate every span's input, output and metadata through the trace's
+    recording gate before anything summarizes them."""
+    from model_hub.utils.eval_playground_span_context import (
+        TRACE_SPAN_EVIDENCE_WALL_MS,
+    )
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+    trace_key = recordings.trace_evidence_key(trace.project_id, trace.id)
+    span_rows: list[_SpanGateRow] = []
+    for span in spans:
+        attributes = _span_attributes(span)
+        metadata = recordings.span_metadata_object(getattr(span, "metadata", None))
+        resources = getattr(span, "resource_attrs", None)
+        key = recordings.trace_evidence_key(
+            getattr(span, "project_id", None) or trace.project_id,
+            getattr(span, "trace_id", None) or trace.id,
+        )
+        span_rows.append(_SpanGateRow(span, attributes, metadata, resources, key))
+
+    gate_attributes = [row.attributes for row in span_rows]
+    gate_metadata: list[Any] = [row.metadata for row in span_rows]
+    gate_resources = [row.resources for row in span_rows]
+    gate_keys = [row.trace_key for row in span_rows]
+
+    trace_metadata = recordings.span_metadata_object(getattr(trace, "metadata", None))
+    if trace_metadata:
+        gate_attributes.append({})
+        gate_metadata.append(trace_metadata)
+        gate_resources.append(None)
+        gate_keys.append(trace_key)
+
+    memo: dict[Any, Any] = {}
+    triples = list(zip(gate_attributes, gate_metadata, gate_resources, strict=True))
+    evidence: recordings.TraceEvidence | None = None
+    unique_keys = list(dict.fromkeys(gate_keys))
+    if unique_keys and recordings.spans_may_link_a_call(organization, triples, memo):
+        evidence = recordings.read_trace_evidence(
+            unique_keys,
+            execute=recordings.evidence_execute,
+            deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+            memo=memo,
+        )
+    gate = recordings.TracePageRecordingGate(
+        organization,
+        gate_attributes,
+        gate_keys,
+        span_metadata=gate_metadata,
+        span_resources=gate_resources,
+        evidence=evidence,
+        memo=memo,
+    )
+    served: dict[int, dict[str, Any]] = {}
+    for row in span_rows:
+        content: dict[str, Any] = {
+            "input": getattr(row.span, "input", None),
+            "output": getattr(row.span, "output", None),
+            "metadata": copy.deepcopy(row.metadata),
+        }
+        served[id(row.span)] = gate.payload(content, row.attributes, row.trace_key)
+    return served
 
 
 @register_tool
@@ -50,6 +147,7 @@ class ExploreTraceTool(BaseTool):
 
     def execute(self, params: ExploreTraceInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
+        from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
 
         # Verify trace access (Trace stays in PG). The trace's project must be
@@ -78,6 +176,21 @@ class ExploreTraceTool(BaseTool):
                     f"Trace `{params.trace_id}` has no spans.",
                 ),
                 data={"trace_id": str(params.trace_id), "total_spans": 0},
+            )
+
+        # The content is read out only after the recording gate of the trace;
+        # a trace whose recording state cannot be decided is not summarized.
+        try:
+            served_by_span = _spans_content_as_served(
+                spans, trace, context.organization
+            )
+        except (
+            recordings.RecordingLookupUnavailable,
+            recordings.TraceEvidenceUnavailable,
+        ):
+            return ToolResult.error(
+                f"Trace `{params.trace_id}` is unavailable right now. Try again later.",
+                error_code="EXTERNAL_SERVICE_ERROR",
             )
 
         # Build span map and tree (same as TraceErrorAnalysisAgent)
@@ -119,7 +232,7 @@ class ExploreTraceTool(BaseTool):
 
         # Build full execution summary (with content for Chauffeur)
         execution_summary = self._build_execution_summary(
-            tree, str(params.trace_id), len(spans), spans
+            tree, str(params.trace_id), len(spans), spans, served_by_span
         )
 
         # Run Chauffeur (Haiku) for sub-flow identification
@@ -230,7 +343,9 @@ class ExploreTraceTool(BaseTool):
 
         return "\n".join(lines)
 
-    def _build_execution_summary(self, tree, trace_id, total_spans, spans):
+    def _build_execution_summary(
+        self, tree, trace_id, total_spans, spans, served_by_span
+    ):
         """Build full execution summary — same as TraceErrorAnalysisAgent.create_trace_execution_summary."""
         lines = [
             "TRACE EXECUTION TREE:",
@@ -241,7 +356,7 @@ class ExploreTraceTool(BaseTool):
 
         # User query from first span
         if spans:
-            first_input = getattr(spans[0], "input", "") or ""
+            first_input = served_by_span[id(spans[0])].get("input") or ""
             if not isinstance(first_input, str):
                 try:
                     first_input = json.dumps(first_input, ensure_ascii=False)
@@ -259,9 +374,10 @@ class ExploreTraceTool(BaseTool):
             sid = str(span.id)
             name = getattr(span, "name", "") or ""
             stype = getattr(span, "observation_type", "") or ""
-            sinput = getattr(span, "input", "") or ""
-            soutput = getattr(span, "output", "") or ""
-            smetadata = getattr(span, "metadata", {}) or {}
+            served = served_by_span[id(span)]
+            sinput = served.get("input") or ""
+            soutput = served.get("output") or ""
+            smetadata = served.get("metadata")
             path_str = ".".join(str(p) for p in path)
 
             outline_lines.append(f"{path_str}  {name}  [Span ID: {sid}]")
@@ -287,7 +403,7 @@ class ExploreTraceTool(BaseTool):
                         + f"\n... [{len(soutput_str) - 1500} chars truncated]"
                     )
                 detail_lines.append(f"Output: {soutput_str}")
-            if smetadata:
+            if isinstance(smetadata, dict) and smetadata:
                 relevant = {
                     k: v
                     for k, v in smetadata.items()

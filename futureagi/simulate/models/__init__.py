@@ -3,7 +3,12 @@ from .agent_definition import (
     AgentEpochConstraint,
     ProviderCredentials,
 )
-from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from .agent_fix import (
+    AgentFixCandidate,
+    AgentFixEvalTopUp,
+    AgentFixIssueJob,
+    AgentFixRun,
+)
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
 from .agent_prompt_optimiser_run import AgentPromptOptimiserRun
@@ -111,11 +116,13 @@ from .test_execution import (
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
+from .url_gym import HarnessUrlGymBuild
 
 __all__ = [
     "SimulateAsk",
     "SimulateEvalResult",
     "AgentFixCandidate",
+    "AgentFixEvalTopUp",
     "AgentFixIssueJob",
     "AgentFixRun",
     "EvidenceImport",
@@ -174,6 +181,7 @@ __all__ = [
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
     "HarnessTaskSplitChoice",
+    "HarnessUrlGymBuild",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",

@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { useSnackbar } from "notistack";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import Iconify from "src/components/iconify";
 import { filterKeyOf } from "src/components/filter-panel/filterKeys";
@@ -42,7 +43,10 @@ import {
   useEnvironmentTags,
 } from "src/api/simulate-environments/scenarioTags";
 import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
-import { useEvidenceImports } from "src/api/simulate-environments/evidenceImports";
+import {
+  evidenceImportsKey,
+  useEvidenceImports,
+} from "src/api/simulate-environments/evidenceImports";
 import {
   QUALITY_REVIEW_STATUS,
   buildQualityReviewSummary,
@@ -250,6 +254,7 @@ export default function ScenariosStep({
   // here, lands as `?import=`.
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
   const [blockedHandoff, setBlockedHandoff] = useState(null);
   const evidenceEnvId =
     env?.supportsEvidenceImports === false ||
@@ -396,6 +401,11 @@ export default function ScenariosStep({
   const closeAdding = (reviewId) => {
     setAdding(false);
     setResumeId(null);
+    if (evidenceEnvId) {
+      queryClient.invalidateQueries({
+        queryKey: evidenceImportsKey(evidenceEnvId),
+      });
+    }
     const next = new URLSearchParams(searchParams);
     HANDOFF_PARAMS.forEach((key) => next.delete(key));
     if (reviewId) next.set(IMPORT_PARAM, reviewId);
@@ -1528,10 +1538,9 @@ export default function ScenariosStep({
       );
       return { refused, failed: false };
     } catch (error) {
-      enqueueSnackbar(refusalText(error, "Couldn't save. Try again"), {
-        variant: "error",
-      });
-      return { refused: [], failed: true };
+      const message = refusalText(error, "Couldn't save. Try again");
+      enqueueSnackbar(message, { variant: "error" });
+      return { refused: [], failed: true, error: message };
     }
   };
 
@@ -1983,6 +1992,7 @@ export default function ScenariosStep({
       />
       <ScenarioDrawer
         envId={env?.id}
+        worldSurface={env?.worldSurface || null}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,

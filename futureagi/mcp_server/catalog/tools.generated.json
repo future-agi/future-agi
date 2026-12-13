@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "9f6c06112748d9ad7d5b71cabd3571aaea3d7685cbdeb2fb717116ff4a73dcdb",
-  "tool_count": 247,
+  "tool_names_sha256": "6f0e2200a4b11b47e3db9ee7ad7bbb96165066cbc7d0efd95e4e0e99750bd9c8",
+  "tool_count": 249,
   "tools": [
     {
       "name": "whoami",
@@ -3864,6 +3864,18 @@
             "type": "string",
             "format": "uuid",
             "description": "Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read."
+          },
+          "cluster_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "description": "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3887,7 +3899,8 @@
           "query": [
             "test_execution_id",
             "call_execution_id",
-            "project_id"
+            "project_id",
+            "cluster_id"
           ],
           "body": []
         }
@@ -6301,7 +6314,7 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "Optional project UUID or comma-separated list of project UUIDs."
           },
           "search": {
             "type": "string"
@@ -9280,13 +9293,71 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "files": {
+            "description": "Credential files staged through secret-files/, by their refs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/SecretReference"
+            },
+            "maxItems": 10
           }
         },
         "additionalProperties": false,
         "required": [
           "kind",
           "name"
-        ]
+        ],
+        "definitions": {
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
+              }
+            }
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -9316,7 +9387,8 @@
             "commit_sha",
             "subfolder",
             "entry",
-            "env_values"
+            "env_values",
+            "files"
           ]
         }
       },
@@ -9608,7 +9680,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -10475,7 +10549,9 @@
             "type": "string",
             "enum": [
               "voice",
-              "chat"
+              "chat",
+              "browser",
+              "computer"
             ]
           }
         },
@@ -10570,6 +10646,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -10631,7 +10710,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -10712,8 +10792,25 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
+              }
+            }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
               }
             }
           },
@@ -10917,8 +11014,10 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11003,6 +11102,18 @@
                   }
                 ]
               },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "endpoint": {
                 "anyOf": [
                   {
@@ -11015,6 +11126,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
               },
               "visibility": {
                 "title": "Visibility",
@@ -11111,10 +11225,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11141,6 +11352,7 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
@@ -11215,6 +11427,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -11283,7 +11498,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -11364,8 +11580,25 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
+              }
+            }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
               }
             }
           },
@@ -11569,8 +11802,10 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11655,6 +11890,18 @@
                   }
                 ]
               },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "endpoint": {
                 "anyOf": [
                   {
@@ -11667,6 +11914,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
               },
               "visibility": {
                 "title": "Visibility",
@@ -11763,10 +12013,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11793,6 +12140,7 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
@@ -18579,6 +18927,235 @@
       }
     },
     {
+      "name": "create_rl_run",
+      "description": "Start a train-split RL run whose agent calls your model at policy.base_url (must be a public HTTPS URL). Supply the target env_name and a unique idempotency_key; reuse the same idempotency_key to repeat the call safely without starting a duplicate run. Runs episodes in sandboxes and may incur usage charges.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_name": {
+            "title": "Env name",
+            "type": "string"
+          },
+          "task_specs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer",
+            "default": 1,
+            "maximum": 20,
+            "minimum": 1
+          },
+          "lock_id": {
+            "anyOf": [
+              {
+                "title": "Lock id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_digest": {
+            "anyOf": [
+              {
+                "title": "Release digest",
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "title": "Parallelism",
+                "type": "integer",
+                "maximum": 8,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policy": {
+            "$ref": "#/definitions/RlPolicy"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Any unique value; reuse it to repeat this call safely."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "policy",
+          "env_name",
+          "idempotency_key"
+        ],
+        "definitions": {
+          "RlPolicy": {
+            "required": [
+              "base_url",
+              "api_key"
+            ],
+            "type": "object",
+            "properties": {
+              "base_url": {
+                "title": "Base url",
+                "type": "string",
+                "minLength": 1
+              },
+              "api_key": {
+                "title": "Api key",
+                "type": "string",
+                "minLength": 1
+              },
+              "url_mode": {
+                "title": "Url mode",
+                "type": "string",
+                "enum": [
+                  "header",
+                  "path"
+                ],
+                "default": "header"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/rl/v1/runs/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "env_name",
+            "task_specs",
+            "trials",
+            "lock_id",
+            "release_digest",
+            "parallelism",
+            "policy"
+          ],
+          "headers": {
+            "idempotency_key": "Idempotency-Key"
+          }
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_rl_v1_runs_create"
+      },
+      "requires_api_key": true
+    },
+    {
+      "name": "list_rl_run_episodes",
+      "description": "Return an RL run's episodes and state; episode transcripts are omitted from the MCP response.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "include_tool_calls": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/rl/v1/runs/{run_id}/episodes/",
+        "parameters": {
+          "path": [
+            "run_id"
+          ],
+          "query": [
+            "finished",
+            "limit",
+            "offset",
+            "include_tool_calls"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": null,
+        "omit": [
+          "episodes.transcript"
+        ]
+      },
+      "source": {
+        "operationId": "simulate_api_rl_v1_runs_episodes_list"
+      },
+      "requires_api_key": true
+    },
+    {
       "name": "get_debug_failures",
       "description": "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs.",
       "group": "epoch",
@@ -19510,7 +20087,7 @@
           "state": {
             "type": "string",
             "minLength": 1,
-            "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases."
+            "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases."
           }
         },
         "additionalProperties": false
@@ -21406,7 +21983,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21495,7 +22072,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21676,6 +22253,15 @@
               "month"
             ],
             "default": "day"
+          },
+          "query_mode": {
+            "title": "Query mode",
+            "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+            "type": "string",
+            "enum": [
+              "time_series",
+              "distribution"
+            ]
           },
           "metrics": {
             "type": "array",
@@ -22170,6 +22756,7 @@
             "project_ids",
             "time_range",
             "granularity",
+            "query_mode",
             "metrics",
             "filters",
             "breakdowns",
@@ -22701,7 +23288,7 @@
     },
     {
       "name": "publish_skill",
-      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence.",
+      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -22757,6 +23344,36 @@
             "title": "Acknowledge warnings",
             "type": "boolean",
             "default": false
+          },
+          "expected_head_version": {
+            "anyOf": [
+              {
+                "title": "Expected head version",
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_head_digest": {
+            "anyOf": [
+              {
+                "title": "Expected head digest",
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dry_run": {
+            "title": "Dry run",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -22803,7 +23420,10 @@
             "note",
             "labels",
             "tags",
-            "acknowledge_warnings"
+            "acknowledge_warnings",
+            "expected_head_version",
+            "expected_head_digest",
+            "dry_run"
           ]
         }
       },

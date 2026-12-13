@@ -196,6 +196,137 @@ class Cascade(unittest.TestCase):
         self.assertEqual(len(api.calls), 2 * t.DEV_PUSH_PAGES)
 
 
+def queue_node(pr, *events):
+    """One pull request's merge-queue timeline as queue_events() reads it."""
+    nodes = [{"__typename": "AddedToMergeQueueEvent", "createdAt": at} if why == "added"
+             else {"__typename": "RemovedFromMergeQueueEvent", "createdAt": at, "reason": why} for at, why in events]
+    return {"number": pr, "timelineItems": {"nodes": nodes}}
+
+
+class QueueGraphApi(t.Api):
+    """The merge-queue timelines queue_events() reads; nothing else."""
+
+    def __init__(self, nodes):
+        super().__init__("o/r", "token")
+        self.nodes, self.queries = nodes, 0
+
+    def request(self, method, url, body=None):
+        raise AssertionError(url)
+
+    def graphql(self, query):
+        self.queries, self.query = self.queries + 1, query
+        return {"data": {"repository": {f"p{n['number']}": n for n in self.nodes}}}
+
+
+class QueueState(unittest.TestCase):
+    """A group built on an entry that left the queue without merging holds its
+    content, and a group no longer under test still concludes failure: neither
+    is an independent base failure."""
+
+    NOW = datetime(2026, 12, 8, 16, 52, 30, tzinfo=timezone.utc)
+
+    def breaker(self, runs, jobs, nodes):
+        from unittest import mock
+
+        api = QueueGraphApi(nodes)
+        with (
+            mock.patch.object(t, "collect_dev", return_value=([], [])),
+            mock.patch.object(t, "collect_rollups", return_value=([], {})),
+            mock.patch.object(t, "open_breaker_issues", return_value=[]),
+            mock.patch.object(t, "closed_breaker_issues", return_value=[]),
+        ):
+            tripped, _ = t.run_breaker(api, self.NOW, runs, t.queue_failures(runs, jobs), jobs, dry=True)
+        return tripped, api
+
+    def test_the_8_dec_false_trip_does_not_trip(self):
+        # 8 Dec: base-red issues and a paused train while dev was green. Four
+        # PRs failed the same shard; only #7580 (its own defect) was independent.
+        runs = [
+            # The train closed rollup #7583 (a "manual" removal) at 15:14:08;
+            # its rebuilt group's run started after that and still failed.
+            group(1, 7583, "1" * 40, created="2026-12-08T15:14:18Z"),
+            # #7547 behind #7457, whose run was cancelled: GitHub evicted it.
+            group(2, 7457, "2" * 40, created="2026-12-08T15:14:45Z", conclusion="cancelled"),
+            group(3, 7547, "3" * 40, base="2" * 40, created="2026-12-08T15:14:46Z"),
+            # #7609 behind rollup #7594, which the train closed at 16:47:23
+            # while #7594's own run was still going.
+            group(4, 7594, "4" * 40, created="2026-12-08T16:14:30Z", conclusion=None),
+            group(5, 7609, "5" * 40, base="4" * 40, created="2026-12-08T16:14:40Z"),
+            # #7619's group was rebuilt at 16:47:35; the old run failed after that.
+            group(6, 7619, "6" * 40, created="2026-12-08T16:14:50Z"),
+            group(7, 7619, "7" * 40, created="2026-12-08T16:47:35Z", conclusion=None),
+            # #7580 at the front of its group: its own defect, counted.
+            group(8, 7580, "8" * 40, created="2026-12-08T15:30:17Z"),
+        ]
+        jobs = {1: shard_failed("2026-12-08T16:03:35Z"), 3: shard_failed("2026-12-08T15:57:18Z"),
+                5: shard_failed("2026-12-08T16:46:00Z"), 6: shard_failed("2026-12-08T16:50:00Z"),
+                8: shard_failed("2026-12-08T15:57:42Z")}
+        nodes = [
+            queue_node(7583, ("2026-12-08T14:52:12Z", "added"), ("2026-12-08T15:14:08Z", "manual")),
+            queue_node(7594, ("2026-12-08T15:48:11Z", "added"), ("2026-12-08T16:47:23Z", "manual")),
+            queue_node(7580, ("2026-12-08T15:29:56Z", "added"), ("2026-12-08T16:14:15Z", "failed_checks")),
+        ]
+        failures = t.queue_failures(runs, jobs)
+        # Red before: the previous rule counted all five PRs and tripped.
+        tripped, api = self.breaker(runs, jobs, nodes)
+        self.assertEqual(tripped, [])
+        self.assertIn("ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT", api.query)
+        # The queue events not read (fail open): the run states alone drop
+        # #7547 (cancelled run ahead) and #7619 (rebuilt), and it still trips.
+        self.assertEqual(t.detect_breaker(t.independent(failures, runs, jobs), self.NOW),
+                         [{"job": SHARD, "prs": [7580, 7583, 7609]}])
+        events = t.queue_events(QueueGraphApi(nodes), {7580, 7583, 7594})
+        self.assertEqual([f["pr"] for f in t.independent(failures, runs, jobs, events)], [7580])
+
+    def test_a_base_break_on_three_independent_groups_still_trips(self):
+        runs = [
+            # #21 behind #20, which merged: GitHub records that as a "merged"
+            # removal, which is no failing entry.
+            group(1, 20, "1" * 40, created="2026-12-08T15:00:00Z", conclusion="success"),
+            group(2, 21, "2" * 40, base="1" * 40, created="2026-12-08T15:00:05Z"),
+            # #22 was dequeued once and enqueued again before this group.
+            group(3, 22, "3" * 40, created="2026-12-08T15:20:00Z"),
+            # #23 failed and GitHub removed it for that: its own failed checks.
+            group(4, 23, "4" * 40, created="2026-12-08T15:40:00Z"),
+        ]
+        jobs = {2: shard_failed("2026-12-08T15:45:00Z"), 3: shard_failed("2026-12-08T16:00:00Z"),
+                4: shard_failed("2026-12-08T16:20:00Z")}
+        nodes = [
+            queue_node(20, ("2026-12-08T14:59:00Z", "added"), ("2026-12-08T15:50:00Z", "merged")),
+            queue_node(21, ("2026-12-08T14:59:30Z", "added"), ("2026-12-08T15:45:10Z", "failed_checks")),
+            queue_node(22, ("2026-12-08T13:00:00Z", "added"), ("2026-12-08T13:30:00Z", "manual"),
+                       ("2026-12-08T15:19:00Z", "added")),
+            queue_node(23, ("2026-12-08T15:39:00Z", "added"), ("2026-12-08T16:19:00Z", "failed_checks")),
+        ]
+        tripped, api = self.breaker(runs, jobs, nodes)
+        self.assertEqual(tripped, [{"job": SHARD, "prs": [21, 22, 23]}])
+        self.assertEqual(api.queries, 1, "one GraphQL query per 25 pull requests")
+
+    def test_queue_events_drop_the_merge_and_fail_open(self):
+        nodes = [queue_node(7, ("2026-12-08T15:00:00Z", "added"), ("2026-12-08T15:30:00Z", "MERGED")),
+                 queue_node(8, ("2026-12-08T15:10:00Z", "manual"), ("2026-12-08T15:00:00Z", "added")),
+                 # Dequeued and re-added in one second: still in the queue after.
+                 queue_node(9, ("2026-12-08T15:00:00Z", "manual"), ("2026-12-08T15:00:00Z", "added"))]
+        events = t.queue_events(QueueGraphApi(nodes), {7, 8, 9})
+        self.assertEqual({pr: events[pr] for pr in (7, 8)}, {
+            7: [(t.parse_ts("2026-12-08T15:00:00Z"), "added")],
+            8: [(t.parse_ts("2026-12-08T15:00:00Z"), "added"), (t.parse_ts("2026-12-08T15:10:00Z"), "manual")],
+        })
+        start = t.parse_ts("2026-12-08T15:00:05Z")
+        self.assertFalse(t.out_of_queue(events[9], start, start + timedelta(hours=1)))
+        self.assertTrue(t.out_of_queue(events[8], start, start + timedelta(hours=1)))
+
+        class Down(QueueGraphApi):
+            def graphql(self, query):
+                raise urllib.error.URLError("down")
+
+        from unittest import mock
+
+        with mock.patch("builtins.print") as said:
+            self.assertEqual(t.queue_events(Down([]), {7}), {}, "a failed read hides no trip")
+        self.assertIn("merge-queue events not read", said.call_args[0][0])
+
+
 class Escape(unittest.TestCase):
     def history(self, extra):
         base = [commit(i, f"feat: thing (#{1000 + i})") for i in range(300, 0, -1)]

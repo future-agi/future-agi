@@ -130,29 +130,78 @@ export function readDurations(file: string = DURATIONS_FILE): Record<string, num
  * splits evenly.
  */
 export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
-  // From three restore runs (46132309560, 46143864945, 46149428544), at 2.066
-  // units per second (planned units over suite wall time, restoring legs of
-  // 46143864945): shard 2's boot from zero took 305, 219 and 437 s more than a
-  // restoring leg's restore and boot, mean 320 s, so 660; shard 3's compare
-  // took 461, 394 and 415 s, mean 423 s, so 870. A boot from zero varies most:
-  // 393 to 638 s across the eight legs of one run (46144707882).
-  distributed: { 2: 660, 3: 870 },
-  // One restore run (46132312899), at the same 2.066: shard 2's boot from zero
-  // took 399 s more than a restoring leg's restore and boot (460 s against 50
-  // to 66 s), so 820; shard 3's compare took 435 s, so 900.
-  standalone: { 2: 820, 3: 900 },
+  // Post-#7986/#8395/#8402, measured across green runs 48615453146 & 48615152391
+  // at 1.924 dist-units/s (2 workers):
+  // shard 2 cold-boot delta over restore+boot: 93.3, 52.7 s (mean 73.0 s -> 140);
+  // shard 3 dump compare: 106, 94 s (mean 100.0 s -> 195).
+  distributed: { 2: 140, 3: 195 },
+  // Same two runs at 2.182 dist-units/s (3 workers, 1.339x stand/dist per-spec ratio):
+  // shard 2 cold-boot delta over restore+boot: 72.0, 79.8 s (mean 75.9 s -> 165);
+  // shard 3 dump compare: 122, 127 s (mean 124.5 s -> 270).
+  standalone: { 2: 165, 3: 270 },
 };
 
-/** The load each shard starts with: all zero unless this run restores. */
+export const LAST_SHARD_LOADS: Record<string, number> = {
+  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true): Flow catalog
+  // + SDK install + Py/TS SDK live suites. Baseline from 48615453146 &
+  // 48615152391 minus the measured Flow catalog speedup on 48711220146
+  // (distributed: 91.5 -> 34 s = -57.5 s -> 308 s at 1.924 u/s -> 590;
+  // standalone: 81 -> 45 s = -36 s -> 285 s at 2.182 u/s -> 625).
+  distributed: 590,
+  standalone: 625,
+};
+
+/**
+ * The load each shard starts with: the last shard always carries the
+ * once-per-stack catalog + SDK live suite load, and a restoring run adds the
+ * cold-boot (shard 2) and dump-compare (shard 3) offsets.
+ */
 export function startingLoads(total: number, stack: string | undefined = process.env.E2E_STACK,
   restores: string | undefined = process.env.E2E_DB_RESTORES): number[] {
   const loads: number[] = new Array(total).fill(0);
+  const key = stack ?? 'distributed';
+  if (total >= 2) {
+    loads[total - 1] += LAST_SHARD_LOADS[key] ?? 0;
+  }
   // A run restores only when it has both of those legs (three or more).
-  if (restores !== 'true' || total < 3) return loads;
-  for (const [shard, load] of Object.entries(DB_REUSE_LOADS[stack ?? 'distributed'] ?? {})) {
-    loads[Number(shard) - 1] = load;
+  if (restores === 'true' && total >= 3) {
+    for (const [shard, load] of Object.entries(DB_REUSE_LOADS[key] ?? {})) {
+      loads[Number(shard) - 1] += load;
+    }
   }
   return loads;
+}
+
+const STANDALONE_FILE_SKIP = /^test\.skip\(\s*process\.env\.E2E_STACK\s*===\s*['"]standalone['"]/m;
+
+/** Spec files that unconditionally skip themselves on the standalone stack. */
+export function listStandaloneSkippedSpecs(dir: string = E2E_DIR, files: string[] = listSpecFiles(dir)): string[] {
+  return files.filter(file => STANDALONE_FILE_SKIP.test(readFileSync(path.join(dir, file), 'utf8')));
+}
+
+/**
+ * Spec files whose tests are completely owned by the dedicated Skills cohorts
+ * (scripts/skills-coverage.json). Under SKILLS_COHORT=ordinary Playwright filters
+ * them out via grep, so they contribute zero test duration to ordinary shards.
+ */
+export function listSkillsCohortOnlySpecs(dir: string = E2E_DIR, files: string[] = listSpecFiles(dir)): string[] {
+  const manifestPath = path.join(dir, 'scripts', 'skills-coverage.json');
+  if (!existsSync(manifestPath)) return [];
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, string[]>;
+  const ownedIds = new Set<string>();
+  const ownedFiles = new Set<string>();
+  for (const entries of Object.values(manifest)) {
+    for (const entry of entries) {
+      if (entry.includes(' › ')) ownedFiles.add(entry.split(' › ', 1)[0]);
+      else ownedIds.add(entry);
+    }
+  }
+  return files.filter(file => {
+    if (file.startsWith('flows/skills/') || ownedFiles.has(file)) return true;
+    const source = readFileSync(path.join(dir, file), 'utf8');
+    const ids = [...source.matchAll(/\bid:\s*['"]([A-Z]+-E2E-\d+)['"]/g)].map(m => m[1]);
+    return ids.length > 0 && ids.every(id => ownedIds.has(id));
+  });
 }
 
 /**
@@ -172,7 +221,7 @@ export function planShards(files: string[], durations: Record<string, number>, t
   const median = known.length ? known[Math.floor(known.length / 2)] : 1;
   const weight = (file: string) => {
     const value = durations[file];
-    return Number.isFinite(value) && value > 0 ? value : median;
+    return Number.isFinite(value) && value >= 0 ? value : median;
   };
   // Longest first, each to the least loaded group. Ties break by path and by
   // group index, so the result does not depend on the input order.
@@ -180,10 +229,17 @@ export function planShards(files: string[], durations: Record<string, number>, t
   const split = (loads: number[]) => {
     const groups: string[][] = Array.from({ length: total }, () => []);
     const load: number[] = Array.from({ length: total }, (_, index) => loads[index] ?? 0);
+    let zeroCursor = 0;
     for (const file of ordered) {
+      const w = weight(file);
+      if (w === 0) {
+        groups[zeroCursor % total].push(file);
+        zeroCursor += 1;
+        continue;
+      }
       const target = load.indexOf(Math.min(...load));
       groups[target].push(file);
-      load[target] += weight(file);
+      load[target] += w;
     }
     return groups;
   };
@@ -217,11 +273,27 @@ export function shardTestMatch(value: string | undefined = process.env.E2E_SHARD
   durationsFile: string = DURATIONS_FILE, starting?: number[]): string[] | undefined {
   const shard = parseShard(value);
   if (!shard || shard.total === 1) return undefined;
-  const files = listSpecFiles(dir);
+  const stack = process.env.E2E_STACK ?? 'distributed';
+  let files = listSpecFiles(dir);
+  // Entitled Error Feed specs are excluded via testIgnore on ordinary stacks
+  // (playwright.config.ts); drop them here too so they add no phantom load.
+  if (stack !== 'error-feed' && !process.env.E2E_INCLUDE_ERROR_FEED_STACK) {
+    const entitled = new Set(listEntitledErrorFeedSpecs(dir));
+    files = files.filter(file => !entitled.has(file));
+  }
   // testMatch entries are globs; a spec path must match itself and nothing else.
   const special = files.find(file => /[*?[\]{}()!\\]/.test(file));
   if (special) throw new Error(`shard: spec path "${special}" contains a glob character`);
-  const mine = planShards(files, readDurations(durationsFile), shard.total,
+  const durations: Record<string, number> = { ...readDurations(durationsFile) };
+  // Skipped/cohort-filtered specs stay assigned to a shard so listed-vs-merged
+  // parity holds, but carry zero weight so they do not skew real shard loads.
+  if (stack === 'standalone') {
+    for (const file of listStandaloneSkippedSpecs(dir, files)) durations[file] = 0;
+  }
+  if (process.env.SKILLS_COHORT === 'ordinary') {
+    for (const file of listSkillsCohortOnlySpecs(dir, files)) durations[file] = 0;
+  }
+  const mine = planShards(files, durations, shard.total,
     starting ?? startingLoads(shard.total))[shard.index - 1];
   if (!mine.length) throw new Error(`shard: ${value} has no spec files (${files.length} files in total)`);
   return mine;

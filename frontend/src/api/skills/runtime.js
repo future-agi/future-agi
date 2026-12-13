@@ -71,7 +71,9 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
  */
 export function runtimeErrorKind(error) {
   const code = error?.response?.data?.code || error?.code;
-  const status = error?.response?.status;
+  // src/utils/axios rejects with a plain object that carries the HTTP status
+  // as `statusCode`; a raw Axios error carries it as `response.status`.
+  const status = error?.statusCode ?? error?.response?.status;
   if (code === 'project_not_readable' || status === 403) return 'denied';
   if (code === 'runtime_read_budget_exceeded') return 'slow';
   if (code === 'runtime_read_unavailable' || code === 'runtime_read_too_large' || code === RUNTIME_ROUTE_PENDING) return 'unavailable';

@@ -18,7 +18,8 @@ const run = (script, args, env = {}) => spawnSync('bash', ['-eo', 'pipefail', '-
 
 test('the frozen frontend install precedes source and bundle flags, but still runs on a manifest change', () => {
   const build = readFileSync(path.join(repo, 'frontend/Dockerfile'), 'utf8').split(' AS build\n')[1].split('\nFROM ')[0];
-  const install = build.indexOf('RUN yarn install --frozen-lockfile --non-interactive');
+  const installLine = 'RUN yarn install --frozen-lockfile --non-interactive && yarn cache clean';
+  const install = build.indexOf(installLine);
   const manifests = build.indexOf('COPY package.json yarn.lock ./');
   assert.ok(manifests >= 0 && manifests < install);
   for (const line of ['COPY . ./', 'ARG VITE_', 'RUN yarn build']) assert.ok(build.indexOf(line) > install, line);
@@ -122,10 +123,13 @@ test('cold benchmarks disable all external BuildKit imports, without changing th
       assert.match(line, /^\$\{\{ env\.E2E_COLD_BUILD != 'true' && .* \|\| '' \}\}$/);
     }
   }
-  // The profiled ordinary suite builds the frontend as E2E CI's ordinary legs do (docker-bake.hcl).
+  // The profiled ordinary suite shares the default frontend image and :frontend
+  // cache, and enables the Insights hub at runtime via job env (as e2e-ci.yml does).
+  assert.equal(job.env.VITE_INSIGHTS_HUB, 'on');
   const frontend = builds.find(step => step.id === 'build-frontend');
-  assert.equal(frontend.with['build-args'], 'VITE_INSIGHTS_HUB=on');
-  assert.match(frontend.with['cache-from'], /:frontend-insights-hub'/);
+  assert.equal(frontend.with['build-args'], undefined);
+  assert.match(frontend.with['cache-from'], /:frontend'/);
+  assert.doesNotMatch(frontend.with['cache-from'], /:frontend-insights-hub'/);
 });
 
 test('profiling is a separate dispatch, not an alternative required check', () => {

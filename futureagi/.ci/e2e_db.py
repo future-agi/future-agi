@@ -19,7 +19,6 @@ migrations read and nothing the receivers read. It is a public artifact.
 
 import argparse
 import ast
-import builtins
 import functools
 import hashlib
 import importlib.util
@@ -41,8 +40,16 @@ _SPEC.loader.exec_module(db_dump)
 VERSION = 1
 BACKEND = "futureagi/"
 # The backend key's list says what a migrate imports or opens; these entries
-# of it are read by pytest only.
+# of it are read by pytest or the OpenAPI schema generator only, never by
+# either E2E stack's migrate.
 PYTEST_ONLY = frozenset({"pytest.ini", "conftest.py", ".ci/migrated_db.py"})
+NON_E2E_SETTINGS = frozenset(
+    {
+        "tfc/settings/test.py",
+        "tfc/settings/xdist_isolation.py",
+        "tfc/settings/openapi.py",
+    }
+)
 # The image the migrate runs in, this file, and the scripts that run the
 # migrate.
 IMAGE_FILES = frozenset(
@@ -53,13 +60,15 @@ IMAGE_FILES = frozenset(
         ".ci/e2e_db_migrate.py",
     }
 )
-# What builds the backend image of both stacks: the bake file picks its variant
-# and the folder is the E2E layer on top. Standalone's migrate also runs under
-# that folder's settings (tfc.settings.e2e); Distributed's does not.
-E2E_IMAGE = ("e2e/stack/docker-bake.hcl", "e2e/stack/backend/")
+# What builds the backend image of both stacks: the bake file's `backend`
+# target and the E2E backend layer's Dockerfile. Standalone's migrate also
+# runs under settings_e2e.py (tfc.settings.e2e); Distributed's runs under
+# tfc.settings.settings and never imports settings_e2e.py.
+E2E_IMAGE = ("e2e/stack/docker-bake.hcl", "e2e/stack/backend/Dockerfile")
 # Per stack: what names its Postgres image, builds its image on top of the
-# backend's and holds the settings its migrate runs under. Whole files and
-# folders: any edit misses, which costs one slow run.
+# backend's and holds the settings its migrate runs under. Compose files and
+# docker-bake.hcl are projected to their migrate-relevant blocks below,
+# failing closed to the raw blob if a file cannot be parsed.
 STACKS = {
     "distributed": (
         *E2E_IMAGE,
@@ -69,12 +78,63 @@ STACKS = {
     ),
     "standalone": (
         *E2E_IMAGE,
+        "e2e/stack/backend/settings_e2e.py",
+        "e2e/stack/backend/e2e_skills_transport.py",
         "docker-compose.yml",
         "e2e/stack/docker-compose.standalone-e2e.yml",
         "e2e/stack/standalone-e2e.env",
-        "deploy/standalone/",
+        "deploy/standalone/Dockerfile",
+        "deploy/standalone/bin/bootstrap.py",
     ),
 }
+# Per-service keys hashed from compose files: changes to other services
+# (backend, worker, clickhouse, mocks, frontend) or to runtime-only Postgres
+# flags (command, ports, healthcheck) do not change what `manage.py migrate`
+# writes, while image/environment/mounts on the migrate and Postgres services
+# always bust the key.
+POSTGRES_COMPOSE_KEYS = frozenset(
+    {"image", "build", "entrypoint", "env_file", "environment", "volumes", "<<"}
+)
+MIGRATE_COMPOSE_KEYS = frozenset(
+    {
+        "image",
+        "build",
+        "entrypoint",
+        "command",
+        "working_dir",
+        "env_file",
+        "environment",
+        "volumes",
+        "<<",
+    }
+)
+COMPOSE_PROJECTIONS = {
+    "distributed": {
+        "docker-compose.distributed.yml": {
+            "postgres": POSTGRES_COMPOSE_KEYS,
+            "postgres-schema-bootstrap": MIGRATE_COMPOSE_KEYS,
+        },
+        "e2e/stack/docker-compose.e2e.yml": {
+            "postgres": POSTGRES_COMPOSE_KEYS,
+            "postgres-schema-bootstrap": MIGRATE_COMPOSE_KEYS,
+        },
+    },
+    "standalone": {
+        "docker-compose.yml": {
+            "postgres": POSTGRES_COMPOSE_KEYS,
+            "app": MIGRATE_COMPOSE_KEYS,
+        },
+        "e2e/stack/docker-compose.standalone-e2e.yml": {
+            "postgres": POSTGRES_COMPOSE_KEYS,
+            "app": MIGRATE_COMPOSE_KEYS,
+        },
+    },
+}
+BAKE_FILE = "e2e/stack/docker-bake.hcl"
+HCL_BLOCK = re.compile(r'^(variable|group|target)\s+"([^"]+)"\s*\{$')
+YAML_KEY = re.compile(r"^([A-Za-z0-9_.-]+|<<):(.*)$")
+YAML_ANCHOR = re.compile(r"(?:^|[\s,\[{:])&([A-Za-z0-9_-]+)(?=$|[\s,\]}#])")
+YAML_ALIAS = re.compile(r"(?:^|[\s,\[{:])\*([A-Za-z0-9_-]+)(?=$|[\s,\]}#])")
 RECORD = ("dump.sql.gz", "preseed", "recipe")
 # The repository variable that turns restoring on, per stack: a comma list of
 # stack names. Unset, empty or naming no stack: every leg migrates from zero.
@@ -110,6 +170,8 @@ def key_input(path, stack):
     if not path.startswith(BACKEND):
         return False
     inner = path[len(BACKEND) :]
+    if inner in NON_E2E_SETTINGS:
+        return False
     return (
         "migrations" in inner.split("/")[:-1]
         or inner in IMAGE_FILES
@@ -118,8 +180,350 @@ def key_input(path, stack):
     )
 
 
+def _strip_hcl_line(line):
+    """Remove trailing # or // comments outside double quotes; None on unsupported syntax."""
+    out = []
+    in_string = False
+    index = 0
+    length = len(line)
+    while index < length:
+        ch = line[index]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and index + 1 < length:
+                out.append(line[index + 1])
+                index += 2
+                continue
+            if ch == '"':
+                in_string = False
+            index += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            index += 1
+            continue
+        if ch == "#":
+            break
+        if ch == "/" and index + 1 < length:
+            nxt = line[index + 1]
+            if nxt == "/":
+                break
+            if nxt == "*":
+                return None
+        if ch == "<" and index + 1 < length and line[index + 1] == "<":
+            return None
+        out.append(ch)
+        index += 1
+    if in_string:
+        return None
+    return "".join(out).rstrip()
+
+
+def _hcl_brace_delta(line):
+    """Net { minus } outside double-quoted strings; None on malformed quoting."""
+    delta = 0
+    in_string = False
+    index = 0
+    length = len(line)
+    while index < length:
+        ch = line[index]
+        if in_string:
+            if ch == "\\" and index + 1 < length:
+                index += 2
+                continue
+            if ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+        index += 1
+    return None if in_string else delta
+
+
+def _project_bake_hcl(raw):
+    """Canonical bytes of `target "backend"` and the variables it references, or None."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    blocks = {}
+    current = None
+    body = []
+    depth = 0
+    for raw_line in text.splitlines():
+        line = _strip_hcl_line(raw_line)
+        if line is None:
+            return None
+        stripped = line.strip()
+        if not stripped:
+            continue
+        delta = _hcl_brace_delta(line)
+        if delta is None:
+            return None
+        if current is None:
+            match = HCL_BLOCK.fullmatch(stripped)
+            if not match or delta != 1:
+                return None
+            key = (match.group(1), match.group(2))
+            if key in blocks:
+                return None
+            current = key
+            body = [stripped]
+            depth = 1
+        else:
+            depth += delta
+            if depth < 0:
+                return None
+            body.append(line)
+            if depth == 0:
+                if stripped != "}":
+                    return None
+                blocks[current] = "\n".join(body)
+                current = None
+                body = []
+    if current is not None or ("target", "backend") not in blocks:
+        return None
+    backend = blocks[("target", "backend")]
+    if re.search(r"\binherits\b", backend):
+        return None
+    variables = {name for kind, name in blocks if kind == "variable"}
+    needed = set()
+    queue = [backend]
+    while queue:
+        chunk = queue.pop()
+        for token in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", chunk):
+            if token in variables and token not in needed:
+                needed.add(token)
+                queue.append(blocks[("variable", token)])
+    parts = [blocks[("variable", name)] for name in sorted(needed)]
+    parts.append(backend)
+    return ("\n\n".join(parts) + "\n").encode("utf-8")
+
+
+def _strip_yaml_unquoted_comment(line):
+    """The part of a YAML line before an unquoted # comment (for anchor/alias scans)."""
+    in_single = False
+    in_double = False
+    index = 0
+    length = len(line)
+    while index < length:
+        ch = line[index]
+        if in_single:
+            if ch == "'":
+                in_single = False
+        elif in_double:
+            if ch == "\\" and index + 1 < length:
+                index += 2
+                continue
+            if ch == '"':
+                in_double = False
+        elif ch == "'":
+            in_single = True
+        elif ch == '"':
+            in_double = True
+        elif ch == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+        index += 1
+    return line
+
+
+def _clean_yaml_lines(lines):
+    """Drop comment-only and blank lines outside YAML block scalars; strip right whitespace."""
+    cleaned = []
+    block_indent = None
+    for raw_line in lines:
+        line = raw_line.rstrip()
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if block_indent is not None:
+            if stripped and indent <= block_indent:
+                block_indent = None
+            else:
+                cleaned.append(line)
+                continue
+        if not stripped or stripped.startswith("#"):
+            continue
+        cleaned.append(line)
+        code = _strip_yaml_unquoted_comment(stripped).rstrip()
+        if re.search(r":\s*[|>][+-]?\d*$", code):
+            block_indent = indent
+    return cleaned
+
+
+def _yaml_anchors_and_aliases(lines):
+    """(defined anchors, referenced aliases) found outside quotes/comments."""
+    anchors, aliases = set(), set()
+    block_indent = None
+    for line in lines:
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if block_indent is not None:
+            if stripped and indent <= block_indent:
+                block_indent = None
+            else:
+                continue
+        code = _strip_yaml_unquoted_comment(line)
+        # Remove quoted scalars before scanning for &anchor / *alias tokens.
+        unquoted = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\'\'|[^\'\\])*\'', '""', code)
+        anchors.update(YAML_ANCHOR.findall(unquoted))
+        aliases.update(YAML_ALIAS.findall(unquoted))
+        if re.search(r":\s*[|>][+-]?\d*$", code.rstrip()):
+            block_indent = indent
+    return anchors, aliases
+
+
+def _split_yaml_mapping(lines, expected_indent=None):
+    """Split an indented YAML mapping into {key: (header_line, body_lines)}, or None."""
+    items = {}
+    current = None
+    header = None
+    body = []
+    indent_level = expected_indent
+    block_indent = None
+    for raw_line in lines:
+        line = raw_line.rstrip()
+        if "\t" in line[: len(line) - len(line.lstrip())]:
+            return None
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if block_indent is not None:
+            if stripped and indent <= block_indent:
+                block_indent = None
+            else:
+                if current is not None:
+                    body.append(line)
+                continue
+        if not stripped or stripped.startswith("#"):
+            continue
+        if indent_level is None:
+            indent_level = indent
+        if indent < indent_level:
+            return None
+        if indent == indent_level:
+            if current is not None:
+                items[current] = (header, body)
+            match = YAML_KEY.fullmatch(stripped)
+            if not match:
+                return None
+            key = match.group(1)
+            if key in items:
+                return None
+            current = key
+            header = line
+            body = []
+            code = _strip_yaml_unquoted_comment(stripped).rstrip()
+            if re.search(r":\s*[|>][+-]?\d*$", code):
+                block_indent = indent
+        else:
+            if current is None:
+                return None
+            body.append(line)
+            code = _strip_yaml_unquoted_comment(stripped).rstrip()
+            if re.search(r":\s*[|>][+-]?\d*$", code):
+                block_indent = indent
+    if current is not None:
+        items[current] = (header, body)
+    return items
+
+
+def _project_compose(raw, service_keys):
+    """Canonical bytes of migrate-relevant compose services and their anchors, or None."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    top = _split_yaml_mapping(text.splitlines(), expected_indent=0)
+    if not top or "services" not in top or "include" in top:
+        return None
+    svc_header, svc_body = top["services"]
+    if _strip_yaml_unquoted_comment(svc_header.split(":", 1)[1]).strip():
+        return None
+    services = _split_yaml_mapping(svc_body)
+    if services is None or "<<" in services:
+        return None
+    extensions = {}
+    anchor_to_ext = {}
+    for key, (header, body) in top.items():
+        if not key.startswith("x-"):
+            continue
+        cleaned = _clean_yaml_lines([header, *body])
+        extensions[key] = cleaned
+        defined, _ = _yaml_anchors_and_aliases(cleaned)
+        for anchor in defined:
+            if anchor in anchor_to_ext:
+                return None
+            anchor_to_ext[anchor] = key
+    selected_lines = []
+    for svc_name in sorted(service_keys):
+        allowed = service_keys[svc_name]
+        selected_lines.append(f"service:{svc_name}")
+        if svc_name not in services:
+            continue
+        header, body = services[svc_name]
+        if _strip_yaml_unquoted_comment(header.split(":", 1)[1]).strip():
+            return None
+        props = _split_yaml_mapping(body)
+        if props is None or "extends" in props:
+            return None
+        for prop_name in sorted(props):
+            if prop_name not in allowed:
+                continue
+            prop_header, prop_body = props[prop_name]
+            selected_lines.extend(_clean_yaml_lines([prop_header, *prop_body]))
+    defined, aliases = _yaml_anchors_and_aliases(selected_lines)
+    needed_exts = set()
+    pending = list(aliases - defined)
+    while pending:
+        alias = pending.pop()
+        if alias in defined:
+            continue
+        ext_key = anchor_to_ext.get(alias)
+        if ext_key is None:
+            return None
+        if ext_key not in needed_exts:
+            needed_exts.add(ext_key)
+            ext_defined, ext_aliases = _yaml_anchors_and_aliases(extensions[ext_key])
+            defined |= ext_defined
+            pending.extend(ext_aliases - defined)
+    out = []
+    for ext_key in sorted(needed_exts):
+        out.extend(extensions[ext_key])
+    out.extend(selected_lines)
+    return ("\n".join(out) + "\n").encode("utf-8")
+
+
+@functools.lru_cache(maxsize=256)
+def _projected_entry(root, stack, path, entry):
+    """Canonical digest entry for a projected key file; raw ls-tree entry on fallback."""
+    service_keys = COMPOSE_PROJECTIONS.get(stack, {}).get(path)
+    if path != BAKE_FILE and service_keys is None:
+        return entry
+    sha = entry.partition(b"\t")[0].split()[2].decode()
+    raw = subprocess.run(
+        ["git", "-C", root, "cat-file", "blob", sha],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=60,
+    ).stdout
+    projected = (
+        _project_bake_hcl(raw)
+        if path == BAKE_FILE
+        else _project_compose(raw, service_keys)
+    )
+    if projected is None:
+        return entry
+    digest = hashlib.sha256(projected).hexdigest().encode()
+    return (
+        b"100644 projected " + digest + b"\t" + path.encode("utf-8", "surrogateescape")
+    )
+
+
 def _key_entries(root, stack, rev):
-    """A commit's migrate inputs for a stack: path -> its ls-tree entry, in order."""
+    """A commit's migrate inputs for a stack: path -> its digest entry, in order."""
     if stack not in STACKS:
         raise db_dump.DumpError(f"no E2E stack is called {stack!r}")
     listing = subprocess.run(
@@ -129,10 +533,11 @@ def _key_entries(root, stack, rev):
         timeout=120,
     ).stdout
     entries = {}
+    root_text = str(root)
     for entry in listing.split(b"\0"):
         path = entry.partition(b"\t")[2].decode("utf-8", "surrogateescape")
         if key_input(path, stack):
-            entries[path] = entry
+            entries[path] = _projected_entry(root_text, stack, path, entry)
     return entries
 
 
@@ -161,386 +566,29 @@ ANCESTOR_KEYS = 3
 # tfc.settings.e2e (e2e/stack/backend/settings_e2e.py, a key file of its own).
 # The other settings modules it reads come from its imports. The package's
 # test, openapi and xdist_isolation modules are pytest's and the API schema's.
-SETTINGS = "futureagi/tfc/settings/"
-# What Django's migrate reads from settings: the apps and migration modules it
-# applies, the database, router and tablespaces it writes them to, and the
-# swappable user model, key type and time zone the migrations resolve.
-SCHEMA_SETTINGS = frozenset(
-    {
-        "INSTALLED_APPS",
-        "MIGRATION_MODULES",
-        "DATABASES",
-        "DATABASE_ROUTERS",
-        "DEFAULT_TABLESPACE",
-        "DEFAULT_INDEX_TABLESPACE",
-        "AUTH_USER_MODEL",
-        "DEFAULT_AUTO_FIELD",
-        "USE_TZ",
-        "TIME_ZONE",
-    }
-)
-# Methods that change a list, dict or set in place: INSTALLED_APPS.append(...).
-MUTATORS = frozenset(
-    {"append", "extend", "insert", "update", "setdefault", "pop", "popitem"}
-    | {"remove", "clear", "add", "discard", "sort", "reverse"}
-)
-# Calls that can bind any module name: globals().update(...) and the like.
-DYNAMIC = frozenset(
-    {"globals", "locals", "vars", "exec", "eval", "setattr", "__import__"}
-)
-# Handing int or str to a call changes neither.
-BUILTINS = frozenset(dir(builtins))
-# Every name of a module: a star import, a dynamic write, or a whole module.
-ALL = "*"
-SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+MIGRATE_SETTINGS = "settings"
 
 
-def _path(path):
-    """A path fit for a log line; a pull request names its own files."""
-    return (
-        path
-        if re.fullmatch(r"[\w./@+-]{1,200}", path)
-        else "a path with other characters"
+def schema_settings():
+    """The analysis both saved-dump fallbacks share; only the ancestor walk loads it."""
+    spec = importlib.util.spec_from_file_location(
+        "schema_settings", Path(__file__).with_name("schema_settings.py")
     )
-
-
-def _blob(root, entry):
-    sha = entry.partition(b"\t")[0].split()[2].decode()
-    return subprocess.run(
-        ["git", "-C", str(root), "cat-file", "blob", sha],
-        check=True,
-        stdout=subprocess.PIPE,
-        timeout=60,
-    ).stdout
-
-
-def _base_name(node):
-    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Starred)):
-        node = node.value
-    return node.id if isinstance(node, ast.Name) else None
-
-
-def _in_scope(node):
-    """What runs when the node runs: a def's or lambda's body only when called.
-
-    A class body runs where it stands; a def's decorators and defaults too.
-    """
-    nodes = [node]
-    for current in nodes:
-        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            args = current.args
-            nodes.extend([*args.defaults, *filter(None, args.kw_defaults)])
-            nodes.extend(getattr(current, "decorator_list", ()))
-        else:
-            nodes.extend(ast.iter_child_nodes(current))
-    return nodes
-
-
-def _writes(nodes):
-    """The names these nodes bind or change in place; ALL when any name can be."""
-    names = set()
-    for node in nodes:
-        if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Starred)):
-            if isinstance(node.ctx, (ast.Store, ast.Del)):
-                names.add(_base_name(node))
-            if isinstance(node, ast.Attribute) and (
-                node.attr == "__dict__"
-                or (node.attr == "modules" and _base_name(node) == "sys")
-            ):
-                # sys.modules[__name__].X = ..., or a __dict__: any name.
-                names.add(ALL)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            for alias in node.names:
-                name = alias.asname or alias.name.split(".")[0]
-                names.add(ALL if name == "*" else name)
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            names.update(node.names)
-        elif isinstance(node, SCOPES[:3]):
-            names.add(node.name)
-        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
-            names.add(node.name)
-        elif isinstance(node, ast.MatchMapping):
-            names.add(node.rest)
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id in DYNAMIC:
-                names.add(ALL)
-            elif isinstance(func, ast.Attribute) and func.attr in MUTATORS:
-                names.add(_base_name(func.value))
-            # The callee may change what it is handed: validate(settings),
-            # tune(DATABASES["default"]). Not a module's attribute: os.environ.
-            for value in [*node.args, *(k.value for k in node.keywords)]:
-                while isinstance(value, (ast.Subscript, ast.Starred)):
-                    value = value.value
-                if isinstance(value, ast.Name) and value.id not in BUILTINS:
-                    names.add(value.id)
-    names.discard(None)
-    return names
-
-
-def _reads(nodes):
-    return {
-        node.id
-        for node in nodes
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-    }
-
-
-def _binds(node):
-    """Whether the node binds a name of the scope it is in (not changes one)."""
-    if isinstance(node, (ast.Name, ast.Starred)):
-        return isinstance(node.ctx, (ast.Store, ast.Del))
-    return not isinstance(node, (ast.Attribute, ast.Subscript, ast.Call))
-
-
-def _held(nodes):
-    """{name bound: names whose objects its value may be}, for each assignment.
-
-    Not a call's arguments or result, nor a module's attribute: os.environ.
-    """
-    held = {}
-    for node in nodes:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            value = list(ast.walk(node.value))
-            inside = {
-                id(n)
-                for v in value
-                if isinstance(v, (ast.Call, ast.Attribute))
-                for n in ast.walk(v)
-            }
-            names = _reads(n for n in value if id(n) not in inside)
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                for name in _writes(ast.walk(target)) - {ALL}:
-                    held.setdefault(name, set()).update(names)
-    return held
-
-
-def _function(node):
-    """(module names a def, lambda or class changes when run, module names it reads).
-
-    Each scope's own arguments and bindings are its own; a class counts as if
-    each of its methods ran. A local bound to a module object changes that
-    object: x = INSTALLED_APPS; x.append(...).
-    """
-    scope = list(ast.iter_child_nodes(node))
-    for current in scope:
-        if not isinstance(current, SCOPES):
-            scope.extend(ast.iter_child_nodes(current))
-    declared = {name for n in scope if isinstance(n, ast.Global) for name in n.names}
-    own = {n.arg for n in scope if isinstance(n, ast.arg)}
-    own |= _writes(n for n in scope if _binds(n)) - {ALL}
-    own -= declared
-    writes, reads = _writes(scope) | declared, _reads(scope)
-    for nested in scope:
-        if isinstance(nested, SCOPES):
-            inner = _function(nested)
-            writes |= inner[0]
-            reads |= inner[1]
-    changed = _writes(n for n in scope if not _binds(n))
-    for name, names in _held(scope).items():
-        if name in changed & own:
-            writes |= names
-    return writes - own, reads - own
-
-
-def _settings_imports(node):
-    """(settings module, None for all of it, or (its name, the name bound)).
-
-    The module is None for an import by a name computed at run time.
-    """
-    prefix = "tfc.settings"
-    if isinstance(node, ast.Call):
-        func = node.func
-        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
-        if name in ("import_module", "__import__"):
-            yield None, None
-        return
-    if isinstance(node, ast.Import):
-        for alias in node.names:
-            if alias.name.startswith(prefix + "."):
-                yield alias.name[len(prefix) + 1 :].split(".")[0], None
-        return
-    if not isinstance(node, ast.ImportFrom):
-        return
-    # Relative to tfc.settings (level 1) or to tfc (level 2).
-    module = {0: "", 1: prefix + ".", 2: "tfc."}.get(node.level, "-")
-    module += node.module or ""
-    if module.startswith(prefix + "."):
-        inner = module[len(prefix) + 1 :].split(".")[0]
-    elif module.rstrip(".") == prefix:
-        # `from tfc.settings import settings`: each name is a module.
-        for alias in node.names:
-            yield alias.name, None
-        return
-    else:
-        return
-    for alias in node.names:
-        bound = alias.asname or alias.name
-        yield inner, (ALL if alias.name == "*" else (alias.name, bound))
-
-
-def settings_slice(source, wanted):
-    """The part of a settings module that builds the `wanted` names (or ALL).
-
-    Returns (each top-level statement of that part, in order, as ast.dump
-    text; what it imports from other settings modules: {module: the names,
-    or ALL}). A statement is in when it binds or changes in place a wanted
-    name, an alias of one, or a name the part reads, or can bind any name (a
-    star import, globals().update(...)). A statement that reads a wanted name
-    or an alias makes an alias of each name it binds: _d = DATABASES["default"].
-    Naming a def, lambda or class changes what running it changes. Raises
-    SyntaxError, ValueError or RecursionError when the file does not parse.
-    """
-    body = ast.parse(source).body
-    runs = {}
-    for statement in body:
-        for node in _in_scope(statement):
-            if isinstance(node, SCOPES[:3]):
-                found = [(node.name, node)]
-            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda):
-                # _add = lambda: INSTALLED_APPS.append("x")
-                found = [
-                    (t.id, node.value) for t in node.targets if isinstance(t, ast.Name)
-                ]
-            else:
-                continue
-            for name, scope in found:
-                writes, reads = _function(scope)
-                old = runs.get(name, (set(), set()))
-                runs[name] = (writes | old[0], reads | old[1])
-    grew = True
-    while grew:
-        grew = False
-        for writes, reads in runs.values():
-            for name in reads & runs.keys():
-                if not runs[name][0] <= writes:
-                    writes |= runs[name][0]
-                    grew = True
-    facts = []
-    for statement in body:
-        nodes = _in_scope(statement)
-        writes, reads = _writes(nodes), _reads(nodes)
-        for node in nodes:
-            if isinstance(node, SCOPES):
-                reads |= _function(node)[1]
-        for name in reads & runs.keys():
-            writes |= runs[name][0]
-        held = set().union(*_held(nodes).values())
-        facts.append((statement, writes - {ALL}, reads, ALL in writes, held))
-    everything = wanted == ALL
-    names = set() if everything else set(wanted)
-    # Names whose objects a wanted name may be: changing one changes it.
-    aliases = set(names)
-    kept = set(range(len(facts))) if everything else set()
-    grew = True
-    while grew:
-        grew = False
-        for index, (_statement, writes, reads, any_name, held) in enumerate(facts):
-            if not (index in kept or any_name or writes & names or reads & aliases):
-                continue
-            more = set(writes) if reads & aliases else set()
-            if writes & aliases:
-                more |= held
-            if index not in kept or not (reads | more) <= names or not more <= aliases:
-                kept.add(index)
-                names |= reads | more
-                aliases |= more
-                grew = True
-    imports = {}
-    for index in sorted(kept):
-        for node in ast.walk(facts[index][0]):
-            for module, name in _settings_imports(node):
-                if name is None or name == ALL:
-                    imports[module] = ALL
-                elif imports.get(module) != ALL and (everything or name[1] in names):
-                    imports.setdefault(module, set()).add(name[0])
-    return [ast.dump(facts[index][0]) for index in sorted(kept)], imports
-
-
-@functools.lru_cache(maxsize=256)
-def _module_slice(root, entry, wanted):
-    """settings_slice of one blob; the ancestor walk meets the same ones again."""
-    return settings_slice(_blob(root, entry), wanted)
-
-
-def _settings_change(root, base, head):
-    """Why HEAD's settings modules may make another schema than base's, or None.
-
-    Follows SCHEMA_SETTINGS from tfc/settings/settings.py through the imports
-    between the settings modules, and compares the part of each module that
-    builds what is followed. The package's __init__.py counts whole.
-    """
-    wanted = {"settings": set(SCHEMA_SETTINGS), "__init__": ALL}
-    slices = {}
-    queue = list(wanted)
-    while queue:
-        name = queue.pop()
-        path = f"{SETTINGS}{name}.py"
-        if path not in base and path not in head and name == "__init__":
-            continue
-        for side, entries in (("base", base), ("head", head)):
-            if path not in entries:
-                return f"{_path(path)}, read by the settings, is not in both commits"
-            want = wanted[name]
-            try:
-                part, imports = _module_slice(
-                    str(root), entries[path], want if want == ALL else frozenset(want)
-                )
-            except (SyntaxError, ValueError, RecursionError):
-                return f"{_path(path)} does not parse"
-            slices[(name, side)] = part
-            if None in imports:
-                return f"{_path(path)} imports a module named at run time"
-            for module, names in imports.items():
-                before = wanted.get(module, set())
-                after = ALL if ALL in (before, names) else before | names
-                if module not in wanted or after != before:
-                    wanted[module] = after
-                    queue.append(module)
-    for name, want in wanted.items():
-        path = f"{SETTINGS}{name}.py"
-        if base.get(path) == head.get(path):
-            continue
-        if want == ALL or slices[(name, "base")] != slices[(name, "head")]:
-            return f"{_path(path)} changes what builds the settings migrate reads"
-    return None
-
-
-def _forward_only(root, base, head):
-    """Why HEAD's inputs are not base's plus added migrations, or None.
-
-    A changed settings module is fine when the settings the migrate reads are
-    built the same way (_settings_change).
-    """
-    settings = False
-    for path, entry in base.items():
-        if head.get(path) == entry:
-            continue
-        if path.startswith(SETTINGS) and path.endswith(".py") and path in head:
-            settings = True
-            continue
-        return f"{_path(path)} is changed or deleted"
-    for path in sorted(head.keys() - base.keys()):
-        inner = path[len(BACKEND) :].split("/")[:-1]
-        if not path.startswith(BACKEND) or "migrations" not in inner:
-            return f"{_path(path)} is added outside a migrations folder"
-        # A migration that must run before one the dump holds cannot be
-        # applied after it: Django refuses that history, and the boot fails.
-        if b"run_before" in _blob(root, head[path]):
-            return f"{_path(path)} sets run_before"
-    return _settings_change(root, base, head) if settings else None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def ancestor_keys(root, stack, start):
     """The keys of `start` and its first parents HEAD migrates forward from.
 
     That is, HEAD only adds migrations to their inputs, or changes settings
-    modules but not the settings the migrate reads (_forward_only). Newest
+    modules but not the settings the migrate reads (schema_settings). Newest
     first; stops at the first commit whose inputs HEAD changes in any other
     way, and raises with that reason when no key is found. Never HEAD's
     own key: that one already missed.
     """
+    settings = schema_settings()
     head = _key_entries(root, stack, "HEAD")
     seen = {_entries_key(stack, head)}
     revs = subprocess.run(
@@ -555,7 +603,7 @@ def ancestor_keys(root, stack, start):
     why = f"{len(revs)} commits read, all with this commit's own key"
     for rev in revs:
         entries = _key_entries(root, stack, rev)
-        changed = _forward_only(root, entries, head)
+        changed = settings.forward_only(root, entries, head, MIGRATE_SETTINGS)
         if changed:
             why = f"against commit {rev[:12]}, {changed}"
             break

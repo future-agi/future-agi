@@ -571,6 +571,12 @@ def _executor_unreachable(reason: object) -> bool:
     return isinstance(reason, OSError) and reason.errno in _UNREACHABLE_ERRNOS
 
 
+_EXECUTOR_TIMEOUT_REASON = "timed out"
+# What the executor call returns when it does not answer in time, so callers
+# can tell a retryable timeout from an eval that failed.
+EXECUTOR_TIMEOUT_MESSAGE = f"Code executor error: {_EXECUTOR_TIMEOUT_REASON}"
+
+
 def _executor_error(language: str, message: str, error: str) -> dict:
     logger.warning("code_executor_service_error", language=language, error=error)
     return {"status": "error", "data": f"Code executor error: {message}"}
@@ -629,10 +635,10 @@ def _call_executor_service(
             )
             return None
         if isinstance(e.reason, TimeoutError):
-            return _executor_error(language, "timed out", str(e.reason))
+            return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e.reason))
         return _executor_error(language, "request failed", str(e.reason))
     except TimeoutError as e:
-        return _executor_error(language, "timed out", str(e))
+        return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e))
     except Exception as e:
         return _executor_error(language, "request failed", str(e))
 
