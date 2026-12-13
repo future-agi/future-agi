@@ -766,11 +766,15 @@ class WorkspaceManagementView(APIView):
         # the gateway confirms it, so none keeps working once the workspace is gone.
         # When the gateway does not confirm one, nothing below runs and the delete
         # can be retried.
+        from django.utils import timezone
+
         from agentcc.services.auth_bridge import retire_workspace_keys
         from agentcc.services.gateway_client import GatewayClientError
 
+        delete_started_at = timezone.now()
+        confirmed_key_ids = set()
         try:
-            retire_workspace_keys(workspace)
+            retire_workspace_keys(workspace, confirmed_ids=confirmed_key_ids)
         except GatewayClientError as e:
             logger.warning(
                 "workspace_delete_gateway_keys_not_revoked",
@@ -794,13 +798,17 @@ class WorkspaceManagementView(APIView):
                 is_active=False
             )
 
-        # A key created in the workspace while the delete ran, after the first
-        # pass read its keys, is revoked by this second pass; one stored after
-        # this pass is refused by provision_key, which finds the workspace
-        # deactivated. The workspace is already deleted, so a gateway that does
-        # not confirm one of these is logged rather than undoing the delete.
+        # Revoke any keys stored while the delete ran; keys already confirmed in
+        # the first pass are skipped, and each late key is attempted on the
+        # gateway and marked revoked locally.
         try:
-            retire_workspace_keys(workspace, resend_revoked=False)
+            retire_workspace_keys(
+                workspace,
+                resend_revoked=False,
+                resend_revoked_since=delete_started_at,
+                skip_revoked_ids=confirmed_key_ids,
+                continue_on_error=True,
+            )
         except GatewayClientError as e:
             logger.warning(
                 "workspace_delete_late_gateway_key_not_revoked",

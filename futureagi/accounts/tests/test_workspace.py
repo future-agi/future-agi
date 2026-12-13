@@ -1176,8 +1176,9 @@ class TestWorkspaceDeleteAPI:
     def test_delete_workspace_stays_deleted_when_a_late_key_is_not_confirmed(
         self, auth_client, organization, second_workspace
     ):
-        """When the gateway does not confirm a key stored after the first pass, the
-        workspace stays deleted and that key is left as it was."""
+        """When the gateway does not confirm a late key stored after the first
+        pass, the workspace stays deleted and the late key is marked revoked
+        locally."""
         _gateway_key(organization, second_workspace, "gw-first")
 
         class _GatewayCreatingAKey(_Gateway):
@@ -1195,7 +1196,7 @@ class TestWorkspaceDeleteAPI:
 
         assert response.status_code == status.HTTP_200_OK
         late = _key_model().no_workspace_objects.get(gateway_key_id="gw-late")
-        assert late.status == _KEY.ACTIVE
+        assert late.status == _KEY.REVOKED
         second_workspace.refresh_from_db()
         assert second_workspace.is_active is False
 
@@ -1225,10 +1226,9 @@ class TestWorkspaceDeleteAPI:
     def test_delete_workspace_completes_when_a_revoked_key_cannot_be_recorded(
         self, auth_client, organization, second_workspace
     ):
-        """A key already marked revoked whose resend the gateway answers without
-        recording it for every replica (an older gateway's key id), or records by
-        key id, lets the delete complete; each is audited as resent, with no
-        status change."""
+        """A previously revoked key whose resend returns revocation_not_broadcast
+        for a non-minted key id, or key_not_held_tombstoned, lets the delete
+        complete and records an audit entry without changing status."""
         from accounts.models.audit_log import AuditLog
 
         legacy = _gateway_key(
@@ -1304,6 +1304,104 @@ class TestWorkspaceDeleteAPI:
         assert response.status_code == status.HTTP_200_OK
         key.refresh_from_db()
         assert key.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
+    def test_retire_workspace_keys_fetches_and_partitions_keys_in_single_query(
+        self, organization, second_workspace
+    ):
+        """retire_workspace_keys reads all workspace keys in a single query and
+        revokes active keys before resending previously revoked keys."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from agentcc.services.auth_bridge import retire_workspace_keys
+
+        _gateway_key(
+            organization, second_workspace, "gw-prior-revoked", status=_KEY.REVOKED
+        )
+        active = _gateway_key(organization, second_workspace, "gw-active")
+        gateway = _Gateway()
+
+        with (
+            patch(_GATEWAY_CLIENT, return_value=gateway),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            count = retire_workspace_keys(second_workspace)
+
+        assert count == 1
+        assert gateway.revoked == ["gw-active", "gw-prior-revoked"]
+        active.refresh_from_db()
+        assert active.status == _KEY.REVOKED
+        key_selects = [
+            q["sql"]
+            for q in queries
+            if "SELECT" in q["sql"].upper() and "agentcc_api_key" in q["sql"]
+        ]
+        assert len(key_selects) == 1
+
+    def test_delete_workspace_attempts_all_late_keys_after_gateway_error_on_first(
+        self, auth_client, organization, second_workspace
+    ):
+        """When gateway revocation fails on the first late key during
+        post-deactivation cleanup, remaining late keys are still attempted on
+        the gateway and all late keys are marked revoked locally."""
+        _gateway_key(organization, second_workspace, "gw-first")
+
+        class _GatewayCreatingTwoLateKeys(_Gateway):
+            def revoke_key(self, key_id):
+                super().revoke_key(key_id)
+                if key_id == "gw-first":
+                    _gateway_key(organization, second_workspace, "gw-late-1")
+                    _gateway_key(organization, second_workspace, "gw-late-2")
+
+        gateway = _GatewayCreatingTwoLateKeys(refuse={"gw-late-1": 502})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert gateway.revoked == ["gw-first", "gw-late-2"]
+        late_1 = _key_model().no_workspace_objects.get(gateway_key_id="gw-late-1")
+        late_2 = _key_model().no_workspace_objects.get(gateway_key_id="gw-late-2")
+        assert late_1.status == _KEY.REVOKED
+        assert late_2.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
+    def test_delete_workspace_resends_late_revoked_key_without_resending_prior_revoked(
+        self, auth_client, organization, second_workspace
+    ):
+        """A late key marked revoked locally while deletion is in progress is
+        resent to the gateway during post-deactivation cleanup, while older
+        previously confirmed revoked keys are not resent a second time."""
+        _gateway_key(
+            organization, second_workspace, "gw-old-revoked", status=_KEY.REVOKED
+        )
+        _gateway_key(organization, second_workspace, "gw-first")
+
+        class _GatewayCreatingLateRevokedKey(_Gateway):
+            def revoke_key(self, key_id):
+                super().revoke_key(key_id)
+                if key_id == "gw-first":
+                    _gateway_key(
+                        organization,
+                        second_workspace,
+                        "gw-late-revoked",
+                        status=_KEY.REVOKED,
+                    )
+
+        gateway = _GatewayCreatingLateRevokedKey()
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert gateway.revoked == ["gw-first", "gw-old-revoked", "gw-late-revoked"]
         second_workspace.refresh_from_db()
         assert second_workspace.is_active is False
 
