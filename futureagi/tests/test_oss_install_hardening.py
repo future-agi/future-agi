@@ -2553,7 +2553,9 @@ PINNED_TAGS = {
 }
 
 
-@pytest.mark.parametrize("distributed", [False, True], ids=["standalone", "distributed"])
+@pytest.mark.parametrize(
+    "distributed", [False, True], ids=["standalone", "distributed"]
+)
 def test_a_failed_source_build_leaves_the_pinned_tags_in_env(
     tmp_path: Path, distributed: bool
 ) -> None:
@@ -7218,7 +7220,9 @@ def test_power_shell_from_source_stops_when_its_tag_renames_the_project(
     assert "went on" not in result.stdout
 
 
-@pytest.mark.parametrize("distributed", [False, True], ids=["standalone", "distributed"])
+@pytest.mark.parametrize(
+    "distributed", [False, True], ids=["standalone", "distributed"]
+)
 def test_power_shell_failed_source_build_leaves_the_pinned_tags_in_env(
     tmp_path: Path, distributed: bool
 ) -> None:
@@ -7243,7 +7247,7 @@ def test_power_shell_failed_source_build_leaves_the_pinned_tags_in_env(
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
             _power_shell_section(installer, "source image tags (-FromSource)"),
             "Invoke-WithSourceTags { Show-TelemetryNotice }",
-            "Write-Output \"env after notice: [$env:FUTURE_AGI_VERSION]\"",
+            'Write-Output "env after notice: [$env:FUTURE_AGI_VERSION]"',
             _power_shell_section(installer, "build from source (-FromSource)"),
             "Write-Output 'went on'",
         ],
