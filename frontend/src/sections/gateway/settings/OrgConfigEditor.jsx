@@ -193,7 +193,6 @@ const ScopedOrgConfigEditor = ({
   gatewayId,
   managedOffered,
   currentOrganizationId,
-  gatewayCacheEnabled,
 }) => {
   // Anyone may open the editor to read the config; saving it is Owner or
   // Admin only (useGatewayAdmin).

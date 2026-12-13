@@ -11,10 +11,50 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// MaxCallerMetadataKeys caps the number of distinct caller-supplied metadata
-// keys accepted per request across the x-agentcc-metadata header and JSON body
-// metadata object.
-const MaxCallerMetadataKeys = 64
+const (
+	// MaxCallerMetadataKeys caps the number of distinct caller-supplied metadata
+	// keys accepted per request across the x-agentcc-metadata header and JSON body
+	// metadata object.
+	MaxCallerMetadataKeys = 64
+
+	// MaxCallerMetadataKeyLength caps the length (in characters/bytes) of each
+	// caller-supplied metadata key.
+	MaxCallerMetadataKeyLength = 128
+
+	// MaxCallerMetadataValueBytes caps the size (in bytes) of each
+	// caller-supplied metadata value.
+	MaxCallerMetadataValueBytes = 8192
+)
+
+func validateCallerMetadataMap(parsed map[string]json.RawMessage, keys map[string]struct{}) *models.APIError {
+	for k, rawVal := range parsed {
+		if len(k) > MaxCallerMetadataKeyLength {
+			return models.ErrBadRequest(
+				"invalid_metadata",
+				fmt.Sprintf("metadata key exceeds maximum length of %d characters", MaxCallerMetadataKeyLength),
+			)
+		}
+		valLen := len(bytes.TrimSpace(rawVal))
+		var strVal string
+		if err := json.Unmarshal(rawVal, &strVal); err == nil {
+			valLen = len(strVal)
+		}
+		if valLen > MaxCallerMetadataValueBytes {
+			return models.ErrBadRequest(
+				"invalid_metadata",
+				fmt.Sprintf("metadata value exceeds maximum size of %d bytes", MaxCallerMetadataValueBytes),
+			)
+		}
+		keys[k] = struct{}{}
+	}
+	if len(keys) > MaxCallerMetadataKeys {
+		return models.ErrBadRequest(
+			"invalid_metadata",
+			fmt.Sprintf("metadata exceeds maximum of %d keys", MaxCallerMetadataKeys),
+		)
+	}
+	return nil
+}
 
 // rejectDisabledCORSPreflight answers browser CORS preflight requests with 403
 // before authentication runs when CORS is disabled, rather than returning 401
@@ -42,14 +82,8 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 			if headerMeta := r.Header.Get("x-agentcc-metadata"); headerMeta != "" {
 				var parsed map[string]json.RawMessage
 				if err := json.Unmarshal([]byte(headerMeta), &parsed); err == nil && parsed != nil {
-					for k := range parsed {
-						keys[k] = struct{}{}
-					}
-					if len(keys) > MaxCallerMetadataKeys {
-						models.WriteError(w, models.ErrBadRequest(
-							"invalid_metadata",
-							fmt.Sprintf("metadata exceeds maximum of %d keys", MaxCallerMetadataKeys),
-						))
+					if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
+						models.WriteError(w, apiErr)
 						return
 					}
 				}
@@ -75,14 +109,8 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 					if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Metadata) > 0 {
 						var parsed map[string]json.RawMessage
 						if err := json.Unmarshal(envelope.Metadata, &parsed); err == nil && parsed != nil {
-							for k := range parsed {
-								keys[k] = struct{}{}
-							}
-							if len(keys) > MaxCallerMetadataKeys {
-								models.WriteError(w, models.ErrBadRequest(
-									"invalid_metadata",
-									fmt.Sprintf("metadata exceeds maximum of %d keys", MaxCallerMetadataKeys),
-								))
+							if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
+								models.WriteError(w, apiErr)
 								return
 							}
 						}
