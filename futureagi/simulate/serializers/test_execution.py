@@ -639,11 +639,6 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        meta = data.get("call_metadata")
-        if isinstance(meta, dict) and "user_api_key" in meta:
-            data["call_metadata"] = {
-                k: v for k, v in meta.items() if k != "user_api_key"
-            }
         # Where the call's run is not known to keep recordings, ``audio_url``
         # and ``recordings`` read empty and no recording URL of the call (its
         # own fields, provider data and metadata) is served in any other
@@ -1817,6 +1812,11 @@ class CallExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        meta = data.get("call_metadata")
+        if isinstance(meta, dict) and "user_api_key" in meta:
+            data["call_metadata"] = {
+                k: v for k, v in meta.items() if k != "user_api_key"
+            }
         # Where the call's run is not known to keep recordings, its recording
         # fields read empty, its provider data and metadata hold no URL, and
         # its error-localizer tasks are served without their sources. Only
