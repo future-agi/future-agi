@@ -57902,6 +57902,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -79002,6 +79005,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["minute", "hour", "day", "week", "month"],
           default: "day",
         },
+        query_mode: {
+          title: "Query mode",
+          description:
+            "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+          type: "string",
+          enum: ["time_series", "distribution"],
+        },
         metrics: {
           type: "array",
           items: {
@@ -79176,7 +79186,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         chart_config: {
           title: "Chart config",
           description:
-            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
           type: "object",
         },
         created_by: {
@@ -112422,6 +112432,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        final_turn: {
+          title: "Final turn",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     SessionComparisonResponse: {
@@ -132403,6 +132418,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Marked required on the environment: a failing score fails the call.",
           type: "boolean",
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     SimulateRunV3FunctionCall: {
@@ -132528,6 +132559,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        verdict: {
+          title: "Verdict",
+          description:
+            "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+          type: "string",
+          enum: ["passed", "failed", "skipped", "pending"],
+        },
         result: {
           title: "Result",
           type: "string",
@@ -132545,6 +132583,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        cited_turn: {
+          title: "Cited turn",
+          description:
+            "1-based transcript turn cited by the grader, when given.",
+          type: "integer",
+          minimum: 1,
         },
         subject: {
           title: "Subject",
@@ -145709,6 +145754,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["evaluation", "sub_goal"],
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     HarnessCompareGroup: {
@@ -148455,7 +148516,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max_artifact_bytes: {
           title: "Max artifact bytes",
           type: "integer",
-          default: 1073741824,
+          default: 5368709120,
           minimum: 0,
         },
       },
@@ -150176,6 +150237,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           maxItems: 16,
+        },
+        cited_turn: {
+          title: "Cited turn",
+          type: "integer",
+          "x-nullable": true,
         },
         subject: {
           title: "Subject",
@@ -179108,6 +179174,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Series truncated",
           type: "boolean",
         },
+        unscored_count: {
+          title: "Unscored count",
+          type: "integer",
+          minimum: 0,
+        },
         query_complete: {
           title: "Query complete",
           type: "boolean",
@@ -183968,13 +184039,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseChecks: {
       description:
-        "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
       required: ["status", "checks"],
       type: "object",
       properties: {
         status: {
           title: "Status",
-          description: "checks_pending until every release check has passed.",
+          description:
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
           type: "string",
           enum: ["ready", "checks_pending", "failed"],
         },
@@ -192994,6 +193066,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "Grader reason from the first failing trial, else the first trial with a reason.",
+          type: "string",
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
         },
         values: {
           title: "Values",
@@ -204035,8 +204129,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         resets: {
           title: "Resets",
+          description:
+            "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
           type: "string",
-          enum: ["passed", "failed", "pending"],
+          enum: ["passed", "failed", "pending", "not_applicable"],
         },
         reference_passes: {
           title: "Reference passes",
@@ -207769,13 +207865,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DashboardQuerySeriesPoint: {
-      required: ["timestamp", "value"],
+      required: ["value"],
       type: "object",
       properties: {
         timestamp: {
           title: "Timestamp",
           type: "string",
           minLength: 1,
+        },
+        bucket_start: {
+          title: "Bucket start",
+          type: "number",
+        },
+        bucket_end: {
+          title: "Bucket end",
+          type: "number",
         },
         value: {
           title: "Value",

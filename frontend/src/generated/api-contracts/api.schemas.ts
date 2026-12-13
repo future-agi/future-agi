@@ -34010,7 +34010,7 @@ export const HarnessVersionApiSourceKind = {
 } as const;
 
 /**
- * checks_pending until every release check has passed.
+ * checks_pending until every release check has passed (a not-applicable reset counts).
  */
 export type HarnessReleaseChecksApiStatus =
   (typeof HarnessReleaseChecksApiStatus)[keyof typeof HarnessReleaseChecksApiStatus];
@@ -34030,6 +34030,9 @@ export const HarnessReleaseCheckResultsApiStarts = {
   pending: "pending",
 } as const;
 
+/**
+ * not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.
+ */
 export type HarnessReleaseCheckResultsApiResets =
   (typeof HarnessReleaseCheckResultsApiResets)[keyof typeof HarnessReleaseCheckResultsApiResets];
 
@@ -34037,6 +34040,7 @@ export const HarnessReleaseCheckResultsApiResets = {
   passed: "passed",
   failed: "failed",
   pending: "pending",
+  not_applicable: "not_applicable",
 } as const;
 
 export type HarnessReleaseCheckResultsApiReferencePasses =
@@ -34068,6 +34072,7 @@ export const HarnessReleaseCheckResultsApiHiddenChecksKept = {
 
 export interface HarnessReleaseCheckResultsApi {
   starts: HarnessReleaseCheckResultsApiStarts;
+  /** not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status. */
   resets: HarnessReleaseCheckResultsApiResets;
   reference_passes: HarnessReleaseCheckResultsApiReferencePasses;
   wrong_answer_fails: HarnessReleaseCheckResultsApiWrongAnswerFails;
@@ -34075,10 +34080,10 @@ export interface HarnessReleaseCheckResultsApi {
 }
 
 /**
- * An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.
+ * An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.
  */
 export interface HarnessReleaseChecksApi {
-  /** checks_pending until every release check has passed. */
+  /** checks_pending until every release check has passed (a not-applicable reset counts). */
   status: HarnessReleaseChecksApiStatus;
   checks: HarnessReleaseCheckResultsApi;
 }
@@ -35638,12 +35643,28 @@ export const EvaluationColumnApiKind = {
   sub_goal: "sub_goal",
 } as const;
 
+export type EvaluationColumnApiSubjectKind =
+  (typeof EvaluationColumnApiSubjectKind)[keyof typeof EvaluationColumnApiSubjectKind];
+
+export const EvaluationColumnApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
 export interface EvaluationColumnApi {
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
   name: string;
   kind: EvaluationColumnApiKind;
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: EvaluationColumnApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
 }
 
 export interface FacetValueApi {
@@ -35765,6 +35786,19 @@ export interface PersonaDetailsApi {
   traits: string[];
 }
 
+/**
+ * Sub-goal grading verdict: passed, failed, skipped, or pending.
+ */
+export type SubGoalResultApiVerdict =
+  (typeof SubGoalResultApiVerdict)[keyof typeof SubGoalResultApiVerdict];
+
+export const SubGoalResultApiVerdict = {
+  passed: "passed",
+  failed: "failed",
+  skipped: "skipped",
+  pending: "pending",
+} as const;
+
 export type SubGoalResultApiResult =
   (typeof SubGoalResultApiResult)[keyof typeof SubGoalResultApiResult];
 
@@ -35786,10 +35820,17 @@ export interface SubGoalResultApi {
   /** @minLength 1 */
   name: string;
   passed: boolean | null;
+  /** Sub-goal grading verdict: passed, failed, skipped, or pending. */
+  verdict?: SubGoalResultApiVerdict;
   result?: SubGoalResultApiResult;
   reason?: string;
   /** What the check was decided from: world_state, tool_calls, transcript, recording. */
   evidence?: string[];
+  /**
+   * 1-based transcript turn cited by the grader, when given.
+   * @minimum 1
+   */
+  cited_turn?: number;
   /** @minLength 1 */
   subject?: string;
   subject_kind?: SubGoalResultApiSubjectKind;
@@ -35838,6 +35879,14 @@ export const SimulateRunV3EvaluationResultApiStatus = {
   skipped: "skipped",
 } as const;
 
+export type SimulateRunV3EvaluationResultApiSubjectKind =
+  (typeof SimulateRunV3EvaluationResultApiSubjectKind)[keyof typeof SimulateRunV3EvaluationResultApiSubjectKind];
+
+export const SimulateRunV3EvaluationResultApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
 /**
  * Any valid JSON value.
  */
@@ -35857,6 +35906,14 @@ export interface SimulateRunV3EvaluationResultApi {
   status: SimulateRunV3EvaluationResultApiStatus;
   /** Marked required on the environment: a failing score fails the call. */
   required: boolean;
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: SimulateRunV3EvaluationResultApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
 }
 
 export type HarnessCompareCallApiScoringStatus =
@@ -42038,6 +42095,7 @@ export interface HarnessSubGoalApi {
   verdict?: HarnessSubGoalApiVerdict;
   /** @maxItems 16 */
   evidence?: string[];
+  cited_turn?: number;
   /**
    * @minLength 1
    * @maxLength 255
@@ -44280,6 +44338,7 @@ export interface SendChatRequestApi {
   messages?: ChatMessageContractApi[];
   metrics?: SendChatRequestApiMetrics;
   initiate_chat?: boolean;
+  final_turn?: boolean;
 }
 
 export interface ChatSendMessageResultApi {
@@ -48687,6 +48746,14 @@ export interface ScenarioMetricsApi {
   cost_cents: number;
 }
 
+export type ScenarioEvaluationApiSubjectKind =
+  (typeof ScenarioEvaluationApiSubjectKind)[keyof typeof ScenarioEvaluationApiSubjectKind];
+
+export const ScenarioEvaluationApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
 /**
  * Trials by choice picked, for an eval with no pass or fail.
  */
@@ -48717,6 +48784,16 @@ export interface ScenarioEvaluationApi {
    * @minLength 1
    */
   status: string;
+  /** Grader reason from the first failing trial, else the first trial with a reason. */
+  reason?: string;
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: ScenarioEvaluationApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
   /** Trials by choice picked, for an eval with no pass or fail. */
   values: ScenarioEvaluationApiValues;
 }
@@ -50143,6 +50220,17 @@ export const DashboardQueryApiGranularity = {
   month: "month",
 } as const;
 
+/**
+ * time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.
+ */
+export type DashboardQueryApiQueryMode =
+  (typeof DashboardQueryApiQueryMode)[keyof typeof DashboardQueryApiQueryMode];
+
+export const DashboardQueryApiQueryMode = {
+  time_series: "time_series",
+  distribution: "distribution",
+} as const;
+
 export type DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem =
   (typeof DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem];
 
@@ -50423,6 +50511,8 @@ export interface DashboardQueryApi {
   project_ids?: string[];
   time_range: DashboardTimeRangeApi;
   granularity?: DashboardQueryApiGranularity;
+  /** time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters. */
+  query_mode?: DashboardQueryApiQueryMode;
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
@@ -50456,7 +50546,9 @@ export const DashboardQueryMetricResultApiAggregation = {
 
 export interface DashboardQuerySeriesPointApi {
   /** @minLength 1 */
-  timestamp: string;
+  timestamp?: string;
+  bucket_start?: number;
+  bucket_end?: number;
   value: number;
   ci_low?: number;
   ci_high?: number;
@@ -50795,6 +50887,8 @@ export interface DashboardQueryMetricResultApi {
   /** @minimum 0 */
   series_total?: number;
   series_truncated?: boolean;
+  /** @minimum 0 */
+  unscored_count?: number;
   query_complete?: boolean;
   query_sampled?: boolean;
   query_status?: DashboardQueryMetricResultApiQueryStatus;
@@ -50904,7 +50998,7 @@ export interface DashboardQueryApiResponseApi {
 export type DashboardWidgetApiQueryConfig = { [key: string]: unknown };
 
 /**
- * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.
+ * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).
  */
 export type DashboardWidgetApiChartConfig = { [key: string]: unknown };
 
@@ -50933,7 +51027,7 @@ export interface DashboardWidgetApi {
   height?: number;
   /** Saved query in the same shape as the dashboard query request: time_range and metrics are required once any metric is set, with optional workflow, project_ids, granularity, filters, and breakdowns. */
   query_config?: DashboardWidgetApiQueryConfig;
-  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric. */
+  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution). */
   chart_config?: DashboardWidgetApiChartConfig;
   readonly created_by?: string;
   readonly created_at?: string;
