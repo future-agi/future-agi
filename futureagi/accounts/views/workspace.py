@@ -310,7 +310,10 @@ class WorkspaceManagementView(APIView):
                     matches = list(User.objects.filter(email__iexact=email)[:2])
                     if len(matches) > 1:
                         failed_users.append(
-                            {"email": email, "error": INVITE_FAILED_MESSAGE}
+                            {
+                                "email": email,
+                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                            }
                         )
                         continue
                     member = matches[0] if matches else None
@@ -351,10 +354,10 @@ class WorkspaceManagementView(APIView):
                     )
 
                     if user_in_other_org:
-                        other_org_users.append(
+                        failed_users.append(
                             {
                                 "email": email,
-                                "error": "User already exists in another organization. Workspace has been created.",
+                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
                             }
                         )
                         # return self._gm.bad_request(
@@ -875,14 +878,14 @@ class WorkspaceMembershipView(APIView):
                     else:
                         # Check if user exists in another organization
                         user_in_other_org = (
-                            User.objects.filter(email=user_email, is_active=True)
+                            User.objects.filter(email__iexact=user_email)
                             .exclude(organization=organization)
-                            .first()
+                            .exists()
                         )
 
                         if user_in_other_org:
                             return self._gm.bad_request(
-                                "User already exists in another organization"
+                                get_error_message("CANNOT_INVITE_ADDRESS")
                             )
                             # User exists in another organization - invite them to this organization
                             try:
