@@ -331,7 +331,7 @@ describe('Skills workspace navigation', () => {
   it('keeps the shell mounted while a lazy destination loads', async () => {
     let resolve;
     const LazyPage = lazy(() => new Promise((done) => { resolve = done; }));
-    render(<MemoryRouter initialEntries={['/dashboard/skills']}><Routes><Route path="/dashboard/skills" element={<SkillsWorkspaceLayout />}>
+    render(<MemoryRouter useTransitions={false} initialEntries={['/dashboard/skills']}><Routes><Route path="/dashboard/skills" element={<SkillsWorkspaceLayout />}>
       <Route index element={<Link to="contexts">Open contexts</Link>} />
       <Route path="contexts" element={<LazyPage />} />
     </Route></Routes></MemoryRouter>);

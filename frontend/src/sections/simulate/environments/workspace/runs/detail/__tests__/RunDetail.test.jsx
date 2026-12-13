@@ -539,7 +539,7 @@ const renderDetail = ({
   return render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={initialEntries}>
+        <MemoryRouter useTransitions={false} initialEntries={initialEntries}>
           <LocationProbe />
           <RunDetail
             env={ENV}

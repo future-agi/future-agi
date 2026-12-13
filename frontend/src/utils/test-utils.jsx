@@ -19,7 +19,7 @@ const customRender = (ui, options = {}) => {
   const { theme: customTheme = testTheme, ...renderOptions } = options;
 
   const Wrapper = ({ children }) => (
-    <BrowserRouter>
+    <BrowserRouter useTransitions={false}>
       <ThemeProvider theme={customTheme}>
         <CssBaseline />
         {children}
