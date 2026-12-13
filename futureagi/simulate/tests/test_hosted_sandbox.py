@@ -789,6 +789,7 @@ def test_e2b_exception_translation_maps_429_and_status_codes(settings, monkeypat
     settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
     settings.ALK_E2B_TEMPLATE_DISK_GB = 10
     settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
 
     provider = E2BSandboxRuntimeProvider()
 
@@ -851,6 +852,7 @@ def test_e2b_init_failure_with_failed_kill_attaches_unverified_sandbox_id(
     settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
     settings.ALK_E2B_TEMPLATE_DISK_GB = 10
     settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
 
     provider = E2BSandboxRuntimeProvider()
     with pytest.raises(SandboxProviderError) as exc_info:

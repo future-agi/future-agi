@@ -169,7 +169,12 @@ def _retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
     return float(backoff * random.uniform(0.5, 1.5))
 
 
-def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _call(
+    operation: Callable[..., Any],
+    *args: Any,
+    retry_capacity: bool = True,
+    **kwargs: Any,
+) -> Any:
     attempts = max(
         1, int(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4) or 1)
     )
@@ -180,6 +185,8 @@ def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
             translated = _translate_error(exc)
             if translated is None:
                 raise
+            if not retry_capacity and isinstance(translated, SandboxCapacityError):
+                raise translated from exc
             if (
                 isinstance(translated, SandboxProviderRetryableError)
                 and attempt + 1 < attempts
@@ -468,7 +475,12 @@ class E2BSandbox:
         self.process = E2BProcess(sandbox, os_user)
 
     def delete(self) -> None:
-        _call(self._sandbox.kill)
+        try:
+            _call(self._sandbox.kill)
+        except SandboxNotFoundError:
+            _release_platform_slot(self.id)
+            raise
+        _release_platform_slot(self.id)
 
 
 class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
@@ -602,6 +614,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         try:
             sandbox = _call(
                 Sandbox.create,
+                retry_capacity=False,
                 template=template,
                 timeout=spec.ttl_seconds,
                 secure=True,
@@ -642,12 +655,11 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     status_code=502,
                 )
         except Exception as exc:
-            if reserved:
-                _release_platform_slot(sandbox_id or pending_slot)
             try:
                 _call(sandbox.kill)
             except SandboxNotFoundError:
-                pass
+                if reserved:
+                    _release_platform_slot(sandbox_id or pending_slot)
             except Exception:
                 logger.warning(
                     "e2b_init_cleanup_kill_failed",
@@ -660,6 +672,9 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     raise SandboxProviderError(
                         str(exc), unverified_sandbox_id=sandbox_id
                     ) from exc
+            else:
+                if reserved:
+                    _release_platform_slot(sandbox_id or pending_slot)
             raise
         return E2BSandbox(sandbox, spec.os_user)
 
@@ -669,6 +684,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         sandbox = _call(
             Sandbox.connect,
             sandbox_id,
+            retry_capacity=False,
             api_key=self.api_key,
             request_timeout=request_timeout,
         )
@@ -679,10 +695,15 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
 
     def delete(self, sandbox: E2BSandbox, *, timeout: int, wait: bool) -> bool:
         del timeout, wait
+        sandbox_id = str(getattr(sandbox, "id", "") or "")
         try:
-            return bool(_call(sandbox._sandbox.kill))
-        finally:
-            _release_platform_slot(str(getattr(sandbox, "id", "") or ""))
+            deleted = bool(_call(sandbox._sandbox.kill))
+        except SandboxNotFoundError:
+            _release_platform_slot(sandbox_id)
+            raise
+        if deleted:
+            _release_platform_slot(sandbox_id)
+        return deleted
 
     def create_preview_url(
         self, sandbox: E2BSandbox, port: int, *, expires_in_seconds: int
