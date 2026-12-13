@@ -716,6 +716,18 @@ error, any column the target table does not have. Before replaying, check that
 the table has every column the dead-letter lines carry, apart from
 `_dead_letter_reason`.
 
+A span row of a trajectory pointer batch that ClickHouse did not take,
+including one that could not be encoded, is dead-lettered as its
+self-contained inline copy: its original input and output, no pointer columns
+(such as `payload_envelope`) and `_version` one higher, so replaying it never
+needs `trajectory_items` and supersedes any pointer row the same insert may
+have stored. A dead-letter file written by an earlier collector can still
+hold such a row in pointer form, with the pointer columns and not its inline
+content. Replaying that line into a spans table without the pointer columns
+drops the content without an error, because of
+`input_format_skip_unknown_fields=1`. Check for those columns first, or
+restore the row's content from the trajectory store.
+
 Rows of an insert whose response was HTTP 200 but unconfirmed may already be
 stored. Dead-letter lines carry no marker for that case, so reconcile the
 whole file against the table before replaying it.

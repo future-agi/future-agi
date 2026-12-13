@@ -968,7 +968,8 @@ def _gateway_key(organization, workspace, gateway_key_id, status=_KEY.ACTIVE):
 
 class _Gateway:
     """The gateway's admin API as a delete sees it: it records each revoke, and
-    answers the ids in ``refuse`` with that status instead."""
+    answers the ids in ``refuse`` with that status (or a status and error code)
+    instead."""
 
     def __init__(self, refuse=None):
         self.refuse = refuse or {}
@@ -978,7 +979,13 @@ class _Gateway:
         from agentcc.services.gateway_client import GatewayClientError
 
         if key_id in self.refuse:
-            raise GatewayClientError("refused", status_code=self.refuse[key_id])
+            answer = self.refuse[key_id]
+            if not isinstance(answer, tuple):
+                answer = (answer, None)
+            status_code, error_code = answer
+            raise GatewayClientError(
+                "refused", status_code=status_code, error_code=error_code
+            )
         self.revoked.append(key_id)
 
 
@@ -1162,6 +1169,52 @@ class TestWorkspaceDeleteAPI:
         assert not WorkspaceMembership.no_workspace_objects.filter(
             workspace=second_workspace, is_active=False
         ).exists()
+
+    def test_delete_workspace_completes_when_a_replica_did_not_hold_a_key(
+        self, auth_client, organization, second_workspace
+    ):
+        """A gateway replica that did not hold a key and recorded its revocation for
+        every replica lets the delete complete; the key is audited as not confirmed
+        there."""
+        from accounts.models.audit_log import AuditLog
+
+        key = _gateway_key(organization, second_workspace, "gw-other-replica")
+        gateway = _Gateway(
+            refuse={"gw-other-replica": (503, "key_not_held_tombstoned")}
+        )
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        key.refresh_from_db()
+        assert key.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+        (entry,) = AuditLog.no_workspace_objects.filter(target_id=key.id)
+        assert entry.metadata["gateway_unconfirmed"] is True
+        assert entry.metadata["gateway_error_code"] == "key_not_held_tombstoned"
+
+    def test_delete_workspace_is_refused_while_a_revoke_is_not_broadcast(
+        self, auth_client, organization, second_workspace
+    ):
+        """A replica that held a key but could not broadcast its revocation keeps
+        the workspace and the key as they were, so the delete can be retried."""
+        key = _gateway_key(organization, second_workspace, "gw-held")
+        gateway = _Gateway(refuse={"gw-held": (503, "revocation_not_broadcast")})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        key.refresh_from_db()
+        assert key.status == _KEY.ACTIVE
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
 
     def test_delete_workspace_not_found(self, auth_client):
         """Deleting non-existent workspace returns 404."""
