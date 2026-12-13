@@ -1350,9 +1350,6 @@ def evaluate(ports, **kwargs):
 """
 
 
-@pytest.mark.skipif(
-    _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
-)
 def _landlock_alone(executor, monkeypatch) -> None:
     """Network access on, as these Landlock checks need, and the run's
     in-process guard left out, so the kernel alone decides what it reaches
@@ -1362,6 +1359,9 @@ def _landlock_alone(executor, monkeypatch) -> None:
     monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
 
 
+@pytest.mark.skipif(
+    _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
+)
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
     """Temporal (7233, no auth), ClickHouse, Postgres and Redis listen next to
     the Standalone sandbox: a run may reach only the listed ports."""
