@@ -41,7 +41,9 @@ def scrub_legacy_user_api_keys(
 
 
 class Command(BaseCommand):
-    help = "Idempotently remove legacy user_api_key entries from simulate call metadata."
+    help = (
+        "Idempotently remove legacy user_api_key entries from simulate call metadata."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--batch-size", type=int, default=500)

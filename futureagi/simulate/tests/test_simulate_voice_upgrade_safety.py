@@ -37,6 +37,5 @@ def test_payload_provider_reads_legacy_refiled_twilio_shape():
     assert _payload_provider(mixed_reingested) == ProviderChoices.TWILIO.value
     assert _payload_provider(genuine_livekit) == ProviderChoices.LIVEKIT.value
     assert (
-        _payload_provider({"twilio": {"sid": "CA1111"}})
-        == ProviderChoices.TWILIO.value
+        _payload_provider({"twilio": {"sid": "CA1111"}}) == ProviderChoices.TWILIO.value
     )
