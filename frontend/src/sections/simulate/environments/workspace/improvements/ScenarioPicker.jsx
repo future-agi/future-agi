@@ -225,6 +225,12 @@ export default function ScenarioPicker({
   const protectable = options.scenarios.filter(
     (s) => s.passed === true && s.split !== "test" && !targets.includes(s.key),
   );
+  const passedInTestSplitOnly =
+    !protectable.length &&
+    options.scenarios.some(
+      (s) =>
+        s.passed === true && s.split === "test" && !targets.includes(s.key),
+    );
   const onLockedVersion = options.held_back_from === "locked_version";
   return (
     <Stack spacing={2} sx={{ mt: 1.25 }}>
@@ -259,7 +265,11 @@ export default function ScenarioPicker({
           (k) => !targets.includes(k),
         )}
         onChange={onProtected}
-        emptyText="No case passed in this run, so there are no must-pass cases to pick."
+        emptyText={
+          passedInTestSplitOnly
+            ? "Every passing case is in the test split, so none can be must-pass."
+            : "No case passed in this run, so there are no must-pass cases to pick."
+        }
       />
     </Stack>
   );

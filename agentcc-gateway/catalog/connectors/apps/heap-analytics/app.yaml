@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "heap-analytics"
+version: "1.0.0"
+name: "Heap"
+description: "Autocapture digital insights platform for funnels, journeys, and user properties."
+vendor:
+  name: "Contentsquare"
+  domains:
+    - "heap.io"
+    - "heapanalytics.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "product-analytics"
+  - "autocapture"
+  - "funnels"
+tags:
+  - "heap"
+  - "events"
+  - "funnels"
+  - "product-analytics"
+docsUrl: "https://developers.heap.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.heap.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

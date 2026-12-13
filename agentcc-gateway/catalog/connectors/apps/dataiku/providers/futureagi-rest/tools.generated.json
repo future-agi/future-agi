@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://doc.dataiku.com",
+    "sha256": "6e824c4a7a96b28e0f5866e60a01060cc8dec4da752a304141c79b2965041e50"
+  },
+  "tools": [
+    {
+      "name": "list_dss_projects",
+      "title": "List Dataiku dss projects",
+      "description": "Retrieve a paginated list of dss projects from Dataiku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dss projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dss_project",
+      "title": "Get Dataiku dss project",
+      "description": "Fetch full details for one Dataiku dss project by dss_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/projects/{dss_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_project_id": {
+            "type": "string",
+            "description": "Dataiku dss project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dss_project",
+      "title": "Create Dataiku dss project",
+      "description": "Create a new dss project record in Dataiku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Unique uppercase project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project display name"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Project owner login"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "project_key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dss_project",
+      "title": "Update Dataiku dss project",
+      "description": "Update fields on an existing Dataiku dss project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/projects/{dss_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_project_id": {
+            "type": "string",
+            "description": "Dataiku dss project identifier"
+          },
+          "project_key": {
+            "type": "string",
+            "description": "Unique uppercase project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project display name"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Project owner login"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dss_project",
+      "title": "Delete Dataiku dss project",
+      "description": "Permanently delete a dss project from Dataiku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/api/projects/{dss_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_project_id": {
+            "type": "string",
+            "description": "Dataiku dss project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dss_datasets",
+      "title": "List Dataiku dss datasets",
+      "description": "Retrieve a paginated list of dss datasets from Dataiku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dss datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dss_dataset",
+      "title": "Get Dataiku dss dataset",
+      "description": "Fetch full details for one Dataiku dss dataset by dss_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/datasets/{dss_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_dataset_id": {
+            "type": "string",
+            "description": "Dataiku dss dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dss_dataset",
+      "title": "Create Dataiku dss dataset",
+      "description": "Create a new dss dataset record in Dataiku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "project_key": {
+            "type": "string",
+            "description": "Parent project key"
+          },
+          "dataset_type": {
+            "type": "string",
+            "description": "Snowflake, S3, or Managed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "name",
+          "project_key",
+          "dataset_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dss_dataset",
+      "title": "Update Dataiku dss dataset",
+      "description": "Update fields on an existing Dataiku dss dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/datasets/{dss_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_dataset_id": {
+            "type": "string",
+            "description": "Dataiku dss dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "project_key": {
+            "type": "string",
+            "description": "Parent project key"
+          },
+          "dataset_type": {
+            "type": "string",
+            "description": "Snowflake, S3, or Managed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dss_recipes",
+      "title": "List Dataiku dss recipes",
+      "description": "Retrieve a paginated list of dss recipes from Dataiku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/recipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dss recipes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dss_recipe",
+      "title": "Get Dataiku dss recipe",
+      "description": "Fetch full details for one Dataiku dss recipe by dss_recipe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/recipes/{dss_recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_recipe_id": {
+            "type": "string",
+            "description": "Dataiku dss recipe identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dss_recipe",
+      "title": "Create Dataiku dss recipe",
+      "description": "Create a new dss recipe record in Dataiku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/recipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recipe name"
+          },
+          "recipe_type": {
+            "type": "string",
+            "description": "prepare, join, python, or sql_query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "name",
+          "recipe_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dss_recipe",
+      "title": "Update Dataiku dss recipe",
+      "description": "Update fields on an existing Dataiku dss recipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/recipes/{dss_recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_recipe_id": {
+            "type": "string",
+            "description": "Dataiku dss recipe identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recipe name"
+          },
+          "recipe_type": {
+            "type": "string",
+            "description": "prepare, join, python, or sql_query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dss_scenarios",
+      "title": "List Dataiku dss scenarios",
+      "description": "Retrieve a paginated list of dss scenarios from Dataiku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dss scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dss_scenario",
+      "title": "Get Dataiku dss scenario",
+      "description": "Fetch full details for one Dataiku dss scenario by dss_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/scenarios/{dss_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dss_scenario_id": {
+            "type": "string",
+            "description": "Dataiku dss scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "dss_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dss_scenario",
+      "title": "Create Dataiku dss scenario",
+      "description": "Create a new dss scenario record in Dataiku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario ID"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Trigger active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "scenario_id",
+          "active"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_dss_scenario",
+      "title": "Run Dataiku DSS scenario",
+      "description": "Trigger an automated build or retraining scenario in Dataiku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/projects/{project_key}/scenarios/{scenario_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "project_key",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_dataset_metrics",
+      "title": "Compute Dataiku dataset metrics",
+      "description": "Refresh row counts, validity checks, and schema stats on a dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/projects/{project_key}/datasets/{dataset_name}/metrics/compute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_key": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "dataset_name": {
+            "type": "string",
+            "description": "Dataset name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dataiku.com",
+        "required": [
+          "project_key",
+          "dataset_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

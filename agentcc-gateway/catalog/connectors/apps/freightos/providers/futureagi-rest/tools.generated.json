@@ -1,0 +1,618 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.freightos.com/",
+    "sha256": "b91b546d0c18bad7a8e32680e2ff9a718d53162bb25d774f64d9f701c6ee641b"
+  },
+  "tools": [
+    {
+      "name": "list_freight_estimates",
+      "title": "List Freightos freight estimates",
+      "description": "Retrieve a paginated list of freight estimates from Freightos.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/freightEstimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freight estimates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freight_estimate",
+      "title": "Get Freightos freight estimate",
+      "description": "Fetch full details for one Freightos freight estimate by estimate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/freightEstimates/{estimate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Freightos freight estimate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "estimate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freight_estimate",
+      "title": "Create Freightos freight estimate",
+      "description": "Create a new freight estimate record in Freightos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/freightEstimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_port": {
+            "type": "string",
+            "description": "Origin UN/LOCODE port"
+          },
+          "dest_port": {
+            "type": "string",
+            "description": "Destination UN/LOCODE port"
+          },
+          "weight_kg": {
+            "type": "number",
+            "description": "Gross cargo weight kg"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "origin_port",
+          "dest_port",
+          "weight_kg"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_air_spot_bookings",
+      "title": "List Freightos air spot bookings",
+      "description": "Retrieve a paginated list of air spot bookings from Freightos.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/air/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum air spot bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_air_spot_booking",
+      "title": "Get Freightos air spot booking",
+      "description": "Fetch full details for one Freightos air spot booking by awb_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/air/bookings/{awb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "awb_id": {
+            "type": "string",
+            "description": "Freightos air spot booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "awb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_air_spot_booking",
+      "title": "Create Freightos air spot booking",
+      "description": "Create a new air spot booking record in Freightos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/air/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_iata": {
+            "type": "string",
+            "description": "Origin airport IATA code"
+          },
+          "dest_iata": {
+            "type": "string",
+            "description": "Destination airport IATA"
+          },
+          "pieces": {
+            "type": "integer",
+            "description": "Cargo piece count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "origin_iata",
+          "dest_iata",
+          "pieces"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_air_spot_booking",
+      "title": "Update Freightos air spot booking",
+      "description": "Update fields on an existing Freightos air spot booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/air/bookings/{awb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "awb_id": {
+            "type": "string",
+            "description": "Freightos air spot booking identifier"
+          },
+          "origin_iata": {
+            "type": "string",
+            "description": "Origin airport IATA code"
+          },
+          "dest_iata": {
+            "type": "string",
+            "description": "Destination airport IATA"
+          },
+          "pieces": {
+            "type": "integer",
+            "description": "Cargo piece count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "awb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_air_spot_booking",
+      "title": "Delete Freightos air spot booking",
+      "description": "Permanently delete a air spot booking from Freightos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/air/bookings/{awb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "awb_id": {
+            "type": "string",
+            "description": "Freightos air spot booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "awb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fbx_indices",
+      "title": "List Freightos fbx indices",
+      "description": "Retrieve a paginated list of fbx indices from Freightos.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/indices/fbx"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fbx indices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fbx_index",
+      "title": "Get Freightos fbx index",
+      "description": "Fetch full details for one Freightos fbx index by lane_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/indices/fbx/{lane_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lane_code": {
+            "type": "string",
+            "description": "Freightos fbx index identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "lane_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fbx_indices",
+      "title": "Search Freightos fbx indices",
+      "description": "Search and filter Freightos fbx indices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/indices/fbx/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fbx indices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tariff_schedules",
+      "title": "List Freightos tariff schedules",
+      "description": "Retrieve a paginated list of tariff schedules from Freightos.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tariffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tariff schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tariff_schedule",
+      "title": "Get Freightos tariff schedule",
+      "description": "Fetch full details for one Freightos tariff schedule by tariff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tariffs/{tariff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tariff_id": {
+            "type": "string",
+            "description": "Freightos tariff schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "tariff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tariff_schedule",
+      "title": "Create Freightos tariff schedule",
+      "description": "Create a new tariff schedule record in Freightos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tariffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_code": {
+            "type": "string",
+            "description": "Airline or ocean carrier code"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "ISO effective start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "carrier_code",
+          "effective_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tariff_schedule",
+      "title": "Delete Freightos tariff schedule",
+      "description": "Permanently delete a tariff schedule from Freightos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tariffs/{tariff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tariff_id": {
+            "type": "string",
+            "description": "Freightos tariff schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "tariff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_co2_freight",
+      "title": "Calculate freight CO2 emissions",
+      "description": "Estimate GLEC-compliant carbon emissions for ocean, air, or truck legs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/emissions/calculate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_port": {
+            "type": "string",
+            "description": "Origin UN/LOCODE"
+          },
+          "dest_port": {
+            "type": "string",
+            "description": "Destination UN/LOCODE"
+          },
+          "weight_tons": {
+            "type": "number",
+            "description": "Cargo metric tonnage"
+          },
+          "mode": {
+            "type": "string",
+            "description": "ocean or air"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "origin_port",
+          "dest_port",
+          "weight_tons",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_port_congestion",
+      "title": "Check global port congestion",
+      "description": "Inspect current vessel anchorage wait times at a maritime container port.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ports/{unlocode}/congestion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unlocode": {
+            "type": "string",
+            "description": "5-character UN/LOCODE port code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freightos.com",
+        "required": [
+          "unlocode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -86,7 +86,7 @@ const renderPanel = () => {
 };
 const pass = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
 
-describe("ready-world run timeout", () => {
+describe("ready-world run start", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     keyCount = 0;
@@ -103,33 +103,15 @@ describe("ready-world run timeout", () => {
     });
   });
   afterEach(() => vi.useRealTimers());
-  it("does not submit a second adaptation after the run status times out", async () => {
+  it("submits one adaptation and opens its Runs tab without polling the job", async () => {
     renderPanel();
     fireEvent.click(screen.getByRole("button", { name: /^Run the/ }));
     for (let update = 0; update < 3; update += 1) await pass(100);
-    expect(readJob).toHaveBeenCalledWith("adapt-job");
-    readJob.mockRejectedValue(new Error("Offline"));
-    await pass(40000);
-    expect(screen.getByRole("button", { name: /^Run the/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: /^Run the/ }));
-    readJob.mockResolvedValue({
-      status: { state: "completed" },
-      job: {
-        metadata: {
-          adaptation_result: {
-            composition_id: "env-1",
-            run: { run_test_id: "rt-1", test_execution_id: "te-1" },
-          },
-        },
-      },
-    });
-    await pass(2500);
     expect(navigate).toHaveBeenCalledWith(
-      expect.stringMatching(/env-1.*rt-1.*te-1/),
+      "/dashboard/simulate/environments/adapt-job?tab=runs",
     );
+    await pass(40000);
     expect(createHarnessAdaptation).toHaveBeenCalledTimes(1);
-    expect(new Set(readJob.mock.calls.map(([id]) => id))).toEqual(
-      new Set(["adapt-job"]),
-    );
+    expect(readJob).not.toHaveBeenCalled();
   });
 });

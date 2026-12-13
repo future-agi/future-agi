@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "skio"
+version: "1.0.0"
+name: "Skio"
+description: "Modern DTC subscription commerce platform featuring passwordless portals, SMS skip, and bundles."
+vendor:
+  name: "Skio"
+  domains:
+    - "skio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-subscriptions"
+  - "dtc"
+  - "retention"
+tags:
+  - "subscriptions"
+  - "group-subscriptions"
+  - "sms-portal"
+  - "shopify"
+docsUrl: "https://docs.skio.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.skio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

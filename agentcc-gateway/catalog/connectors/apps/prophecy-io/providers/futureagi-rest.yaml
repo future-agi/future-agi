@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "prophecy-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/prophecy-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Prophecy API key"
+      help: "API credential from your Prophecy developer settings."
+      helpUrl: "https://docs.prophecy.io"
+  verify:
+    tool: "list_spark_pipelines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.prophecy.io"
+    format: "openapi-3"
+    sha256: "bb5d7fb9c0fcd035cd4b16a67186349b49ab0a229d4805166434a1b3229b233e"
+    licence: "Vendor API specification at prophecy.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.prophecy.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

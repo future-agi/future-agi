@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "yokoy"
+version: "1.0.0"
+name: "Yokoy"
+description: "AI-driven spend management automating enterprise expense audits, supplier invoices, and cards."
+vendor:
+  name: "TravelPerk"
+  domains:
+    - "yokoy.io"
+    - "yokoy.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "expense-mgmt"
+  - "ap-automation"
+  - "ai-accounting"
+tags:
+  - "yokoy"
+  - "invoice-ai"
+  - "cards"
+  - "switzerland"
+docsUrl: "https://docs.yokoy.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.yokoy.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

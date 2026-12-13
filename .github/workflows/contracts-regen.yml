@@ -194,11 +194,12 @@ jobs:
           fi
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Start ClickHouse test service
         run: |

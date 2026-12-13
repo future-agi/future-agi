@@ -2634,8 +2634,31 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "X-Frame-Options",
                 "Referrer-Policy",
                 "Permissions-Policy",
+                "Content-Security-Policy",
             ],
         )
+
+    def test_content_security_policy_directives(self):
+        text = SECURITY_HEADERS.read_text(encoding="utf-8")
+        helm_text = (
+            ROOT / "deploy/helm/futureagi/files/frontend/security-headers.conf"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(text, helm_text)
+        match = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', text)
+        self.assertIsNotNone(match, "Content-Security-Policy header must be present")
+        csp = match.group(1)
+        for directive in (
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ):
+            self.assertIn(directive, csp)
+        # Never permit arbitrary third-party script origins.
+        script_src = re.search(r"script-src ([^;]+)", csp)
+        self.assertIsNotNone(script_src)
+        self.assertNotIn("https:", script_src.group(1).split())
+        self.assertNotIn("*", script_src.group(1).split())
 
 
 class NginxAccessLog(unittest.TestCase):
@@ -2643,9 +2666,7 @@ class NginxAccessLog(unittest.TestCase):
 
     def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
         text = nginx_config("frontend/nginx.conf")
-        formats = dict(
-            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
-        )
+        formats = dict(re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text))
         servers = nginx_blocks(text, "server")
         self.assertEqual(len(servers), 1)
         used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
@@ -3146,6 +3167,7 @@ class Workflows(unittest.TestCase):
             "simulation-runner": "simulation-runner",
             "dispatch-ee": "ee",
             "release-worker": "bump",
+            "release-insights-agent": "bump",
             "dispatch-docs": "docs",
             "helm-chart": "helm-chart",
             "build-digests": "update-manifest",
@@ -3180,6 +3202,69 @@ class Workflows(unittest.TestCase):
         for built in ("release-worker", "dispatch-ee", "simulation-runner"):
             with self.subTest(job="bump-deployment", built=built):
                 self.assertIn(f"needs.{built}.result == 'success'", bump)
+        # The Insights agent is optional until vars.INSIGHTS_AGENT_RELEASE_REF
+        # is set: the bump takes its outputs but never its result, the job
+        # never fails the run by itself, and its outputs come only from the
+        # registry-verified step. The per-region pin step decides the rest.
+        agent = jobs["release-insights-agent"]
+        agent_if = " ".join(agent["if"].split())
+        self.assertIn("release-insights-agent", jobs["bump-deployment"]["needs"])
+        self.assertNotIn("needs.release-insights-agent.result", bump)
+        self.assertIs(agent["continue-on-error"], True)
+        self.assertIn("vars.INSIGHTS_AGENT_RELEASE_REF != ''", agent_if)
+        for built in ("build", "backend", "code-executor"):
+            with self.subTest(job="release-insights-agent", built=built):
+                self.assertIn(f"needs.{built}.result == 'success'", agent_if)
+        for output in ("digest", "source_sha"):
+            with self.subTest(output=output):
+                self.assertEqual(
+                    agent["outputs"][output],
+                    "${{ steps.verified.outputs." + output + " }}",
+                )
+        self.assertEqual(agent["steps"][-1]["id"], "verified")
+        steps = jobs["bump-deployment"]["steps"]
+        (pin,) = [s for s in steps if s.get("name") == "Pin the Insights agent per region"]
+        (opened,) = [s for s in steps if s.get("name") == "Open bump PR"]
+        (verify,) = [
+            s
+            for s in steps
+            if s.get("name") == "Verify no platform image was left behind"
+        ]
+        # Gate off: the pin step does not run at all, so no values file is
+        # touched by Insights logic and every region gets the plain bump.
+        self.assertEqual(pin["if"], "vars.INSIGHTS_AGENT_RELEASE_REF != ''")
+        self.assertIn("release-insights-agent.py region", pin["run"])
+        # Gate on: an enabled region with no verified agent image fails the
+        # step (region_action exits 1); nothing holds a region back, and the
+        # verify and PR steps cover both regions' values files.
+        for step in (pin, verify, opened):
+            for held in (
+                "hold)",
+                "git checkout --",
+                "INSIGHTS_HELD",
+                "BUMPED_VALUES_FILES",
+                "INSIGHTS_DRAIN",
+                "gh pr comment",
+            ):
+                with self.subTest(step=step["name"], held=held):
+                    self.assertNotIn(held, step["run"])
+        self.assertIn("exit 1", pin["run"])
+        for values in (
+            "eu/gcp/deployment/values.yaml",
+            "us/gcp/deployment/values.yaml",
+        ):
+            with self.subTest(values=values):
+                self.assertIn(values, verify["run"])
+        self.assertIn(
+            "git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml",
+            opened["run"],
+        )
+        self.assertIn("${INSIGHTS_PINNED_REGIONS:+", opened["run"])
+        # Malformed input still stops the job before the PR.
+        self.assertNotIn("continue-on-error", pin)
+        self.assertNotIn("continue-on-error", jobs["bump-deployment"])
+        self.assertLess(steps.index(pin), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(opened))
         # The runner's base: the backend this run built, else the registry's.
         (digest,) = [
             s for s in jobs["resolve-sdk"]["steps"] if s.get("id") == "backend"

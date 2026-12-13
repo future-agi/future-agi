@@ -256,6 +256,24 @@ export const projectSchema = z.object({
     .trim(),
   samplingRate: z.number().min(0).max(100).optional(),
   samplingContactAttribute: z.string().max(200).optional(),
+  piiRedactionEnabled: z.boolean().optional(),
+  piiRedactionMode: z.enum(["mask_pii", "hide_io"]).optional(),
+  piiCustomRules: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1, { message: "Name is required" }).max(64),
+        regex: z
+          .string()
+          .min(1, { message: "Pattern is required" })
+          .max(512, { message: "Pattern must be at most 512 characters" }),
+        replacement: z
+          .string()
+          .min(1, { message: "Replacement is required" })
+          .max(64),
+      }),
+    )
+    .max(20, { message: "At most 20 custom rules" })
+    .optional(),
 });
 
 export const getFilterExtraProperties = (val) => {

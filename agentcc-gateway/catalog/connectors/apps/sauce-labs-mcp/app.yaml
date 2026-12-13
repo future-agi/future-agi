@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sauce-labs-mcp"
+version: "1.0.0"
+name: "Sauce Labs Testing MCP"
+description: "Remote MCP server for Sauce Labs real-device test jobs, video artifacts, and failure insights."
+vendor:
+  name: "Sauce Labs"
+  domains:
+    - "saucelabs.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "mobile-testing"
+  - "mcp"
+tags:
+  - "sauce-labs"
+  - "appium"
+  - "selenium"
+  - "mcp"
+docsUrl: "https://docs.saucelabs.com/dev/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.saucelabs.com/dev/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

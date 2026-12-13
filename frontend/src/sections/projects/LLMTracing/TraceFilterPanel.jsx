@@ -3840,6 +3840,18 @@ function ValuePicker({
       : FREE_TEXT_NO_OPTIONS_TEXT;
   }
 
+  const closePicker = useCallback(
+    ({ restoreFocus = false } = {}) => {
+      const triggerEl = anchorEl;
+      setAnchorEl(null);
+      setSearch("");
+      if (restoreFocus) {
+        triggerEl?.focus?.();
+      }
+    },
+    [anchorEl],
+  );
+
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -3857,7 +3869,9 @@ function ValuePicker({
         role="button"
         tabIndex={0}
         aria-expanded={Boolean(anchorEl)}
-        onClick={(e) => setAnchorEl(e.currentTarget)}
+        onClick={(e) =>
+          anchorEl ? closePicker() : setAnchorEl(e.currentTarget)
+        }
         onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
@@ -3980,21 +3994,34 @@ function ValuePicker({
         />
       </Box>
 
-      <Popover
+      <Popper
         open={Boolean(anchorEl)}
         anchorEl={anchorEl}
-        onClose={() => {
-          setAnchorEl(null);
-          setSearch("");
-        }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        slotProps={{
-          paper: {
-            sx: { width: { xs: 280, sm: 320 }, borderRadius: "8px", mt: 0.5 },
-          },
-        }}
+        placement="bottom-start"
+        sx={{ zIndex: 1400 }}
       >
+        <ClickAwayListener
+          onClickAway={(event) => {
+            if (anchorEl && anchorEl.contains(event.target)) return;
+            closePicker();
+          }}
+        >
+          <Paper
+            elevation={8}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                closePicker({ restoreFocus: true });
+              }
+            }}
+            sx={{
+              width: { xs: 280, sm: 320 },
+              borderRadius: "8px",
+              mt: 0.5,
+              overflow: "hidden",
+            }}
+          >
         <Box sx={{ p: 1 }}>
           <TextField
             size="small"
@@ -4315,7 +4342,9 @@ function ValuePicker({
             </Box>
           </>
         )}
-      </Popover>
+          </Paper>
+        </ClickAwayListener>
+      </Popper>
     </>
   );
 }

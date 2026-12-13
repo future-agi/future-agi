@@ -1,0 +1,570 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.hospitable.com/",
+    "sha256": "87db20719e3bd566ac2efb3a7de49056a6eb0297e77347627d1edf655734eb42"
+  },
+  "tools": [
+    {
+      "name": "list_hosp_properties",
+      "title": "List Hospitable hosp properties",
+      "description": "Retrieve a paginated list of hosp properties from Hospitable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hosp properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hosp_property",
+      "title": "Get Hospitable hosp property",
+      "description": "Fetch full details for one Hospitable hosp property by property_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/properties/{property_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_uuid": {
+            "type": "string",
+            "description": "Hospitable hosp property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "property_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hosp_properties",
+      "title": "Search Hospitable hosp properties",
+      "description": "Search and filter Hospitable hosp properties by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/properties/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hosp properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hosp_reservations",
+      "title": "List Hospitable hosp reservations",
+      "description": "Retrieve a paginated list of hosp reservations from Hospitable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hosp reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hosp_reservation",
+      "title": "Get Hospitable hosp reservation",
+      "description": "Fetch full details for one Hospitable hosp reservation by reservation_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reservations/{reservation_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_uuid": {
+            "type": "string",
+            "description": "Hospitable hosp reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "reservation_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hosp_reservations",
+      "title": "Search Hospitable hosp reservations",
+      "description": "Search and filter Hospitable hosp reservations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reservations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hosp reservations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hosp_inquiries",
+      "title": "List Hospitable hosp inquiries",
+      "description": "Retrieve a paginated list of hosp inquiries from Hospitable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/inquiries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hosp inquiries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hosp_inquiry",
+      "title": "Get Hospitable hosp inquiry",
+      "description": "Fetch full details for one Hospitable hosp inquiry by inquiry_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/inquiries/{inquiry_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inquiry_uuid": {
+            "type": "string",
+            "description": "Hospitable hosp inquiry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "inquiry_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hosp_inquiries",
+      "title": "Search Hospitable hosp inquiries",
+      "description": "Search and filter Hospitable hosp inquiries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/inquiries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hosp inquiries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hosp_reviews",
+      "title": "List Hospitable hosp reviews",
+      "description": "Retrieve a paginated list of hosp reviews from Hospitable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/properties/{property_uuid}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_uuid": {
+            "type": "string",
+            "description": "Hospitable property UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hosp reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "property_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hosp_review",
+      "title": "Get Hospitable hosp review",
+      "description": "Fetch full details for one Hospitable hosp review by review_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/properties/{property_uuid}/reviews/{review_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_uuid": {
+            "type": "string",
+            "description": "Hospitable property UUID"
+          },
+          "review_uuid": {
+            "type": "string",
+            "description": "Hospitable hosp review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "property_uuid",
+          "review_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_guest_message",
+      "title": "Send Hospitable guest message",
+      "description": "Send a direct message to a booked guest on Airbnb, Vrbo, or SMS thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/reservations/{reservation_uuid}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_uuid": {
+            "type": "string",
+            "description": "Reservation UUID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Guest message body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "reservation_uuid",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "respond_to_review",
+      "title": "Publish Hospitable review reply",
+      "description": "Post a public host response to a completed guest stay review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/reviews/{review_uuid}/respond"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_uuid": {
+            "type": "string",
+            "description": "Review UUID"
+          },
+          "response": {
+            "type": "string",
+            "description": "Host response text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "review_uuid",
+          "response"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_property_calendar",
+      "title": "Fetch Hospitable nightly calendar",
+      "description": "Inspect daily availability, min-nights, and base pricing for a property.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/properties/{property_uuid}/calendar"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_uuid": {
+            "type": "string",
+            "description": "Property UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "property_uuid",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hosp_calendar",
+      "title": "Update Hospitable nightly rates",
+      "description": "Modify availability flags or daily pricing on a Hospitable property calendar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/properties/{property_uuid}/calendar"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_uuid": {
+            "type": "string",
+            "description": "Property UUID"
+          },
+          "dates": {
+            "type": "array",
+            "description": "Array of date, price, and available objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com",
+        "required": [
+          "property_uuid",
+          "dates"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_payout_ledger",
+      "title": "List Hospitable channel payouts",
+      "description": "Retrieve reconciled Airbnb and Stripe payout transfers and tax withholdings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.api.hospitable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

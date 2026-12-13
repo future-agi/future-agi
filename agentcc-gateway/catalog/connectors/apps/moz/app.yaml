@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "moz"
+version: "1.0.0"
+name: "Moz"
+description: "SEO software and Links API delivering Domain Authority, backlink profiles, and rank tracking."
+vendor:
+  name: "Moz"
+  domains:
+    - "moz.com"
+    - "seomoz.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "seo"
+  - "backlinks"
+  - "search-marketing"
+tags:
+  - "seo"
+  - "domain-authority"
+  - "backlinks"
+  - "keywords"
+docsUrl: "https://moz.com/help/links-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://moz.com/help/links-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "quickbase"
+version: "1.0.0"
+name: "Quickbase"
+description: "Dynamic work management and Pipelines automation platform for operational apps."
+vendor:
+  name: "Quickbase"
+  domains:
+    - "quickbase.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "no-code"
+  - "pipelines"
+  - "operational-workflows"
+tags:
+  - "quickbase"
+  - "pipelines"
+  - "tables"
+  - "ops"
+docsUrl: "https://developer.quickbase.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.quickbase.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

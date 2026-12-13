@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clarify"
+version: "1.0.0"
+name: "Clarify"
+description: "AI-native CRM automatically enriching companies, deals, and meeting briefs."
+vendor:
+  name: "Clarify"
+  domains:
+    - "clarify.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "ai-crm"
+  - "revenue"
+tags:
+  - "crm"
+  - "ai-native"
+  - "meetings"
+  - "deals"
+docsUrl: "https://docs.clarify.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.clarify.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

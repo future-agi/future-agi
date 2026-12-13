@@ -52,6 +52,9 @@ func Proxied(d net.Dialer, allowPrivate bool, proxy func(*http.Request) (*url.UR
 		if err := checkHost(req.Context(), req.URL.Hostname(), allowPrivate); err != nil {
 			return nil, err
 		}
+		if proxy == nil {
+			return nil, nil
+		}
 		proxyURL, err := proxy(req)
 		if err == nil && proxyURL != nil {
 			proxies.Store(proxyAddr(proxyURL), struct{}{})

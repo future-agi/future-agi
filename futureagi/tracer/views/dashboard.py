@@ -102,6 +102,7 @@ from tracer.services.clickhouse.list_cursor import (
     encode_list_cursor,
 )
 from tracer.services.clickhouse.query_builders.dashboard import (
+    DISTRIBUTION_QUERY_MODE,
     GRANULARITY_TO_CH,
     METRIC_UNITS,
     DashboardQueryBuilder,
@@ -7029,7 +7030,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         formatter_config = {**query_config, "workspace_id": str(workspace.id)}
         formatter = DatasetQueryBuilder(formatter_config)
 
-        if trace_metrics and not dataset_metrics and not simulation_metrics:
+        if query_config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
+            dist_builder = DashboardQueryBuilderV2(query_config)
+            formatted = dist_builder.format_distribution_results(metric_results)
+        elif trace_metrics and not dataset_metrics and not simulation_metrics:
             project_ids = query_config.get("project_ids", [])
             project_name_map = dict(
                 Project.objects.filter(

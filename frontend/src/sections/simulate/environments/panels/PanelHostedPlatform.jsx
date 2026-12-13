@@ -23,14 +23,18 @@ import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import ContactInformation from "./ContactInformation";
 import { isValidPhoneNumber, phoneNumberError } from "../components/phoneNumber";
 import { livekitUrlErrorOf } from "../components/livekitUrl";
-import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
+import { PREFLIGHT_FIELD } from "./preflightChecks";
 import KeysNotChecked from "../components/KeysNotChecked";
 import DisabledReason from "../components/DisabledReason";
-import { FormFooter, PreflightRow } from "../buildDrawer/forms/formBits";
+import {
+  FormFooter,
+  ParallelRow,
+  PreflightRow,
+  ScenarioRow,
+} from "../buildDrawer/forms/formBits";
 import { BTN_SX, FILL_SX } from "../buildDrawer/drawerStyles";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
-import ParallelismField from "./ParallelismField";
 import { isParallelismOverLimit } from "../parallelism.constants";
 import BuildTestField from "../buildDrawer/forms/shared/BuildTestField";
 import BuildSourceFields from "../buildDrawer/forms/shared/BuildSourceFields";
@@ -367,6 +371,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       </Typography>
                     </Box>
                     <Field
+                      id={PREFLIGHT_FIELD.agent}
                       label={chosen.idLabel || "Agent name"}
                       placeholder={chosen.idPlaceholder}
                       value={id} onChange={set("id")}
@@ -375,6 +380,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       helper={chosen.idHelper}
                     />
                     <Field
+                      id={PREFLIGHT_FIELD.livekitUrl}
                       label="LiveKit URL"
                       placeholder="wss://your-project.livekit.cloud"
                       value={livekitUrl} onChange={set("livekitUrl")}
@@ -382,6 +388,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       mono
                     />
                     <Field
+                      id={PREFLIGHT_FIELD.key}
                       label={chosen.keyLabel || "API key"}
                       placeholder={chosen.keyPlaceholder || "sk-…"}
                       value={key} onChange={set("key")}
@@ -390,6 +397,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                       mono
                     />
                     <Field
+                      id={PREFLIGHT_FIELD.secret}
                       label="LiveKit API secret"
                       placeholder="secret…"
                       value={apiSecret} onChange={set("apiSecret")}
@@ -404,6 +412,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
             ) : (
               <>
                 <Field
+                  id={PREFLIGHT_FIELD.agent}
                   label={chosen.idLabel || "Agent ID"}
                   required
                   placeholder={chosen.idPlaceholder}
@@ -414,6 +423,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 />
                 {isLiveKit && (
                   <Field
+                    id={PREFLIGHT_FIELD.livekitUrl}
                     label="LiveKit URL"
                     required
                     placeholder="wss://your-project.livekit.cloud"
@@ -429,6 +439,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   >
                     {"This agent is connected already, so the environment runs with the keys stored on "}
                     <Link
+                      id={PREFLIGHT_FIELD.agentKeys}
                       component={RouterLink}
                       to={`${CONNECTED_AGENTS_PATH}/${connected.id}/overview`}
                     >
@@ -438,6 +449,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   </Typography>
                 ) : (
                   <Field
+                    id={PREFLIGHT_FIELD.key}
                     label={chosen.keyLabel || "API key"}
                     required
                     placeholder={chosen.keyPlaceholder || "sk-…"}
@@ -452,6 +464,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   <>
                     {!connected && (
                       <Field
+                        id={PREFLIGHT_FIELD.secret}
                         label="LiveKit API secret"
                         required
                         placeholder="secret…"
@@ -486,6 +499,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
               />
             )}
             <Field
+              id={PREFLIGHT_FIELD.repo}
               label="GitHub repo"
               placeholder="https://github.com/your-org/your-agent"
               value={repoUrl} onChange={set("repoUrl")}
@@ -494,14 +508,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
             />
           </>
         )}
-        <ScenarioCount value={scenarioCount} onChange={set("scenarioCount")} />
-        <ParallelismField
-          value={build.parallelism}
-          input={build.parallelismInput}
-          onChange={build.setParallelism}
-          enabled={build.parallelismEnabled}
-          admitted={build.admittedParallelism}
-        />
+        <ScenarioRow value={scenarioCount} onChange={set("scenarioCount")} />
+        <ParallelRow build={build} />
         <BuildTestField value={form.testFocus} onChange={set("testFocus")} />
         {canEdit && build.sources && (
           <BuildSourceFields sources={build.sources} disabled={build.committing} />

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "apigee"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/apigee/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Google Apigee API key"
+      help: "API credential from your Google Apigee developer settings."
+      helpUrl: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"
+  verify:
+    tool: "list_apigee_proxies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"
+    format: "openapi-3"
+    sha256: "743fe06c3500cacbab8e41dece807ddbb80869e69f3e162bf3c351fd8d49028e"
+    licence: "Vendor API specification at cloud.google.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

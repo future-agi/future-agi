@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "planoly"
+version: "1.0.0"
+name: "Planoly"
+description: "Visual social content planner for Instagram grids, Pinterest pins, and multi-channel drafts."
+vendor:
+  name: "Planoly"
+  domains:
+    - "planoly.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-scheduling"
+  - "visual-planning"
+  - "publishing"
+tags:
+  - "grid-planner"
+  - "instagram"
+  - "pinterest"
+  - "social"
+docsUrl: "https://developers.planoly.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.planoly.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

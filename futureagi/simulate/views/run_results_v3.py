@@ -626,6 +626,7 @@ class RunCallSerializer(serializers.Serializer):
     ideal_outcome = serializers.CharField(allow_null=True)
     conversation_branch = serializers.CharField(allow_null=True)
     persona = serializers.CharField(allow_null=True)
+    persona_attribution = serializers.CharField(allow_null=True, required=False)
     persona_details = PersonaDetailsSerializer(allow_null=True)
     sub_goals = serializers.ListField(child=serializers.CharField())
     sub_goal_results = SubGoalResultSerializer(many=True)
@@ -1303,6 +1304,7 @@ class RunTracesV3View(APIView):
             result = list_run_traces(
                 execution,
                 call_execution_id=request.validated_query_data["call_execution_id"],
+                resolve_missing_roots=True,
             )
         except CallNotInRun:
             return GeneralMethods(request=request).bad_request(
@@ -1542,10 +1544,12 @@ def build_call_execution_detail(
     )
     normalized = row[0]
     actors = call_actors(call.call_metadata)
+    calls = tagged_function_calls(function_calls(call))
     data["transcript"] = transcript_turns(
         data.get("transcript") or [],
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
+        traced_agent_calls=any(one["kind"] != "world_actor_action" for one in calls),
     )
     # A sub-goal check is a harness verdict too, but it belongs to the
     # scenario, not the eval list. Tag each metric so the UI can tell.
@@ -1555,7 +1559,6 @@ def build_call_execution_detail(
             metric["kind"] = (
                 "sub_goal" if metric.get("name") in sub_goal_names else "evaluation"
             )
-    calls = tagged_function_calls(function_calls(call))
     # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
         added := {
@@ -1871,6 +1874,7 @@ def _csv_rows(
         "trials_passed",
         "trials_scored",
         "trials_total",
+        "started_at",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -1908,6 +1912,7 @@ def _csv_rows(
             )
             sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
         rollup = rollups.get(str(row["id"]))
+        started_at = row.get("started_at")
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -1919,6 +1924,8 @@ def _csv_rows(
                     rollup["trials_passed"] if rollup else None,
                     rollup["trials_scored"] if rollup else None,
                     rollup["trials_total"] if rollup else None,
+                    # Explicit ISO text; str(datetime) uses a space separator.
+                    started_at.isoformat() if started_at else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],

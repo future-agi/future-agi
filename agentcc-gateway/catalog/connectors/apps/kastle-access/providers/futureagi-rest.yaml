@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "kastle-access"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kastle-access/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Kastle Systems API key"
+      help: "API credential from your Kastle Systems developer settings."
+      helpUrl: "https://www.kastle.com/technology/"
+  verify:
+    tool: "list_kastle_cardholders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.kastle.com/technology/"
+    format: "openapi-3"
+    sha256: "f55a7cdad7adb7bcae78ef10f34332b83f76df01572cc74a5ee88106c59172aa"
+    licence: "Vendor API specification at kastle.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.kastle.com/technology/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

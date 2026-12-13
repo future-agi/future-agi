@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "hpo-jax-mcp"
+version: "1.0.0"
+name: "Human Phenotype Ontology MCP"
+description: "Match rare disease symptoms to standardized HPO phenotype terms and genes via HPO MCP."
+vendor:
+  name: "Jackson Laboratory"
+  domains:
+    - "hpo.jax.org"
+    - "jax.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "rare-disease"
+  - "genetics"
+  - "mcp"
+tags:
+  - "hpo"
+  - "phenotypes"
+  - "diagnostics"
+  - "mcp"
+docsUrl: "https://ontology.jax.org/api/hp/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ontology.jax.org/api/hp/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

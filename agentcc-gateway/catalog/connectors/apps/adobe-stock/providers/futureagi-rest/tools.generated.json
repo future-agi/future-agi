@@ -1,0 +1,564 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.adobe.com/stock/docs/",
+    "sha256": "2c94d18c32b1aa7067b170a21a46fe1eada94bf84c7330783ddec9232a9afde9"
+  },
+  "tools": [
+    {
+      "name": "list_stock_files",
+      "title": "List Adobe Stock stock files",
+      "description": "Retrieve a paginated list of stock files from Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Media/1/Search/Files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": "string",
+            "description": "Locale code such as en_US"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_file",
+      "title": "Get Adobe Stock stock file",
+      "description": "Fetch full details for one Adobe Stock stock file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Media/1/Search/Files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": "string",
+            "description": "Locale code such as en_US"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "Adobe Stock stock file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stock_files",
+      "title": "Search Adobe Stock stock files",
+      "description": "Search and filter Adobe Stock stock files by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Media/1/Search/Files/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": "string",
+            "description": "Locale code such as en_US"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for stock files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_licenses",
+      "title": "List Adobe Stock stock licenses",
+      "description": "Retrieve a paginated list of stock licenses from Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Content/License"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock licenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_license",
+      "title": "Get Adobe Stock stock license",
+      "description": "Fetch full details for one Adobe Stock stock license by license_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Content/License/{license_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "license_id": {
+            "type": "string",
+            "description": "Adobe Stock stock license identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "license_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stock_license",
+      "title": "Create Adobe Stock stock license",
+      "description": "Create a new stock license record in Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Rest/Libraries/1/Content/License"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "integer",
+            "description": "Adobe Stock media ID"
+          },
+          "license_tier": {
+            "type": "string",
+            "description": "Standard or Extended license"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "content_id",
+          "license_tier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_license_histories",
+      "title": "List Adobe Stock license histories",
+      "description": "Retrieve a paginated list of license histories from Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Member/LicenseHistory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum license histories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_license_history",
+      "title": "Get Adobe Stock license history",
+      "description": "Fetch full details for one Adobe Stock license history by history_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Member/LicenseHistory/{history_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "history_id": {
+            "type": "string",
+            "description": "Adobe Stock license history identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "history_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_license_histories",
+      "title": "Search Adobe Stock license histories",
+      "description": "Search and filter Adobe Stock license histories by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Member/LicenseHistory/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for license histories"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_collections",
+      "title": "List Adobe Stock stock collections",
+      "description": "Retrieve a paginated list of stock collections from Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_collection",
+      "title": "Get Adobe Stock stock collection",
+      "description": "Fetch full details for one Adobe Stock stock collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Adobe Stock stock collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stock_collection",
+      "title": "Create Adobe Stock stock collection",
+      "description": "Create a new stock collection record in Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Rest/Libraries/1/Collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Curated stock collection title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Collection creative brief"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stock_collection",
+      "title": "Update Adobe Stock stock collection",
+      "description": "Update fields on an existing Adobe Stock stock collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Rest/Libraries/1/Collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Adobe Stock stock collection identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Curated stock collection title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Collection creative brief"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stock_collection",
+      "title": "Delete Adobe Stock stock collection",
+      "description": "Permanently delete a stock collection from Adobe Stock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/Rest/Libraries/1/Collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Adobe Stock stock collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_license_entitlement",
+      "title": "Check Adobe Stock quota",
+      "description": "Inspect remaining enterprise stock licensing credits and profile tier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Rest/Libraries/1/Member/Profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "integer",
+            "description": "Optional stock asset ID to check pricing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_licensed_stock",
+      "title": "Download licensed stock file",
+      "description": "Retrieve a signed download URL for an already licensed Adobe Stock item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Rest/Libraries/1/Content/Download"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "integer",
+            "description": "Licensed stock content ID"
+          },
+          "license_tier": {
+            "type": "string",
+            "description": "License tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://stock.adobe.io",
+        "required": [
+          "content_id",
+          "license_tier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

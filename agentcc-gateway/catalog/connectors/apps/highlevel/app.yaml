@@ -1,0 +1,20 @@
+schema: "connector-manifest/v1#app"
+id: highlevel
+version: 1.0.0
+name: HighLevel (LeadConnector)
+description: "Contacts, conversations, calendars, deals, invoices and marketing in a HighLevel sub-account."
+vendor:
+  name: HighLevel
+  domains: [gohighlevel.com, leadconnectorhq.com]
+eeCategory: data
+group: other
+categories: [data, crm]
+tags: [sales, crm, marketing]
+docsUrl: https://marketplace.gohighlevel.com/docs/other/mcp
+archetype: crm
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://marketplace.gohighlevel.com/docs/other/mcp
+    fetchedAt: 2026-11-20

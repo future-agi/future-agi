@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "illumina-ica"
+version: "1.0.0"
+name: "Illumina Connected Analytics"
+description: "Process NovaSeq sequencing runs, DRAGEN pipelines, and genomic cohorts in Illumina ICA."
+vendor:
+  name: "Illumina"
+  domains:
+    - "illumina.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "genomics"
+  - "sequencing"
+  - "biotech"
+tags:
+  - "illumina"
+  - "dragen"
+  - "novaseq"
+  - "fastq"
+docsUrl: "https://help.ica.illumina.com/reference/r-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.ica.illumina.com/reference/r-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

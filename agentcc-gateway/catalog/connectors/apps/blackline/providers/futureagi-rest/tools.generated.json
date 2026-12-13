@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.blackline.com/",
+    "sha256": "76f287cc66b7cc8657050675815d03a913b33ab194562f93ef833a24338c8a42"
+  },
+  "tools": [
+    {
+      "name": "list_bl_reconciliations",
+      "title": "List BlackLine bl reconciliations",
+      "description": "Retrieve a paginated list of bl reconciliations from BlackLine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotPrepared/Prepared/Approved"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bl reconciliations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bl_reconciliation",
+      "title": "Get BlackLine bl reconciliation",
+      "description": "Fetch full details for one BlackLine bl reconciliation by bl_reconciliation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations/{bl_reconciliation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotPrepared/Prepared/Approved"
+          },
+          "bl_reconciliation_id": {
+            "type": "string",
+            "description": "BlackLine bl reconciliation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_reconciliation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bl_reconciliation",
+      "title": "Create BlackLine bl reconciliation",
+      "description": "Create a new bl reconciliation record in BlackLine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotPrepared/Prepared/Approved"
+          },
+          "entity_code": {
+            "type": "string",
+            "description": "Legal entity code"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL balance sheet account"
+          },
+          "period_end_date": {
+            "type": "string",
+            "description": "Close period YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "entity_code",
+          "account_number",
+          "period_end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bl_reconciliation",
+      "title": "Update BlackLine bl reconciliation",
+      "description": "Update fields on an existing BlackLine bl reconciliation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reconciliations/{bl_reconciliation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NotPrepared/Prepared/Approved"
+          },
+          "bl_reconciliation_id": {
+            "type": "string",
+            "description": "BlackLine bl reconciliation identifier"
+          },
+          "entity_code": {
+            "type": "string",
+            "description": "Legal entity code"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL balance sheet account"
+          },
+          "period_end_date": {
+            "type": "string",
+            "description": "Close period YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_reconciliation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bl_close_tasks",
+      "title": "List BlackLine bl close tasks",
+      "description": "Retrieve a paginated list of bl close tasks from BlackLine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Prepared/Certified"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bl close tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bl_close_task",
+      "title": "Get BlackLine bl close task",
+      "description": "Fetch full details for one BlackLine bl close task by bl_close_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{bl_close_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Prepared/Certified"
+          },
+          "bl_close_task_id": {
+            "type": "string",
+            "description": "BlackLine bl close task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_close_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bl_close_task",
+      "title": "Create BlackLine bl close task",
+      "description": "Create a new bl close task record in BlackLine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Prepared/Certified"
+          },
+          "name": {
+            "type": "string",
+            "description": "Month-end close task"
+          },
+          "due_day": {
+            "type": "integer",
+            "description": "Business day offset"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Preparer user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "name",
+          "due_day",
+          "assignee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bl_close_task",
+      "title": "Delete BlackLine bl close task",
+      "description": "Permanently delete a bl close task from BlackLine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{bl_close_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Prepared/Certified"
+          },
+          "bl_close_task_id": {
+            "type": "string",
+            "description": "BlackLine bl close task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_close_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bl_journal_entries",
+      "title": "List BlackLine bl journal entries",
+      "description": "Retrieve a paginated list of bl journal entries from BlackLine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Approved/Posted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bl journal entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bl_journal_entry",
+      "title": "Get BlackLine bl journal entry",
+      "description": "Fetch full details for one BlackLine bl journal entry by bl_journal_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals/{bl_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Approved/Posted"
+          },
+          "bl_journal_entry_id": {
+            "type": "string",
+            "description": "BlackLine bl journal entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bl_journal_entry",
+      "title": "Create BlackLine bl journal entry",
+      "description": "Create a new bl journal entry record in BlackLine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Approved/Posted"
+          },
+          "entity_code": {
+            "type": "string",
+            "description": "Entity code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Adjusting entry memo"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "entity_code",
+          "description",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bl_journal_entry",
+      "title": "Update BlackLine bl journal entry",
+      "description": "Update fields on an existing BlackLine bl journal entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/journals/{bl_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Approved/Posted"
+          },
+          "bl_journal_entry_id": {
+            "type": "string",
+            "description": "BlackLine bl journal entry identifier"
+          },
+          "entity_code": {
+            "type": "string",
+            "description": "Entity code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Adjusting entry memo"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bl_match_sets",
+      "title": "List BlackLine bl match sets",
+      "description": "Retrieve a paginated list of bl match sets from BlackLine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matching/sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Matched/Unmatched"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bl match sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bl_match_set",
+      "title": "Get BlackLine bl match set",
+      "description": "Fetch full details for one BlackLine bl match set by bl_match_set_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matching/sets/{bl_match_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Matched/Unmatched"
+          },
+          "bl_match_set_id": {
+            "type": "string",
+            "description": "BlackLine bl match set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "bl_match_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bl_match_sets",
+      "title": "Search BlackLine bl match sets",
+      "description": "Search and filter BlackLine bl match sets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matching/sets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Matched/Unmatched"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bl match sets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "certify_bl_reconciliation",
+      "title": "Certify BlackLine Reconciliation",
+      "description": "Approve and certify a completed balance sheet reconciliation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reconciliations/{rec_id}/certify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rec_id": {
+            "type": "string",
+            "description": "Reconciliation UUID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Reviewer signoff note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "rec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_bl_auto_matching",
+      "title": "Trigger BlackLine Auto-Matching",
+      "description": "Execute automated transaction matching rules on an open close pass.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/matching/passes/{pass_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pass_id": {
+            "type": "string",
+            "description": "Matching pass ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.blackline.com",
+        "required": [
+          "pass_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

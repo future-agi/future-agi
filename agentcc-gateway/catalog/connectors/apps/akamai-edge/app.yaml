@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "akamai-edge"
+version: "1.0.0"
+name: "Akamai Edge DNS"
+description: "Manage Akamai Edge DNS zones, CDN properties, EdgeWorkers, and Fast Purge cache invalidations."
+vendor:
+  name: "Akamai Technologies"
+  domains:
+    - "akamai.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "dns"
+  - "edge-networking"
+tags:
+  - "akamai"
+  - "edge-dns"
+  - "papi"
+  - "fast-purge"
+docsUrl: "https://techdocs.akamai.com/edge-dns/reference/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://techdocs.akamai.com/edge-dns/reference/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

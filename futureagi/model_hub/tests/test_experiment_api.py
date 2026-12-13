@@ -62,6 +62,19 @@ from model_hub.services.experiment_agent_versions import (
 from tfc.middleware.workspace_context import set_workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _mock_experiment_temporal_workflows():
+    """Prevent API tests from initializing the Rust Temporal runtime/bridge."""
+    with (
+        patch("tfc.temporal.experiments.start_experiment_workflow"),
+        patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        patch("tfc.temporal.experiments.start_rerun_cells_v2_workflow"),
+        patch("tfc.temporal.experiments.cancel_experiment_workflow"),
+        patch("tfc.temporal.experiments.cancel_all_experiment_workflows"),
+    ):
+        yield
+
+
 @pytest.fixture
 def organization(db):
     return Organization.objects.create(name="Test Organization")
@@ -258,7 +271,10 @@ class TestExperimentsTableView:
             "prompt_config": {"model": "gpt-4", "temperature": 0.7},
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/",
                 payload,
@@ -432,7 +448,10 @@ class TestExperimentRerunView:
             "experiment_ids": [str(experiment.id)],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -459,7 +478,10 @@ class TestExperimentRerunView:
             "experiment_ids": [str(uuid.uuid4())],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -2104,7 +2126,10 @@ class TestRunAdditionalEvaluationsView:
             "eval_template_ids": [str(eval_metric.id)],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 f"/model-hub/experiments/{experiment.id}/run-evaluations/",
                 payload,
@@ -2583,7 +2608,12 @@ class TestExperimentReferencedObjectsOrganizationScope:
         }
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # A workflow id, as the real starter returns: a view that puts it in
+            # a JSON response cannot render a bare MagicMock.
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return auth_client.post(
                 "/model-hub/experiments/v2/", payload, format="json"
@@ -2592,7 +2622,12 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _update_v2(self, auth_client, experiment, prompt_entry):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # A workflow id, as the real starter returns: a view that puts it in
+            # a JSON response cannot render a bare MagicMock.
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -2604,7 +2639,12 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _send_v2(send, path, payload):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # A workflow id, as the real starter returns: a view that puts it in
+            # a JSON response cannot render a bare MagicMock.
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return send(path, payload, format="json")
 

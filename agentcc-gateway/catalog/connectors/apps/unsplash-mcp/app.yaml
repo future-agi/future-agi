@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "unsplash-mcp"
+version: "1.0.0"
+name: "Unsplash MCP"
+description: "Search high-resolution royalty-free editorial photography and collections via Unsplash MCP."
+vendor:
+  name: "Unsplash"
+  domains:
+    - "unsplash.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "photography"
+  - "stock-media"
+  - "mcp"
+tags:
+  - "unsplash"
+  - "photos"
+  - "collections"
+  - "mcp"
+docsUrl: "https://unsplash.com/documentation"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://unsplash.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

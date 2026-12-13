@@ -11,6 +11,11 @@ from django.test import override_settings
 
 pytestmark = pytest.mark.requires_ee
 
+# The Jev evaluator module is imported for real when this file is collected, so
+# its classes are built from the real LLM base even if another test in the same
+# worker patches that base before anything else imports the module.
+pytest.importorskip("ee.evals.llm.jev_evaluator.evaluator")
+
 JEV_OK = {
     "model": "jev-1.13.0",
     "answers": {"q1": {"type": "noul", "noul": 0.91}},
@@ -133,7 +138,7 @@ def test_a_jev_run_bills_once_with_the_metering_event(
     [event] = events
     assert event.event_type == "jev_evaluator"
     assert event.amount == billing.calculate_ai_credits(billing.get_eval_per_run_fee())
-    assert event.event_id == usage_event_id(str(log.log_id), 1)
+    assert event.event_id == usage_event_id(str(log.log_id))
     assert event.org_id == str(user.organization.id)
     assert event.properties["requested_model"] == "jev-latest"
     assert event.properties["mapping_revision"].startswith("jev-map-v1:")
@@ -379,7 +384,7 @@ def test_a_jev_composite_bills_only_its_children_jev_events(
     children = config.eval_results["children"]
     assert [child["status"] for child in children] == ["completed"] * 2
     assert sorted(event.event_id for event in events) == sorted(
-        usage_event_id(child["log_id"], 1) for child in children
+        usage_event_id(child["log_id"]) for child in children
     )
 
 

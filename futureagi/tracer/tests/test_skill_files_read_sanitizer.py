@@ -5,6 +5,7 @@ import time
 import uuid
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import UTC, datetime
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -254,6 +255,106 @@ def test_historical_attributes_are_scrubbed_before_copy_and_display(as_text):
         {ORDINAL_KEY: [1], "eval_attributes": source},
     )
     assert merged == {**expected, "eval_attributes": expected}
+
+
+def _inserted_rows(client, table):
+    for call in client.insert.call_args_list:
+        target, rows = call.args
+        if target == table:
+            for row in rows:
+                yield dict(zip(call.kwargs["column_names"], row, strict=True))
+
+
+@pytest.mark.slow
+def test_backfill_scrubs_file_evidence_across_a_full_batch_and_dead_letters():
+    from tracer.services.clickhouse.v2 import backfill
+
+    batch_size = backfill._build_argparser().parse_args([]).batch_size
+    assert batch_size == 50_000
+    total = batch_size + 1
+    hour = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    project_id = "44444444-4444-4444-8444-444444444444"
+    # Missing trace IDs fail before attribute conversion, including the page tail.
+    failures = {1, batch_size // 2, batch_size}
+    private = {"fi.skill.files_read.path": PATHS[0], ORDINAL_KEY: "[1]"}
+    evaluation = {"label": "useful"}
+    resource = {"service.name": "worker"}
+    event = {"name": "read", "attributes": {"size": 12}}
+    nonspan = {**private, ORDINAL_KEY: [1]}
+    fields = {
+        "project_id": project_id,
+        "start_time": hour,
+        "eval_attributes": json.dumps({**evaluation, **private}),
+        "resource_attributes": json.dumps({**resource, **nonspan}),
+        "span_events": json.dumps(
+            [{**event, "attributes": {**event["attributes"], **nonspan}}]
+        ),
+    }
+
+    def span(i):
+        return {
+            **fields,
+            "id": f"{i:016x}",
+            "trace_id": None if i in failures else "02" * 16,
+            "span_attributes": {"sequence": i, "normal": "kept", **private},
+        }
+
+    pg, http, bulk = MagicMock(), MagicMock(), MagicMock()
+    cursor = pg.cursor.return_value.__enter__.return_value
+    cursor.fetchall.side_effect = (
+        [span(i) for i in range(1, batch_size + 1)],
+        [span(total)],
+    )
+    result = backfill._process_window(
+        pg,
+        http,
+        bulk,
+        project_id=project_id,
+        hour_bucket=hour,
+        batch_size=batch_size,
+        worker_id="worker",
+        run_id="test",
+        dry_run=False,
+    )
+
+    first, second = cursor.execute.call_args_list
+    assert first.args[1]["batch_size"] == second.args[1]["batch_size"] == batch_size
+    assert second.args[1]["last_id"] == f"{batch_size:016x}"
+    sizes = [len(call.args[1]) for call in bulk.insert.call_args_list]
+    assert sizes == [batch_size - len(failures), 1]
+    dead = list(_inserted_rows(http, "spans_v2_dead_letter"))
+    assert result["status"] == "completed"
+    assert result["rows_inserted"] == sum(sizes)
+    assert result["dead_letter_count"] == len(dead) == len(failures)
+    assert sum(sizes) + len(dead) == result["rows_in_pg"] == total
+
+    expected = (i for i in range(1, total + 1) if i not in failures)
+    for i, row in zip(expected, _inserted_rows(bulk, "spans"), strict=True):
+        assert row["id"] == f"{i:016x}"
+        payload = str(row)
+        assert "fi.skill.files_read" not in payload
+        assert PATHS[0] not in payload
+        assert row["attrs_string"] == {"normal": "kept"}
+        assert row["attrs_number"] == {"sequence": i}
+        assert row["attrs_bool"] == {}
+        assert json.loads(row["attributes_extra"]) == {"eval_attributes": evaluation}
+        assert json.loads(row["resource_attrs"]) == resource
+        assert json.loads(row["span_events"]) == [event]
+
+    assert {row["pg_id"] for row in dead} == {f"{i:016x}" for i in failures}
+    for row in dead:
+        assert row["error_class"] == "ADAPTER_FAIL"
+        # Check the whole insert: error_message is separate from raw_pg_row.
+        payload = str(row)
+        assert "fi.skill.files_read" not in payload
+        assert PATHS[0] not in payload
+        raw = json.loads(row["raw_pg_row"])
+        assert raw["id"] == row["pg_id"]
+        sequence = int(row["pg_id"], 16)
+        assert raw["span_attributes"] == {"sequence": sequence, "normal": "kept"}
+        assert raw["eval_attributes"] == evaluation
+        assert raw["resource_attributes"] == resource
+        assert raw["span_events"] == [event]
 
 
 @pytest.mark.parametrize("path", PATHS)
@@ -1031,6 +1132,193 @@ def test_reserved_value_key_adds_the_containers_that_hold_the_evidence():
         assert not reserved_value_key(key)
     # Listing key names is unchanged: the containers are not evidence names.
     assert reserved_keys(["fi", "fi.skill"]) == ()
+
+
+# A file-read key nested, under its own full name, below another key: its
+# flattened path ("fi.skill.fi.skill.files_read.path") falls outside the
+# namespace prefix, yet the key names the namespace.
+NESTED_NAME = "fi.skill.files_read.path"
+# Nested keys that only hold the letters, in other namespaces: always kept.
+OTHER_NESTED = {"other.files_read.path": "kept", "fi.skill.files_reader": "kept"}
+NESTED_SKILL_TEXT = json.dumps({NESTED_NAME: PATHS[0], **LOAD})
+OWN_NAME_FORMS = {
+    "below-the-skill-container": (
+        {"fi.skill": {NESTED_NAME: PATHS[0], **LOAD}},
+        {"fi.skill": LOAD},
+    ),
+    "only-evidence": ({"fi.skill": {NESTED_NAME: PATHS[0]}}, {}),
+    "below-the-expanded-skill-container": (
+        {"fi": {"skill": {NESTED_NAME: PATHS[0]}, "x": 1}},
+        {"fi": {"x": 1}},
+    ),
+    "below-a-skill-container-named-again": (
+        {"fi.skill": {"fi.skill": {"files_read": {"path": PATHS[0]}}, **LOAD}},
+        {"fi.skill": LOAD},
+    ),
+    "below-an-ordinary-key": (
+        {"app": {NESTED_NAME: PATHS[0], **OTHER_NESTED}},
+        {"app": OTHER_NESTED},
+    ),
+    "namespace-key-below-an-ordinary-key": (
+        {"app": {"fi.skill.files_read": [PATHS[0]], **OTHER_NESTED}},
+        {"app": OTHER_NESTED},
+    ),
+    "nul-split-name-below-an-ordinary-key": (
+        {"app": {"fi.skill.files\x00_read.path": PATHS[0], "n": 1}},
+        {"app": {"n": 1}},
+    ),
+    "container-below-an-ordinary-key": (
+        {"app": {"fi": {"skill": {"files_read": {"path": PATHS[0]}}}, "n": 1}},
+        {"app": {"n": 1}},
+    ),
+    "array-item": (
+        {"items": [{NESTED_NAME: PATHS[0], **OTHER_NESTED}, "kept"]},
+        {"items": [OTHER_NESTED, "kept"]},
+    ),
+    # An ordinary map stays, as {}, when the evidence was all it held.
+    "deep-array-item": (
+        {"a": {"b": [[{"c": {NESTED_NAME: PATHS[0]}}]]}},
+        {"a": {"b": [[{"c": {}}]]}},
+    ),
+    "skill-text": ({"fi.skill": NESTED_SKILL_TEXT}, {"fi.skill": LOAD}),
+    "doubly-quoted-skill-text": (
+        {"fi.skill": json.dumps(NESTED_SKILL_TEXT)},
+        {"fi.skill": LOAD},
+    ),
+    "skill-text-below-an-ordinary-key": (
+        {"app": {"fi.skill": NESTED_SKILL_TEXT}},
+        {"app": {"fi.skill": LOAD}},
+    ),
+}
+
+
+@pytest.mark.parametrize("form", OWN_NAME_FORMS)
+def test_a_nested_key_named_in_the_namespace_is_removed_at_any_depth(form):
+    held, expected = OWN_NAME_FORMS[form]
+    attributes = {**held, "kept": "value"}
+    kept = {**expected, "kept": "value"}
+    quoted = json.dumps(json.dumps(attributes))
+
+    assert nonspan_attributes(attributes) == kept
+    assert nonspan_attributes(quoted) == kept
+    assert stored_file_attributes(attributes) == kept
+    assert stored_file_attributes(quoted) == kept
+    assert stored_events([{"name": "read", "attributes": attributes}]) == [
+        {"name": "read", "attributes": kept}
+    ]
+    assert stored_events(json.dumps([{"name": "read", "attributes": quoted}])) == [
+        {"name": "read", "attributes": kept}
+    ]
+    # One value read by its key, as the user and trace lists read it.
+    for key, value in held.items():
+        served = stored_file_attributes({key: value})
+        assert served == ({key: expected[key]} if key in expected else {}), key
+    # Bounded top-level counts survive beside it, and eval_attributes is
+    # cleaned the same way, held as a map or as quoted text.
+    counts = {ORDINAL_KEY: [1], UNMANAGED_COUNT_KEY: 2}
+    assert stored_file_attributes({**attributes, **counts}) == {**kept, **counts}
+    for legacy in (attributes, quoted):
+        assert stored_file_attributes({"eval_attributes": legacy}) == {
+            "eval_attributes": kept
+        }
+    extra = {**attributes, "eval_attributes": quoted}
+    merged = merge_span_attributes({}, {}, {}, extra)
+    assert merged == {**kept, "eval_attributes": kept}
+    assert PATHS[0] not in json.dumps(merged)
+
+
+def test_nested_counts_go_with_the_evidence_and_top_level_counts_stay():
+    held = {
+        "app": {ORDINAL_KEY: [1], UNMANAGED_COUNT_KEY: 2, "n": 1},
+        "fi.skill": {DROPPED_COUNT_KEY: 0, **LOAD},
+        ORDINAL_KEY: [3],
+        DROPPED_COUNT_KEY: 4,
+    }
+
+    assert stored_file_attributes(held) == {
+        "app": {"n": 1},
+        "fi.skill": LOAD,
+        ORDINAL_KEY: [3],
+        DROPPED_COUNT_KEY: 4,
+    }
+    assert nonspan_attributes(held) == {"app": {"n": 1}, "fi.skill": LOAD}
+
+
+def test_ordinary_nested_keys_holding_the_letters_are_served_as_stored():
+    held = {
+        "app": {
+            **OTHER_NESTED,
+            "files_read": {"path": "kept"},
+            "skill": {"files_read": "kept"},
+        },
+        "items": [{"files_read.count": 2, "fi.skill.load": {"files_read": 1}}],
+        # Below a container, an ordinary map is read on its own: its path,
+        # fi.x.skill.files_read, is not in the namespace.
+        "fi": {"x": {"skill": {"files_read": "kept"}}},
+        "fi.skill": {"load": {"files_read": "kept"}},
+        "kept": "value",
+    }
+
+    assert nonspan_attributes(held) is held
+    assert stored_file_attributes(held) is held
+    event = {"name": "read", "meta": OTHER_NESTED, "attributes": held}
+    assert stored_events([event]) == [event]
+    for key, value in held.items():
+        assert stored_file_attributes({key: value}) == {key: value}, key
+
+
+def test_an_event_key_named_in_the_namespace_is_removed_at_any_depth():
+    events = [
+        {
+            "name": "read",
+            NESTED_NAME: PATHS[0],
+            "meta": {"fi.skill": {NESTED_NAME: PATHS[0]}, "n": 1},
+            "attributes": {"app": {NESTED_NAME: PATHS[0]}, "kept": "value"},
+        },
+        {"name": "note", "meta": OTHER_NESTED},
+        [{NESTED_NAME: PATHS[0], "n": 1}],
+        "text",
+    ]
+    expected = [
+        {"name": "read", "meta": {"n": 1}, "attributes": {"app": {}, **KEPT_NONSPAN}},
+        {"name": "note", "meta": OTHER_NESTED},
+        [{"n": 1}],
+        "text",
+    ]
+
+    assert stored_events(events) == expected
+    assert stored_events(json.dumps(events)) == expected
+    assert stored_events(events)[1] is events[1]
+
+
+def test_a_value_nested_past_the_walk_depth_is_kept_or_emptied():
+    """Past the walk depth a value is kept as it is when its text does not
+    name the namespace, and emptied when it does, so a read never runs into
+    the recursion limit (600 levels here hold 1,200 maps and lists)."""
+    from tracer.utils.skill_files_read import _MAX_WALK_DEPTH
+
+    def nest(leaf, depth):
+        for _ in range(depth):
+            leaf = {"n": [leaf]}
+        return leaf
+
+    kept = {"a": nest({"kept": "value"}, _MAX_WALK_DEPTH)}
+    assert nonspan_attributes(kept) is kept
+    for depth in (_MAX_WALK_DEPTH, 600):
+        served = nonspan_attributes({"a": nest({NESTED_NAME: PATHS[0]}, depth)})
+        assert set(served) == {"a"}
+        assert "files_read" not in json.dumps(served)
+
+
+def test_a_map_filter_member_named_in_the_namespace_is_refused():
+    from tracer.utils.filter_operators import validate_json_map_filter_value
+
+    for member in ("fi", "fi.skill", "fi.skill.files_read", NESTED_NAME):
+        with pytest.raises(ValueError) as refused:
+            validate_json_map_filter_value({member: PATHS[0], "n": 1})
+        assert str(refused.value) == RESERVED_KEY_MESSAGE
+    allowed = {**OTHER_NESTED, "files_read": "x", "n": 1}
+    assert validate_json_map_filter_value(allowed) == allowed
 
 
 # Every column the dataset export can read from a span. The ones that hold an

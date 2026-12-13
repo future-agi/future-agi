@@ -39,11 +39,40 @@ ALL_ENTITY_TYPES = [
 ]
 
 
+def _no_workspace_scope(context: ToolContext):
+    """The workspace a caller with no active workspace reads.
+
+    An organization Admin or Owner reads every workspace of the organization
+    (``None``, no workspace filter). Any other member reads the
+    organization's active default workspace when they hold a seat in it
+    (``User.can_access_workspace``). Otherwise, and for a context with no
+    signed-in user, nothing (``False``).
+    """
+    from accounts.models.workspace import Workspace
+
+    user = context.user
+    if user is None or getattr(user, "is_authenticated", False) is not True:
+        return False
+    has_global_access = getattr(user, "has_global_workspace_access", None)
+    can_access_workspace = getattr(user, "can_access_workspace", None)
+    if has_global_access is None or can_access_workspace is None:
+        return False
+    if has_global_access(context.organization):
+        return None
+    default = Workspace.objects.filter(
+        organization=context.organization, is_default=True, is_active=True
+    ).first()
+    if default is None or not can_access_workspace(default):
+        return False
+    return default
+
+
 def _owner_scope(context: ToolContext, prefix: str = ""):
     """Filter for rows owned by the caller's organization and workspace.
 
     ``prefix`` is the relation path to the owning row (for example
-    ``"dataset__"``). A context without an organization matches nothing.
+    ``"dataset__"``). A context without an organization matches nothing. A
+    context without a workspace reads what ``_no_workspace_scope`` gives.
     """
     from django.db.models import Q
 
@@ -51,8 +80,13 @@ def _owner_scope(context: ToolContext, prefix: str = ""):
 
     if context.organization is None:
         return Q(pk__in=[])
+    workspace = context.workspace
+    if workspace is None:
+        workspace = _no_workspace_scope(context)
+        if workspace is False:
+            return Q(pk__in=[])
     return Q(**{f"{prefix}organization": context.organization}) & workspace_filter(
-        context.workspace, field_name=f"{prefix}workspace"
+        workspace, field_name=f"{prefix}workspace"
     )
 
 

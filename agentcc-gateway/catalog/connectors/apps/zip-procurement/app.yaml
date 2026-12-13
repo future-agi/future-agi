@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zip-procurement"
+version: "1.0.0"
+name: "Zip Procurement"
+description: "Intake-to-procure orchestration platform routing software, vendor, and spend approvals across teams."
+vendor:
+  name: "Zip"
+  domains:
+    - "ziphq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "spend-mgmt"
+  - "intake"
+tags:
+  - "zip"
+  - "intake-to-procure"
+  - "vendor-onboarding"
+  - "approvals"
+docsUrl: "https://developers.ziphq.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ziphq.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

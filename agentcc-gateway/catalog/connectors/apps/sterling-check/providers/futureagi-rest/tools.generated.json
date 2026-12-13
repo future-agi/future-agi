@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sterlingcheck.com/",
+    "sha256": "3918791eaca73c634db643bafeedf2db52e2f78aae54003f15cd91d6656356fb"
+  },
+  "tools": [
+    {
+      "name": "list_screen_candidates",
+      "title": "List Sterling Background screen candidates",
+      "description": "Retrieve a paginated list of screen candidates from Sterling Background.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum screen candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_screen_candidate",
+      "title": "Get Sterling Background screen candidate",
+      "description": "Fetch full details for one Sterling Background screen candidate by candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/candidates/{candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Sterling Background screen candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_screen_candidate",
+      "title": "Create Sterling Background screen candidate",
+      "description": "Create a new screen candidate record in Sterling Background.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "description": "Candidate legal first name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Candidate legal surname"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "given_name",
+          "family_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_screen_candidate",
+      "title": "Update Sterling Background screen candidate",
+      "description": "Update fields on an existing Sterling Background screen candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/candidates/{candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Sterling Background screen candidate identifier"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "Candidate legal first name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Candidate legal surname"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_screen_orders",
+      "title": "List Sterling Background screen orders",
+      "description": "Retrieve a paginated list of screen orders from Sterling Background.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/screenings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum screen orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_screen_order",
+      "title": "Get Sterling Background screen order",
+      "description": "Fetch full details for one Sterling Background screen order by screening_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/screenings/{screening_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "screening_id": {
+            "type": "string",
+            "description": "Sterling Background screen order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "screening_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_screen_order",
+      "title": "Create Sterling Background screen order",
+      "description": "Create a new screen order record in Sterling Background.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/screenings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Sterling candidate UUID"
+          },
+          "package_id": {
+            "type": "string",
+            "description": "Screening package ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "candidate_id",
+          "package_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_screen_order",
+      "title": "Delete Sterling Background screen order",
+      "description": "Permanently delete a screen order from Sterling Background.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/screenings/{screening_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "screening_id": {
+            "type": "string",
+            "description": "Sterling Background screen order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "screening_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_screen_packages",
+      "title": "List Sterling Background screen packages",
+      "description": "Retrieve a paginated list of screen packages from Sterling Background.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum screen packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_screen_package",
+      "title": "Get Sterling Background screen package",
+      "description": "Fetch full details for one Sterling Background screen package by package_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/packages/{package_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_id": {
+            "type": "string",
+            "description": "Sterling Background screen package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "package_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_screen_packages",
+      "title": "Search Sterling Background screen packages",
+      "description": "Search and filter Sterling Background screen packages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/packages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for screen packages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adverse_actions",
+      "title": "List Sterling Background adverse actions",
+      "description": "Retrieve a paginated list of adverse actions from Sterling Background.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/adverse-actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adverse actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adverse_action",
+      "title": "Get Sterling Background adverse action",
+      "description": "Fetch full details for one Sterling Background adverse action by adverse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/adverse-actions/{adverse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adverse_id": {
+            "type": "string",
+            "description": "Sterling Background adverse action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "adverse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adverse_action",
+      "title": "Create Sterling Background adverse action",
+      "description": "Create a new adverse action record in Sterling Background.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/adverse-actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "screening_id": {
+            "type": "string",
+            "description": "Sterling screening UUID"
+          },
+          "stage": {
+            "type": "string",
+            "description": "pre_adverse or final_adverse"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "screening_id",
+          "stage"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adverse_action",
+      "title": "Update Sterling Background adverse action",
+      "description": "Update fields on an existing Sterling Background adverse action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/adverse-actions/{adverse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adverse_id": {
+            "type": "string",
+            "description": "Sterling Background adverse action identifier"
+          },
+          "screening_id": {
+            "type": "string",
+            "description": "Sterling screening UUID"
+          },
+          "stage": {
+            "type": "string",
+            "description": "pre_adverse or final_adverse"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "adverse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_screening_pdf",
+      "title": "Download Sterling background report",
+      "description": "Fetch the finalized FCRA compliance PDF report for a completed check.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/screenings/{screening_id}/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "screening_id": {
+            "type": "string",
+            "description": "Sterling screening UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "screening_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resend_candidate_invite",
+      "title": "Resend Sterling consent invite",
+      "description": "Re-trigger the candidate disclosure and authorization portal link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/screenings/{screening_id}/resend-invite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "screening_id": {
+            "type": "string",
+            "description": "Sterling screening UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.sterlingcheck.app",
+        "required": [
+          "screening_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

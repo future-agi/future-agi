@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "substack"
+version: "1.0.0"
+name: "Substack"
+description: "Independent creator publishing network for paid newsletters, podcasts, and Substack Notes."
+vendor:
+  name: "Substack"
+  domains:
+    - "substack.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "newsletters"
+  - "creator-publishing"
+  - "editorial"
+tags:
+  - "substack"
+  - "publications"
+  - "notes"
+  - "paid-newsletters"
+docsUrl: "https://support.substack.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.substack.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

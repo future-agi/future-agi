@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "flipt"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/flipt/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Flipt API key"
+      help: "API credential from your Flipt developer settings."
+      helpUrl: "https://docs.flipt.io/reference/overview"
+  verify:
+    tool: "list_flipt_namespaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.flipt.io/reference/overview"
+    format: "openapi-3"
+    sha256: "2077d4ada8758962ba4c328900c7e3b7aa9b74aa51d8858c33e3eb40b6031631"
+    licence: "Vendor API specification at flipt.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.flipt.io/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

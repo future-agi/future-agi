@@ -125,6 +125,28 @@ func (m *Mirror) ShareSlots(s *MirrorSlots) {
 	}
 }
 
+// Limit returns m's concurrency bound, or defaultMirrorConcurrency when m is nil.
+func (m *Mirror) Limit() int {
+	if m == nil || m.limit <= 0 {
+		return defaultMirrorConcurrency
+	}
+	return int(m.limit)
+}
+
+// MatchRule returns the first rule matching model without applying sample_rate.
+func (m *Mirror) MatchRule(model string) (*MirrorRule, bool) {
+	if m == nil {
+		return nil, false
+	}
+	for i := range m.rules {
+		r := &m.rules[i]
+		if r.SourceModel == "*" || r.SourceModel == model {
+			return r, true
+		}
+	}
+	return nil, false
+}
+
 // ShouldMirror checks if a request for the given model should be mirrored.
 // Returns the matching rule and true if mirroring should occur.
 func (m *Mirror) ShouldMirror(model string) (*MirrorRule, bool) {
@@ -154,23 +176,14 @@ func (m *Mirror) ShouldMirror(model string) (*MirrorRule, bool) {
 // model. It is called before the target provider is looked up.
 type MirrorTargetCheck func(provider, model string) bool
 
-// mirrorSkipTargetNotAllowed is the reason logged when a MirrorTargetCheck
-// refuses the matching rule's target.
 const mirrorSkipTargetNotAllowed = "target_not_allowed_for_key"
 
 // ExecuteAsync sends a mirrored request to the target provider asynchronously.
-// This is fire-and-forget — errors are logged but never returned.
-// When Store is non-nil, the shadow response is captured and stored along with
-// the production info for later comparison.
 func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo) {
 	m.ExecuteAsyncChecked(req, sourceProvider, sourceModel, prod, nil)
 }
 
-// ExecuteAsyncChecked is ExecuteAsync with a check on the matching rule's
-// target: when allow is non-nil and refuses the target provider and model,
-// the request is not mirrored. sourceModel should be the model the calling
-// key was checked for; it is the model checked when the rule names no target
-// model.
+// ExecuteAsyncChecked is ExecuteAsync with a check on the matching rule's target.
 func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, allow MirrorTargetCheck) {
 	if m == nil || req == nil {
 		return
@@ -181,10 +194,6 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 		return
 	}
 
-	// The model the check is asked about: the rule's target model or, when the
-	// rule sets none, the source model, which is the model the key was checked
-	// for. Routing may have renamed req.Model since then; the request's own
-	// model is used only when no source model is given.
 	targetModel := sourceModel
 	if targetModel == "" {
 		targetModel = req.Model
@@ -193,12 +202,20 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 		targetModel = rule.TargetModel
 	}
 	if allow != nil && !allow(rule.TargetProvider, targetModel) {
-		slog.Info("mirror skipped",
+		slog.Debug("mirror skipped",
 			"reason", mirrorSkipTargetNotAllowed,
 			"target_provider", rule.TargetProvider,
 			"target_model", targetModel,
-			"source_model", sourceModel,
 		)
+		return
+	}
+	m.ExecuteRuleAsync(rule, req, sourceProvider, sourceModel, prod)
+}
+
+// ExecuteRuleAsync sends req to rule's target provider asynchronously, as
+// ExecuteAsync does once ShouldMirror has picked rule.
+func (m *Mirror) ExecuteRuleAsync(rule *MirrorRule, req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo) {
+	if m == nil || rule == nil || req == nil {
 		return
 	}
 
@@ -215,10 +232,6 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 	// Copy the request to avoid mutation.
 	mirrorReq := *req
 	if rule.TargetModel != "" {
-		if mirrorReq.CallerModel == "" {
-			// The model this rule mirrors was the caller's; the target is ours.
-			mirrorReq.CallerModel = req.Model
-		}
 		mirrorReq.Model = rule.TargetModel
 	}
 	mirrorReq.Stream = false // Never stream mirrors.
@@ -264,15 +277,13 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 		elapsed := time.Since(start)
 
 		if err != nil {
-			// The error is logged and posted with the shadow results, so it
-			// carries no credential the upstream quoted back.
-			errText := models.RedactSecrets(err.Error())
+			safeErr := models.RedactSecrets(err.Error())
 			slog.Debug("mirror request failed",
 				"target_provider", rule.TargetProvider,
 				"target_model", mirrorReq.Model,
 				"source_provider", sourceProvider,
 				"source_model", sourceModel,
-				"error", errText,
+				"error", safeErr,
 				"elapsed_ms", elapsed.Milliseconds(),
 			)
 
@@ -291,7 +302,7 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 					ShadowTokens:    0,
 					SourceStatus:    prod.StatusCode,
 					ShadowStatus:    0,
-					ShadowError:     errText,
+					ShadowError:     safeErr,
 					PromptHash:      promptHash,
 					CreatedAt:       time.Now(),
 				})

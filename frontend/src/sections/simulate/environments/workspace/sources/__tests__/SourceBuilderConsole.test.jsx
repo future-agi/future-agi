@@ -54,6 +54,30 @@ vi.mock("../../../buildEnvironment/console/BuilderConsole", () => ({
           Send files
         </button>
       )}
+      {canAttach && (
+        <button
+          onClick={() =>
+            onSend(
+              "Use the handbook",
+              [],
+              [],
+              [
+                {
+                  selection: {
+                    kind: "knowledge_base",
+                    kb_id: "kb-1",
+                    file_ids: ["f-1"],
+                  },
+                  label: "Handbook (1 file)",
+                  name: "Handbook",
+                },
+              ],
+            )
+          }
+        >
+          Send knowledge
+        </button>
+      )}
       {turns
         .flatMap((turn) => turn.steps || [{ id: turn.id, node: turn.text }])
         .map((step) => (
@@ -150,6 +174,91 @@ describe("Builder chat source files", () => {
       idempotency_key: expect.any(String),
     });
     expect(mocks.activate).toHaveBeenCalledWith("review-7");
+  });
+
+  it("sends a Knowledge base pick in the review, as Sources does", async () => {
+    mocks.upload.mockReset();
+    mocks.create.mockReset().mockResolvedValue({ id: "review-9" });
+    mocks.message.mockReset();
+    const send = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <SourceBuilderConsole envId="env" onSend={send} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Send knowledge"));
+    await waitFor(() =>
+      expect(mocks.message).toHaveBeenCalledWith("env", {
+        content: "Use the handbook",
+        kind: "user_message",
+        source_review_id: "review-9",
+        client_request_id: "request-13",
+      }),
+    );
+    expect(send).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledWith({
+      scope: {
+        kind: "environment",
+        id: "env",
+        environment_version_id: "version",
+        expected_draft: { digest: "basis" },
+      },
+      document_ids: [],
+      document_purposes: {},
+      knowledge_base: [
+        { kind: "knowledge_base", kb_id: "kb-1", file_ids: ["f-1"] },
+      ],
+      idempotency_key: expect.any(String),
+    });
+  });
+
+  it("a Knowledge base file the server can't read offers another file, not Retry", async () => {
+    mocks.create.mockReset().mockRejectedValue({
+      error: "source_content_unavailable",
+      message: "Knowledge Base content could not be captured.",
+    });
+    mocks.message.mockReset();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <SourceBuilderConsole envId="env" onSend={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Send knowledge"));
+    expect(
+      await screen.findByText(
+        "Couldn't read a file from Handbook. Upload it again in the Knowledge base, or pick another file.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("Choose another")).toBeVisible();
+    expect(screen.queryByText("Retry")).toBeNull();
+    expect(mocks.message).not.toHaveBeenCalled();
+  });
+
+  it("names the file the server couldn't read when the error says which", async () => {
+    mocks.create.mockReset().mockRejectedValue({
+      error: "source_content_unavailable",
+      message: "Knowledge Base content could not be captured.",
+      details: { kb_id: "kb-1", file_id: "f-1", file_name: "Refunds.docx" },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <SourceBuilderConsole envId="env" onSend={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Send knowledge"));
+    expect(
+      await screen.findByText(
+        "Couldn't read Refunds.docx from Handbook. Upload it again in the Knowledge base, or pick another file.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("Choose another")).toBeVisible();
   });
 
   it("upload off: the paperclip is disabled with the reason", () => {

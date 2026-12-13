@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.adobe.com/commerce/webapi/rest/",
+    "sha256": "5e085c534cdadd2265f79b943db6c19552191855cbc2d96799c885a0f7a737d7"
+  },
+  "tools": [
+    {
+      "name": "list_magento_products",
+      "title": "List Adobe Commerce (Magento) magento products",
+      "description": "Retrieve a paginated list of magento products from Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum magento products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_magento_product",
+      "title": "Get Adobe Commerce (Magento) magento product",
+      "description": "Fetch full details for one Adobe Commerce (Magento) magento product by sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/products/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) magento product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_magento_product",
+      "title": "Create Adobe Commerce (Magento) magento product",
+      "description": "Create a new magento product record in Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/V1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "price": {
+            "type": "number",
+            "description": "Unit retail price"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "simple or configurable"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "sku",
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_magento_product",
+      "title": "Update Adobe Commerce (Magento) magento product",
+      "description": "Update fields on an existing Adobe Commerce (Magento) magento product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/V1/products/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "price": {
+            "type": "number",
+            "description": "Unit retail price"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "simple or configurable"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_magento_product",
+      "title": "Delete Adobe Commerce (Magento) magento product",
+      "description": "Permanently delete a magento product from Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/V1/products/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) magento product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_magento_orders",
+      "title": "List Adobe Commerce (Magento) magento orders",
+      "description": "Retrieve a paginated list of magento orders from Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum magento orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_magento_order",
+      "title": "Get Adobe Commerce (Magento) magento order",
+      "description": "Fetch full details for one Adobe Commerce (Magento) magento order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) magento order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_magento_orders",
+      "title": "Search Adobe Commerce (Magento) magento orders",
+      "description": "Search and filter Adobe Commerce (Magento) magento orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for magento orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_magento_order",
+      "title": "Update Adobe Commerce (Magento) magento order",
+      "description": "Update fields on an existing Adobe Commerce (Magento) magento order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/V1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) magento order identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Order status"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_magento_carts",
+      "title": "List Adobe Commerce (Magento) magento carts",
+      "description": "Retrieve a paginated list of magento carts from Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/carts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum magento carts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_magento_cart",
+      "title": "Get Adobe Commerce (Magento) magento cart",
+      "description": "Fetch full details for one Adobe Commerce (Magento) magento cart by cart_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cart_id": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) magento cart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_magento_cart",
+      "title": "Create Adobe Commerce (Magento) magento cart",
+      "description": "Create a new magento cart record in Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/V1/carts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "description": "Registered customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_magento_cart",
+      "title": "Delete Adobe Commerce (Magento) magento cart",
+      "description": "Permanently delete a magento cart from Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/V1/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cart_id": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) magento cart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inventory_sources",
+      "title": "List Adobe Commerce (Magento) inventory sources",
+      "description": "Retrieve a paginated list of inventory sources from Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/inventory/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inventory sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inventory_source",
+      "title": "Get Adobe Commerce (Magento) inventory source",
+      "description": "Fetch full details for one Adobe Commerce (Magento) inventory source by source_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/V1/inventory/sources/{source_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_code": {
+            "type": "string",
+            "description": "Adobe Commerce (Magento) inventory source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "source_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inventory_source",
+      "title": "Create Adobe Commerce (Magento) inventory source",
+      "description": "Create a new inventory source record in Adobe Commerce (Magento).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/V1/inventory/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_code": {
+            "type": "string",
+            "description": "Warehouse source code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source facility name"
+          },
+          "country_id": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "source_code",
+          "name",
+          "country_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inventory_source",
+      "title": "Update Adobe Commerce (Magento) inventory source",
+      "description": "Update fields on an existing Adobe Commerce (Magento) inventory source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/V1/inventory/sources/{source_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_code": {
+            "type": "string",
+            "description": "Warehouse source code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source facility name"
+          },
+          "country_id": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "source_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_magento_shipment",
+      "title": "Create Adobe Commerce shipment",
+      "description": "Generate a partial or full order shipment record with carrier tracking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/V1/order/{order_id}/ship"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Carrier tracking numbers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "Email shopper flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_magento_creditmemo",
+      "title": "Issue Adobe Commerce refund memo",
+      "description": "Create a credit memo to refund returned line items on an order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/V1/order/{order_id}/refund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Refunded item quantities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.magento.com",
+        "required": [
+          "order_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

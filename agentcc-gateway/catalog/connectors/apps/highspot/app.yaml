@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "highspot"
+version: "1.0.0"
+name: "Highspot"
+description: "Sales enablement platform organizing sales spots, buyer pitches, and enablement playbooks."
+vendor:
+  name: "Highspot"
+  domains:
+    - "highspot.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-enablement"
+  - "content"
+  - "training"
+tags:
+  - "enablement"
+  - "pitches"
+  - "spots"
+  - "playbooks"
+docsUrl: "https://developer.highspot.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.highspot.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

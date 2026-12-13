@@ -8,9 +8,15 @@ IMPORTANT: Each activity calls close_old_connections() at the start to prevent
 connection pool exhaustion when using PgBouncer.
 """
 
-from django.db import close_old_connections
+from typing import Any
+
+from asgiref.sync import sync_to_async
+from django.db import close_old_connections, transaction
 from temporalio import activity
 
+from simulate.services.call_rerun import has_active_eval_only_claim
+from simulate.temporal.constants import RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
+from simulate.temporal.retry_policies import DB_RETRY_POLICY
 from simulate.temporal.types.rerun import (
     CancelRerunCallsInput,
     FinalizeRerunInput,
@@ -18,6 +24,36 @@ from simulate.temporal.types.rerun import (
 from tfc.logging.temporal import get_logger
 
 logger = get_logger(__name__)
+
+EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
+
+
+class _EvalOnlyRerunClaimInFlight(RuntimeError):
+    """Retryable signal that the dispatch's post-RPC claim commit has not landed yet."""
+
+
+def _current_activity_context() -> tuple[str | None, int | None]:
+    try:
+        info = activity.info()
+    except RuntimeError:
+        return None, None
+    raw_wf_id = getattr(info, "workflow_id", None)
+    wf_id = raw_wf_id if isinstance(raw_wf_id, str) and raw_wf_id else None
+    raw_attempt = getattr(info, "attempt", None)
+    attempt = (
+        raw_attempt
+        if isinstance(raw_attempt, int) and not isinstance(raw_attempt, bool)
+        else None
+    )
+    return wf_id, attempt
+
+
+def _apply_finalize_rerun_updates(
+    test_execution_id: Any, updates: dict[str, Any]
+) -> None:
+    from simulate.models.test_execution import TestExecution
+
+    TestExecution.objects.filter(id=test_execution_id).update(**updates)
 
 
 @activity.defn(name="finalize_rerun_execution")
@@ -112,84 +148,103 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
             # All finished with at least some success
             final_status = TestExecution.ExecutionStatus.COMPLETED
 
-        # Get test execution to update
-        test_execution = await TestExecution.objects.aget(id=input.test_execution_id)
+        from simulate.services.scoring_status import (
+            SETTLE_FROM_STATUSES,
+            summary_status_once_graded,
+        )
 
-        # Update TestExecution
-        test_execution.status = final_status
-        test_execution.completed_calls = completed_count
-        test_execution.failed_calls = failed_count
+        current_wf_id, attempt = _current_activity_context()
 
-        # Only set completed_at if actually completed/failed
-        if final_status in [
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.FAILED,
-        ]:
-            test_execution.completed_at = timezone.now()
-            test_execution.picked_up_by_executor = False
-
-        # Clear active rerun workflow ID from metadata if requested and in terminal state
-        update_fields = ["status", "completed_calls", "failed_calls"]
-        if input.clear_active_rerun and final_status in [
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.FAILED,
-            TestExecution.ExecutionStatus.CANCELLED,
-        ]:
-            metadata = test_execution.execution_metadata or {}
-            if "active_rerun_workflow_id" in metadata:
-                del metadata["active_rerun_workflow_id"]
-                test_execution.execution_metadata = metadata
-                update_fields.append("execution_metadata")
-                logger.info(
-                    "cleared_active_rerun_workflow",
-                    test_execution_id=input.test_execution_id,
+        def _finalize_locked() -> bool:
+            with transaction.atomic():
+                test_execution = (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=input.test_execution_id)
+                    .first()
                 )
+                if test_execution is None:
+                    raise TestExecution.DoesNotExist(
+                        f"TestExecution {input.test_execution_id} not found"
+                    )
 
-        # The calls say the run is done and not failed. Complete it if it is
-        # still open, and release the rerun's hold on it either way.
-        if final_status == TestExecution.ExecutionStatus.COMPLETED:
-            from simulate.services.scoring_status import (
-                SETTLE_FROM_STATUSES,
-                summary_status_once_graded,
-            )
+                now = timezone.now()
+                raw_meta = test_execution.execution_metadata
+                metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+                active_wf = metadata.get("active_rerun_workflow_id")
+                claim_active = has_active_eval_only_claim(metadata, now=now)
 
-            # The scoring sweeper's settle may have completed this run in the
-            # seconds before this activity, and a stop or a failure may have
-            # ended it. Only a run still open is completed here, so a finished
-            # run is not stamped again. A summary a person is waiting for keeps
-            # running; any other is marked pending (not current).
-            await TestExecution.objects.filter(
-                id=test_execution.id, status__in=SETTLE_FROM_STATUSES
-            ).aupdate(
-                status=final_status,
-                completed_calls=completed_count,
-                failed_calls=failed_count,
-                completed_at=test_execution.completed_at,
-                eval_explanation_summary_status=summary_status_once_graded(),
-            )
-            # Whether or not the update above moved the run, and whatever
-            # status it holds now (completed by the settle, or ended by a
-            # stop or a failure), the rerun gives up its claim on it. When its
-            # marker, which the rerun and stop entry points read, was cleared
-            # above, that removal is saved in the same write.
-            released = ["picked_up_by_executor"]
-            if "execution_metadata" in update_fields:
-                released.append("execution_metadata")
+                if current_wf_id is not None:
+                    if active_wf and active_wf != current_wf_id:
+                        logger.info(
+                            "finalize_rerun_execution_skipped_stale_owner",
+                            test_execution_id=input.test_execution_id,
+                            workflow_id=current_wf_id,
+                            active_workflow_id=active_wf,
+                        )
+                        return False
+                    if not active_wf:
+                        if claim_active:
+                            if (
+                                attempt is not None
+                                and attempt < DB_RETRY_POLICY.maximum_attempts
+                            ):
+                                raise _EvalOnlyRerunClaimInFlight(
+                                    "eval_only_rerun_claim_in_flight"
+                                )
+                            logger.info(
+                                "finalize_rerun_execution_skipped_claim_active",
+                                test_execution_id=input.test_execution_id,
+                                workflow_id=current_wf_id,
+                                attempt=attempt,
+                            )
+                            return False
+                        if current_wf_id.startswith(EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX):
+                            logger.info(
+                                "finalize_rerun_execution_skipped_no_active_owner",
+                                test_execution_id=input.test_execution_id,
+                                workflow_id=current_wf_id,
+                            )
+                            return False
+                elif claim_active:
+                    logger.info(
+                        "finalize_rerun_execution_skipped_claim_active",
+                        test_execution_id=input.test_execution_id,
+                    )
+                    return False
 
-            await test_execution.asave(update_fields=released)
-        elif final_status == TestExecution.ExecutionStatus.FAILED:
-            from simulate.services.scoring_status import summary_status_once_graded
+                updates: dict[str, Any] = {}
+                if input.clear_active_rerun and "active_rerun_workflow_id" in metadata:
+                    metadata.pop("active_rerun_workflow_id", None)
+                    updates["execution_metadata"] = metadata
+                    logger.info(
+                        "cleared_active_rerun_workflow",
+                        test_execution_id=input.test_execution_id,
+                    )
 
-            update_fields.extend(["completed_at", "picked_up_by_executor"])
-            await test_execution.asave(update_fields=update_fields)
-            # The rerun changed the verdicts: a finished summary is from
-            # before them, as when the rerun completes.
-            await TestExecution.objects.filter(id=test_execution.id).aupdate(
-                eval_explanation_summary_status=summary_status_once_graded()
-            )
-        else:
-            # Still in progress - just update counts and status
-            await test_execution.asave(update_fields=update_fields)
+                is_terminal = final_status in (
+                    TestExecution.ExecutionStatus.COMPLETED,
+                    TestExecution.ExecutionStatus.FAILED,
+                )
+                if is_terminal:
+                    updates["picked_up_by_executor"] = False
+
+                if test_execution.status in SETTLE_FROM_STATUSES:
+                    updates["status"] = final_status
+                    updates["completed_calls"] = completed_count
+                    updates["failed_calls"] = failed_count
+                    if is_terminal:
+                        updates["completed_at"] = now
+                        updates["eval_explanation_summary_status"] = (
+                            summary_status_once_graded()
+                        )
+
+                if updates:
+                    _apply_finalize_rerun_updates(test_execution.id, updates)
+                return True
+
+        applied = await sync_to_async(_finalize_locked)()
+        if not applied:
+            return
 
         logger.info(
             "finalized_rerun_execution",
@@ -200,6 +255,15 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
             analyzing=analyzing_count,
             status=final_status,
         )
+
+    except _EvalOnlyRerunClaimInFlight:
+        logger.info(
+            "finalize_rerun_execution_waiting_for_claim",
+            test_execution_id=input.test_execution_id,
+            workflow_id=current_wf_id,
+            attempt=attempt,
+        )
+        raise
 
     except Exception as e:
         logger.error(
@@ -236,6 +300,8 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
             reason=input.reason,
         )
 
+        from django.utils import timezone
+
         from simulate.models.run_test import CreateCallExecution
         from simulate.models.test_execution import CallExecution, TestExecution
         from simulate.temporal.constants import RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
@@ -249,34 +315,9 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
             CallExecution.CallStatus.ANALYZING,
         ]
 
-        # Update CallExecution statuses to CANCELLED
-        cancelled_count = await CallExecution.objects.filter(
-            id__in=input.call_execution_ids,
-            status__in=non_final_statuses,
-        ).aupdate(
-            status=CallExecution.CallStatus.CANCELLED,
-            ended_reason=input.reason,
-        )
-
-        # Update corresponding CreateCallExecution records (only non-final)
-        await CreateCallExecution.objects.filter(
-            call_execution_id__in=input.call_execution_ids,
-            status__in=non_final_statuses,
-        ).aupdate(
-            status=CreateCallExecution.CallStatus.CANCELLED,
-        )
-
-        logger.info(
-            "updated_call_execution_statuses",
-            test_execution_id=input.test_execution_id,
-            cancelled_count=cancelled_count,
-        )
-
         # Cancel ALL child Temporal workflows regardless of DB status.
-        # This is critical for eval-only reruns where CallExecution.status stays
-        # COMPLETED (view doesn't change it), so the DB filter above finds zero
-        # calls — but the child workflows are still running evals.
-        # We try to cancel every workflow ID; already-completed ones fail silently.
+        # Child workflow IDs include input.rerun_id, so cancelling them never
+        # interferes with a newer rerun coordinator's children.
         try:
             from tfc.temporal.common.client import get_client
 
@@ -326,25 +367,73 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                 test_execution_id=input.test_execution_id,
             )
 
-        # Update TestExecution status to CANCELLED and clear active_rerun_workflow_id
-        test_execution = await TestExecution.objects.aget(
-            id=input.test_execution_id,
+        current_wf_id, _ = _current_activity_context()
+
+        def _cancel_locked() -> int | None:
+            with transaction.atomic():
+                test_execution = (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=input.test_execution_id)
+                    .first()
+                )
+                if test_execution is None:
+                    raise TestExecution.DoesNotExist(
+                        f"TestExecution {input.test_execution_id} not found"
+                    )
+
+                raw_meta = test_execution.execution_metadata
+                metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+                active_wf = metadata.get("active_rerun_workflow_id")
+                claim_active = has_active_eval_only_claim(metadata, now=timezone.now())
+                if claim_active or (
+                    current_wf_id is not None and active_wf != current_wf_id
+                ):
+                    logger.info(
+                        "cancel_rerun_calls_skipped_stale_owner",
+                        test_execution_id=input.test_execution_id,
+                        workflow_id=current_wf_id,
+                        active_workflow_id=active_wf,
+                        claim_active=claim_active,
+                    )
+                    return None
+
+                cancelled = CallExecution.objects.filter(
+                    id__in=input.call_execution_ids,
+                    status__in=non_final_statuses,
+                ).update(
+                    status=CallExecution.CallStatus.CANCELLED,
+                    ended_reason=input.reason,
+                )
+                CreateCallExecution.objects.filter(
+                    call_execution_id__in=input.call_execution_ids,
+                    status__in=non_final_statuses,
+                ).update(
+                    status=CreateCallExecution.CallStatus.CANCELLED,
+                )
+
+                test_execution.status = TestExecution.ExecutionStatus.CANCELLED
+                test_execution.picked_up_by_executor = False
+                update_fields = ["status", "picked_up_by_executor"]
+                if "active_rerun_workflow_id" in metadata:
+                    metadata.pop("active_rerun_workflow_id", None)
+                    test_execution.execution_metadata = metadata
+                    update_fields.append("execution_metadata")
+                    logger.info(
+                        "cleared_active_rerun_workflow",
+                        test_execution_id=input.test_execution_id,
+                    )
+                test_execution.save(update_fields=update_fields)
+                return cancelled
+
+        cancelled_count = await sync_to_async(_cancel_locked)()
+        if cancelled_count is None:
+            return
+
+        logger.info(
+            "updated_call_execution_statuses",
+            test_execution_id=input.test_execution_id,
+            cancelled_count=cancelled_count,
         )
-        test_execution.status = TestExecution.ExecutionStatus.CANCELLED
-        update_fields = ["status"]
-
-        metadata = test_execution.execution_metadata or {}
-        if "active_rerun_workflow_id" in metadata:
-            del metadata["active_rerun_workflow_id"]
-            test_execution.execution_metadata = metadata
-            update_fields.append("execution_metadata")
-            logger.info(
-                "cleared_active_rerun_workflow",
-                test_execution_id=input.test_execution_id,
-            )
-
-        await test_execution.asave(update_fields=update_fields)
-
         logger.info(
             "cancelled_rerun_calls_complete",
             test_execution_id=input.test_execution_id,

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bunny-net"
+version: "1.0.0"
+name: "Bunny.net"
+description: "Automate Bunny.net CDN pull zones, edge storage zones, DNS zones, and Stream video libraries."
+vendor:
+  name: "BunnyWay"
+  domains:
+    - "bunny.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "edge-storage"
+  - "dns"
+tags:
+  - "bunny"
+  - "cdn"
+  - "pull-zones"
+  - "edge-scripts"
+docsUrl: "https://docs.bunny.net/reference/bunnynet-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bunny.net/reference/bunnynet-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

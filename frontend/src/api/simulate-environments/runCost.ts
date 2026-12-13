@@ -9,6 +9,16 @@ import type {
 const COST_POLL_MS = 5000;
 
 export const MAX_RUN_CREDITS = 2_147_483_647;
+export const SIMULATION_CREDIT_USD = 0.01;
+
+export function formatRunCreditsUsd(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "$0.00";
+  const usd = value * SIMULATION_CREDIT_USD;
+  return `$${usd.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 export const runCostDetailKey = (executionId: string | null | undefined) =>
   ["simulate-run-cost-detail", executionId] as const;
@@ -34,15 +44,6 @@ export function formatRunCreditsWithUnit(
 ): string {
   const formatted = formatRunCredits(value);
   return `${formatted} ${formatted === "1" ? "credit" : "credits"}`;
-}
-
-export function formatRunCreditsRange(low: number, high: number): string {
-  const lowStr = formatRunCredits(low);
-  const highStr = formatRunCredits(high);
-  if (lowStr === highStr) {
-    return `≈ ${lowStr} ${lowStr === "1" ? "credit" : "credits"}`;
-  }
-  return `≈ ${lowStr}–${highStr} credits`;
 }
 
 export function formatCostQuantity(

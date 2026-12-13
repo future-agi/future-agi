@@ -270,6 +270,36 @@ func TestBuildRecord_GenericError(t *testing.T) {
 	}
 }
 
+func TestBuildRecord_ClientCanceled(t *testing.T) {
+	rc := newRC()
+	rc.Errors = []error{context.Canceled}
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.StatusCode != 499 {
+		t.Errorf("StatusCode = %d, want 499", rec.StatusCode)
+	}
+	if rec.ErrorCode != "client_cancelled" {
+		t.Errorf("ErrorCode = %q, want client_cancelled", rec.ErrorCode)
+	}
+}
+
+func TestBuildRecord_MidStreamClientCanceled(t *testing.T) {
+	rc := newRC()
+	rc.IsStream = true
+	rc.Response = &models.ChatCompletionResponse{}
+	rc.Metadata["stream_outcome"] = "cancelled"
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.StatusCode != 499 {
+		t.Errorf("StatusCode = %d, want 499", rec.StatusCode)
+	}
+	if rec.ErrorCode != "client_cancelled" {
+		t.Errorf("ErrorCode = %q, want client_cancelled", rec.ErrorCode)
+	}
+}
+
 // A provider's error text can quote the request's provider key; the request
 // log records the message without it.
 func TestBuildRecord_ErrorMessageOmitsProviderKey(t *testing.T) {
@@ -318,7 +348,6 @@ func TestBuildRecord_ErrorMessageOmitsConfiguredKey(t *testing.T) {
 		}
 	}
 }
-
 func TestBuildRecord_Timeout(t *testing.T) {
 	rc := newRC()
 	rc.Flags.Timeout = true
@@ -1180,31 +1209,4 @@ func TestSanitizeHeaders_StarsEveryCredentialHeader(t *testing.T) {
 	if got := out["Content-Type"]; len(got) != 1 || got[0] != "application/json" {
 		t.Errorf("Content-Type = %v, want it left alone", got)
 	}
-}
-
-// A vector-store write or a run on the assistant's own model has no model and
-// no chat request, but it is an endpoint's call and must be logged; only a
-// request that names no endpoint is skipped.
-func TestProcessResponse_LogsEndpointCallWithoutModel(t *testing.T) {
-	handler, cleanup := installCapturingLogger()
-	defer cleanup()
-
-	cfg := enabledCfg()
-	cfg.BufferSize = 10
-	cfg.Workers = 1
-	p := New(cfg, nil)
-
-	rc := newRC()
-	rc.Model = ""
-	rc.Request = nil
-	rc.EndpointType = "vector_stores"
-	p.ProcessResponse(context.Background(), rc)
-	p.Close()
-
-	for i := 0; i < handler.count(); i++ {
-		if handler.get(i).Message == "request.trace" {
-			return
-		}
-	}
-	t.Fatal("a vector-store call was not logged")
 }

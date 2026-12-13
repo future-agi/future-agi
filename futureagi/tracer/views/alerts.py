@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from tfc.ee_gating import EEResource, check_ee_can_create
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.feed_alert import FeedAlertTrigger
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
@@ -139,7 +140,7 @@ class AlertWriteRequestSerializer(serializers.Serializer):
     )
     email_enabled = serializers.BooleanField(required=False)
     email_recipients = serializers.ListField(
-        child=serializers.EmailField(), required=False, max_length=MAX_EMAIL_RECIPIENTS
+        child=IDNAEmailField(), required=False, max_length=MAX_EMAIL_RECIPIENTS
     )
     cooldown_seconds = serializers.IntegerField(required=False, min_value=0)
     project = serializers.UUIDField(required=False, allow_null=True)
@@ -161,9 +162,7 @@ class AlertWriteRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, allow_blank=True
     )
     is_mute = serializers.BooleanField(required=False)
-    notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    notification_emails = serializers.ListField(child=IDNAEmailField(), required=False)
 
 
 class AlertTestResultSerializer(serializers.Serializer):
@@ -203,9 +202,7 @@ class AlertItemSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True
     )
     email_enabled = serializers.BooleanField(required=False)
-    email_recipients = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    email_recipients = serializers.ListField(child=IDNAEmailField(), required=False)
     cooldown_seconds = serializers.IntegerField(required=False)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
     health = serializers.CharField(required=False)
@@ -241,9 +238,7 @@ class AlertItemSerializer(serializers.Serializer):
     logs = serializers.ListField(
         child=serializers.JSONField(), required=False, allow_null=True
     )
-    notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    notification_emails = serializers.ListField(child=IDNAEmailField(), required=False)
 
 
 class AlertListQuerySerializer(serializers.Serializer):

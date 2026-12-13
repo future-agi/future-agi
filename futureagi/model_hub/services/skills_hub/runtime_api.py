@@ -65,7 +65,7 @@ from tracer.utils.skill_files_read import valid_ordinals
 
 FACT_LIMIT = 20000
 # Per-file read entries one group_by=file read may map (loads x entries).
-FILE_ENTRY_LIMIT = 262_144
+FILE_ENTRY_LIMIT = 131_072
 
 
 def cohort_filter(project_id, trace_ids, *, latency_window=None):

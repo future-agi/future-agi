@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "grasshopper"
+version: "1.0.0"
+name: "Grasshopper"
+description: "Virtual business phone system for small businesses with extensions, texting, and voicemails."
+vendor:
+  name: "GoTo"
+  domains:
+    - "grasshopper.com"
+    - "goto.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "virtual-phone"
+  - "smb-voice"
+  - "communications"
+tags:
+  - "virtual-phone"
+  - "extensions"
+  - "voicemail"
+  - "smb"
+docsUrl: "https://developer.goto.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.goto.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "datev"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/datev/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "DATEV Accounting API key"
+      help: "API credential from your DATEV Accounting developer settings."
+      helpUrl: "https://developer.datev.de/en/product-detail"
+  verify:
+    tool: "list_datev_clients"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.datev.de/en/product-detail"
+    format: "openapi-3"
+    sha256: "2b4a53b5b6b2e7ab4d3f004be389cd41513816ac81bcbad20434fb7d91e76e57"
+    licence: "Vendor API specification at datev.de"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.datev.de/en/product-detail"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -8,6 +8,9 @@ from unittest.mock import patch
 import pytest
 from django.test import override_settings
 
+from ee.licensing import state
+from ee.usage import deployment
+from ee.usage.services.license import LicenseResult, LicenseValidator
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
 from tfc.licensing.types import (
@@ -16,11 +19,6 @@ from tfc.licensing.types import (
     LicenseSnapshot,
     LicenseState,
 )
-
-from ee.licensing import state
-from ee.usage import deployment
-from ee.usage.services.license import LicenseResult, LicenseValidator
-
 
 check_capability_isolation = capability_testing.check_capability_isolation
 preserve_capability_service = capability_testing.preserve_capability_service
@@ -97,10 +95,15 @@ class TestUnifiedFeatureCheck:
 
         assert Entitlements.has_feature_unified("org-1", "protect") is False
 
+    def test_oss_denies_scim(self):
+        from ee.usage.services.entitlements import Entitlements
+
+        assert Entitlements.has_feature_unified("org-1", "scim") is False
+
     def test_oss_allows_unlocked_paid_feature(self):
         from ee.usage.services.entitlements import Entitlements
 
-        assert Entitlements.has_feature_unified("org-1", "scim") is True
+        assert Entitlements.has_feature_unified("org-1", "optimization") is True
 
     def test_unregistered_feature_is_not_gated(self):
         from ee.usage.services.entitlements import Entitlements

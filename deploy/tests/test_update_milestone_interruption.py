@@ -115,6 +115,61 @@ class InterruptionDiagnosticsTests(unittest.TestCase):
         number = start + next(index for index, line in enumerate(lines) if check in line)
         return Path(inspect.getsourcefile(function)).name+':'+str(number)
 
+    def test_bounded_dispatch_names_the_attempt_refused_for_budget(self):
+        driver = self.driver
+        driver.output = self.root / 'bounded'
+        for name in ('assemble', 'install_and_boot', 'seed', 'prefetch_target'):
+            setattr(driver, name, mock.Mock())
+        driver.deadline = m.time.monotonic() + 60
+        driver.cleanup = mock.Mock()
+        driver._collect_diagnostics = mock.Mock()
+        env = {'GITHUB_ACTIONS': 'true', 'RUNNER_ARCH': 'X64'}
+        with mock.patch.object(m, 'RestoreMilestone', return_value=driver), \
+                mock.patch.object(m.sys, 'platform', 'linux'), \
+                mock.patch.dict(m.os.environ, env), \
+                mock.patch.object(Path, 'home', return_value=self.root):
+            code = p.qualify([
+                '--through', 'interruption_restore', '--out', str(driver.output),
+            ])
+        self.assertEqual(code, 2)
+        failure = json.loads((driver.output / 'failure.json').read_bytes())['failure']
+        self.assertEqual(failure['detail'], 'interruption_job_budget_insufficient')
+        self.assertEqual(failure['interruption_boundary'], 'backup_sealed')
+        diagnostics = json.loads((driver.output / 'diagnostics.json').read_bytes())
+        self.assertEqual(diagnostics['interruption_boundary'], 'backup_sealed')
+        driver.fresh_process_objects.assert_not_called()
+
+    def test_later_attempt_is_exported_before_its_summary_row_exists(self):
+        driver = self.driver
+        driver.recover = lambda: None
+        child = driver.child_process
+
+        def recover_or_refuse(operation, **kwargs):
+            if not kwargs.get('killed') and driver.output.name == (
+                'interruption-target_started'
+            ):
+                p.need(False, 'fresh recovery process failed')
+            return child(operation, **kwargs)
+
+        driver.child_process = recover_or_refuse
+        driver.executed_cases = cases = p.ExecutedCases()
+        with self.assertRaisesRegex(p.RehearsalError, 'fresh recovery process failed'):
+            cases.check(
+                'interruption_restore', 'updater_process_terminated',
+                driver.interruption_restore,
+            )
+        summary = json.loads((self.output / 'interruption-summary.json').read_bytes())
+        self.assertEqual(
+            [row['boundary'] for row in summary['boundaries']],
+            ['backup_sealed', 'env_selected'],
+        )
+        with self.assertRaises(p.ManualRelease) as outer:
+            cases.complete()
+        failure = p.failure_diagnostics(outer.exception, driver)
+        p.retain_diagnostics(self.output, driver, failure=failure)
+        exported = json.loads((self.output / 'diagnostics.json').read_bytes())
+        self.assertEqual(exported['failure']['interruption_boundary'], 'target_started')
+
     def test_deadline_cause_crosses_real_recovery_fork_at_actual_boundary(self):
         boundary = 'target_started'
         self.fail_recovery(boundary, 'deadline')

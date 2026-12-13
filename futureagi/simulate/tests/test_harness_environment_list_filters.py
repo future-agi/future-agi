@@ -141,9 +141,15 @@ def test_status_filter_matches_the_status_each_row_reports(
     awaiting = _set(
         _environment(agent, 10), state=State.RECEIVED, current_stage="awaiting_approval"
     )
+    needs_input = _set(
+        _environment(agent, 11),
+        state=State.PARKED,
+        current_stage="awaiting_user_input",
+    )
     expected = {
         "reading": {State.RECEIVED},
         "awaiting_approval": {"awaiting"},
+        "needs_input": {"needs_input"},
         "building": {State.QUEUED, State.PROVISIONING},
         "running": {State.RUNNING, State.FINALIZING, State.CLEANING_UP},
         "completed": {State.COMPLETED},
@@ -156,6 +162,8 @@ def test_status_filter_matches_the_status_each_row_reports(
             str(
                 awaiting.id
                 if s == "awaiting"
+                else needs_input.id
+                if s == "needs_input"
                 else reading.id
                 if s == State.RECEIVED
                 else by_state[s].id
@@ -167,12 +175,125 @@ def test_status_filter_matches_the_status_each_row_reports(
     counts = _get(auth_client, workspace, status="failed")["status_counts"]
     assert counts == {
         "reading": 1,
+        "reading_sources": 0,
+        "applying_sources": 0,
+        "source_failed": 0,
+        "needs_review": 0,
         "awaiting_approval": 1,
+        "needs_input": 1,
         "building": 2,
         "running": 3,
         "completed": 1,
         "failed": 2,
     }
+
+
+@pytest.mark.django_db
+def test_source_review_statuses_are_first_class_filters_and_disjoint_counts(
+    auth_client, organization, workspace
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import HarnessSourceReview
+
+    agent = _agent(organization, workspace, "Sourced")
+    expires = timezone.now() + timedelta(minutes=30)
+
+    def _with_review(offset, *, review_state, draft_digest="", preview=None):
+        job = _payload(
+            _set(
+                _environment(agent, offset),
+                state=State.RECEIVED,
+                current_stage="awaiting_approval",
+            ),
+            metadata={"design_review": {"status": "awaiting_approval"}},
+        )
+        review = HarnessSourceReview.objects.create(
+            organization=organization,
+            workspace=workspace,
+            owner=job,
+            owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+            state=review_state,
+            basis={"revision": 1, "schema_digest": None},
+            draft_digest=draft_digest,
+            preview=preview or {},
+            expires_at=expires,
+        )
+        job.payload["metadata"]["source_review_id"] = str(review.id)
+        job.save(update_fields=["payload"])
+        return job
+
+    agent_reading = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    reading_sources = _with_review(
+        2, review_state=HarnessSourceReview.State.READING, draft_digest="", preview={}
+    )
+    applying_sources = _with_review(
+        3,
+        review_state=HarnessSourceReview.State.READING,
+        draft_digest="sha256:" + "a" * 64,
+        preview={"sources": [{"pin": {"source_id": "src_1"}}]},
+    )
+    source_failed = _with_review(
+        4,
+        review_state=HarnessSourceReview.State.NEEDS_REPAIR,
+        preview={
+            "diagnostics": [
+                {"code": "source_parse_failed", "severity": "blocking", "span": {}}
+            ]
+        },
+    )
+    needs_review = _with_review(
+        5,
+        review_state=HarnessSourceReview.State.NEEDS_REPAIR,
+        draft_digest="sha256:" + "b" * 64,
+        preview={
+            "diagnostics": [
+                {
+                    "code": "source_privacy_unresolved",
+                    "severity": "blocking",
+                    "span": {"source_id": "src_1"},
+                }
+            ]
+        },
+    )
+    ready = _with_review(
+        6,
+        review_state=HarnessSourceReview.State.READY,
+        draft_digest="sha256:" + "c" * 64,
+        preview={"diagnostics": []},
+    )
+    parked_input = _set(
+        _environment(agent, 7),
+        state=State.PARKED,
+        current_stage="awaiting_user_input",
+    )
+
+    by_status = {
+        "reading": agent_reading,
+        "reading_sources": reading_sources,
+        "applying_sources": applying_sources,
+        "source_failed": source_failed,
+        "needs_review": needs_review,
+        "awaiting_approval": ready,
+        "needs_input": parked_input,
+    }
+    listed = _get(auth_client, workspace)
+    assert listed["count"] == len(by_status)
+    assert sum(listed["status_counts"].values()) == listed["count"]
+    for status_name, job in by_status.items():
+        assert listed["status_counts"][status_name] == 1
+        filtered = _get(auth_client, workspace, status=status_name)
+        assert _ids(filtered) == {str(job.id)}
+        assert [row["status"] for row in filtered["results"]] == [status_name]
 
 
 @pytest.mark.django_db
@@ -903,3 +1024,138 @@ def test_a_bulk_delete_waits_for_a_run_still_finishing(
     assert (newer_run.test_execution_id, newer_run.deleted) == (newer.id, False)
     assert environment_run_counts([environment.id]) == {environment.id: 2}
     assert _run_link(environment)["test_execution_id"] == str(newer.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "state, result, expected",
+    [
+        (State.QUEUED, {}, "building"),
+        (State.PROVISIONING, {}, "building"),
+        (State.RUNNING, {}, "building"),
+        (State.COMPLETED, {}, "building"),
+        (State.FAILED, {}, "failed"),
+        (State.CANCELED, {}, "failed"),
+        (State.COMPLETED, {"run_failure": {"message": "No capacity"}}, "failed"),
+        (
+            State.COMPLETED,
+            {"compose": {"message": "No measurable scenarios"}},
+            "failed",
+        ),
+    ],
+)
+def test_automatic_adaptation_is_listed_until_run_dispatch(
+    auth_client, organization, workspace, state, result, expected
+):
+    agent = _agent(organization, workspace, "Automatic")
+    job = _payload(
+        _set(_environment(agent, 1), state=state),
+        metadata={"adaptation": {"mode": "run"}, "adaptation_result": result},
+    )
+    body = _get(auth_client, workspace)
+    row = next(row for row in body["results"] if row["id"] == str(job.id))
+    assert row["status"] == expected
+    assert row["source_kind"] == "adaptation_run"
+    assert row["runs_count"] == 1
+    assert body["status_counts"][expected] == 1
+    assert _ids(_get(auth_client, workspace, status=expected)) == {str(job.id)}
+    for other in {
+        "building",
+        "completed",
+        "running",
+        "failed",
+        "awaiting_approval",
+        "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
+    } - {expected}:
+        assert body["status_counts"][other] == 0
+        assert not _ids(_get(auth_client, workspace, status=other))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("existing_environment", [False, True])
+def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
+    auth_client, organization, workspace, existing_environment
+):
+    from simulate.tests.test_agent_overview_api import _detail, _register, _rows
+
+    agent = _agent(organization, workspace, "Automatic")
+    composition = _set(_environment(agent, 2), state=State.COMPLETED)
+    _register(composition, "leave-balance", minutes=3)
+    adaptation = {"mode": "run"}
+    if existing_environment:
+        adaptation["environment_id"] = str(composition.id)
+    job = _payload(
+        _set(_environment(agent, 1), state=State.COMPLETED),
+        metadata={
+            "adaptation": adaptation,
+            "adaptation_result": {"composition_id": str(composition.id)},
+        },
+    )
+    assert _ids(_get(auth_client, workspace)) == {str(job.id)}
+
+    def assert_run_plan_accessible():
+        response = auth_client.get(
+            f"{ENVIRONMENTS}{composition.id}/run-plan/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == 200, response.data
+        assert response.data["calls"] == 1
+
+    assert_run_plan_accessible()
+
+    assert _detail(auth_client, agent)["environment_count"] == 1
+    assert _rows(auth_client)["Automatic"]["environment_count"] == 1
+    # Dispatch may fail after a composition is sealed; don't display a second
+    # apparently-ready environment that hides the failed selected run.
+    metadata = job.payload["metadata"]
+    metadata["adaptation_result"]["run_failure"] = {"message": "No capacity"}
+    _payload(job, metadata=metadata)
+    body = _get(auth_client, workspace)
+    assert _ids(body) == {str(job.id)}
+    assert body["status_counts"]["failed"] == 1
+    assert_run_plan_accessible()
+    metadata["adaptation_result"].pop("run_failure")
+    metadata["adaptation_result"]["run"] = {
+        "job_id": "child",
+        "run_test_id": "rt",
+        "test_execution_id": "execution",
+    }
+    _payload(job, metadata=metadata)
+    assert _ids(_get(auth_client, workspace)) == {str(composition.id)}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("same_scope", [True, False])
+def test_pending_parent_handoff_respects_nullable_workspace_scope(
+    organization, workspace, same_scope
+):
+    from simulate.selectors.agent_environments import (
+        deduplicate_environment_rows,
+        listed_environment_jobs,
+    )
+
+    agent = _agent(organization, workspace, "Scoped automatic")
+    composition = _set(_environment(agent, 2), state=State.COMPLETED, workspace=None)
+    job = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.COMPLETED,
+            workspace=None if same_scope else workspace,
+        ),
+        metadata={
+            "adaptation": {"mode": "run"},
+            "adaptation_result": {"composition_id": str(composition.id)},
+        },
+    )
+    listed = set(
+        deduplicate_environment_rows(listed_environment_jobs())
+        .filter(organization=organization)
+        .values_list("id", flat=True)
+    )
+    assert job.id in listed
+    assert (composition.id in listed) is not same_scope
+    assert listed_environment_jobs().filter(id=composition.id).exists()

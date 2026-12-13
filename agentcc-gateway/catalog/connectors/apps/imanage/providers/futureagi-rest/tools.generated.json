@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.imanage.com/",
+    "sha256": "7db22eef5636bd554ac02dbba4f096f65fa19fece12a64ea0297b027979670b6"
+  },
+  "tools": [
+    {
+      "name": "list_im_workspaces",
+      "title": "List iManage Work im workspaces",
+      "description": "Retrieve a paginated list of im workspaces from iManage Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum im workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_im_workspace",
+      "title": "Get iManage Work im workspace",
+      "description": "Fetch full details for one iManage Work im workspace by im_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/workspaces/{im_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "im_workspace_id": {
+            "type": "string",
+            "description": "iManage Work im workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_im_workspaces",
+      "title": "Search iManage Work im workspaces",
+      "description": "Search and filter iManage Work im workspaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/workspaces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for im workspaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_im_workspace",
+      "title": "Create iManage Work im workspace",
+      "description": "Create a new im workspace record in iManage Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/work/api/v2/customers/default/libraries/legal/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Matter workspace title"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Client code"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "name",
+          "client_id",
+          "matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_im_workspace",
+      "title": "Update iManage Work im workspace",
+      "description": "Update fields on an existing iManage Work im workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/work/api/v2/customers/default/libraries/legal/workspaces/{im_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "im_workspace_id": {
+            "type": "string",
+            "description": "iManage Work im workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Matter workspace title"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Client code"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_im_documents",
+      "title": "List iManage Work im documents",
+      "description": "Retrieve a paginated list of im documents from iManage Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by document author"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum im documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_im_document",
+      "title": "Get iManage Work im document",
+      "description": "Fetch full details for one iManage Work im document by im_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/documents/{im_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by document author"
+          },
+          "im_document_id": {
+            "type": "string",
+            "description": "iManage Work im document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_im_document",
+      "title": "Create iManage Work im document",
+      "description": "Create a new im document record in iManage Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/work/api/v2/customers/default/libraries/legal/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by document author"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Target workspace folder ID"
+          },
+          "extension": {
+            "type": "string",
+            "description": "docx/pdf/msg"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "name",
+          "folder_id",
+          "extension"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_im_document",
+      "title": "Delete iManage Work im document",
+      "description": "Permanently delete a im document from iManage Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/work/api/v2/customers/default/libraries/legal/documents/{im_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by document author"
+          },
+          "im_document_id": {
+            "type": "string",
+            "description": "iManage Work im document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_im_folders",
+      "title": "List iManage Work im folders",
+      "description": "Retrieve a paginated list of im folders from iManage Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum im folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_im_folder",
+      "title": "Get iManage Work im folder",
+      "description": "Fetch full details for one iManage Work im folder by im_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/libraries/legal/folders/{im_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "im_folder_id": {
+            "type": "string",
+            "description": "iManage Work im folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_im_folder",
+      "title": "Create iManage Work im folder",
+      "description": "Create a new im folder record in iManage Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/work/api/v2/customers/default/libraries/legal/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Matter subfolder title"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Parent workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "name",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_im_folder",
+      "title": "Delete iManage Work im folder",
+      "description": "Permanently delete a im folder from iManage Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/work/api/v2/customers/default/libraries/legal/folders/{im_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "im_folder_id": {
+            "type": "string",
+            "description": "iManage Work im folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_im_security_walls",
+      "title": "List iManage Work im security walls",
+      "description": "Retrieve a paginated list of im security walls from iManage Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/security/walls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active ethical walls"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum im security walls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_im_security_wall",
+      "title": "Get iManage Work im security wall",
+      "description": "Fetch full details for one iManage Work im security wall by im_security_wall_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/security/walls/{im_security_wall_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active ethical walls"
+          },
+          "im_security_wall_id": {
+            "type": "string",
+            "description": "iManage Work im security wall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "im_security_wall_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_im_security_walls",
+      "title": "Search iManage Work im security walls",
+      "description": "Search and filter iManage Work im security walls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/work/api/v2/customers/default/security/walls/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active ethical walls"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for im security walls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "checkout_im_document",
+      "title": "Check Out iManage Document",
+      "description": "Place an exclusive edit lock on an iManage legal document version.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/work/api/v2/customers/default/libraries/legal/documents/{doc_id}/checkout"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "iManage document ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Checkout note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "declare_im_record",
+      "title": "Declare iManage Legal Record",
+      "description": "Lock a finalized document as an immutable retention-controlled record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/work/api/v2/customers/default/libraries/legal/documents/{doc_id}/declare"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "iManage document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudimanage.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

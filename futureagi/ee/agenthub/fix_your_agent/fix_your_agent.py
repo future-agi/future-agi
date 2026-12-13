@@ -18,7 +18,11 @@ from tfc.utils.evaluation_denials import (
     raise_if_evaluation_denied,
 )
 
-from .direct_evaluator import ExecutionModelCallFailed
+from .direct_evaluator import (
+    ExecutionModelCallFailed,
+    run_member,
+    scope_agent_evaluator,
+)
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -123,6 +127,7 @@ class SimulationEvaluator(Evaluator):
         workspace: Optional[Any] = None,
         eval_source: str = "fix_your_agent",
         use_temporal_evaluation: bool = False,
+        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.issues = issues or []
@@ -134,6 +139,8 @@ class SimulationEvaluator(Evaluator):
         self.use_evals = use_evals
         self.organization = organization
         self.workspace = workspace
+        # The run's own member; agent evaluators' tools act as them.
+        self.member = run_member(member, organization)
         self.eval_source = eval_source
         self._eval_template_cache: Dict[str, Any] = {}
         # Track initial prompt to decide when to use existing transcripts
@@ -557,6 +564,7 @@ class SimulationEvaluator(Evaluator):
             organization=self.organization,
             workspace=self.workspace,
             eval_source=self.eval_source,
+            member=getattr(self, "member", None),
         )
 
         # Serialize scenarios
@@ -841,6 +849,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        user=getattr(self, "member", None),
                         **run_kwargs,
                     )
 
@@ -915,6 +924,18 @@ class SimulationEvaluator(Evaluator):
             from evaluations.engine.instance import refuse_decision_model
 
             refuse_decision_model(config.get("model"))
+
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                scope_agent_evaluator(
+                    config,
+                    eval_template,
+                    getattr(self, "member", None),
+                    getattr(self, "organization", None),
+                    getattr(self, "workspace", None),
+                )
 
             # Some evals expect specific config keys
             try:
@@ -1178,6 +1199,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        member: Any | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1195,6 +1217,9 @@ class FixYourAgent:
             organization: Organization instance for evaluation context
             workspace: Workspace instance for evaluation context
             eval_source: Usage logging source string (used when organization is set)
+            member: The member recorded on the run; agent evaluators' tools act
+                as them while an active member of the organization, and as no
+                one otherwise
 
         Returns:
             OptimizationResult with the best prompt and optimization history
@@ -1295,6 +1320,7 @@ class FixYourAgent:
                 eval_source=eval_source,
                 template_variables=template_vars if template_vars else None,
                 max_parallel_evals=sample_size,
+                member=member,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1311,6 +1337,7 @@ class FixYourAgent:
                 workspace=workspace,
                 eval_source=eval_source,
                 use_temporal_evaluation=use_temporal_evaluation,
+                member=member,
             )
 
         # 3. Create the data mapper
@@ -1626,6 +1653,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        member: Any | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1794,4 +1822,5 @@ class FixYourAgent:
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
             api_key_provider=api_key_provider,
+            member=member,
         )

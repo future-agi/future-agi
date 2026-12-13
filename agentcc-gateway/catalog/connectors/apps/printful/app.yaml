@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "printful"
+version: "1.0.0"
+name: "Printful"
+description: "Generate apparel mockups, sync print-ready designs, and fulfill custom merch orders via Printful."
+vendor:
+  name: "Printful"
+  domains:
+    - "printful.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "print-on-demand"
+  - "merch"
+  - "creative"
+tags:
+  - "printful"
+  - "mockups"
+  - "apparel"
+  - "fulfillment"
+docsUrl: "https://developers.printful.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.printful.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
