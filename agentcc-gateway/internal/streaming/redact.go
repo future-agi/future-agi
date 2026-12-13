@@ -21,7 +21,7 @@ import (
 // error's type and code) stay as the upstream sent them. An event with no
 // credential in it comes back unchanged, Raw included.
 func RedactEvent(ev Event) Event {
-	if raw := redactRaw(ev.Raw, true); raw != nil {
+	if raw := redactRaw(ev.Raw, true, nil); raw != nil {
 		ev.Raw = raw
 	}
 	return ev
@@ -30,15 +30,18 @@ func RedactEvent(ev Event) Event {
 // RedactErrorEvent returns ev, a provider error event or error body, with both
 // URL credentials and shared credential patterns (bearer tokens, sk-/AIza/AKIA
 // keys, key=value pairs) removed while keeping the framing and JSON shape valid.
-func RedactErrorEvent(ev Event) Event {
-	if raw := redactRaw(ev.Raw, false); raw != nil {
+// secrets are the provider's own key(s): each is removed exactly, before the
+// patterns run, so a key of a shape the patterns do not know is removed too.
+func RedactErrorEvent(ev Event, secrets ...string) Event {
+	if raw := redactRaw(ev.Raw, false, secrets); raw != nil {
 		ev.Raw = raw
 	}
 	return ev
 }
 
 // redactRaw is raw with its credentials removed, or nil when it has none.
-func redactRaw(raw []byte, urlOnly bool) []byte {
+// secrets are only used when urlOnly is false.
+func redactRaw(raw []byte, urlOnly bool, secrets []string) []byte {
 	var out []byte
 	changed := false
 	text := 0 // start of the text not yet copied to out
@@ -54,17 +57,17 @@ func redactRaw(raw []byte, urlOnly bool) []byte {
 			continue
 		}
 		literal := raw[i:end]
-		if redacted, ok := redactLiteral(literal, urlOnly); ok {
-			out, changed = appendText(out, raw[text:i], changed, urlOnly)
+		if redacted, ok := redactLiteral(literal, urlOnly, secrets); ok {
+			out, changed = appendText(out, raw[text:i], changed, urlOnly, secrets)
 			out = append(out, redacted...)
 			changed = true
 		} else {
-			out, changed = appendText(out, raw[text:end], changed, urlOnly)
+			out, changed = appendText(out, raw[text:end], changed, urlOnly, secrets)
 		}
 		text = end
 		i = end
 	}
-	out, changed = appendText(out, raw[text:], changed, urlOnly)
+	out, changed = appendText(out, raw[text:], changed, urlOnly, secrets)
 	if !changed {
 		return nil
 	}
@@ -78,7 +81,7 @@ func redactRaw(raw []byte, urlOnly bool) []byte {
 // written with JSON-escaped slashes (https:\/\/, https:\u002f\u002f) as well
 // as a literal "://", and RedactCredentials reads both, returning text with no
 // URL in it at once.
-func appendText(out, text []byte, changed, urlOnly bool) ([]byte, bool) {
+func appendText(out, text []byte, changed, urlOnly bool, secrets []string) ([]byte, bool) {
 	if len(text) == 0 {
 		return out, changed
 	}
@@ -86,7 +89,7 @@ func appendText(out, text []byte, changed, urlOnly bool) ([]byte, bool) {
 	if urlOnly {
 		redacted = models.RedactCredentials(string(text))
 	} else {
-		redacted = redactErrorText(string(text))
+		redacted = redactErrorText(string(text), secrets)
 	}
 	return append(out, redacted...), changed || redacted != string(text)
 }
@@ -111,7 +114,7 @@ func stringEnd(raw []byte, start int) int {
 // whether it changed. A literal is decoded first, so a URL written with
 // escapes ("https:\/\/...", "\u0026key=...") is seen as the client will
 // read it.
-func redactLiteral(literal []byte, urlOnly bool) ([]byte, bool) {
+func redactLiteral(literal []byte, urlOnly bool, secrets []string) ([]byte, bool) {
 	if urlOnly && !bytes.ContainsAny(literal, `:\`) {
 		return nil, false
 	}
@@ -121,7 +124,7 @@ func redactLiteral(literal []byte, urlOnly bool) ([]byte, bool) {
 		if urlOnly {
 			redacted = models.RedactCredentials(string(literal))
 		} else {
-			redacted = redactErrorText(string(literal))
+			redacted = redactErrorText(string(literal), secrets)
 		}
 		return []byte(redacted), redacted != string(literal)
 	}
@@ -129,7 +132,7 @@ func redactLiteral(literal []byte, urlOnly bool) ([]byte, bool) {
 	if urlOnly {
 		redacted = models.RedactCredentials(s)
 	} else {
-		redacted = redactErrorText(s)
+		redacted = redactErrorText(s, secrets)
 	}
 	if redacted == s {
 		return nil, false
@@ -146,8 +149,12 @@ func redactLiteral(literal []byte, urlOnly bool) ([]byte, bool) {
 // redactErrorText applies the shared credential redactor to provider error
 // text while preserving trailing sentence punctuation (such as ": permission
 // denied") that models.RedactCredentials kept after an already-REDACTED URL
-// query credential.
-func redactErrorText(s string) string {
+// query credential. secrets, the provider's own key(s), are removed exactly
+// first, before any pattern can rewrite part of one and leave the rest.
+func redactErrorText(s string, secrets []string) string {
+	if len(secrets) > 0 {
+		s = models.RemoveNamedSecrets(s, secrets...)
+	}
 	redacted := models.RedactCredentials(s)
 	if !strings.Contains(redacted, "REDACTED") {
 		return privacy.RedactCredentials(s, common.ProviderRedacted)

@@ -97,6 +97,12 @@ type APIError struct {
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`
+	// SynthesizedType and SynthesizedCode record that Type or Code was filled
+	// in by an adapter as a default when the upstream error body omitted it,
+	// so attributeProviderFailure does not emit them as metadata.provider_type
+	// or metadata.provider_code.
+	SynthesizedType bool `json:"-"`
+	SynthesizedCode bool `json:"-"`
 	// BillingEvidence is internal upstream evidence, not client error metadata.
 	BillingEvidence *ProviderBillingEvidence `json:"-"`
 
@@ -315,9 +321,14 @@ func ErrGuardrailUnavailable(message string) *APIError {
 // package's errors are built by the constructors above, but many sites build
 // an APIError directly — a provider parsing an upstream error body, for one —
 // and those never pass through newAPIError. Redacting at the boundary every
-// response leaves through needs no site to remember. The type, the code and
-// the metadata's strings are redacted the same way: a provider's error answer
-// supplies them as well, as provider_type and provider_code too.
+// response leaves through needs no site to remember. The type and the code are
+// redacted the same way: a provider's error answer supplies them as well. The
+// message, the type, the code and a refusal's cause and next step also lose
+// every value registered with AddConfigSecrets (RedactForCaller), so an
+// upstream error that quotes one reaches the caller without it on every
+// route, not only those that withhold such an error whole. The metadata's
+// strings, which repeat the provider's type and code as provider_type and
+// provider_code, have their URL credentials removed (RedactErrorMetadata).
 func WriteError(w http.ResponseWriter, err *APIError) {
 	if guarded, ok := w.(interface{ GuardrailError(*APIError) *APIError }); ok {
 		err = guarded.GuardrailError(err)
@@ -331,9 +342,9 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
-			Message:  RedactCredentials(err.Message),
-			Type:     RedactCredentials(err.Type),
-			Code:     RedactCredentials(err.Code),
+			Message:  RedactForCaller(err.Message),
+			Type:     RedactForCaller(err.Type),
+			Code:     RedactForCaller(err.Code),
 			Param:    RedactParam(err.Param),
 			Metadata: RedactErrorMetadata(err.Metadata),
 		},
@@ -341,8 +352,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Refusal != nil {
 		refusal := *err.Refusal
 		resp.Error.Refusal = &refusal
-		resp.Error.Cause = RedactCredentials(err.Cause)
-		resp.Error.Next = RedactCredentials(err.Next)
+		resp.Error.Cause = RedactForCaller(err.Cause)
+		resp.Error.Next = RedactForCaller(err.Next)
 	}
 	SetRetryAfter(w, err)
 	w.Header().Set("Content-Type", "application/json")

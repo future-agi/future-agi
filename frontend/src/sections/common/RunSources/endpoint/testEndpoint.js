@@ -3,6 +3,7 @@
 // fetch. Header secrets stay references until the core resolves them in the
 // authenticated workspace. Provenance comes from the API, not the URL.
 import axios from "src/utils/axios";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { isLocalUrl } from "./endpointModel";
 import {
   browserHeaders,
@@ -15,8 +16,6 @@ import {
   valuesById,
 } from "./requestModel";
 import { applyTransform, transformOf } from "./transformModel";
-
-const ENDPOINT_TEST = "/model-hub/r4/endpoints/test/";
 
 const hexOf = (n) => {
   const bytes = new Uint8Array(n);
@@ -151,7 +150,9 @@ export async function testEndpoint(p) {
   }
   let res;
   try {
-    res = await axios.post(ENDPOINT_TEST, {
+    res = await axios.post(
+      uncontractedApiPath("/model-hub/r4/endpoints/test/"),
+      {
       url: endpoint.url,
       method: endpoint.method,
       headers: endpoint.headers,

@@ -633,18 +633,22 @@ def _scenario(read: _Read) -> Evidence:
         except ValueError:
             return _missing(Kind.SCENARIO, Cause.NO_RECORD)
         run_test = read.call.test_execution.run_test
+        dataset_id = scenario.dataset_id
+        workspace_id = run_test.workspace_id
+        if dataset_id is None or workspace_id is None:
+            return _missing(Kind.SCENARIO, Cause.NO_RECORD)
         cells = Cell.all_objects.filter(
             deleted=False,
             row_id=row_id,
             row__deleted=False,
-            row__dataset_id=scenario.dataset_id,
+            row__dataset_id=dataset_id,
             column__name="situation",
             column__deleted=False,
-            column__dataset_id=scenario.dataset_id,
-            dataset_id=scenario.dataset_id,
+            column__dataset_id=dataset_id,
+            dataset_id=dataset_id,
             dataset__deleted=False,
             dataset__organization_id=run_test.organization_id,
-            dataset__workspace_id=run_test.workspace_id,
+            dataset__workspace_id=workspace_id,
         )
         # More than one live cell does not name the call's one situation.
         values = list(cells.values_list("value", flat=True)[:2])

@@ -162,6 +162,7 @@ services:
     volumes:
       # Paths resolve against the project directory (repo root).
       - ./e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
 
   # Dedicated executor selection/fallback policy reuses the executor harness.

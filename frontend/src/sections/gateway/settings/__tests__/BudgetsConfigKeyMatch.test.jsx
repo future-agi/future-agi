@@ -37,8 +37,8 @@ describe("BudgetsConfigTab key budget match indicators", () => {
       />,
     );
 
-    // Expand Key Budgets section
-    fireEvent.click(screen.getByText("Key Budgets"));
+    // Expand Key budgets section
+    fireEvent.click(screen.getByText("Key budgets"));
 
     expect(
       screen.getByTestId("budget-key-match-gw_prod_1"),

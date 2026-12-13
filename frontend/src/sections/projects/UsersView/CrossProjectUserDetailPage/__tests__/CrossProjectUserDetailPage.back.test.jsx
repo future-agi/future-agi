@@ -128,6 +128,14 @@ const savedViewUsersUrl = `/dashboard/users?${new URLSearchParams({
 const clickBack = () =>
   userEvent.click(screen.getByRole("button", { name: "Back" }));
 
+// BrowserRouter (react-router v7) wraps popstate updates in React.startTransition,
+// so window.location can update before the origin route finishes committing to the DOM.
+const waitForOrigin = (url, testId) =>
+  waitFor(() => {
+    expect(currentUrl()).toBe(url);
+    expect(screen.getByTestId(testId)).toBeInTheDocument();
+  });
+
 // Opens and closes a trace drawer through the real store setter, the one the
 // trace grid's row click and the drawer's onClose call. It rewrites the URL in
 // place and keeps the router's history.state (key and idx) on that entry.
@@ -159,8 +167,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
       await clickBack();
 
-      await waitFor(() => expect(currentUrl()).toBe(startUrl));
-      expect(screen.getByTestId(listTestId)).toBeInTheDocument();
+      await waitForOrigin(startUrl, listTestId);
       // History went back to the origin entry rather than pushing a new one.
       expect(window.history.state?.idx).toBe(0);
     },
@@ -177,8 +184,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     expect(window.history.state?.idx).toBe(0);
   });
 
@@ -206,8 +212,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     expect(window.history.state?.idx).toBe(0);
   });
 
@@ -223,8 +228,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     // History went back to the list entry rather than pushing a new one.
     expect(window.history.length).toBe(historyLength);
   });
@@ -244,8 +248,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     expect(window.history.state?.idx).toBe(0);
   });
 
@@ -268,8 +271,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     expect(window.history.state?.idx).toBe(0);
   });
 
@@ -295,8 +297,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     expect(window.history.state?.idx).toBe(0);
   });
 
@@ -328,8 +329,7 @@ describe("CrossProjectUserDetailPage — Back button", () => {
 
     await clickBack();
 
-    await waitFor(() => expect(currentUrl()).toBe(projectUsersUrl));
-    expect(screen.getByTestId("project-users-list")).toBeInTheDocument();
+    await waitForOrigin(projectUsersUrl, "project-users-list");
     expect(window.history.state?.idx).toBe(0);
   });
 });

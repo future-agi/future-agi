@@ -11,13 +11,14 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from threading import Event, Thread
+from typing import Any
 from uuid import UUID, uuid4
 
+import structlog
 from django.db import connections, transaction
 from django.utils import timezone
 
-from simulate.models import HarnessVersioningBackfillOutcome as Outcome
-from simulate.models import HarnessVersioningBackfillProgress as Progress
+import simulate.models as _simulate_models
 from simulate.models import HostedHarnessJob
 from simulate.models.harness_versioning_backfill import BackfillState
 from simulate.services.harness_versioning import backfill
@@ -27,6 +28,11 @@ from simulate.services.harness_versioning.upgrade_state import (
     live_attempt,
 )
 from simulate.services.harness_versioning.versions import versioning_enabled
+
+Outcome: Any = getattr(_simulate_models, "HarnessVersioningBackfillOutcome", None)
+Progress: Any = getattr(_simulate_models, "HarnessVersioningBackfillProgress", None)
+
+logger = structlog.get_logger(__name__)
 
 
 class LeaseLost(RuntimeError):
@@ -325,7 +331,7 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
             id__in=unique_ids.values()
         ).values_list("id", "organization_id")
     }
-    groups = {}
+    groups: dict[Any, list[Any]] = {}
     for key, job_id in unique_ids.items():
         groups.setdefault(organizations.get(key), []).append(job_id)
     completed = {}
@@ -370,7 +376,11 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
             try:
                 finish_claim(claim, interrupted=True)
             except Exception:  # noqa: BLE001 - preserve the original exception
-                pass
+                logger.debug(
+                    "harness_backfill_finish_claim_cleanup_failed",
+                    organization_id=str(claim.organization_id),
+                    exc_info=True,
+                )
             raise
     if on_progress is not None:
         on_progress(report.counts())

@@ -17,7 +17,16 @@ as the key's identity and permissions after authentication:
   audit (plugins/rbac/rbac.go, plugins/audit/audit.go).
 * ``allow_policy_override`` -> ``key_allow_policy_override``: per-request
   guardrail policy overrides (guardrails/plugin.go).
+* ``workspace_id``, ``end_users``, ``billing``, ``scopes``,
+  ``budget_limit_usd`` and ``budget_period``: the workspace a key is issued
+  for, whether it may act for the organization's end users, who pays for it,
+  and a platform-minted key's scope and spend budget. The gateway takes
+  these, with ``org_id``, ``user_id`` and ``allow_policy_override``, from the
+  platform alone (platformSetMetadataKeys in internal/auth/keystore.go).
 
+The reserved names are the gateway's whole list, ``RESERVED_KEY_METADATA`` in
+``agentcc/validators.py``, which also covers the key's own fields (``id``,
+``name``, ``owner``, ``key_type``) and the platform's account markers.
 Names starting with ``auth_`` or ``key_`` are reserved as well, so a later
 slot cannot be reached the same way. One of them is the platform's speech
 marker, ``auth_platform_speech`` -> ``key_auth_platform_speech``: whether a
@@ -34,24 +43,18 @@ import hmac
 
 from django.conf import settings
 
-RESERVED_KEY_METADATA_NAMES = frozenset(
-    {
-        "org_id",
-        "user_id",
-        "type",
-        "access_groups",
-        "team",
-        "role",
-        "allow_policy_override",
-        "is_admin",
-        "internal_service",
-    }
-)
+from agentcc.validators import RESERVED_KEY_METADATA
+
+# One list for the API, the key sync and the gateway: every name the gateway
+# reserves, the ones it takes from the platform included.
+RESERVED_KEY_METADATA_NAMES = RESERVED_KEY_METADATA
 RESERVED_KEY_METADATA_PREFIXES = ("auth_", "key_")
 RESERVED_KEY_METADATA_MESSAGE = (
-    "Metadata names org_id, user_id, type, access_groups, team, role, "
-    "allow_policy_override, is_admin and internal_service, and names "
-    "starting with auth_ or key_, are reserved for the platform."
+    "Metadata names "
+    + ", ".join(sorted(RESERVED_KEY_METADATA_NAMES))
+    + ", and names starting with "
+    + " or ".join(RESERVED_KEY_METADATA_PREFIXES)
+    + ", are reserved for the platform."
 )
 
 PLATFORM_SPEECH_RELAY = "auth_platform_speech"

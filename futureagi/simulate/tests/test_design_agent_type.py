@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -101,7 +102,7 @@ def test_complete_design_records_the_approved_type(
         designs, "register_release", lambda *a, **k: (environment, suite)
     )
     monkeypatch.setattr(designs, "_expected_design", lambda *a: None)
-    monkeypatch.setattr(designs, "design_world_outputs", lambda *a: [])
+    monkeypatch.setattr(designs, "design_world_outputs", lambda *a, **k: [])
     monkeypatch.setattr(
         designs.HarnessEnvironmentRelease.no_workspace_objects,
         "select_related",
@@ -111,6 +112,56 @@ def test_complete_design_records_the_approved_type(
     finished.refresh_from_db()
     assert finished.state == HostedHarnessJob.State.COMPLETED
     assert finished.payload["metadata"]["design"]["modality"] == after
+
+
+@pytest.mark.django_db
+def test_complete_design_keeps_real_and_integer_samples_apart(
+    organization, tmp_path, monkeypatch
+):
+    job = _design_job(organization, "done-numbers", None)
+    attempt = SimpleNamespace(
+        id=uuid4(), job_id=job.id, attempt_number=job.current_attempt_number
+    )
+    (tmp_path / "result.json").write_text(
+        json.dumps({"status": "completed", "attempt_id": str(attempt.id)})
+    )
+    sample = [[1e16, 10**16, -1.5e18, "1e+16", 1e300]]
+    # The world output a sealed design adds, under the id design_world_outputs
+    # gives it.
+    world = [
+        {
+            "id": "release-environment",
+            "kind": "environment",
+            "title": "World",
+            "data": {"tables": [{"name": "n", "sample": sample}]},
+        }
+    ]
+    environment = SimpleNamespace(id=uuid4(), digest="d", name="e")
+    suite = SimpleNamespace(id=uuid4(), digest="d", name="s", personas=[1])
+    monkeypatch.setattr(
+        designs, "register_release", lambda *a, **k: (environment, suite)
+    )
+    monkeypatch.setattr(designs, "_expected_design", lambda *a: None)
+    monkeypatch.setattr(designs, "design_world_outputs", lambda *a, **k: world)
+    monkeypatch.setattr(
+        designs.HarnessEnvironmentRelease.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(get=lambda **k: None),
+    )
+    finished = designs.complete_design(attempt, tmp_path)
+    # The caller keeps the Python values it passed in, not the cache encoding.
+    assert finished.stage_outputs[-1]["data"]["tables"][0]["sample"] == sample
+    finished.refresh_from_db()
+    (stored,) = finished.stage_outputs[-1]["data"]["tables"][0]["sample"]
+    # Every value is kept exactly.
+    assert json.loads(json.dumps(stored), parse_float=Decimal) == json.loads(
+        json.dumps(sample[0]), parse_float=Decimal
+    )
+    # Where a REAL shares its JSON integer form with a signed 64-bit INTEGER, it
+    # reads back as a float beside the integer. Past that range readers take the
+    # integer form as a REAL.
+    assert [type(cell) for cell in stored[:4]] == [float, int, float, str]
+    assert stored[:4] == sample[0][:4]
 
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "

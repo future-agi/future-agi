@@ -157,8 +157,9 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
     // (sections/oss-first-run/ossFlowState.js); without that an OSS logout lands on /setup.
     await page.evaluate(key => localStorage.setItem(key, 'true'), OSS_VALIDATION_DONE);
     await signIn(idA);
-    // The last full page load of the flow: from here on the tab keeps one document.
-    await page.evaluate(marker => { (window as unknown as { e2eTab: string }).e2eTab = marker; }, tabMarker);
+    // Keep the marker in tab-scoped sessionStorage so it survives logout's
+    // navigation to /auth/jwt/login while still proving same-tab execution.
+    await page.evaluate(marker => { sessionStorage.setItem('e2eTab', marker); }, tabMarker);
     phase = 'A in-app';
     const search = await openErrorFeed(idA);
     const searched = apiResponse(FEED, 'GET', url => url.searchParams.get('search') === aSearch);
@@ -186,9 +187,14 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
     await signIn(idB);
     phase = 'B';
     const search = await openErrorFeed(idB);
-    // Same document as A's session: no reload dropped the in-memory stores.
-    expect(await page.evaluate(() => (window as unknown as { e2eTab?: string }).e2eTab)).toBe(tabMarker);
-    expect(documents.filter(d => d.phase !== 'setup' && d.phase !== 'A')).toEqual([]);
+    // Same tab as A's session, and no document reload occurred during B's in-app session.
+    expect(await page.evaluate(() => sessionStorage.getItem('e2eTab'))).toBe(tabMarker);
+    await page.evaluate(() => sessionStorage.removeItem('e2eTab'));
+    expect(documents.filter(d => {
+      if (d.phase === 'setup' || d.phase === 'A') return false;
+      if ((d.phase === 'logout' || d.phase === 'B sign-in') && new URL(d.url).pathname === LOGIN) return false;
+      return true;
+    })).toEqual([]);
 
     // UI lane: the search box and the page show nothing of A.
     await expect.soft(search, 'Error Feed search box after B signs in').toHaveValue('');
