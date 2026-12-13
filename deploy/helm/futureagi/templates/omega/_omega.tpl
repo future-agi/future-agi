@@ -338,6 +338,8 @@ The gateway
 --------------------------------------------------------------------- */}}
 
 {{- define "futureagi.omega.gateway.jwksPath" -}}/etc/omega-gateway/jwks/jwks.json{{- end -}}
+{{- define "futureagi.omega.gateway.routePolicyPath" -}}/etc/omega-gateway/route-policy.json{{- end -}}
+{{- define "futureagi.omega.gateway.routePolicyConfigMapName" -}}{{ include "futureagi.component" (dict "root" . "component" "omega-gateway-route-policy") }}{{- end -}}
 {{- define "futureagi.omega.gateway.caPath" -}}/etc/omega-gateway/ca/ca.crt{{- end -}}
 {{- define "futureagi.omega.gateway.otlpPath" -}}/var/run/secrets/futureagi/omega-otlp/credentials.json{{- end -}}
 
@@ -378,6 +380,7 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
       "OMEGA_SESSION_EXCHANGE_URL" (include "futureagi.omega.exchangeUrl" $root)
       "OMEGA_ASSERTION_ISSUER" $o.issuer.url
       "OMEGA_ASSERTION_JWKS_FILE" (include "futureagi.omega.gateway.jwksPath" $root)
+      "OMEGA_GATEWAY_ROUTE_POLICY_FILE" (include "futureagi.omega.gateway.routePolicyPath" $root)
       "OMEGA_ALLOWED_ORIGINS" (include "futureagi.omega.allowedOrigins" $root)
       "OMEGA_GATEWAY_TRUSTED_PROXY_HOPS" (toString $g.trustedProxyHops)
       "OMEGA_MAX_BODY_BYTES" (toString (int64 $g.maxBodyBytes))

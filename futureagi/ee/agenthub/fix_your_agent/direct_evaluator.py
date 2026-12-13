@@ -635,6 +635,9 @@ class DirectEvaluator:
             config = template_config.copy()
             # An ordinary evaluator is never given a decision model.
             refuse_decision_model(config.get("model"))
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

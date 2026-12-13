@@ -540,7 +540,7 @@ func TestLocalResubmitWithTheSameKeyReturnsTheBatch(t *testing.T) {
 func TestCreateReplacesOnlyADiscardedNeverAcceptedBatch(t *testing.T) {
 	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
-		m := Meta{ID: "batch-keyed", Owner: testOwner, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now(), RequestHash: "hash-a"}
+		m := Meta{ID: "batch-keyed", Owner: testOwner, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now(), RequestHash: "hash-a", CallerKind: callerKindInternal}
 		if err := store.Create(ctx, m, namedRequests(1), time.Hour); err != nil {
 			t.Fatal(err)
 		}

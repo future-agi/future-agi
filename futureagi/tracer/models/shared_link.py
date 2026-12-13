@@ -114,8 +114,8 @@ class SharedLink(BaseModel):
         )
         if trace_bearer:
             # Also cover direct model creation; never persist a trace bearer.
-            self._issued_token = self.token
-            self.token_hash = hashlib.sha256(self.token.encode()).hexdigest()
+            self._issued_token = trace_bearer
+            self.token_hash = hashlib.sha256(trace_bearer.encode()).hexdigest()
             self.token = None
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = set(kwargs["update_fields"]) | {

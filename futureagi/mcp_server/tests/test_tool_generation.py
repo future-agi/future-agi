@@ -141,6 +141,8 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         "test_evaluation",
         # Read the agent's source in a sandbox, or reach GitHub or the provider.
         "scan_agent_source",
+        # Reads a Vapi or Retell assistant and checks its credentials with the provider.
+        "create_agent",
         "connect_agent",
         "list_source_repositories",
         "list_source_branches",
@@ -150,6 +152,11 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         "retry_agent_version",
         "create_environment_agent_version",
         "retry_environment_agent_version",
+        # A version move can start a certify_only sandbox validation (billable).
+        "set_environment_default_version",
+        "set_production_version",
+        "set_environment_agent_policy",
+        "make_epoch_candidate_default",
         # The environment's builder calls models.
         "create_environment_build",
         "approve_environment_design",
@@ -182,6 +189,15 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         # Opens a pull request on the agent's GitHub repository.
         "open_epoch_candidate_pull_request",
     }
+    # A version move can queue a billable sandbox validation.
+    for name in (
+        "set_environment_default_version",
+        "set_production_version",
+        "set_environment_agent_policy",
+        "make_epoch_candidate_default",
+    ):
+        assert tools[name]["annotations"]["openWorldHint"] is True
+        assert "usage charges" in tools[name]["description"]
     # Pausing stops work; it never reaches a provider.
     assert tools["pause_eval_task"]["annotations"]["openWorldHint"] is False
     assert tools["whoami"]["annotations"]["openWorldHint"] is False

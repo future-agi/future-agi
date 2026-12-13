@@ -2381,12 +2381,12 @@ export const endpoints = {
         credential_id: credentialId,
       }),
     mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
-    mcpRegistry: uncontractedApiPath("/agentcc/mcp-registry/"),
+    mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
-      uncontractedApiPath("/agentcc/mcp-registry/{entry_id}/", {
+      apiPath("/agentcc/mcp-registry/{entry_id}/", {
         entry_id: entryId,
       }),
-    connectorCatalog: uncontractedApiPath("/agentcc/connectors/catalog/"),
+    connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),
@@ -2415,7 +2415,7 @@ export const endpoints = {
         gateway_id: gatewayId,
       }),
     mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
-    accountPoolsAnalytics: uncontractedApiPath("/agentcc/account-pools/analytics"),
+    accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),

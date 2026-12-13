@@ -338,6 +338,10 @@ use chunked transfer.
 assistant right). `transcript` = JSON array of
 `{speaker_role: "assistant"|"user"|"system"|"tool_calls"|
 "tool_call_result", content, start_time_ms?, end_time_ms?}`.
+`tool_trace` = JSONL where each object line represents one tool call and
+carries `call_execution_id` (the UUID from `execution_manifest` or
+`begin_scenarios`). Ingestion drops rows stamped for another call and keeps
+legacy untagged rows from the call's trace.
 
 **Budget = upload admission** (there is no retroactive dropping —
 uploads are immutable): `job.artifacts.max_artifact_bytes` is a

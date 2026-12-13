@@ -12,6 +12,8 @@ vi.mock("src/utils/axios", () => ({
     gateway: {
       config: (id) => `/agentcc/gateways/${id}/config/`,
       updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
+      workspaceAgentKeyPolicy: (workspaceId) =>
+        `/agentcc/mcp/service/workspaces/${encodeURIComponent(workspaceId)}/agent-key-policy/`,
     },
   },
 }));

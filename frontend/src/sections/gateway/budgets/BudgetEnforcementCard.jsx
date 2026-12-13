@@ -119,6 +119,7 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
             getInlineActionErrorMessage(
               error,
               "Couldn't change budget enforcement. Try again.",
+              { allowPermissionDenied: true },
             ),
           );
           enqueueSnackbar(

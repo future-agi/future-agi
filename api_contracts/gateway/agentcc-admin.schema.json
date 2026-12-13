@@ -4648,6 +4648,9 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "expires_at": {
+          "type": "string"
         }
       }
     },
@@ -4755,6 +4758,9 @@
         },
         "credit_balance": {
           "type": "number"
+        },
+        "expires_at": {
+          "type": "string"
         }
       }
     },

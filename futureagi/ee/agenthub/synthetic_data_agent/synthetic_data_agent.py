@@ -1,9 +1,5 @@
 import structlog
 
-from ee.agenthub.synthetic_data_agent.provider_resolver import (
-    resolve_synthetic_llm_config,
-)
-
 logger = structlog.get_logger(__name__)
 import math
 import uuid

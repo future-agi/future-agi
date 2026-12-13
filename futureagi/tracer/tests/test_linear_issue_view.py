@@ -6,17 +6,51 @@ Linear tickets keep landing with a backlink to the cluster and — when a
 cluster RCA has run — its synthesis, fix, confidence, and (UUID-only)
 evidence traces inline. When a trace is supplied, the evaluator's reasoning
 for that sampled trace is appended best-effort.
+
+The connection-scope tests at the end call both views directly with the scope
+the authentication class resolves, and pin which Linear connection they use:
+only one in the organization resolved for the request, never one in the
+user's stored organization. A request with no workspace reads the
+organization's connections only for an Admin or Owner, and an issue goes only
+to the connection of the cluster's own workspace. The RCA comment posted on a
+linked issue after an analysis follows the same workspace rule.
 """
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from django.test import SimpleTestCase, override_settings
+from rest_framework.test import APIRequestFactory, force_authenticate
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from integrations.models.integration_connection import (
+    ConnectionStatus,
+    IntegrationConnection,
+    IntegrationPlatform,
+)
+from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    get_current_workspace,
+    set_workspace_context,
+)
+from tfc.tests.sign_in import SignedInClient, password_sign_in
+from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.utils.feed import post_rca_comment_to_linked_issue
 from tracer.views.feed.linear_issue_view import (
+    CreateLinearIssueView,
+    LinearTeamsView,
     _build_issue_description,
     _cluster_url,
+    _linear_connection_for_request,
 )
 
 # ---------------------------------------------------------------------------
@@ -208,3 +242,525 @@ class TestBuildIssueDescriptionTraceJudge(SimpleTestCase):
         mock_judge.assert_not_called()
         assert "[View in Future AGI](" in body
         assert "## Evaluator reasoning" not in body
+
+
+# ---------------------------------------------------------------------------
+# Connection scope: the request's organization, never the user's stored one
+# ---------------------------------------------------------------------------
+
+TOKEN_A = "linear-key-org-a"
+TOKEN_B = "linear-key-org-b"
+
+
+@pytest.fixture
+def _error_feed_entitled(monkeypatch):
+    # The license gate is covered elsewhere; open it so the view body runs.
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **k: None)
+
+
+def _decrypt_stub(raw):
+    """Stand-in for CredentialManager.decrypt: the stored bytes are the key."""
+    return {"api_key": bytes(raw).decode()}
+
+
+def _linear_http_response(*args, json=None, headers=None, **kwargs):
+    """Fake Linear GraphQL reply; team ids and issue keys name the key used."""
+    api_key = headers["Authorization"]
+    response = MagicMock()
+    response.raise_for_status.return_value = None
+    if "issueCreate" in json["query"]:
+        response.json.return_value = {
+            "data": {
+                "issueCreate": {
+                    "success": True,
+                    "issue": {
+                        "id": f"issue-{api_key}",
+                        "identifier": f"KEY-{api_key}",
+                        "url": f"https://linear.app/example/issue/{api_key}",
+                        "title": "Upstream timeout",
+                    },
+                }
+            }
+        }
+    else:
+        response.json.return_value = {
+            "data": {
+                "teams": {
+                    "nodes": [{"id": f"team-{api_key}", "name": "Team", "key": "T"}]
+                }
+            }
+        }
+    return response
+
+
+def _used_keys(http_post):
+    return [
+        call.kwargs["headers"]["Authorization"] for call in http_post.call_args_list
+    ]
+
+
+def _join_second_org(user):
+    organization = Organization.objects.create(name="Second Organization")
+    workspace = Workspace.objects.create(
+        name="Second Workspace",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+    return organization, workspace
+
+
+def _sibling_workspace(organization, user):
+    return Workspace.objects.create(
+        name="Sibling Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _org_user_without_workspace(organization, role, level):
+    """An active organization member with no workspace membership."""
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Organization Member",
+        organization=organization,
+        organization_role=role,
+    )
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={"role": role, "level": level, "is_active": True},
+    )
+    return member
+
+
+def _linear_connection(organization, workspace, user, api_key):
+    return IntegrationConnection.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+        platform=IntegrationPlatform.LINEAR,
+        display_name="Linear",
+        host_url="https://linear.app",
+        encrypted_credentials=api_key.encode(),
+        external_project_name="linear",
+        status=ConnectionStatus.ACTIVE,
+        backfill_completed=True,
+    )
+
+
+def _feed_cluster(organization, workspace, cluster_id):
+    project = Project.objects.create(
+        name=f"Project {cluster_id}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    return TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id=cluster_id,
+        error_type="timeout",
+        title="Upstream timeout",
+    )
+
+
+def _call_view(view, request, user, organization, workspace, **view_kwargs):
+    """Run ``view`` with the scope authentication would have resolved.
+
+    force_authenticate skips the authentication class, so the request's
+    organization/workspace and the model-manager context are set here the
+    way that class sets them.
+    """
+    force_authenticate(request, user=user)
+    if organization is not None:
+        request.organization = organization
+    request.workspace = workspace
+    clear_workspace_context()
+    set_workspace_context(workspace=workspace, organization=organization, user=user)
+    try:
+        with (
+            patch(
+                "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+                side_effect=_decrypt_stub,
+            ),
+            patch(
+                "integrations.services.linear_service.requests.post",
+                side_effect=_linear_http_response,
+            ) as http_post,
+        ):
+            response = view.as_view()(request, **view_kwargs)
+    finally:
+        clear_workspace_context()
+    return response, http_post
+
+
+def _get_teams(user, organization, workspace):
+    request = APIRequestFactory().get("/tracer/feed/integrations/linear/teams/")
+    return _call_view(LinearTeamsView, request, user, organization, workspace)
+
+
+def _create_issue(user, organization, workspace, cluster):
+    request = APIRequestFactory().post(
+        f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/",
+        {"team_id": "team-local-test"},
+        format="json",
+    )
+    return _call_view(
+        CreateLinearIssueView,
+        request,
+        user,
+        organization,
+        workspace,
+        cluster_id=cluster.cluster_id,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+@pytest.mark.parametrize("workspace_resolved", [True, False])
+def test_member_of_two_orgs_acting_in_second_org_uses_only_its_connection(
+    user, organization, workspace, workspace_resolved
+):
+    org_b, workspace_b = _join_second_org(user)
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    _linear_connection(org_b, workspace_b, user, TOKEN_B)
+    cluster_b = _feed_cluster(org_b, workspace_b, "E-ORG-B")
+    request_workspace = workspace_b if workspace_resolved else None
+
+    response, http_post = _get_teams(user, org_b, request_workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"]["connected"] is True
+    assert [team["id"] for team in response.data["result"]["teams"]] == [
+        f"team-{TOKEN_B}"
+    ]
+    assert _used_keys(http_post) == [TOKEN_B]
+
+    response, http_post = _create_issue(user, org_b, request_workspace, cluster_b)
+
+    assert response.status_code == 200
+    assert response.data["result"]["issue_id"] == f"KEY-{TOKEN_B}"
+    assert _used_keys(http_post) == [TOKEN_B]
+    cluster_b.refresh_from_db()
+    assert cluster_b.external_issue_id == f"KEY-{TOKEN_B}"
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+@pytest.mark.parametrize("workspace_resolved", [True, False])
+def test_former_member_with_stale_profile_org_never_gets_old_org_connection(
+    user, organization, workspace, workspace_resolved
+):
+    org_b, workspace_b = _join_second_org(user)
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster_b = _feed_cluster(org_b, workspace_b, "E-ORG-B")
+    # Removed from org A, but the stored profile organization still names A.
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization
+    ).update(is_active=False)
+    user.refresh_from_db()
+    assert user.organization_id == organization.id
+    # The connection must come from the request's organization even when the
+    # stored profile organization still names A.
+    request_workspace = workspace_b if workspace_resolved else None
+
+    response, http_post = _get_teams(user, org_b, request_workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"connected": False, "teams": []}
+    http_post.assert_not_called()
+
+    response, http_post = _create_issue(user, org_b, request_workspace, cluster_b)
+
+    assert response.status_code == 400
+    http_post.assert_not_called()
+    assert TOKEN_A not in _used_keys(http_post)
+    cluster_b.refresh_from_db()
+    assert not cluster_b.external_issue_url
+    assert not cluster_b.external_issue_id
+
+
+@pytest.mark.django_db
+def test_lookup_without_request_org_does_not_fall_back_to_profile_org(
+    user, organization, workspace
+):
+    # Routed requests to these views always carry a resolved organization
+    # (authentication denies the request otherwise). The lookup itself must
+    # still never fall back to the user's stored organization.
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    request = SimpleNamespace(user=user, organization=None, workspace=None)
+
+    assert _linear_connection_for_request(request) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+@pytest.mark.parametrize(
+    ("role", "level", "sees_teams"),
+    [
+        (OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER, False),
+        (OrganizationRoles.MEMBER, Level.MEMBER, False),
+        (OrganizationRoles.ADMIN, Level.ADMIN, True),
+    ],
+)
+def test_no_workspace_teams_read_needs_org_admin(
+    user, organization, role, level, sees_teams
+):
+    # Linear is connected only in a workspace the requesting user has no
+    # membership of, and no workspace resolves for the request.
+    sibling = _sibling_workspace(organization, user)
+    _linear_connection(organization, sibling, user, TOKEN_B)
+    requester = _org_user_without_workspace(organization, role, level)
+
+    response, http_post = _get_teams(requester, organization, None)
+
+    assert response.status_code == 200
+    if sees_teams:
+        assert response.data["result"]["connected"] is True
+        assert _used_keys(http_post) == [TOKEN_B]
+    else:
+        assert response.data["result"] == {"connected": False, "teams": []}
+        http_post.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+@pytest.mark.parametrize("workspace_resolved", [True, False])
+@pytest.mark.parametrize("cluster_workspace_connected", [True, False])
+def test_issue_goes_only_to_the_cluster_workspace_connection(
+    user, organization, workspace, workspace_resolved, cluster_workspace_connected
+):
+    cluster = _feed_cluster(organization, workspace, "E-WS-A")
+    if cluster_workspace_connected:
+        _linear_connection(organization, workspace, user, TOKEN_A)
+    # A sibling workspace of the same organization connects Linear last.
+    sibling = _sibling_workspace(organization, user)
+    _linear_connection(organization, sibling, user, TOKEN_B)
+    request_workspace = workspace if workspace_resolved else None
+
+    response, http_post = _create_issue(user, organization, request_workspace, cluster)
+
+    assert TOKEN_B not in _used_keys(http_post)
+    cluster.refresh_from_db()
+    if cluster_workspace_connected:
+        assert response.status_code == 200
+        assert _used_keys(http_post) == [TOKEN_A]
+        assert cluster.external_issue_id == f"KEY-{TOKEN_A}"
+    else:
+        assert response.status_code == 400
+        http_post.assert_not_called()
+        assert not cluster.external_issue_url
+        assert not cluster.external_issue_id
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_issue_for_a_project_without_workspace_is_declined(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _feed_cluster(organization, workspace, "E-NO-WS")
+    Project.no_workspace_objects.filter(pk=cluster.project_id).update(workspace=None)
+
+    response, http_post = _create_issue(user, organization, None, cluster)
+
+    assert response.status_code == 400
+    http_post.assert_not_called()
+    cluster.refresh_from_db()
+    assert not cluster.external_issue_url
+    assert not cluster.external_issue_id
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_single_org_member_keeps_using_their_org_connection(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _feed_cluster(organization, workspace, "E-ORG-A")
+
+    response, http_post = _get_teams(user, organization, workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"]["connected"] is True
+    assert [team["id"] for team in response.data["result"]["teams"]] == [
+        f"team-{TOKEN_A}"
+    ]
+    assert _used_keys(http_post) == [TOKEN_A]
+
+    response, http_post = _create_issue(user, organization, workspace, cluster)
+
+    assert response.status_code == 200
+    assert response.data["result"]["issue_id"] == f"KEY-{TOKEN_A}"
+    assert _used_keys(http_post) == [TOKEN_A]
+    cluster.refresh_from_db()
+    assert cluster.external_issue_id == f"KEY-{TOKEN_A}"
+
+
+def _linked_cluster_with_rca(organization, workspace, cluster_id):
+    cluster = _feed_cluster(organization, workspace, cluster_id)
+    TraceErrorGroup.objects.filter(pk=cluster.pk).update(
+        external_issue_id=f"KEY-{cluster_id}",
+        external_issue_url=f"https://linear.app/example/issue/{cluster_id}",
+        rca_synthesis="The upstream call times out under load.",
+    )
+    return cluster
+
+
+def _post_rca_comment(cluster, bound_workspace, organization, user):
+    """Post the RCA comment with ``bound_workspace`` as the thread's context."""
+    clear_workspace_context()
+    if bound_workspace is not None:
+        set_workspace_context(
+            workspace=bound_workspace, organization=organization, user=user
+        )
+    try:
+        with (
+            patch(
+                "integrations.services.credentials.CredentialManager.decrypt",
+                side_effect=_decrypt_stub,
+            ),
+            patch(
+                "integrations.services.linear_service.LinearService.create_comment",
+                return_value={"id": "comment-1", "url": None},
+            ) as create_comment,
+        ):
+            posted = post_rca_comment_to_linked_issue(str(cluster.pk))
+        context_after = get_current_workspace()
+    finally:
+        clear_workspace_context()
+    return posted, create_comment, context_after
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bound", ["none", "sibling"])
+@pytest.mark.parametrize("cluster_workspace_connected", [True, False])
+def test_rca_comment_goes_only_to_the_cluster_workspace_connection(
+    user, organization, workspace, bound, cluster_workspace_connected
+):
+    cluster = _linked_cluster_with_rca(organization, workspace, "E-RCA-A")
+    if cluster_workspace_connected:
+        _linear_connection(organization, workspace, user, TOKEN_A)
+    # A sibling workspace of the same organization connects Linear last.
+    sibling = _sibling_workspace(organization, user)
+    _linear_connection(organization, sibling, user, TOKEN_B)
+    bound_workspace = sibling if bound == "sibling" else None
+
+    posted, create_comment, context_after = _post_rca_comment(
+        cluster, bound_workspace, organization, user
+    )
+
+    used_keys = [call.args[0]["api_key"] for call in create_comment.call_args_list]
+    assert TOKEN_B not in used_keys
+    # The thread's own context is back once the lookup is done.
+    assert context_after == bound_workspace
+    if cluster_workspace_connected:
+        assert posted is True
+        assert used_keys == [TOKEN_A]
+        assert create_comment.call_args.args[1] == "KEY-E-RCA-A"
+    else:
+        assert posted is False
+        create_comment.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_rca_comment_for_a_project_without_workspace_is_not_posted(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _linked_cluster_with_rca(organization, workspace, "E-RCA-NO-WS")
+    Project.no_workspace_objects.filter(pk=cluster.project_id).update(workspace=None)
+
+    posted, create_comment, _ = _post_rca_comment(cluster, None, organization, user)
+
+    assert posted is False
+    create_comment.assert_not_called()
+
+
+def _support_session(user, organization, workspace):
+    """A client carrying a session support started for ``user``."""
+    from accounts.services.sos_service import start_sos_session
+
+    access = start_sos_session(user, source="test")["access"]
+    client = SignedInClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {access}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    return client
+
+
+def _linear_calls():
+    return (
+        patch(
+            "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+            side_effect=_decrypt_stub,
+        ),
+        patch(
+            "integrations.services.linear_service.requests.post",
+            side_effect=_linear_http_response,
+        ),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_a_support_session_cannot_list_linear_teams(user, organization, workspace):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    url = "/tracer/feed/integrations/linear/teams/"
+    support = _support_session(user, organization, workspace)
+    own_sign_in = password_sign_in(user, workspace)
+    decrypt, post = _linear_calls()
+
+    with decrypt, post as http_post:
+        refused = support.get(url)
+
+        assert refused.status_code == 403, refused.content
+        assert refused.json()["code"] == "support_session"
+        http_post.assert_not_called()
+
+        own = own_sign_in.get(url)
+
+    assert own.status_code == 200, own.content
+    assert _used_keys(http_post) == [TOKEN_A]
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_a_support_session_cannot_create_a_linear_issue(user, organization, workspace):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _feed_cluster(organization, workspace, "E-SUPPORT")
+    url = f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/"
+    body = {"team_id": "team-local-test"}
+    support = _support_session(user, organization, workspace)
+    own_sign_in = password_sign_in(user, workspace)
+    decrypt, post = _linear_calls()
+
+    with decrypt, post as http_post:
+        refused = support.post(url, body, format="json")
+
+        assert refused.status_code == 403, refused.content
+        assert refused.json()["code"] == "support_session"
+        http_post.assert_not_called()
+        cluster.refresh_from_db()
+        assert not cluster.external_issue_id
+
+        own = own_sign_in.post(url, body, format="json")
+
+    assert own.status_code == 200, own.content
+    assert _used_keys(http_post) == [TOKEN_A]
+    cluster.refresh_from_db()
+    assert cluster.external_issue_id == f"KEY-{TOKEN_A}"
