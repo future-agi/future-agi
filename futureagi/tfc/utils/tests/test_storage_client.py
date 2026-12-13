@@ -1133,11 +1133,11 @@ def test_a_refused_new_bucket_policy_is_logged_and_raised(env, monkeypatch):
     client = FakeBucketClient(exists=False, set_error=refusal)
 
     with capture_logs() as records:
-        with pytest.raises(storage_client.BucketPolicyError) as raised:
+        with pytest.raises(storage_client.S3Error) as raised:
             storage_client.ensure_bucket(client, "futureagi")
 
-    assert raised.value.__cause__ is refusal
-    assert "'futureagi'" in str(raised.value)
+    # The storage's own error, so callers' S3Error handlers answer it.
+    assert raised.value is refusal
     (record,) = [
         r for r in records if r["event"] == "storage_bucket_policy_write_failed"
     ]
@@ -1150,8 +1150,8 @@ def test_versitygw_bucket_left_without_a_policy_gets_it_on_the_next_upload(
     monkeypatch,
 ):
     storage_client = _bundled_versitygw(monkeypatch)
-    client = FakeBucketClient(exists=False, set_error=RuntimeError("refused"))
-    with pytest.raises(storage_client.BucketPolicyError):
+    client = FakeBucketClient(exists=False, set_error=_s3_error("MalformedPolicy"))
+    with pytest.raises(storage_client.S3Error):
         storage_client.ensure_bucket(client, "futureagi")
     client.set_error = None
     client.policy_error = _s3_error("NoSuchBucketPolicy")

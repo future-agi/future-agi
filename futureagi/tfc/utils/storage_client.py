@@ -494,10 +494,6 @@ def _bucket_policy(bucket_name: str) -> dict:
     }
 
 
-class BucketPolicyError(RuntimeError):
-    """The storage refused the access policy of a bucket the app created."""
-
-
 def _same_statement(stored: dict, wanted: dict) -> bool:
     # MinIO keeps resources as a set, so their order comes back changed.
     return {**stored, "Resource": sorted(stored.get("Resource") or [])} == {
@@ -639,15 +635,15 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
             )
         except Exception as exc:
             # Without its policy nobody can read the bucket's objects by URL.
+            # The storage's own error goes on to the caller, whose handlers
+            # for storage errors (S3Error) answer it as they answer others.
             logger.error(
                 "storage_bucket_policy_write_failed",
                 bucket=bucket_name,
                 error=str(exc),
+                detail="the storage refused the access policy of a new bucket",
             )
-            raise BucketPolicyError(
-                f"Storage refused the access policy of new bucket {bucket_name!r}: "
-                f"{exc}"
-            ) from exc
+            raise
         _checked_bucket_policies.add(bucket_name)
         return
     # MinIO only: an operator's own S3 bucket policy is theirs. Once per process,
