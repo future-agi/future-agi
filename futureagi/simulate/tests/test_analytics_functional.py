@@ -645,18 +645,21 @@ class TestRunResultsV3Views:
             {
                 "name": "Verify identity",
                 "passed": True,
+                "verdict": "passed",
                 "subject_kind": "task",
                 "display_name": "Verify identity",
             },
             {
                 "name": "Create refund",
                 "passed": False,
+                "verdict": "failed",
                 "subject_kind": "task",
                 "display_name": "Create refund",
             },
             {
                 "name": "Lookup stayed read-only",
                 "passed": False,
+                "verdict": "failed",
                 "subject": "worker:order_lookup",
                 "subject_kind": "worker",
                 "worker_id": "order_lookup",
@@ -665,12 +668,14 @@ class TestRunResultsV3Views:
             {
                 "name": "Send confirmation",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "Send confirmation",
             },
             {
                 "name": "Offer upgrade",
                 "passed": None,
+                "verdict": "skipped",
                 "result": "not_applicable",
                 "reason": "Not applicable: x",
                 "subject_kind": "task",
@@ -679,6 +684,7 @@ class TestRunResultsV3Views:
             {
                 "name": "Unmeasured goal",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "Unmeasured goal",
             },
@@ -694,6 +700,267 @@ class TestRunResultsV3Views:
         assert detail.status_code == 200
         assert detail.json()["sub_goal_results"] == expected
         assert detail.json()["sub_goals"] == [goal["name"] for goal in expected]
+
+    def test_sub_goal_verdict_reason_and_cited_turn_in_calls_scenarios_and_detail(
+        self, auth_client, test_execution, scenario
+    ):
+        long_reason = "R" * 600
+        call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={
+                "harness_scenario_key": "due-date-case",
+                "harness_trial_index": 1,
+                "hosted_harness_receipt": {
+                    "scenario_key": "due-date-case",
+                    "status": "failed",
+                    "sub_goals": [
+                        {
+                            "name": "resolves_due_dates",
+                            "held": False,
+                            "reason": "Agent quoted Friday instead of Tuesday.",
+                            "evidence": ["transcript"],
+                            "cited_turn": 4,
+                        },
+                        {
+                            "name": "assigns_team",
+                            "held": True,
+                            "reason": "",
+                            "evidence": ["world_state"],
+                        },
+                        {
+                            "name": "applies_waiver",
+                            "held": None,
+                            "verdict": "not_applicable",
+                            "reason": "No waiver was requested.",
+                        },
+                    ],
+                },
+            },
+            eval_outputs={
+                "sg-due-dates": {
+                    "name": "resolves_due_dates",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "reason": "Agent quoted Friday instead of Tuesday.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "sg-assigns-team": {
+                    "name": "assigns_team",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                    "reason": "Assigned the ticket to Support.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "eval-tone": {
+                    "name": "Tone",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "reason": long_reason,
+                    "status": "completed",
+                    "source": "harness",
+                },
+            },
+        )
+        live_call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.ANALYZING,
+            call_metadata={
+                "harness_scenario_key": "live-case",
+                "harness_trial_index": 1,
+                "sub_goals": ["resolves_due_dates"],
+            },
+        )
+
+        calls_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+        ).json()
+        by_id = {row["id"]: row for row in calls_body["results"]}
+        finished_row = by_id[str(call.id)]
+        assert finished_row["sub_goal_results"] == [
+            {
+                "name": "resolves_due_dates",
+                "passed": False,
+                "verdict": "failed",
+                "reason": "Agent quoted Friday instead of Tuesday.",
+                "evidence": ["transcript"],
+                "cited_turn": 4,
+                "subject_kind": "task",
+                "display_name": "resolves_due_dates",
+            },
+            {
+                "name": "assigns_team",
+                "passed": True,
+                "verdict": "passed",
+                "reason": "Assigned the ticket to Support.",
+                "evidence": ["world_state"],
+                "subject_kind": "task",
+                "display_name": "assigns_team",
+            },
+            {
+                "name": "applies_waiver",
+                "passed": None,
+                "verdict": "skipped",
+                "result": "not_applicable",
+                "reason": "No waiver was requested.",
+                "subject_kind": "task",
+                "display_name": "applies_waiver",
+            },
+        ]
+        evals_by_name = {
+            evaluation["name"]: evaluation for evaluation in finished_row["evaluations"]
+        }
+        assert evals_by_name["resolves_due_dates"]["reason"] == ""
+        assert evals_by_name["assigns_team"]["reason"] == ""
+        assert by_id[str(live_call.id)]["sub_goal_results"] == [
+            {
+                "name": "resolves_due_dates",
+                "passed": None,
+                "verdict": "pending",
+                "subject_kind": "task",
+                "display_name": "resolves_due_dates",
+            }
+        ]
+
+        scenarios_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/",
+            {"rows": "scenarios"},
+        ).json()
+        scenario_row = next(
+            row
+            for row in scenarios_body["scenarios"]
+            if row["scenario_key"] == "due-date-case"
+        )
+        scenario_evals = {
+            evaluation["name"]: evaluation for evaluation in scenario_row["evaluations"]
+        }
+        assert scenario_evals["resolves_due_dates"]["reason"] == ""
+        assert scenario_evals["assigns_team"]["reason"] == ""
+        assert scenario_evals["Tone"]["reason"] == "R" * 500
+
+        detail_body = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+        assert detail_body["sub_goal_results"] == finished_row["sub_goal_results"]
+
+    def test_worker_and_task_evaluation_rows_carry_subject_kind(
+        self, auth_client, test_execution, scenario
+    ):
+        from simulate.views.run_results_v3 import (
+            EvaluationColumnSerializer,
+            EvaluationResultSerializer,
+            ScenarioEvaluationSerializer,
+        )
+
+        call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={
+                "harness_scenario_key": "worker-read-only-case",
+                "harness_trial_index": 1,
+                "hosted_harness_receipt": {
+                    "scenario_key": "worker-read-only-case",
+                    "status": "failed",
+                    "sub_goals": [
+                        {
+                            "name": "read_only",
+                            "held": True,
+                            "reason": "Task stayed read-only.",
+                            "cited_turn": 5,
+                        },
+                        {
+                            "name": "read_only",
+                            "held": False,
+                            "subject": "worker:order_lookup",
+                            "reason": "Worker mutated state.",
+                            "cited_turn": 2,
+                        },
+                    ],
+                },
+            },
+            eval_outputs={
+                "sg-task-read-only": {
+                    "name": "read_only",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                    "reason": "Task stayed read-only.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "sg-worker-read-only": {
+                    "name": "read_only",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "subject": "worker:order_lookup",
+                    "reason": "Worker mutated state.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+            },
+        )
+
+        calls_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+        ).json()
+        columns_by_id = {
+            column["id"]: column for column in calls_body["evaluation_columns"]
+        }
+        assert columns_by_id["sg-worker-read-only"] == {
+            "id": "sg-worker-read-only",
+            "name": "read_only",
+            "kind": "sub_goal",
+            "subject_kind": "worker",
+            "subject": "worker:order_lookup",
+            "worker_id": "order_lookup",
+        }
+        assert columns_by_id["sg-task-read-only"] == {
+            "id": "sg-task-read-only",
+            "name": "read_only",
+            "kind": "sub_goal",
+        }
+        for column in calls_body["evaluation_columns"]:
+            assert EvaluationColumnSerializer(data=column).is_valid()
+
+        row = next(item for item in calls_body["results"] if item["id"] == str(call.id))
+        evals_by_id = {entry["id"]: entry for entry in row["evaluations"]}
+        assert evals_by_id["sg-task-read-only"]["subject_kind"] == "task"
+        assert "subject" not in evals_by_id["sg-task-read-only"]
+        assert "worker_id" not in evals_by_id["sg-task-read-only"]
+        worker_eval = evals_by_id["sg-worker-read-only"]
+        assert worker_eval["subject_kind"] == "worker"
+        assert worker_eval["subject"] == "worker:order_lookup"
+        assert worker_eval["worker_id"] == "order_lookup"
+        assert worker_eval["reason"] == ""
+        for entry in row["evaluations"]:
+            assert EvaluationResultSerializer(data=entry).is_valid()
+
+        scenarios_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/",
+            {"rows": "scenarios"},
+        ).json()
+        scenario_row = next(
+            item
+            for item in scenarios_body["scenarios"]
+            if item["scenario_key"] == "worker-read-only-case"
+        )
+        scenario_evals = {entry["id"]: entry for entry in scenario_row["evaluations"]}
+        assert scenario_evals["sg-task-read-only"]["subject_kind"] == "task"
+        worker_scenario_eval = scenario_evals["sg-worker-read-only"]
+        assert worker_scenario_eval["subject_kind"] == "worker"
+        assert worker_scenario_eval["subject"] == "worker:order_lookup"
+        assert worker_scenario_eval["worker_id"] == "order_lookup"
+        for entry in scenario_row["evaluations"]:
+            assert ScenarioEvaluationSerializer(data=entry).is_valid()
+
+        detail_body = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+        detail_evals = {entry["id"]: entry for entry in detail_body["evaluations"]}
+        worker_detail_eval = detail_evals["sg-worker-read-only"]
+        assert worker_detail_eval["subject_kind"] == "worker"
+        assert worker_detail_eval["subject"] == "worker:order_lookup"
+        assert worker_detail_eval["worker_id"] == "order_lookup"
 
     def test_a_call_reads_cancelled_by_its_outcome_never_by_its_end_reason_text(
         self, test_execution, scenario
@@ -1374,6 +1641,7 @@ class TestRunResultsV3Views:
             {
                 "name": "identity_verified",
                 "passed": True,
+                "verdict": "passed",
                 "subject_kind": "task",
                 "display_name": "identity_verified",
             }
@@ -1709,6 +1977,7 @@ class TestRunResultsV3Views:
             {
                 "name": "noticed",
                 "passed": None,
+                "verdict": "skipped",
                 "result": "not_applicable",
                 "reason": "Not applicable: the caller never asked to cancel in this call.",
                 "subject_kind": "task",
@@ -1894,6 +2163,7 @@ class TestRunResultsV3Views:
             "score": None,
             "passed": None,
             "required": False,
+            "subject_kind": "task",
         }
         assert _scoring(scoring) == {
             "scoring_status": "pending",
@@ -4134,7 +4404,7 @@ class TestRunResultsV3Views:
         test_execution.completed_at = timezone.now()
         test_execution.save(update_fields=["status", "completed_at"])
         cache.set(
-            "simulate:v3:harness-eval-columns:v2:"
+            "simulate:v3:harness-eval-columns:v3:"
             f"{test_execution.id}:{test_execution.completed_at.timestamp()}",
             ([], []),
         )
@@ -4253,12 +4523,14 @@ class TestRunResultsV3Views:
             {
                 "name": "pin_verified",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "pin_verified",
             },
             {
                 "name": "exact_greeting",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "exact_greeting",
             },
@@ -4293,6 +4565,7 @@ class TestRunResultsV3Views:
             {
                 "name": "identity_verified",
                 "passed": True,
+                "verdict": "passed",
                 "subject_kind": "task",
                 "display_name": "identity_verified",
             }
@@ -4366,6 +4639,7 @@ class TestRunResultsV3Views:
             {
                 "name": "pin_verified",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "pin_verified",
             }

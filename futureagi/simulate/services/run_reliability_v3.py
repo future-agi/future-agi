@@ -21,7 +21,7 @@ from django.db.models.lookups import In
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.constants.run_outcome import ScenarioResult
-from simulate.services.run_results_v3 import OUTCOME_LABELS
+from simulate.services.run_results_v3 import OUTCOME_LABELS, truncate_reason
 from simulate.services.run_results_v3_expressions import _json_text
 
 if TYPE_CHECKING:
@@ -77,6 +77,22 @@ def scenario_result(
     if not passed:
         return "failed" if "failed" in outcomes else "not_scored"
     return "passed" if passed == len(outcomes) else "flaky"
+
+
+def majority_passed(trial_outcomes: Sequence[str | None]) -> bool | None:
+    """Whether a scenario passed in most of its trials: True once its passes are a strict
+    majority, False once they can no longer be, None while its undecided trials could
+    still tip it or it has none. A verify gate reads both versions with this rule, so one
+    lucky trial is never a fix and one unlucky trial is never a regression."""
+    total = len(trial_outcomes)
+    if not total:
+        return None
+    need = total // 2 + 1
+    if trial_outcomes.count("passed") >= need:
+        return True
+    if total - trial_outcomes.count("failed") < need:
+        return False
+    return None
 
 
 def cause_trial(trials: Iterable[tuple[str, str | None]]) -> str | None:
@@ -142,6 +158,21 @@ UNSCORED_EVAL_STATUSES = frozenset(
 )
 
 
+def _scenario_eval_reason(
+    entries: list[Mapping[str, Any]], scored: list[Mapping[str, Any]]
+) -> str:
+    for group in (
+        (entry for entry in scored if entry.get("passed") is False),
+        scored,
+        entries,
+    ):
+        for entry in group:
+            reason = truncate_reason(entry.get("reason"))
+            if reason:
+                return reason
+    return ""
+
+
 def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, Any]:
     scored = [entry for entry in entries if _scored_eval(entry)]
     passed = sum(entry.get("passed") is True for entry in scored)
@@ -150,7 +181,19 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         score for entry in scored if (score := _numeric(entry.get("score"))) is not None
     ]
     first = entries[0]
-    return {
+    subject = next(
+        (entry["subject"] for entry in entries if entry.get("subject")), None
+    )
+    worker_id = next(
+        (entry["worker_id"] for entry in entries if entry.get("worker_id")), None
+    )
+    subject_kind = (
+        "worker"
+        if any(entry.get("subject_kind") == "worker" for entry in entries)
+        or worker_id is not None
+        else "task"
+    )
+    result: dict[str, Any] = {
         "id": str(first["id"]),
         "name": first.get("name") or str(first["id"]),
         "type": next((entry["type"] for entry in entries if entry.get("type")), ""),
@@ -163,6 +206,8 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         "status": _aggregate_status(
             [entry.get("status") for entry in entries], bool(scored)
         ),
+        "reason": _scenario_eval_reason(entries, scored),
+        "subject_kind": subject_kind,
         # A tally of the choices picked, for an eval with no pass or fail.
         "values": (
             dict(
@@ -176,6 +221,11 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
             else {}
         ),
     }
+    if subject is not None:
+        result["subject"] = str(subject)
+    if worker_id is not None:
+        result["worker_id"] = str(worker_id)
+    return result
 
 
 def scenario_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
