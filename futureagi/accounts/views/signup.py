@@ -1064,6 +1064,11 @@ def reset_password_confirm(request, uidb64, token):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
+            # Close the sessions' open sockets once this commits.
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user.pk)
+
             # Once the reset commits, this peer signs in to the account again
             # at once: its admission sign-in pair for the email is cleared.
             # Other peers' pairs and every peer budget keep their counts.

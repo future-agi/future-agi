@@ -620,6 +620,8 @@ describe("Epoch WebSocket integration", () => {
     globalThis.WebSocket = FakeSocket;
     FakeSocket.instances = [];
     localStorage.setItem("accessToken", "ws-test-token");
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem("currentUserId", "u1");
   });
 
   afterEach(async () => {
@@ -629,6 +631,7 @@ describe("Epoch WebSocket integration", () => {
     __resetEpochSocketForTests();
     globalThis.WebSocket = originalWebSocket;
     localStorage.clear();
+    sessionStorage.removeItem("currentUserId");
     vi.useRealTimers();
   });
 
