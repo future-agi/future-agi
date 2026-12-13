@@ -1404,13 +1404,17 @@ Exact and semantic response caching is off by default on self-hosted installs
    `semantic:` tier for near-duplicate prompt hits.
 3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env` (and ensure
    the file is mode `0644` in Distributed).
-4. Restart the gateway container: `docker compose up -d` (or
-   `docker compose restart app` in Standalone; `docker compose restart agentcc-gateway`
+4. Recreate or restart the gateway container so the new `AGENTCC_CONFIG_PATH`
+   is loaded: `docker compose up -d` (preferred whenever `.env` changed; or
+   `docker compose restart app` in Standalone / `docker compose restart agentcc-gateway`
    in Distributed).
+5. Enable caching for your organization in **AI Gateway → Providers → Cache**
+   (or **AI Gateway → Settings → Cache**). Gateway caching is opt-in per
+   organization; until an organization enables its cache, requests report
+   `X-Agentcc-Cache: skip_org_disabled`.
 
-Once gateway caching is enabled, individual organizations can control their
-own cache settings in **AI Gateway → Providers → Cache**. Identical
-non-streaming requests then return `X-Agentcc-Cache: hit_exact` with zero
+Once both the gateway runtime cache and your organization's cache are enabled,
+identical non-streaming requests return `X-Agentcc-Cache: hit_exact` with zero
 upstream cost. See the [Response cache section](agentcc-gateway/README.md) in
 the gateway README for all backend, TTL, and semantic similarity options.
 

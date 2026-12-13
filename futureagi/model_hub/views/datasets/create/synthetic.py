@@ -94,10 +94,18 @@ def _knowledge_base_refusal(gm, request, validated_data):
     kb_id = validated_data.get("kb_id")
     if not kb_id:
         return None
+    from model_hub.services.knowledge_base_scope import (
+        knowledge_base_has_indexed_content,
+    )
+
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
     return None
 
 
