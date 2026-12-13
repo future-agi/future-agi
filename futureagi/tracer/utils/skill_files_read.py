@@ -163,7 +163,8 @@ def _without_nested_file_evidence_text(text, depth=0):
     When it reads as a map or a list, what it reads as is walked, and the text
     is written again from what the walk leaves. It stays as stored when the
     walk took nothing out and the text repeats no key. Text that names the
-    namespace and looks like JSON (it starts with ``{``, ``[`` or ``"``) but
+    namespace and looks like JSON (it starts with ``{`` or ``"``, or with a
+    ``[`` that opens an object, a list or text; NUL characters ignored) but
     does not read as a map or a list cannot be shown free of evidence, so it
     comes back as ``""``: a map drops its key, as it drops container text that
     does not decode, and a list keeps the item's place. Other text, such as
@@ -175,9 +176,12 @@ def _without_nested_file_evidence_text(text, depth=0):
         cleaned = _without_nested_file_evidence(decoded, depth=depth)
     elif isinstance(decoded, list):
         cleaned = _without_nested_file_evidence_list(decoded, depth)
-    elif text.lstrip()[:1] in ("{", "[", '"'):
-        return ""
     else:
+        start = text.replace("\x00", "").lstrip()
+        if start[:1] in ("{", '"') or (
+            start[:1] == "[" and start[1:].lstrip()[:1] in ("{", "[", '"')
+        ):
+            return ""
         return text
     if cleaned is decoded and not repeated:
         return text

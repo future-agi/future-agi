@@ -1379,12 +1379,17 @@ UNREAD_TEXT = [
     ESCAPED_DOTTED[:-2],
     json.dumps(json.dumps(EVIDENCE_TEXT)),
     json.dumps(NESTED_NAME + "=" + PATHS[0]),
+    "\x00" + EVIDENCE_TEXT[:-2],
 ]
 
 
 @pytest.mark.parametrize(
     "text",
-    ["a note on files_read", "files_read = []\nfor path in files_read: pass"],
+    [
+        "a note on files_read",
+        "files_read = []\nfor path in files_read: pass",
+        "[INFO] files_read: 3 files",
+    ],
 )
 def test_prose_or_code_that_mentions_the_name_is_served_as_stored(text):
     """Only text that looks like JSON can hold evidence as structure."""
