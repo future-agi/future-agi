@@ -10,7 +10,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models.organization_membership import OrganizationMembership
 from accounts.utils import get_request_organization
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
@@ -88,17 +87,17 @@ def _verified_caller_context(request):
             "missing_organization",
             "Active organization context is required.",
         )
-    membership = OrganizationMembership.no_workspace_objects.filter(
-        organization=org, user=user, deleted=False
-    ).first()
-    return (str(org.id), str(user.id), _pool_role(membership)), None
+    # The same level the other gateway settings read: the active membership's
+    # level, or for an account from before memberships, its organization role.
+    level = user.get_membership_level(org) or 0
+    return (str(org.id), str(user.id), _pool_role(level)), None
 
 
-def _pool_role(membership):
-    """The account-pool role the gateway is told: "owner" or "admin" for an
-    organization Owner or Admin by level, else "member". A workspace role
-    string such as "workspace_admin" is an organization Member."""
-    level = membership.level_or_legacy if membership is not None else 0
+def _pool_role(level):
+    """The account-pool role the gateway is told for an organization level:
+    "owner" or "admin" for an organization Owner or Admin, else "member". A
+    workspace role string such as "workspace_admin" reads as an organization
+    Member (OrganizationMembership.level_or_legacy)."""
     if level >= Level.OWNER:
         return "owner"
     if level >= Level.ADMIN:

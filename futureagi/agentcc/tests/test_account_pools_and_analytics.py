@@ -1275,41 +1275,77 @@ def test_pool_role_follows_the_organization_level(role, level, pool_role):
 
     membership = OrganizationMembership(role=role, level=level)
 
-    assert _pool_role(membership) == pool_role
+    assert _pool_role(membership.level_or_legacy) == pool_role
 
 
-def test_pool_role_without_a_membership_is_member():
+def test_pool_role_without_a_level_is_member():
     from agentcc.views.account_pools import _pool_role
 
-    assert _pool_role(None) == "member"
+    assert _pool_role(0) == "member"
+
+
+def _caller_role(membership, *, organization_role="", legacy_org=False, rows=False):
+    """The role _verified_caller_context sends for a real User whose active
+    membership in the organization is ``membership`` (or none)."""
+    import uuid
+
+    from accounts.models.user import User
+    from agentcc.views.account_pools import _proxy_headers, _verified_caller_context
+
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = User(organization_role=organization_role)
+    if legacy_org:
+        user.organization_id = org.id
+    request = SimpleNamespace(user=user)
+    with (
+        patch(f"{_VIEWS}.get_request_organization", return_value=org),
+        patch.object(User, "get_membership", return_value=membership),
+        patch(
+            "accounts.models.user.OrganizationMembership._base_manager.filter"
+        ) as any_rows,
+    ):
+        any_rows.return_value.exists.return_value = rows
+        caller, err = _verified_caller_context(request)
+
+    assert err is None
+    headers = _proxy_headers(*caller)
+    assert headers["X-User-Role"] == caller[2]
+    assert headers["X-Account-Pool-Role"] == caller[2]
+    return caller[2]
 
 
 def test_caller_context_sends_member_for_an_org_level_workspace_admin():
     from accounts.models.organization_membership import OrganizationMembership
-    from agentcc.views.account_pools import _proxy_headers, _verified_caller_context
 
-    user = SimpleNamespace(
-        id="user-9", is_authenticated=True, organization_role="workspace_admin"
-    )
-    request = SimpleNamespace(user=user)
     membership = OrganizationMembership(role="workspace_admin", level=8)
-    with (
-        patch(
-            f"{_VIEWS}.get_request_organization",
-            return_value=SimpleNamespace(id="org-9"),
-        ),
-        patch(
-            f"{_VIEWS}.OrganizationMembership.no_workspace_objects.filter"
-        ) as members,
-    ):
-        members.return_value.first.return_value = membership
-        caller, err = _verified_caller_context(request)
 
-    assert err is None
-    assert caller == ("org-9", "user-9", "member")
-    headers = _proxy_headers(*caller)
-    assert headers["X-User-Role"] == "member"
-    assert headers["X-Account-Pool-Role"] == "member"
+    assert _caller_role(membership) == "member"
+
+
+def test_caller_context_sends_admin_for_an_organization_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="Admin", level=8)
+
+    assert _caller_role(membership) == "admin"
+
+
+@pytest.mark.parametrize(
+    "organization_role, pool_role",
+    [("Owner", "owner"), ("Admin", "admin"), ("workspace_admin", "member")],
+)
+def test_caller_context_reads_a_legacy_account_role(organization_role, pool_role):
+    """An account from before organization memberships (no membership row,
+    its organization set on the user) keeps its organization role."""
+    role = _caller_role(None, organization_role=organization_role, legacy_org=True)
+
+    assert role == pool_role
+
+
+def test_caller_context_gives_no_legacy_role_with_an_inactive_membership():
+    role = _caller_role(None, organization_role="Owner", legacy_org=True, rows=True)
+
+    assert role == "member"
 
 
 @pytest.mark.parametrize("scope", [None, "", "  "])
