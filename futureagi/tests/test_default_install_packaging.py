@@ -1367,10 +1367,29 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
+        # The listed ports reach Landlock only when outbound access is on.
+        monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
         monkeypatch.setattr(executor, "_PYTHON_NETWORK_AUDIT_GUARD", NO_NETWORK_GUARD)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "connected EACCES EACCES"
+
+
+@pytest.mark.skipif(
+    _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
+)
+def test_fallback_connects_to_no_port_with_outbound_access_off(monkeypatch) -> None:
+    """With outbound access off, Landlock gives a run no port, the listed
+    egress ports included."""
+    with _listening() as allowed, _listening() as internal:
+        ports = [allowed.getsockname()[1], internal.getsockname()[1]]
+        monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
+        executor = _load_executor(monkeypatch)
+        monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", False)
+        monkeypatch.setattr(executor, "_PYTHON_NETWORK_AUDIT_GUARD", NO_NETWORK_GUARD)
+        result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
+    assert result["status"] == "success", result
+    assert result["data"]["reason"] == "EACCES EACCES EACCES"
 
 
 @pytest.mark.parametrize(
