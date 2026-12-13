@@ -47,6 +47,7 @@ from simulate.serializers.harness_job import (
     CONNECTOR_ALIASES,
     SETTLED_PROVIDER_CONNECTORS,
     present_provider_aliases,
+    source_entry,
 )
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
@@ -693,6 +694,9 @@ def apply_agent_version(
     }
     if access.get("installation_id"):
         source["installation_id"] = access["installation_id"]
+    entry = source_entry(stored.get("entry"))
+    if entry:
+        source["entry"] = entry
     if current.get("environment_values"):
         # Plain settings the environment was built with; not part of the agent.
         source["environment_values"] = copy.deepcopy(current["environment_values"])
@@ -1082,6 +1086,29 @@ def _remove(
             secret_set.env[name] = secret_value
     provider_secrets.clear()
     return True
+
+
+def _drop_moved_endpoint_keys(
+    secret_set: CredentialSet,
+    parent_payload: Mapping[str, Any],
+    payload: Mapping[str, Any],
+) -> None:
+    """A chat endpoint's key is kept only for the endpoint it was saved for. A
+    version whose ``config.url`` reaches another endpoint (scheme, host and port)
+    than its parent's, or names none where the parent named one, starts without
+    the parent's; a key given for the version itself is added afterwards."""
+    from simulate.services.agent_definition import (
+        ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
+        same_endpoint,
+    )
+
+    endpoint = config_endpoint(payload)
+    parent_endpoint = config_endpoint(parent_payload)
+    if not (endpoint or parent_endpoint) or same_endpoint(endpoint, parent_endpoint):
+        return
+    for name in ENDPOINT_KEY_ENV_NAMES:
+        secret_set.env.pop(name, None)
 
 
 def _overlay(
@@ -1689,6 +1716,7 @@ def create_agent_version(
         )
         if _remove(secret_set, provider_secrets, remove_names, kept_keys):
             parent_row = None
+        _drop_moved_endpoint_keys(secret_set, base, payload)
         named = set(secret_set.env)
         _overlay(secret_set, provider_secrets, secret_values, secret_files)
         family = voice_family or _family(
@@ -2417,6 +2445,7 @@ def _run_preflight(
     workspace_id: Any = None,
     *,
     scan_required_envs: list[str] | None = None,
+    scan_required_choices: list[list[str]] | None = None,
     allow_unchecked_keys: bool = False,
 ) -> tuple[bool, dict]:
     """Check the source and the credentials; a ``scan`` already made of this source
@@ -2443,6 +2472,7 @@ def _run_preflight(
             analysis,
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
+            scan_required_choices=scan_required_choices,
         )
     )
     (
@@ -3159,6 +3189,13 @@ def _activate_on(
             if reason is not None:
                 return reason
         if _busy(locked):
+            from simulate.services.harness_versioning.first_build import (
+                never_built_failed,
+            )
+            from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+            if never_built_failed(locked):
+                schedule_reconcile(locked.id)
             # Moved by rebuild.retry_deferred_activations once it finishes.
             return "environment_busy"
         quiet = quiet and values_only(runtime, _side_row(locked.agent_version_id))
@@ -4301,7 +4338,7 @@ def check_creation_credentials(
     when they fail."""
     from simulate.services.harness_provider import (
         _connector_credential_readiness,
-        _scan_required_env_names,
+        _scan_required_env_spec,
         scan_parts,
     )
 
@@ -4336,7 +4373,7 @@ def check_creation_credentials(
         **submitted.secret_set.env,
         **submitted.provider_secrets,
     }
-    scan_required_envs = _scan_required_env_names(
+    scan_required_envs, scan_required_choices = _scan_required_env_spec(
         organization, payload, workspace_id=workspace_id
     )
     try:
@@ -4349,6 +4386,7 @@ def check_creation_credentials(
             scan=scan,
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
+            scan_required_choices=scan_required_choices,
             allow_unchecked_keys=True,
         )
     except Exception as exc:  # noqa: BLE001 - its text may carry a value
@@ -4373,6 +4411,7 @@ def check_creation_credentials(
         scan.get("nullable_api_keys") or (),
         values=submitted_values,
         scan_required_envs=scan_required_envs,
+        scan_required_choices=scan_required_choices,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
@@ -4385,12 +4424,13 @@ def check_creation_credentials(
         }
         - met_by_config
     )
+    model_choices = [
+        [name for option in choice.get("options") or () for name in option]
+        for choice in readiness["report"].get("credential_choices") or ()
+        if choice.get("id") == "model_provider"
+    ]
     choices = user_env_choices(
-        [
-            [name for option in choice.get("options") or () for name in option]
-            for choice in readiness["report"].get("credential_choices") or ()
-            if choice.get("id") == "model_provider"
-        ],
+        [names for names in model_choices if not set(names) & set(required)],
         required,
     )
     return CreationCheck(
@@ -5591,8 +5631,8 @@ def reused_credentials_differ(
             provider_stored = _row_values(_own_provider_row(version_id))
         except Exception:  # noqa: BLE001 - nothing of a value may reach logs
             provider_stored = {}
-        for alias, stored_val in provider_stored.items():
-            resolved_secrets.setdefault(alias, stored_val)
+        for alias, provider_val in provider_stored.items():
+            resolved_secrets.setdefault(alias, provider_val)
 
     differs = False
     for alias, submitted_val in submitted_map.items():
@@ -5895,6 +5935,9 @@ def ensure_environment_agent(
             agent_type=_connector_agent_type(connector),
             **_definition_columns(payload),
         )
+    entry = source_entry((payload.get("source") or {}).get("entry")) or source_entry(
+        metadata.get("agent_entry")
+    )
     version = create_agent_version(
         definition,
         parent=None,
@@ -5906,6 +5949,7 @@ def ensure_environment_agent(
         agent_payload={
             **legacy_agent_payload(payload),
             "definition_owner": "environment",
+            **({"entry": entry} if entry else {}),
         },
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),

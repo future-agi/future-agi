@@ -9,6 +9,11 @@ import {
   MenuItem,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { EnterpriseMark } from "src/components/capability-gate";
+import {
+  CAPABILITY,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
 import InheritedBadge from "../components/InheritedBadge";
 import Chip from "@mui/material/Chip";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -928,6 +933,7 @@ const GuardrailConfigTab = ({
   const [editingCheck, setEditingCheck] = useState(null);
   const [editingMeta, setEditingMeta] = useState(null);
   const [pendingOff, setPendingOff] = useState(null);
+  const protectDenied = useOptionalFeatureDenied(CAPABILITY.PROTECT);
 
   const config = normalizeGuardrails(guardrails || {});
   const checks = config.checks || {};
@@ -1173,6 +1179,9 @@ const GuardrailConfigTab = ({
     const summary = meta?.provider ? getProviderSummary(check, meta) : null;
     const canEnable =
       !meta?.provider || enabled || partnerConfigured(meta, check);
+    const isProtectLocked =
+      protectDenied &&
+      (name === "futureagi-eval" || meta?.provider === "futureagi");
 
     return (
       <Section
@@ -1206,7 +1215,10 @@ const GuardrailConfigTab = ({
               />
             )}
             <Stack>
-              <Typography variant="subtitle2">{label}</Typography>
+              <Stack direction="row" alignItems="center" spacing={0.75}>
+                <Typography variant="subtitle2">{label}</Typography>
+                {isProtectLocked && <EnterpriseMark />}
+              </Stack>
               {hasMeta && meta.description && (
                 <Typography variant="caption" color="text.secondary">
                   {meta.description}
@@ -1231,13 +1243,14 @@ const GuardrailConfigTab = ({
             <Switch
               size="small"
               checked={enabled}
-              disabled={!canEnable}
+              disabled={!canEnable || (isProtectLocked && !enabled)}
               inputProps={{ "aria-label": `Turn ${label} on or off` }}
               onChange={(e) => handleToggleCheck(name, e.target.checked, meta)}
             />
             <IconButton
               size="small"
               aria-label={`Configure ${label}`}
+              disabled={isProtectLocked}
               onClick={() => handleEdit(name, meta)}
             >
               <Iconify icon="solar:pen-linear" width={20} />

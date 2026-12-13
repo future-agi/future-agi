@@ -194,7 +194,9 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		provider, _, err = h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, rc.Request.Model)
 		if err != nil {
 			var apiErr *models.APIError
-			if (errors.As(err, &apiErr) && apiErr.Status >= http.StatusInternalServerError) || len(rc.CallerFallbacks) > 0 {
+			// Fall back on 5xx org-provider build failures (e.g. unresolvable host)
+			// while keeping 403 SSRF refusals strictly blocked.
+			if errors.As(err, &apiErr) && apiErr.Status >= http.StatusInternalServerError {
 				origModel := rc.Request.Model
 				for _, fbModel := range h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, origModel, origModel)) {
 					excluded := make(map[string]bool)

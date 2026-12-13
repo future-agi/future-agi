@@ -37,6 +37,15 @@ from tfc.settings.skill_load_via import (
 
 configure_structlog()
 
+
+def _env_int(name: str, default: int) -> int:
+    """Parse an integer environment variable, treating empty/blank values as unset."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw)
+
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -505,7 +514,7 @@ _direct_host = os.getenv("PG_DIRECT_HOST")
 if _direct_host:
     # Defensive: malformed env var should not crash Django at import time.
     try:
-        _lock_timeout_ms = int(os.getenv("PG_MIGRATION_LOCK_TIMEOUT_MS", "20000"))
+        _lock_timeout_ms = _env_int("PG_MIGRATION_LOCK_TIMEOUT_MS", 20000)
     except (TypeError, ValueError):
         _lock_timeout_ms = 20000
     DATABASES["default_direct"] = _pg_config(
@@ -547,15 +556,15 @@ CLICKHOUSE = {
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
     "CH_DUAL_WRITE": os.getenv("CH_DUAL_WRITE", "false").lower()
     in ("true", "1", "yes"),
-    "CH_BATCH_SIZE": int(os.getenv("CH_BATCH_SIZE", "1000")),
-    "CH_FLUSH_INTERVAL_SECONDS": int(os.getenv("CH_FLUSH_INTERVAL_SECONDS", "5")),
-    "CH_MAX_RETRIES": int(os.getenv("CH_MAX_RETRIES", "3")),
-    "CH_RETRY_DELAY_SECONDS": int(os.getenv("CH_RETRY_DELAY_SECONDS", "1")),
+    "CH_BATCH_SIZE": _env_int("CH_BATCH_SIZE", 1000),
+    "CH_FLUSH_INTERVAL_SECONDS": _env_int("CH_FLUSH_INTERVAL_SECONDS", 5),
+    "CH_MAX_RETRIES": _env_int("CH_MAX_RETRIES", 3),
+    "CH_RETRY_DELAY_SECONDS": _env_int("CH_RETRY_DELAY_SECONDS", 1),
     # Connection pool settings
-    "CH_POOL_SIZE": int(os.getenv("CH_POOL_SIZE", "10")),
-    "CH_CONNECT_TIMEOUT": int(os.getenv("CH_CONNECT_TIMEOUT", "10")),
-    "CH_SEND_TIMEOUT": int(os.getenv("CH_SEND_TIMEOUT", "300")),
-    "CH_RECEIVE_TIMEOUT": int(os.getenv("CH_RECEIVE_TIMEOUT", "300")),
+    "CH_POOL_SIZE": _env_int("CH_POOL_SIZE", 10),
+    "CH_CONNECT_TIMEOUT": _env_int("CH_CONNECT_TIMEOUT", 10),
+    "CH_SEND_TIMEOUT": _env_int("CH_SEND_TIMEOUT", 300),
+    "CH_RECEIVE_TIMEOUT": _env_int("CH_RECEIVE_TIMEOUT", 300),
     # Dedicated SOS/read-replica profiles may lock readonly=1 and every
     # resource ceiling server-side. Such profiles reject per-query setting
     # overrides, so the client must transmit none.
@@ -1213,8 +1222,8 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
     for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
     if value.strip()
 )
-ERROR_FEED_OMEGA_DELAY_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_DELAY_SECONDS", "60"))
-ERROR_FEED_OMEGA_LEASE_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_LEASE_SECONDS", "120"))
+ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
+ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
     os.getenv("ERROR_FEED_OMEGA_PROJECT_CONCURRENCY", "2")
 )
@@ -1270,7 +1279,7 @@ ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
-HARNESS_MAX_ARTIFACT_BYTES = int(os.getenv("HARNESS_MAX_ARTIFACT_BYTES", "1073741824"))
+HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 1073741824)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
 ALK_HARNESS_SANDBOX_TOKEN = os.getenv("ALK_HARNESS_SANDBOX_TOKEN", "")
@@ -1376,7 +1385,7 @@ ALK_HOSTED_SANDBOX_TTL_SECONDS = _HOSTED_LIFETIMES.sandbox_ttl_seconds
 # Conversational sandboxes are replaceable warm caches. Their persistent ADK session and
 # workspace checkpoint survive deletion; this is the idle window after the user's latest
 # message before a post-run chat sandbox is reclaimed, and only trades cost against latency.
-ALK_HOSTED_CHAT_TTL_SECONDS = int(os.getenv("ALK_HOSTED_CHAT_TTL_SECONDS", "1800"))
+ALK_HOSTED_CHAT_TTL_SECONDS = _env_int("ALK_HOSTED_CHAT_TTL_SECONDS", 1800)
 # Off sends a fresh build through the staged authoring pipeline instead of the builder session.
 ALK_HOSTED_BUILDER_SESSION = os.getenv(
     "ALK_HOSTED_BUILDER_SESSION", "true"
@@ -1427,10 +1436,10 @@ ALK_E2B_DESKTOP_TEMPLATE_BUILD_ID = os.getenv("ALK_E2B_DESKTOP_TEMPLATE_BUILD_ID
 # E2B allocates resources at template-build time. Admission fails closed when a request exceeds
 # the configured template profile. The continuous-runtime limit is plan-specific and therefore
 # has no implicit default; deployment must set it explicitly before selecting E2B.
-ALK_E2B_TEMPLATE_CPU_UNITS = int(os.getenv("ALK_E2B_TEMPLATE_CPU_UNITS", "4"))
-ALK_E2B_TEMPLATE_MEMORY_MB = int(os.getenv("ALK_E2B_TEMPLATE_MEMORY_MB", "8192"))
-ALK_E2B_TEMPLATE_DISK_GB = int(os.getenv("ALK_E2B_TEMPLATE_DISK_GB", "10"))
-ALK_E2B_MAX_TTL_SECONDS = int(os.getenv("ALK_E2B_MAX_TTL_SECONDS", "0"))
+ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
+ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
+ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
+ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -1445,24 +1454,24 @@ AGENT_FIX_ENGINE_COMMAND = os.getenv(
 # Fixes running at once, on the platform and in one organization; the rest wait as queued. Size
 # these for sandboxes and models: a fix holds about 4 sandboxes at its peak (the engine and one
 # for each check run side by side). Two claims can race past a cap by a few fixes.
-AGENT_FIX_MAX_RUNNING = int(os.getenv("AGENT_FIX_MAX_RUNNING", "10"))
-AGENT_FIX_MAX_RUNNING_PER_ORG = int(os.getenv("AGENT_FIX_MAX_RUNNING_PER_ORG", "3"))
+AGENT_FIX_MAX_RUNNING = _env_int("AGENT_FIX_MAX_RUNNING", 10)
+AGENT_FIX_MAX_RUNNING_PER_ORG = _env_int("AGENT_FIX_MAX_RUNNING_PER_ORG", 3)
 # Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
-AGENT_FIX_MAX_QUEUED_PER_ORG = int(os.getenv("AGENT_FIX_MAX_QUEUED_PER_ORG", "10"))
-AGENT_FIX_MONTHLY_RUNS_PER_ORG = int(os.getenv("AGENT_FIX_MONTHLY_RUNS_PER_ORG", "-1"))
+AGENT_FIX_MAX_QUEUED_PER_ORG = _env_int("AGENT_FIX_MAX_QUEUED_PER_ORG", 10)
+AGENT_FIX_MONTHLY_RUNS_PER_ORG = _env_int("AGENT_FIX_MONTHLY_RUNS_PER_ORG", -1)
 AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
     os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
 )
-AGENT_FIX_START_RATE_PER_HOUR = int(os.getenv("AGENT_FIX_START_RATE_PER_HOUR", "30"))
+AGENT_FIX_START_RATE_PER_HOUR = _env_int("AGENT_FIX_START_RATE_PER_HOUR", 30)
 # Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
 # times out in queue). When positive, a fix whose time limit plus
 # AGENT_FIX_TOKEN_GRACE_SECONDS is longer waits that long instead.
-AGENT_FIX_MAX_QUEUED_SECONDS = int(os.getenv("AGENT_FIX_MAX_QUEUED_SECONDS", "0"))
+AGENT_FIX_MAX_QUEUED_SECONDS = _env_int("AGENT_FIX_MAX_QUEUED_SECONDS", 0)
 # Sandboxes one fix may use in all; an engine that dies is started again after a pause.
-AGENT_FIX_MAX_SANDBOX_ATTEMPTS = int(os.getenv("AGENT_FIX_MAX_SANDBOX_ATTEMPTS", "3"))
+AGENT_FIX_MAX_SANDBOX_ATTEMPTS = _env_int("AGENT_FIX_MAX_SANDBOX_ATTEMPTS", 3)
 # Conversations a fix's check run holds at once. Every run of a fix asks for the same, so
 # its arms stay comparable.
-AGENT_FIX_CHECK_RUN_PARALLELISM = int(os.getenv("AGENT_FIX_CHECK_RUN_PARALLELISM", "6"))
+AGENT_FIX_CHECK_RUN_PARALLELISM = _env_int("AGENT_FIX_CHECK_RUN_PARALLELISM", 6)
 # Pack multiple Epoch check-run repeats (trials=N) into one sandbox to cut peak E2B
 # sandboxes per Epoch. Canonical values: "" / "off" (default, unpacked), "candidate", "all".
 AGENT_FIX_PACK_REPEATS_MODES = frozenset({"off", "candidate", "all"})
@@ -1494,10 +1503,10 @@ AGENT_FIX_WORST_CASE_USD_PER_EVAL = os.getenv(
 )
 # Failing cases a fix needs at launch. A third are held back, and a fix proven only on the
 # cases it was made on can pass by chance, so this leaves the 4 that verifying it takes.
-AGENT_FIX_MIN_FAILING_CASES = int(os.getenv("AGENT_FIX_MIN_FAILING_CASES", "12"))
+AGENT_FIX_MIN_FAILING_CASES = _env_int("AGENT_FIX_MIN_FAILING_CASES", 12)
 # Scenarios an environment's suite may hold from Error Feed issues: each one guards every
 # later epoch there, so Run Epoch from an issue asks for older ones to go first.
-AGENT_FIX_ISSUE_SCENARIOS_MAX = int(os.getenv("AGENT_FIX_ISSUE_SCENARIOS_MAX", "36"))
+AGENT_FIX_ISSUE_SCENARIOS_MAX = _env_int("AGENT_FIX_ISSUE_SCENARIOS_MAX", 36)
 # Models the engine may call through its fix's API; Future AGI pays for them. The list holds
 # the engine's planner, coder and reviewer, and the backups its profile moves to when one
 # loses a call.
@@ -1507,7 +1516,7 @@ AGENT_FIX_ENGINE_MODELS = os.getenv(
     "openai/gpt-6-luna,anthropic/claude-sonnet-5.5",
 ).split(",")
 # How long past the fix's deadline its token still works, for the final report.
-AGENT_FIX_TOKEN_GRACE_SECONDS = int(os.getenv("AGENT_FIX_TOKEN_GRACE_SECONDS", "600"))
+AGENT_FIX_TOKEN_GRACE_SECONDS = _env_int("AGENT_FIX_TOKEN_GRACE_SECONDS", 600)
 # How long one of the engine's model calls may take at the gateway.
 AGENT_FIX_MODEL_TIMEOUT_SECONDS = int(
     os.getenv("AGENT_FIX_MODEL_TIMEOUT_SECONDS", "900")
@@ -1516,7 +1525,7 @@ AGENT_FIX_MODEL_TIMEOUT_SECONDS = int(
 AGENT_FIX_MAX_TREE_BYTES = int(
     os.getenv("AGENT_FIX_MAX_TREE_BYTES", str(128 * 1024 * 1024))
 )
-AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
+AGENT_FIX_MAX_TREE_FILES = _env_int("AGENT_FIX_MAX_TREE_FILES", 20000)
 # The tar.gz an outside attempt uploads, before it is read: half the unpacked limit.
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
@@ -1553,7 +1562,7 @@ HARNESS_PARALLELISM_ENABLED = os.getenv("HARNESS_PARALLELISM_ENABLED", "").lower
     "true",
     "yes",
 )
-HARNESS_MAX_WORLD_SLOTS = int(os.getenv("HARNESS_MAX_WORLD_SLOTS", "8"))
+HARNESS_MAX_WORLD_SLOTS = _env_int("HARNESS_MAX_WORLD_SLOTS", 8)
 # Environment versioning: decides whether an environment without versions starts getting
 # them, and gates their UI. An environment that has versions always records new ones, and
 # readers decide by data (pins present or not), never by this flag.
@@ -1850,7 +1859,7 @@ HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
     "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
-ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
+ALK_HOSTED_READING_TIMEOUT = _env_int("ALK_HOSTED_READING_TIMEOUT", 2400)
 
 
 def _reading_call_limit() -> int:
@@ -1885,7 +1894,7 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 # Fallback concurrency when a LiveKit agent's credentials don't specify one.
 # Kept low by default to protect LiveKit quota; override per-agent via the
 # agent-definition API or globally via this env var.
-DEFAULT_LIVEKIT_MAX_CONCURRENCY = int(os.getenv("DEFAULT_LIVEKIT_MAX_CONCURRENCY", "2"))
+DEFAULT_LIVEKIT_MAX_CONCURRENCY = _env_int("DEFAULT_LIVEKIT_MAX_CONCURRENCY", 2)
 # Off: a voice key saved before version bindings existed (no provider/version stamp)
 # keeps working on a same-destination Save and Version Sync as it does today; it is
 # never stamped as a binding. A change of destination (provider, assistant, LiveKit
@@ -2102,7 +2111,7 @@ def _saml_setting(name: str, default: int, *, maximum: int | None = None) -> int
     from django.core.exceptions import ImproperlyConfigured
 
     try:
-        value = int(os.getenv(name, str(default)))
+        value = _env_int(name, default)
     except ValueError as exc:
         raise ImproperlyConfigured(f"{name} must be an integer") from exc
     if value < 1 or (maximum is not None and value > maximum):
@@ -2478,7 +2487,7 @@ PROPERTY_CATALOG_CH_HOST = os.getenv(
     "PROPERTY_CATALOG_CH_HOST",
     CLICKHOUSE_V2.get("CH25_HOST") or CLICKHOUSE.get("CH_HOST") or "localhost",
 ).strip()
-PROPERTY_CATALOG_CH_PORT = int(os.getenv("PROPERTY_CATALOG_CH_PORT", "9000"))
+PROPERTY_CATALOG_CH_PORT = _env_int("PROPERTY_CATALOG_CH_PORT", 9000)
 PROPERTY_CATALOG_CH_USER = os.getenv(
     "PROPERTY_CATALOG_CH_USER", "observed_catalog_reader"
 ).strip()

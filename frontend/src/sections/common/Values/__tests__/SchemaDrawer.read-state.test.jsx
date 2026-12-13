@@ -20,6 +20,8 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/axios", () => ({ default: { put: putSchema } }));
 vi.mock("src/api/contracts/api-surface", () => ({
   apiPath: (_, { dataset_id }) => `/model-hub/datasets/${dataset_id}/schema/`,
+  uncontractedApiPath: (_, { dataset_id }) =>
+    `/model-hub/datasets/${dataset_id}/schema/`,
 }));
 vi.mock("src/api/develop/develop-detail", async () => {
   const { useQuery } = await import("@tanstack/react-query");

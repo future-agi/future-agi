@@ -199,6 +199,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
 
         setInitialData({
           orgName: orgDetails.org_name,
+          isNew: Boolean(orgDetails.is_new),
           members: prefilledMembers,
         });
       } catch (error) {
@@ -207,6 +208,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
         });
         setInitialData({
           orgName: "",
+          isNew: true,
           members: placeholderMembers(seedPlaceholderMember),
         });
       } finally {
@@ -369,14 +371,17 @@ const SetupOrganization = ({ getStarted = false }) => {
     }
   }, [initialData, orgForm]);
 
-  // OME-1777: When an owner with an already-completed profile lands on bare
-  // /auth/jwt/setup-org (no explicit ?step=) with an unfinished/blank org name,
-  // route them directly to step 2 (the organization name step) instead of step 0.
+  // When an owner with a completed profile lands on bare /auth/jwt/setup-org
+  // (no explicit ?step=) before confirming the organization name (either blank
+  // or still carrying the default email-domain name with is_new=true), route
+  // directly to step 2 with the current name pre-filled.
   useEffect(() => {
     if (getStarted || !isOwner) return;
     if (searchParams.has("step")) return;
     if (!userOnboardingData?.completed) return;
-    if (!initialData || String(initialData.orgName || "").trim() !== "") return;
+    const orgNameBlank =
+      !initialData || String(initialData.orgName || "").trim() === "";
+    if (!initialData || (!initialData.isNew && !orgNameBlank)) return;
     setActiveStep(2);
   }, [
     getStarted,

@@ -69,19 +69,21 @@ def _test_execution_model():
 
 
 def agent_prompt_optimiser_workflow_running(run_id: str) -> bool:
-    from tfc.temporal.agent_prompt_optimiser.client import (
-        agent_prompt_optimiser_workflow_running as _check,
-    )
+    import tfc.temporal.agent_prompt_optimiser.client as client_module
 
-    return _check(run_id)
+    _check = getattr(client_module, "agent_prompt_optimiser_workflow_running", None)
+    if _check is None:
+        return False
+    return bool(_check(run_id))
 
 
 def test_execution_workflow_running(test_execution_id: str) -> bool:
-    from simulate.temporal.client import (
-        test_execution_workflow_running as _check,
-    )
+    import simulate.temporal.client as client_module
 
-    return _check(test_execution_id)
+    _check = getattr(client_module, "test_execution_workflow_running", None)
+    if _check is None:
+        return False
+    return bool(_check(test_execution_id))
 
 
 def sweep_stranded_prompt_optimiser_runs(

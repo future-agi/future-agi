@@ -5,11 +5,13 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-const STRATEGY_LABELS = {
+export const STRATEGY_LABELS = {
   cache_sticky_balanced: "Cache-sticky balanced",
   least_utilized: "Least utilized",
   round_robin: "Round robin",
   priority_fallback: "Priority failover",
+  prefix_sticky: "Prefix sticky",
+  oauth_first_api_fallback: "OAuth first, API fallback",
 };
 
 function Fact({ label, value, testId }) {

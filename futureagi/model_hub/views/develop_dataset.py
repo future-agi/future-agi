@@ -320,7 +320,11 @@ from model_hub.views.utils.utils import (
     validate_file_url,
 )
 from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    APICallStatusChoices,
+    APICallTypeChoices,
+)
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
@@ -3518,11 +3522,10 @@ class GetDatasetTableView(APIView):
                     if task_error and task_error not in error_messages:
                         error_messages.append(task_error)
                 else:
-                    response_data["synthetic_dataset_percentage"] = (
-                        task_manager.get_progress(
-                            dataset_id=str(dataset.id), request_uuid=None
-                        )
+                    synthetic_progress = task_manager.get_progress(
+                        dataset_id=str(dataset.id), request_uuid=None
                     )
+                    response_data["synthetic_dataset_percentage"] = synthetic_progress
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
                         op="get", dataset_id=str(dataset.id)
@@ -3550,7 +3553,7 @@ class GetDatasetTableView(APIView):
                             or dataset_config.get("synthetic_generation_error")
                             or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
                         )
-                    elif synthetic_progress == 100 or synthetic_progress == 100.0:
+                    elif response_data["synthetic_dataset_percentage"] in (100, 100.0):
                         response_data["synthetic_dataset_status"] = "completed"
                         response_data["synthetic_dataset_error"] = None
                     else:
@@ -8962,17 +8965,16 @@ class EditAndRunUserEvalView(APIView):
                 # The knowledge base is checked before the template copy and
                 # swap below, so a refusal writes nothing.
                 new_kb_id = request_data.get("kb_id")
-                kb_organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    new_kb_id
-                    and str(new_kb_id) != str(eval_metric.kb_id or "")
-                    and not KnowledgeBaseFile.no_workspace_objects.filter(
-                        id=new_kb_id, organization=kb_organization
-                    ).exists()
-                ):
-                    raise ValueError("Knowledge base not found")
+                if new_kb_id and str(new_kb_id) != str(eval_metric.kb_id or ""):
+                    from model_hub.utils.eval_knowledge_base import (
+                        resolve_eval_knowledge_base,
+                    )
+
+                    resolve_eval_knowledge_base(
+                        new_kb_id,
+                        organization=getattr(request, "organization", None),
+                        workspace=getattr(request, "workspace", None),
+                    )
 
                 if save_as_template:
                     template = eval_metric.template
@@ -9744,7 +9746,9 @@ class PreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
                 protect_flash=protect_flash,
@@ -16139,7 +16143,9 @@ class ComparePreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
             )

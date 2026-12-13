@@ -1529,6 +1529,40 @@ def test_held_out_start_expired_key_returns_409(signed_in_client, user, lock):
     assert resp.json()["error"] == "run_key_revoked"
 
 
+def test_held_out_start_cancelled_run_returns_409(signed_in_client, user, lock):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="cancelled-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        state="cancelled",
+        api_key=key,
+    )
+    resp = signed_in_client.post(
+        _ui_url(env.id, "held-out/"),
+        data=json.dumps(
+            {
+                "checkpoint": "ckpt-1",
+                "trains": "model",
+                "trials": 1,
+                "run_ref": f"tr_{tr.id}",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-1",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"] == "run_cancelled"
+
+
 def test_release_target_workspace_isolation_within_same_org(
     signed_in_client, user, workspace, settings, monkeypatch
 ):

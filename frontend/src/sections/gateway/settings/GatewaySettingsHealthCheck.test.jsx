@@ -103,6 +103,12 @@ beforeEach(() => {
         },
       }),
     ),
+    http.get("*/agentcc/managed-models/", () =>
+      HttpResponse.json({ available: false }),
+    ),
+    http.get("*/api/deployment-info/", () =>
+      HttpResponse.json({ deployment_mode: "oss" }),
+    ),
     http.post(
       "*/agentcc/gateways/default/health_check/",
       async ({ request }) => {

@@ -131,6 +131,9 @@ def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch):
 
 
 def test_deployment_detection(monkeypatch):
+    # CI runners set these; they would turn every result below into "ci".
+    for name in ("CI", "GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI", "JENKINS_URL"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FUTURE_AGI_DEPLOYMENT_TYPE", "custom")
     assert detect_deployment_type() == "custom"
 

@@ -304,6 +304,13 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
 {{- end -}}
 {{- end -}}
+{{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
+{{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY (required when CLOUD_DEPLOYMENT=%s); add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret $gwCloudVal) -}}
+{{- end -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

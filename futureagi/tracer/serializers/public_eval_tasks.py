@@ -26,7 +26,9 @@ class PublicEvalTaskListQuerySerializer(StrictInputSerializer):
 
 
 class PublicEvalTaskSamplingAttributeSerializer(serializers.Serializer):
-    source = serializers.CharField(help_text="span, resource or metadata.")
+    source = serializers.CharField(  # type: ignore[assignment]  # shadows Field.source
+        help_text="span, resource or metadata."
+    )
     key = serializers.CharField(help_text="The attribute key.")
 
 
@@ -96,7 +98,7 @@ class PublicEvalTaskSerializer(serializers.Serializer):
 
 
 class PublicEvalTaskListResponseSerializer(serializers.Serializer):
-    data = PublicEvalTaskSerializer(many=True)
+    data = PublicEvalTaskSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
     next_cursor = serializers.CharField(allow_null=True)
     has_more = serializers.BooleanField()
 

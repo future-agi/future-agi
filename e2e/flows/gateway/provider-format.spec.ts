@@ -68,30 +68,45 @@ test(
     });
     await page.goto(PROVIDERS_ROUTE);
     const dialog = page.getByRole("dialog");
-    const format = dialog.getByRole("combobox", { name: /^API Format/ });
+    const format = dialog.getByRole("combobox", { name: /^API format/ });
+    const openAdvanced = async () => {
+      const toggle = dialog.getByRole("button", {
+        name: "Advanced connection settings",
+      });
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+        await toggle.click();
+      }
+    };
 
-    for (const [label, name] of [
-      ["Anthropic", "anthropic"],
-      ["Google (Gemini)", "google"],
-      ["Azure OpenAI", "azure"],
+    for (const [label, name, formatLabel] of [
+      ["Anthropic", "anthropic", "Anthropic"],
+      ["Google (Gemini)", "google", "Google"],
+      ["Azure OpenAI", "azure", "Azure"],
     ]) {
       await test.step(
         `save and reopen ${name}`,
         async () => {
           const model = `e2e-format-${name}-${suffix}`;
           await page
-            .getByRole("button", { name: "Add Provider", exact: true })
+            .getByRole("button", { name: "Add provider key", exact: true })
+            .first()
             .click();
           await pick(
             page,
             dialog.getByRole("combobox", { name: /^Provider/ }),
             label,
           );
-          await expect(format).toHaveText(name, { timeout: UI_READY });
-          await expect(format).toBeDisabled({ timeout: UI_READY });
+          await openAdvanced();
+          await expect(format).toHaveText(formatLabel, { timeout: UI_READY });
+          // Only single-format presets (Azure) lock API format; Anthropic and Google offer compatible alternatives.
+          if (name === "azure") {
+            await expect(format).toBeDisabled({ timeout: UI_READY });
+          } else {
+            await expect(format).toBeEnabled({ timeout: UI_READY });
+          }
           await dialog.getByLabel(/^Base URL/).fill(SYNTHETIC_UPSTREAM);
           await dialog
-            .getByLabel(/^API Key/)
+            .getByLabel(/^API key/)
             .fill(`synthetic-format-${suffix}`);
           // Free-solo model input is also available after a failed native listing.
           const models = dialog.getByPlaceholder(
@@ -100,7 +115,7 @@ test(
           await models.fill(model);
           await models.press("Enter");
           const save = dialog.getByRole("button", {
-            name: "Add Provider",
+            name: "Add provider",
             exact: true,
           });
           await expect(save).toBeEnabled({ timeout: UI_READY });
@@ -126,13 +141,11 @@ test(
             contentType: "application/json",
           });
 
-          const card = page
-            .locator("div")
-            .filter({ hasText: model })
-            .filter({ has: page.getByTitle("Edit provider") })
-            .last();
-          await card.getByTitle("Edit provider").click();
-          await expect(format).toHaveText(name, { timeout: UI_READY });
+          await page
+            .getByRole("button", { name: `Edit provider ${name}`, exact: true })
+            .click();
+          await openAdvanced();
+          await expect(format).toHaveText(formatLabel, { timeout: UI_READY });
           await dialog
             .getByRole("button", { name: "Cancel", exact: true })
             .click();
@@ -142,12 +155,14 @@ test(
     }
 
     await page
-      .getByRole("button", { name: "Add Provider", exact: true })
+      .getByRole("button", { name: "Add provider key", exact: true })
+      .first()
       .click();
+    await openAdvanced();
     for (const [label, expected] of [
-      ["Anthropic", "anthropic"],
-      ["OpenAI", "openai"],
-      ["Custom / Self-hosted", "openai"],
+      ["Anthropic", "Anthropic"],
+      ["OpenAI", "OpenAI"],
+      ["Custom / Self-hosted", "OpenAI"],
     ]) {
       await pick(
         page,
@@ -158,12 +173,12 @@ test(
     }
     await format.click();
     await expect(page.getByRole("option")).toHaveText(
-      ["openai", "anthropic", "google"],
+      ["OpenAI", "Anthropic", "Google"],
       { timeout: UI_READY },
     );
-    await page.getByRole("option", { name: "anthropic", exact: true }).click();
+    await page.getByRole("option", { name: "Anthropic", exact: true }).click();
     await expect(page.getByRole("listbox")).toBeHidden({ timeout: UI_READY });
-    await expect(format).toHaveText("anthropic", { timeout: UI_READY });
+    await expect(format).toHaveText("Anthropic", { timeout: UI_READY });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   },
 );

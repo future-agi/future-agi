@@ -95,7 +95,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return err
 		}
 
-		chunk, prefixes, err := waitForManagedStreamStart(beginCtx, candidateChunks, candidateErrCh, credentialType(rc) == models.CredentialManaged)
+		startTimeoutCtx, startTimeoutCancel, _ := h.withModelAttemptTimeout(beginCtx, rc, orgCfg, rc.Request.Model)
+		defer startTimeoutCancel()
+		chunk, prefixes, err := waitForManagedStreamStart(startTimeoutCtx, candidateChunks, candidateErrCh, credentialType(rc) == models.CredentialManaged)
+		err = wrapAttemptTimeout(beginCtx, startTimeoutCtx, err)
 		stampProvider(err, providerID)
 		var usage *models.Usage
 		if chunk != nil {
@@ -140,6 +143,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		chunks = candidateChunks
 		errCh = candidateErrCh
 		firstChunk = chunk
+		if chunk != nil && chunk.Model != "" {
+			rc.ResolvedModel = chunk.Model
+		}
 		streamPrefixes = prefixes
 		return nil
 	}

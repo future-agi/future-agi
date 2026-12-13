@@ -394,7 +394,10 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			if of != nil {
 				started = time.Now()
 			}
-			resp, err := h.callChat(ctx, rc, p, providerID, kind, hops.lastErr)
+			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, model)
+			defer attemptCancel()
+			resp, err := h.callChat(attemptCtx, rc, p, providerID, kind, hops.lastErr)
+			err = wrapAttemptTimeout(ctx, attemptCtx, err)
 			hops.lastErr = err
 			if of != nil {
 				of.record(ctx, targetID, started, err)

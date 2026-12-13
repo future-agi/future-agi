@@ -79,6 +79,22 @@ def scenario_result(
     return "passed" if passed == len(outcomes) else "flaky"
 
 
+def majority_passed(trial_outcomes: Sequence[str | None]) -> bool | None:
+    """Whether a scenario passed in most of its trials: True once its passes are a strict
+    majority, False once they can no longer be, None while its undecided trials could
+    still tip it or it has none. A verify gate reads both versions with this rule, so one
+    lucky trial is never a fix and one unlucky trial is never a regression."""
+    total = len(trial_outcomes)
+    if not total:
+        return None
+    need = total // 2 + 1
+    if trial_outcomes.count("passed") >= need:
+        return True
+    if total - trial_outcomes.count("failed") < need:
+        return False
+    return None
+
+
 def cause_trial(trials: Iterable[tuple[str, str | None]]) -> str | None:
     """The ``(call_id, outcome)`` trial, in trial order, a scenario's cause is read
     from: its first failed trial, else its first that did not pass."""
@@ -549,11 +565,17 @@ def build_reliability(
     results = scenario_counts(row["verdict"] for row in rows)
     flaky = results["scenarios_flaky"]
     conclusive = [row for row in rows if row["evaluated"]]
-    # pass^k needs one k shared by every scenario; at k = 1 it is pass^1 again.
-    run_counts = {row["runs"] for row in rows if row["runs"]}
-    k = run_counts.pop() if len(run_counts) == 1 else None
+    # pass^k reads the run's configured k, so one scenario that lost a trial
+    # does not hide it for the rest; at k = 1 it is pass^1 again.
+    k: int | None
+    if trials:
+        k = trials
+    else:
+        run_counts = {row["runs"] for row in rows if row["runs"]}
+        k = run_counts.pop() if len(run_counts) == 1 else None
     pass_hat_k_shown = bool(k and k > 1)
-    # A scenario with an inconclusive trial cannot show k of k passing.
+    # A scenario with an inconclusive or not-comparable trial cannot show k of k
+    # passing.
     complete = [row for row in rows if pass_hat_k_shown and row["evaluated"] == k]
     all_passed = sum(row["passed"] == k for row in complete)
     pooled = trial_pass_from(
