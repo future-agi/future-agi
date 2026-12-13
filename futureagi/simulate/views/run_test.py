@@ -171,6 +171,7 @@ from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
     resolve_eval_groups,
+    resolve_eval_templates,
     update_eval_config,
     visible_eval_template_query,
 )
@@ -878,6 +879,18 @@ class CreateRunTestView(APIView):
             if eval_groups is None:
                 return self.gm.not_found("Evaluation group not found.")
 
+            # Evaluation templates come only from those the caller can use:
+            # the request's organization and current workspace, plus built-in
+            # system templates. Any other id answers 404 before anything is
+            # created.
+            eval_templates = resolve_eval_templates(
+                validated_data.get("evaluations_config", []),
+                user_organization,
+                getattr(request, "workspace", None),
+            )
+            if eval_templates is None:
+                return self.gm.not_found("Evaluation template not found.")
+
             # Create the RunTest
             with transaction.atomic():
                 # simulator_agent = SimulatorAgent.objects.get(
@@ -918,35 +931,27 @@ class CreateRunTestView(APIView):
                         eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
-                            try:
-                                eval_template = EvalTemplate.no_workspace_objects.get(
-                                    Q(organization=user_organization)
-                                    | Q(organization__isnull=True),
-                                    id=template_id,
-                                )
+                            eval_template = eval_templates[str(template_id)]
 
-                                # Create SimulateEvalConfig
-                                SimulateEvalConfig.objects.create(
-                                    eval_template=eval_template,
-                                    name=eval_config_data.get(
-                                        "name", f"Eval-{template_id}"
-                                    ),
-                                    config=normalize_eval_runtime_config(
-                                        eval_template.config,
-                                        eval_config_data.get("config", {}),
-                                    ),
-                                    mapping=eval_config_data.get("mapping", {}),
-                                    run_test=run_test,
-                                    filters=eval_config_data.get("filters", []),
-                                    error_localizer=eval_config_data.get(
-                                        "error_localizer", False
-                                    ),
-                                    model=eval_config_data.get("model", None),
-                                    eval_group=eval_group,
-                                )
-                            except EvalTemplate.DoesNotExist:
-                                # Skip if template doesn't exist
-                                continue
+                            # Create SimulateEvalConfig
+                            SimulateEvalConfig.objects.create(
+                                eval_template=eval_template,
+                                name=eval_config_data.get(
+                                    "name", f"Eval-{template_id}"
+                                ),
+                                config=normalize_eval_runtime_config(
+                                    eval_template.config,
+                                    eval_config_data.get("config", {}),
+                                ),
+                                mapping=eval_config_data.get("mapping", {}),
+                                run_test=run_test,
+                                filters=eval_config_data.get("filters", []),
+                                error_localizer=eval_config_data.get(
+                                    "error_localizer", False
+                                ),
+                                model=eval_config_data.get("model", None),
+                                eval_group=eval_group,
+                            )
 
                 # Add existing evaluation configs if provided
                 if eval_config_ids:
@@ -5782,6 +5787,16 @@ class GetEvalConfigStructureView(APIView):
                 run_test=run_test,
                 deleted=False,
             )
+
+            if not EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(
+                    user_organization,
+                    getattr(request, "workspace", None),
+                ),
+                id=eval_config.eval_template_id,
+                deleted=False,
+            ).exists():
+                return self._gm.not_found("Evaluation config not found.")
 
             return self._get_previously_configured_structure(
                 eval_config, user_organization
