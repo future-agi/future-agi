@@ -14,6 +14,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.harness_evals import EVAL_RUN_CREDITS, offerable_eval_names
@@ -40,6 +41,7 @@ def _template(name, required_keys, *, tags=("Conversation",), **extra):
         description=f"{name} description",
         config={"required_keys": list(required_keys)},
         eval_tags=list(tags),
+        owner=extra.pop("owner", OwnerChoices.SYSTEM.value),
         eval_id=extra.pop("eval_id", 0),
         **extra,
     )
