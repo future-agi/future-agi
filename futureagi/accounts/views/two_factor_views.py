@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
 from accounts.middleware.require_2fa import org_2fa_grace_end
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import OrgApiKey, User
 from accounts.models.webauthn_credential import WebAuthnCredential
@@ -688,6 +689,8 @@ class OrgTwoFactorPolicyView(APIView):
 
 # Personal key types: the Require-2FA policy checks the user each one acts as.
 TWO_FACTOR_CHECKED_KEY_TYPES = ("user", "mcp")
+# Bound the preview payload so large organizations stay fast without pagination churn.
+AFFECTED_KEYS_MAX_ROWS = 200
 
 
 class OrgTwoFactorAffectedKeysView(APIView):
@@ -730,7 +733,13 @@ class OrgTwoFactorAffectedKeysView(APIView):
         else:
             policy_status = "enforced"
 
-        # The same second-factor test as the policy check (_user_has_2fa).
+        # The same active-membership and second-factor tests as APIKeyAuthentication.
+        is_active_member = OrganizationMembership.no_workspace_objects.filter(
+            user_id=OuterRef("user_id"),
+            organization=org,
+            is_active=True,
+            deleted=False,
+        )
         has_totp = UserTOTPDevice.objects.filter(
             user_id=OuterRef("user_id"), confirmed=True
         )
@@ -744,9 +753,9 @@ class OrgTwoFactorAffectedKeysView(APIView):
                 user__is_active=True,
             )
             .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
-            .filter(~Exists(has_totp), ~Exists(has_passkey))
+            .filter(Exists(is_active_member), ~Exists(has_totp), ~Exists(has_passkey))
             .select_related("user", "workspace")
-            .order_by("user__email", "created_at", "id")
+            .order_by("user__email", "created_at", "id")[:AFFECTED_KEYS_MAX_ROWS]
         )
 
         rows: list[dict[str, object]] = []

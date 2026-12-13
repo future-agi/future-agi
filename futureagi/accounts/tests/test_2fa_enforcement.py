@@ -647,6 +647,56 @@ class TestOrgTwoFactorEnforcement:
         assert response.status_code == 403
         assert response.json()["detail"] == RefusesWorkspaceBoundKey.message
 
+    def test_affected_keys_excludes_removed_member_still_active_in_another_org(
+        self, signed_in_client, user, organization, workspace
+    ):
+        """A user removed from this organization while still active elsewhere
+        cannot use keys belonging to this organization and is not listed."""
+        _enroll_totp(user)
+        removed = _member(organization)
+        other_org = Organization.objects.create(name="Synthetic second organization")
+        OrganizationMembership.no_workspace_objects.create(
+            user=removed,
+            organization=other_org,
+            role=Level.LEVEL_TO_ORG_STRING[Level.MEMBER],
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        personal_key_for(
+            removed, organization, workspace=workspace, name="Former member key"
+        )
+        OrganizationMembership.no_workspace_objects.filter(
+            user=removed, organization=organization
+        ).update(is_active=False)
+        _require_2fa(organization)
+
+        response = signed_in_client.get(AFFECTED_KEYS_URL)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["keys"] == []
+
+    def test_affected_keys_bounds_returned_rows(
+        self, signed_in_client, user, organization, workspace, monkeypatch
+    ):
+        """The preview list stops at the configured row bound."""
+        from accounts.views import two_factor_views
+
+        _enroll_totp(user)
+        member = _member(organization)
+        for idx in range(3):
+            personal_key_for(
+                member,
+                organization,
+                workspace=workspace,
+                name=f"Synthetic bounded key {idx}",
+            )
+        monkeypatch.setattr(two_factor_views, "AFFECTED_KEYS_MAX_ROWS", 2)
+
+        response = signed_in_client.get(AFFECTED_KEYS_URL)
+
+        assert response.status_code == 200, response.content
+        assert len(response.json()["keys"]) == 2
+
 
 def _policy(organization, policy):
     """Put the organization's Require-2FA policy in ``policy``: "off", "grace"
@@ -845,3 +895,40 @@ class TestMachineKeysNeedTheCallers2FA:
                 HTTP_X_API_KEY=f"{trainer_key.api_key}:{trainer_key.secret_key}",
             )
             assert trained.status_code == 200, (policy, trained.content)
+
+    @pytest.mark.parametrize("policy", ["grace", "enforced"])
+    def test_enabling_a_disabled_machine_key_needs_the_callers_2fa(
+        self, signed_in_client, user, organization, policy
+    ):
+        """Re-enabling a disabled machine key while the policy is on requires
+        the caller's own second factor, including during the grace period."""
+        machine_key = OrgApiKey.no_workspace_objects.create(
+            name="Synthetic disabled trainer key",
+            organization=organization,
+            type="rl_trainer",
+            minted_by=user,
+            enabled=False,
+        )
+        _policy(organization, policy)
+
+        stopped = signed_in_client.post(
+            "/accounts/key/enable_key/",
+            {"key_id": str(machine_key.id)},
+            format="json",
+        )
+
+        assert stopped.status_code == 403, stopped.content
+        assert stopped.json()["code"] == "2fa_required"
+        machine_key.refresh_from_db()
+        assert machine_key.enabled is False
+
+        _enroll_totp(user)
+        enabled = signed_in_client.post(
+            "/accounts/key/enable_key/",
+            {"key_id": str(machine_key.id)},
+            format="json",
+        )
+
+        assert enabled.status_code == 200, enabled.content
+        machine_key.refresh_from_db()
+        assert machine_key.enabled is True

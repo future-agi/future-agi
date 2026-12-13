@@ -349,6 +349,13 @@ class SecretKeyAPIViewSet(ViewSet):
                     return self._gm.bad_request(
                         get_error_message("API_KEY_EXPIRED_CANNOT_ENABLE")
                     )
+                if (
+                    apikey.type in TWO_FACTOR_EXEMPT_KEY_TYPES
+                    and _machine_key_needs_caller_2fa(request)
+                ):
+                    return _machine_key_2fa_required(
+                        request, "machine_key_enable_needs_2fa"
+                    )
                 apikey.enabled = True
                 apikey.save(update_fields=["enabled"])
                 log_audit(
