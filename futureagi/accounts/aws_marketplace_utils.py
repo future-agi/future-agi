@@ -5,6 +5,7 @@ import uuid as _uuid
 from datetime import date, datetime
 
 import structlog
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
@@ -13,8 +14,10 @@ from django.utils.functional import SimpleLazyObject
 from accounts.models.aws_marketplace import AWSMarketplaceCustomer, SubscriptionStatus
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from accounts.services.aws_marketplace import AWSMarketplaceService
-from accounts.services.token_service import issue_tokens
+from accounts.services.aws_marketplace import (
+    AWSMarketplaceNotConfigured,
+    AWSMarketplaceService,
+)
 from accounts.utils import generate_password, process_post_registration
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -352,7 +355,7 @@ _TIER_NAME_TO_PLAN = {
 }
 
 
-def _refresh_plan_caches_on_commit(organization_id):
+def _refresh_plan_caches_on_commit(organization_id, plan=None):
     """Drop the cached plan and entitlements once the new plan is committed."""
 
     def _refresh():
@@ -361,7 +364,7 @@ def _refresh_plan_caches_on_commit(organization_id):
 
         try:
             invalidate_plan_caches(str(organization_id))
-            publish_quotas_for_org(str(organization_id))
+            publish_quotas_for_org(str(organization_id), plan=plan)
         except Exception:
             # The plan is committed; the caches expire on their own.
             logger.exception(
@@ -408,7 +411,7 @@ def _update_organization_subscription(aws_customer, tier_name, expiration_date):
         organization=organization,
         defaults=defaults,
     )
-    _refresh_plan_caches_on_commit(organization.id)
+    _refresh_plan_caches_on_commit(organization.id, plan=plan)
     logger.info(f"Set organization {organization.id} to tier {tier_name}")
     return True
 
@@ -575,19 +578,56 @@ class _ClaimRefused(Exception):
     """Ends a claim inside its transaction, so none of its writes are kept."""
 
 
-def _claim_allowed(aws_customer, user, organization):
+def _is_active_owner_from_locked(locked_user, organization, locked_memberships):
+    """
+    Decide active Owner status strictly from the locked primary rows so a
+    demotion committed on the primary cannot be missed on a lagging replica.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    if organization is None or not getattr(locked_user, "is_active", False):
+        return False
+    if locked_memberships:
+        return any(
+            m.is_active
+            and not getattr(m, "deleted", False)
+            and (m.level_or_legacy or 0) >= Level.OWNER
+            for m in locked_memberships
+        )
+    if locked_user.organization_id and locked_user.organization_id == organization.id:
+        has_any_membership = (
+            OrganizationMembership._base_manager.using("default")
+            .filter(user_id=locked_user.pk, organization_id=organization.id)
+            .exists()
+        )
+        if not has_any_membership:
+            return (
+                Level.ORG_STRING_TO_LEVEL.get(
+                    locked_user.organization_role, Level.VIEWER
+                )
+                >= Level.OWNER
+            )
+    return False
+
+
+def _claim_allowed(aws_customer, user, organization, *, locked_memberships=None):
     """
     Whether ``user`` may apply ``aws_customer``'s entitlements from a request
     resolved to ``organization``: the customer already belongs to that
     organization, its subscription is still eligible, and ``user`` is an
     active Owner there.
     """
+    owner_ok = (
+        _is_active_owner(user, organization)
+        if locked_memberships is None
+        else _is_active_owner_from_locked(user, organization, locked_memberships)
+    )
     return (
         aws_customer is not None
         and aws_customer.organization_id is not None
         and str(aws_customer.organization_id) == str(organization.id)
         and aws_customer.subscription_status in LAUNCH_ELIGIBLE_STATUSES
-        and _is_active_owner(user, organization)
+        and owner_ok
     )
 
 
@@ -620,6 +660,9 @@ def claim_launch_link(code, user, organization):
     if aws_customer is None or not _claim_allowed(aws_customer, user, organization):
         return False
 
+    initial_updated_at = aws_customer.updated_at
+    initial_entitlements = aws_customer.entitlements
+
     # AWS is read before any row is locked; the checks run again under the
     # locks, so a role or status change made during the lookup is honoured.
     entitlements = _fetch_entitlements(customer_identifier, aws_customer.product_code)
@@ -631,21 +674,34 @@ def claim_launch_link(code, user, organization):
             # The account row, then its membership rows, as every
             # member-changing path takes them, then the customer row.
             locked_user = (
-                User.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+                User.objects.using("default")
+                .select_for_update(no_key=True)
+                .filter(pk=user.pk)
+                .first()
             )
-            list(
-                OrganizationMembership.no_workspace_objects.select_for_update()
+            locked_memberships = list(
+                OrganizationMembership.no_workspace_objects.using("default")
+                .select_for_update()
                 .filter(user_id=user.pk, organization_id=organization.id)
                 .order_by("pk")
-                .values_list("pk", flat=True)
             )
             aws_customer = (
-                AWSMarketplaceCustomer.objects.select_for_update()
+                AWSMarketplaceCustomer.objects.using("default")
+                .select_for_update()
                 .filter(customer_identifier=customer_identifier)
                 .first()
             )
-            if locked_user is None or not _claim_allowed(
-                aws_customer, locked_user, organization
+            if (
+                locked_user is None
+                or aws_customer is None
+                or aws_customer.updated_at != initial_updated_at
+                or aws_customer.entitlements != initial_entitlements
+                or not _claim_allowed(
+                    aws_customer,
+                    locked_user,
+                    organization,
+                    locked_memberships=locked_memberships,
+                )
             ):
                 raise _ClaimRefused
             if not _apply_entitlements(aws_customer, entitlements):
@@ -685,7 +741,14 @@ def process_aws_launch_software(registration_token):
             customer_identifier, customer_aws_account_id, product_code = (
                 aws_marketplace_service.resolve_customer_token(registration_token)
             )
-        except Exception as exc:
+        except (
+            BotoCoreError,
+            ClientError,
+            AWSMarketplaceNotConfigured,
+            ValueError,
+            KeyError,
+            RuntimeError,
+        ) as exc:
             # The error type only: AWS error text can repeat the request.
             logger.warning(
                 "aws_marketplace_launch_token_resolve_failed",
@@ -744,13 +807,24 @@ def process_aws_launch_software(registration_token):
 
 def process_aws_onboarding(onboarding_token, email, full_name):
     """
-    Process the AWS onboarding process
+    Process the AWS onboarding process.
+
+    Validates sign-up eligibility before writing any billing state, and
+    commits account creation together with the entitlement update so a
+    refused sign-up leaves the organization's plan unchanged.
     """
     email = _normalize_email(email)
     customer_identifier, product_code = get_onboarding_session(onboarding_token)
-    process_aws_entitlements(customer_identifier, product_code)
     check_if_user_exists(email)
-    aws_customer, user_email = process_aws_signup(email, full_name, customer_identifier)
+    entitlements = _fetch_entitlements(customer_identifier, product_code)
+
+    with transaction.atomic():
+        check_if_user_exists(email)
+        aws_customer, user_email = process_aws_signup(
+            email, full_name, customer_identifier
+        )
+        if entitlements:
+            _apply_entitlements(aws_customer, entitlements)
 
     # delete the onboarding token after successful onboarding
     delete_onboarding_token(onboarding_token)

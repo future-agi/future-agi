@@ -101,6 +101,8 @@ describe("AuthGuard", () => {
     const returnTo = login.searchParams.get("returnTo");
     expect(returnTo).toBe("/dashboard/develop?tab=keys");
     expect(safeInAppPath(returnTo)).toBe("/dashboard/develop?tab=keys");
+    expect(login.href).not.toContain("access_token");
+    expect(login.href).not.toContain("refresh_token");
   });
 
   it("keeps an address without tokens unchanged in the return path", () => {

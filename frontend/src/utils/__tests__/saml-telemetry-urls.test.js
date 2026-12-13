@@ -298,11 +298,20 @@ describe("known Sentry protocol URL fields", () => {
       data: { "performance.entry.name": clean, duration: 12 },
       attributes: { "browser.script.invoker": clean },
     });
-    const replay = samlUrlPrivacyIntegration().processEvent({
+    // Auth-route replay events are dropped outright; non-auth replay URLs strip aws_link_code.
+    expect(
+      samlUrlPrivacyIntegration().processEvent({
+        type: "replay_event",
+        urls: [arrival],
+      }),
+    ).toBeNull();
+    const dashboardReplay = samlUrlPrivacyIntegration().processEvent({
       type: "replay_event",
-      urls: [arrival],
+      urls: [`https://app.owned.invalid/dashboard/develop?aws_link_code=${late}`],
     });
-    expect(replay.urls).toEqual([clean]);
+    expect(dashboardReplay.urls).toEqual([
+      "https://app.owned.invalid/dashboard/develop",
+    ]);
     expect(
       JSON.stringify(
         scrubSamlRecordingEvent({

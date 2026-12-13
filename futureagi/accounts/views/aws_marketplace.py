@@ -1,6 +1,7 @@
 import urllib.parse
 
 import structlog
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.http import HttpResponseRedirect
 from django.utils.functional import SimpleLazyObject
@@ -27,7 +28,10 @@ from accounts.serializers.contracts import (
     AWSMarketplaceSignupRequestSerializer,
     AWSMarketplaceSignupResponseSerializer,
 )
-from accounts.services.aws_marketplace import AWSMarketplaceService
+from accounts.services.aws_marketplace import (
+    AWSMarketplaceNotConfigured,
+    AWSMarketplaceService,
+)
 from tfc.utils.api_contracts import validated_api_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -131,7 +135,14 @@ def aws_marketplace_verify_token(request):
             customer_identifier, customer_aws_account_id, product_code = (
                 aws_marketplace_service.resolve_customer_token(registration_token)
             )
-        except Exception as exc:
+        except (
+            BotoCoreError,
+            ClientError,
+            AWSMarketplaceNotConfigured,
+            ValueError,
+            KeyError,
+            RuntimeError,
+        ) as exc:
             # The error type only: AWS error text can repeat the request.
             logger.warning(
                 "aws_marketplace_verify_token_resolve_failed",

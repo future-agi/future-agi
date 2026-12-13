@@ -81,6 +81,8 @@ def _customer(organization, status=SubscriptionStatus.SUBSCRIBE_SUCCESS):
 
 
 def _account(organization, role, level, email_prefix):
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+
     account = User.objects.create_user(
         email=f"{email_prefix}-{uuid4().hex[:8]}@futureagi.com",
         password="testpassword123",
@@ -93,6 +95,13 @@ def _account(organization, role, level, email_prefix):
         organization=organization,
         defaults={"role": role, "level": level, "is_active": True},
     )
+    ws = Workspace.no_workspace_objects.filter(organization=organization).first()
+    if ws is not None:
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=account,
+            workspace=ws,
+            defaults={"level": level, "is_active": True},
+        )
     return account
 
 
@@ -350,12 +359,32 @@ class TestVerifyTokenKeepsExistingCustomer:
         assert customer.organization_id is not None
 
 
+@pytest.mark.requires_ee
 @pytest.mark.django_db
 class TestClaimLaunchLink:
     def test_owner_claim_applies_the_aws_tier_plan_and_billing_method(
         self, user, django_capture_on_commit_callbacks
     ):
-        from ee.usage.services.metering import _get_cached_plan
+        from ee.usage.models.usage import BillingMethodChoices
+        from ee.usage.services import entitlements as entitlements_svc
+        from ee.usage.services import metering as metering_svc
+
+        class _FakeRedis:
+            def __init__(self):
+                self.store = {}
+
+            def get(self, key):
+                return self.store.get(key)
+
+            def setex(self, key, _ttl, value):
+                self.store[key] = value
+
+            def delete(self, *keys):
+                for key in keys:
+                    self.store.pop(key, None)
+
+        fake_redis = _FakeRedis()
+        fake_redis.setex(f"plan:{user.organization_id}", 300, "free")
 
         customer = _customer(user.organization)
         tier = _tier("basic")
@@ -364,8 +393,8 @@ class TestClaimLaunchLink:
         client = _bearer_client(user)
 
         with (
-            patch("ee.usage.services.entitlements.invalidate_plan_caches") as drop,
-            patch("ee.usage.services.metering.publish_quotas_for_org"),
+            patch.object(metering_svc, "get_redis", return_value=fake_redis),
+            patch.object(entitlements_svc, "get_redis", return_value=fake_redis),
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = _post_claim(client, {"code": code}, service)
@@ -378,10 +407,13 @@ class TestClaimLaunchLink:
         subscription = _subscription(user.organization)
         assert subscription.subscription_tier_id == tier.id
         assert subscription.plan == "payg"
-        assert subscription.is_marketplace_billed is True
-        # The plan metering reads from the database once the cache is dropped.
-        assert _get_cached_plan(str(user.organization_id), use_cache=False) == "payg"
-        drop.assert_any_call(str(user.organization_id))
+        assert subscription.billing_method == BillingMethodChoices.AWS_MARKETPLACE
+        # Normal cached metering read observes the newly committed plan immediately.
+        with patch.object(metering_svc, "get_redis", return_value=fake_redis):
+            assert (
+                metering_svc._get_cached_plan(str(user.organization_id), use_cache=True)
+                == "payg"
+            )
         customer.refresh_from_db()
         assert customer.organization_id == user.organization_id
         assert customer.subscription_status == SubscriptionStatus.SUBSCRIBE_SUCCESS
@@ -507,6 +539,32 @@ class TestClaimLaunchLink:
         assert customer.organization_id == second_org.id
         assert customer.entitlements == {}
 
+    def test_session_bound_to_second_org_refuses_claim_for_users_fk_org(self, user):
+        # Inverse SAML scope check: customer belongs to user.organization (the
+        # FK org), while the SAML session is bound to second_org.
+        second_org = Organization.objects.create(name="Second SAML organization")
+        _account(second_org, OrganizationRoles.OWNER, Level.OWNER, "second-saml-owner")
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=user,
+            organization=second_org,
+            defaults={
+                "role": OrganizationRoles.OWNER,
+                "level": Level.OWNER,
+                "is_active": True,
+            },
+        )
+        customer = _customer(user.organization)
+        code = _link_code_from_launch()
+        service = _aws_service(PRO_ENTITLEMENT)
+
+        response = _post_claim(_saml_client(user, second_org), {"code": code}, service)
+
+        assert response.status_code == 400
+        service.get_customer_entitlements.assert_not_called()
+        customer.refresh_from_db()
+        assert customer.organization_id == user.organization_id
+        assert customer.entitlements == {}
+
     def test_api_key_cannot_claim_and_leaves_the_code_for_the_owner(self, user):
         _customer(user.organization)
         _tier("basic")
@@ -566,6 +624,84 @@ class TestClaimLaunchLink:
         assert customer.entitlements == {}
         subscription = _subscription(user.organization)
         assert subscription is None or not subscription.is_marketplace_billed
+
+    def test_final_owner_check_uses_locked_primary_rows_not_replica_read(self, user):
+        customer = _customer(user.organization)
+        _tier("basic")
+        code = _link_code_from_launch()
+        service = _aws_service()
+
+        def demote_on_primary(*_args):
+            OrganizationMembership.no_workspace_objects.using("default").filter(
+                user=user, organization=user.organization
+            ).update(level=Level.MEMBER, role=OrganizationRoles.MEMBER)
+            return PRO_ENTITLEMENT
+
+        service.get_customer_entitlements.side_effect = demote_on_primary
+
+        # Even if an unpinned/replica get_membership_level still returned OWNER,
+        # the final transactional check decides from the locked primary row.
+        with patch.object(type(user), "get_membership_level", return_value=Level.OWNER):
+            response = _claim(user, {"code": code}, service)
+
+        assert response.status_code == 400
+        customer.refresh_from_db()
+        assert customer.entitlements == {}
+
+    def test_concurrent_claim_cannot_overwrite_newer_entitlement(self, user):
+        customer = _customer(user.organization)
+        _tier("basic")
+        _tier("custom")
+        code = _link_code_from_launch()
+        service = _aws_service()
+
+        def newer_claim_commits_first(*_args):
+            fresh = AWSMarketplaceCustomer.objects.get(pk=customer.pk)
+            fresh.entitlements = {"enterprise_plan": 1}
+            fresh.save()
+            return PRO_ENTITLEMENT
+
+        service.get_customer_entitlements.side_effect = newer_claim_commits_first
+
+        response = _claim(user, {"code": code}, service)
+
+        assert response.status_code == 400
+        customer.refresh_from_db()
+        assert customer.entitlements == {"enterprise_plan": 1}
+
+    def test_refused_signup_preserves_existing_billing_plan(self, user):
+        from accounts.aws_marketplace_utils import (
+            AWSMarketplaceUserError,
+            _create_onboarding_token_for_launch,
+            process_aws_onboarding,
+        )
+        from ee.usage.models.usage import BillingMethodChoices, OrganizationSubscription
+
+        customer = _customer(user.organization)
+        free_tier = _tier("free")
+        _tier("basic")
+        OrganizationSubscription.objects.update_or_create(
+            organization=user.organization,
+            defaults={
+                "subscription_tier": free_tier,
+                "plan": "free",
+                "billing_method": BillingMethodChoices.CARD,
+            },
+        )
+        onboarding_token = _create_onboarding_token_for_launch(
+            customer.customer_identifier, customer, PRODUCT_CODE
+        )
+        service = _aws_service(PRO_ENTITLEMENT)
+
+        with (
+            patch("accounts.aws_marketplace_utils.aws_marketplace_service", service),
+            pytest.raises(AWSMarketplaceUserError),
+        ):
+            process_aws_onboarding(onboarding_token, user.email, "Existing User")
+
+        sub = OrganizationSubscription.objects.get(organization=user.organization)
+        assert sub.plan == "free"
+        assert sub.billing_method == BillingMethodChoices.CARD
 
     def test_code_for_a_customer_no_longer_linked_is_refused(self, user):
         customer = _customer(user.organization)
@@ -695,6 +831,7 @@ def _traced(request, get_response):
     return response, dict(span.attributes)
 
 
+@pytest.mark.requires_ee
 @pytest.mark.django_db
 class TestClaimBodyIsNotTraced:
     def test_neither_a_refused_nor_a_linked_claim_records_the_code(
@@ -890,6 +1027,7 @@ class TestErrorResponsesHideExceptionText:
         assert response.status_code == 400
         assert DETAIL not in _body_text(response)
 
+    @pytest.mark.requires_ee
     def test_launch_claim_unexpected_error(self, user):
         from accounts.views import aws_marketplace as views
 
