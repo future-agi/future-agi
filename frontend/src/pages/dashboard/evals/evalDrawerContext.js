@@ -12,3 +12,13 @@ export function useEvalDrawerDirty(isDirty) {
     return () => setDrawerDirty(false);
   }, [isDirty, setDrawerDirty]);
 }
+
+export function useEvalDrawerSuppressEscape(suppressed) {
+  const ctx = useContext(EvalDrawerContext);
+  const registerEscapeSuppress = ctx?.registerEscapeSuppress;
+
+  useEffect(() => {
+    if (!suppressed || !registerEscapeSuppress) return undefined;
+    return registerEscapeSuppress();
+  }, [suppressed, registerEscapeSuppress]);
+}

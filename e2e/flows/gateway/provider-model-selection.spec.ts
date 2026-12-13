@@ -1,17 +1,14 @@
-import type { Locator, Page, Request, Route } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { test, expect } from "../../lib/fixtures";
 import { E2E } from "../../lib/env";
 import { flowAnnotation } from "../../lib/flow-meta";
 
 // Pinned facts:
-// - The dialog lists models through POST /agentcc/provider-credentials/fetch_models/
-//   (frontend/src/utils/axios.js, useFetchProviderModels in
-//   sections/gateway/providers/hooks/useGatewayConfig.js reads data.result.models).
-//   The managed stack refuses private provider URLs, so mock-llm cannot be listed
-//   from this dialog. The fix under test changes only how the picker commits
-//   selections, so this flow serves that one call from a stub. The envelope is
-//   GeneralMethods.success_response({"models": [...]}) from
-//   agentcc/views/provider_credential.py fetch_models.
+// - Provider model discovery is disabled at launch (providerDiscovery.js
+//   PROVIDER_MODEL_DISCOVERY_ENABLED = false). Add accepts manual model IDs via
+//   the Model ID input + Add model button or Enter without calling fetch_models;
+//   Edit hydrates saved models from POST /agentcc/provider-credentials/fetch_models/
+//   with { provider_name, saved_models_only: true } (never probing upstream).
 // - Add and Edit both save through POST /agentcc/gateways/default/update-provider/
 //   (AddProviderDialog.jsx handleSave), and the gateway config API returns
 //   result.providers[name].models from models_list (agentcc/views/gateway.py config).
@@ -34,75 +31,70 @@ test(
       id: "GW-E2E-024",
       area: "gateway",
       userGoal:
-        "A platform engineer adds and then edits a provider, and only the models they deliberately picked or typed are saved: hovering a listed model and clicking away neither selects it nor drops a selected one, and a typed model ID is kept, trimmed and once, whether they click away or press Save directly",
+        "A platform engineer adds and then edits a provider with discovery disabled, and only the model IDs they explicitly committed via Add model or Enter are saved: uncommitted text left on blur is ignored, comma-separated input is trimmed and deduplicated, and Edit hydrates saved models without probing upstream",
       steps: [
         "open Gateway providers and start adding a custom provider with a base URL and API key",
-        "pick one listed model, hover another listed model and click away",
-        "type a model ID with surrounding spaces and click away",
+        "verify discovery is disabled and uncommitted text in Model ID is not added when clicking away",
+        "commit one trimmed model ID via Add model and a duplicate plus second model ID via comma-separated Enter",
         "add the provider",
-        "edit the provider, hover a selected and an unselected listed model and click away",
-        "type another model ID and press Save Changes directly",
-        "reopen the provider and see exactly the picked and typed models",
-        "in the isolated legacy case, edit only the model list of a provider with stored negative concurrency, then exercise positive, typed-negative and zero controls",
+        "edit the provider and verify saved models hydrate via saved_models_only without probing upstream",
+        "leave uncommitted text on blur, then explicitly commit a third model ID and save",
+        "reopen the provider and see exactly the committed models",
+        "in the isolated legacy case, edit only the model list of a provider with stored negative concurrency, then exercise UI validation and backend limit enforcement",
       ],
       backendChecks: [
-        "the Add save posts config.models exactly [listedA, typedOne] to update-provider (typed ID trimmed, hovered listedB absent) and gets 200",
-        "the gateway config API returns the added provider with models exactly [listedA, typedOne]",
-        "the Edit direct save posts and persists models exactly [listedA, typedOne, typedTwo]: update-provider body and gateway config API agree",
-        "legacy concurrency is read without mutation, saved as explicit zero on the wire, persisted in PG, and inherited in the pushed tenant config; a new negative returns a field error without changing positive nine",
+        "the Add save posts config.models exactly [typedOne, typedTwo] to update-provider (trimmed, deduplicated, uncommitted text absent) and gets 200",
+        "the gateway config API returns the added provider with models exactly [typedOne, typedTwo]",
+        "Edit hydrates saved models through fetch_models with saved_models_only=true and makes no upstream discovery request",
+        "the Edit save posts and persists models exactly [typedOne, typedTwo, typedThree]: update-provider body and gateway config API agree",
+        "legacy negative concurrency is read without mutation, omitted on UI edit so saving is unblocked (resetting to default 100 in PG and gateway), UI blocks 0 and negatives client-side, and backend API rejects -5 with 400 while persisting explicit 0 as inherited",
       ],
     }),
   },
   async ({ page, actor }, testInfo) => {
-    // Seven UI_READY waits (page and card, the Add listing, the Add save, the card
-    // after save, the Edit hydration and listing, the Edit save, the reopened
-    // chips) = 7 × 60 s = 420 s, plus 30 s for navigation, the stub and two
-    // config reads. Above the 120 s default, so the failing wait reports itself.
+    // Seven UI_READY waits = 420 s, plus 30 s headroom for navigation and config reads.
     test.setTimeout(450_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const providerName = `e2e-gw12-${suffix}`;
     const baseUrl = `https://e2e-gw12-${suffix}.invalid`;
     const apiKey = `e2e-key-${suffix}`;
-    const listedA = `e2e-gw12-listed-a-${suffix}`;
-    const listedB = `e2e-gw12-listed-b-${suffix}`;
+    const uncommittedAdd = `e2e-gw12-uncommitted-add-${suffix}`;
+    const uncommittedEdit = `e2e-gw12-uncommitted-edit-${suffix}`;
     const typedOne = `e2e-gw12-typed-one-${suffix}`;
     const typedTwo = `e2e-gw12-typed-two-${suffix}`;
+    const typedThree = `e2e-gw12-typed-three-${suffix}`;
     await testInfo.attach("minted-names", {
       contentType: "application/json",
       body: JSON.stringify({
         organizationId: actor.organizationId,
         providerName,
         baseUrl,
-        listedA,
-        listedB,
+        uncommittedAdd,
+        uncommittedEdit,
         typedOne,
         typedTwo,
+        typedThree,
       }),
     });
 
-    const listingRequests: Record<string, unknown>[] = [];
-    await page.route(
-      (url) => url.pathname.endsWith(FETCH_MODELS),
-      async (route: Route) => {
-        listingRequests.push(
-          route.request().postDataJSON() as Record<string, unknown>,
-        );
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            status: true,
-            result: { models: [listedA, listedB] },
-          }),
-        });
-      },
-    );
+    const fetchModelRequests: Record<string, unknown>[] = [];
+    page.on("request", (req) => {
+      if (
+        req.method() === "POST" &&
+        new URL(req.url()).pathname.endsWith(FETCH_MODELS)
+      ) {
+        fetchModelRequests.push(req.postDataJSON() as Record<string, unknown>);
+      }
+    });
 
     const dialog = page.getByRole("dialog");
     const chips = dialog.locator(".MuiAutocomplete-tag");
-    const picker = dialog.locator(".MuiAutocomplete-root input");
+    const picker = dialog.getByLabel("Model ID");
+    const addModelButton = dialog.getByRole("button", {
+      name: "Add model",
+      exact: true,
+    });
     const baseUrlField = dialog.getByLabel(/^Base URL/);
-    const listed = (name: string) => page.getByRole("option", { name });
     const savedProvider = async (p: Page, buttonName: string) => {
       const response = p.waitForResponse(
         (res) =>
@@ -115,6 +107,7 @@ test(
         .click();
       const res = await response;
       expect(res.status()).toBe(200);
+      await expect(dialog).toBeHidden({ timeout: UI_READY });
       return (res.request() as Request).postDataJSON() as {
         name: string;
         config: { models?: string[] };
@@ -136,83 +129,83 @@ test(
     await dialog.getByLabel(/^Name/).fill(providerName);
     await baseUrlField.fill(baseUrl);
     await dialog.getByLabel(/^API key/).fill(apiKey);
-    await expect(dialog.getByText("(2 available)")).toBeVisible({
-      timeout: UI_READY,
-    });
+    await expect(
+      dialog.getByText(/Provider model discovery is disabled/),
+    ).toBeVisible({ timeout: UI_READY });
 
-    await picker.click();
-    await listed(listedA).click();
-    await listed(listedB).hover();
+    // Uncommitted text left on blur must not become a selected model.
+    await picker.fill(uncommittedAdd);
     await baseUrlField.click();
-    await expect(chips).toHaveText([listedA], { timeout: UI_READY });
+    await expect(chips).toHaveCount(0, { timeout: UI_READY });
+    await expect(
+      dialog.getByRole("button", { name: "Add provider", exact: true }),
+    ).toBeDisabled({ timeout: UI_READY });
 
+    // Explicit Add model button trims surrounding spaces.
     await picker.fill(`  ${typedOne}  `);
-    await baseUrlField.click();
-    await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
+    await addModelButton.click();
+    await expect(chips).toHaveText([typedOne], { timeout: UI_READY });
+
+    // Comma-separated Enter splits, trims and deduplicates.
+    await picker.fill(` ${typedOne},  ${typedTwo} `);
+    await picker.press("Enter");
+    await expect(chips).toHaveText([typedOne, typedTwo], { timeout: UI_READY });
 
     // Check 1: what the UI sends on Add.
     const added = await savedProvider(page, "Add provider");
     expect(added.name).toBe(providerName);
-    expect(added.config.models).toEqual([listedA, typedOne]);
+    expect(added.config.models).toEqual([typedOne, typedTwo]);
     await expect(
       page.getByText(`Provider "${providerName}" added`),
     ).toBeVisible({ timeout: UI_READY });
     // Check 2: what the gateway config API stored.
-    expect(await configModels()).toEqual([listedA, typedOne]);
+    expect(await configModels()).toEqual([typedOne, typedTwo]);
 
-    // Edit: hover a selected and an unselected option, then click away.
+    // Edit: hydrates saved models via saved_models_only without upstream discovery.
     const editButton = page.getByRole("button", {
       name: `Edit provider ${providerName}`,
       exact: true,
     });
     await expect(editButton).toBeVisible({ timeout: UI_READY });
     await editButton.click();
-    await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
-    await expect(dialog.getByText("(2 available)")).toBeVisible({
+    await expect(chips).toHaveText([typedOne, typedTwo], { timeout: UI_READY });
+
+    // Uncommitted text left on blur must not alter saved models.
+    await picker.fill(uncommittedEdit);
+    await baseUrlField.click();
+    await expect(chips).toHaveText([typedOne, typedTwo], { timeout: UI_READY });
+
+    // Explicitly add a third model and save.
+    await picker.fill(`  ${typedThree}  `);
+    await addModelButton.click();
+    await expect(chips).toHaveText([typedOne, typedTwo, typedThree], {
       timeout: UI_READY,
     });
-    await picker.click();
-    await listed(listedA).hover();
-    await baseUrlField.click();
-    await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
-    await picker.click();
-    await listed(listedB).hover();
-    await baseUrlField.click();
-    await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
-
-    // Type and press Save changes directly, without clicking away first.
-    await picker.fill(typedTwo);
-    // Check 3: the direct save posts and persists the typed model.
+    // Check 3: the Edit save posts and persists the committed models.
     const edited = await savedProvider(page, "Save changes");
-    expect(edited.config.models).toEqual([listedA, typedOne, typedTwo]);
-    expect(await configModels()).toEqual([listedA, typedOne, typedTwo]);
+    expect(edited.config.models).toEqual([typedOne, typedTwo, typedThree]);
+    expect(await configModels()).toEqual([typedOne, typedTwo, typedThree]);
 
     await editButton.click();
-    await expect(chips).toHaveText([listedA, typedOne, typedTwo], {
+    await expect(chips).toHaveText([typedOne, typedTwo, typedThree], {
       timeout: UI_READY,
     });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toBeHidden({ timeout: UI_READY });
 
-    // The stub served both the typed-key listing (Add) and the stored-credential
-    // listing (Edit); a guard that the stub, not a leftover, fed the picker.
-    await testInfo.attach("listing-requests", {
+    await testInfo.attach("fetch-model-requests", {
       contentType: "application/json",
-      body: JSON.stringify(listingRequests),
+      body: JSON.stringify(fetchModelRequests),
     });
-    expect(listingRequests).toContainEqual(
-      expect.objectContaining({
-        base_url: baseUrl,
-        api_key: apiKey,
-        api_format: "openai",
-        api_path_prefix: "/v1",
-      }),
-    );
-    expect(listingRequests).toContainEqual(
+    expect(fetchModelRequests).toContainEqual(
       expect.objectContaining({
         provider_name: providerName,
-        api_path_prefix: "/v1",
+        saved_models_only: true,
       }),
     );
+    expect(
+      fetchModelRequests.every((body) => body.saved_models_only === true),
+    ).toBe(true);
   },
 );
 
@@ -229,6 +222,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
   test.setTimeout(660_000);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const name = `e2e-gw24l-${suffix}`;
+  const baseUrl = `https://${name}.invalid`;
   const first = `initial-${suffix}`,
     second = `extra-${suffix}`;
   const models = [first, second];
@@ -311,6 +305,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
     await receipt(label, last);
   };
   const dialog = page.getByRole("dialog");
+  const chips = dialog.locator(".MuiAutocomplete-tag");
   const openAdvanced = async () => {
     const toggle = dialog.getByRole("button", {
       name: "Advanced connection settings",
@@ -319,30 +314,27 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
       await toggle.click();
     }
   };
-  const edit = async () => {
+  const edit = async (expectedModels: string[]) => {
     await page
       .getByRole("button", { name: `Edit provider ${name}`, exact: true })
       .click({ timeout: UI_READY });
-    await expect(dialog.getByText("(2 available)")).toBeVisible({
-      timeout: UI_READY,
-    });
+    await expect(chips).toHaveText(expectedModels, { timeout: UI_READY });
     await openAdvanced();
   };
   const field = dialog.getByLabel("Max concurrent");
-  const picker = dialog.locator(".MuiAutocomplete-root input");
+  const picker = dialog.getByLabel("Model ID");
   const save = async (
     button: string,
-    limit: number,
+    expectedWireLimit: number | null,
     expectedModels: string[],
-    status = 200,
     keyboard = false,
   ) => {
     const submit = dialog.getByRole("button", { name: button, exact: true });
     const [r] = await Promise.all([
       page.waitForResponse(
-        (r) =>
-          new URL(r.url()).pathname.endsWith(UPDATE_PROVIDER) &&
-          r.request().method() === "POST",
+        (res) =>
+          new URL(res.url()).pathname.endsWith(UPDATE_PROVIDER) &&
+          res.request().method() === "POST",
         { timeout: UI_READY },
       ),
       keyboard ? submit.press("Enter") : submit.click(),
@@ -350,35 +342,23 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
     const wire = r.request().postDataJSON() as { name: string; config: Limits };
     const safe = {
       name: wire.name,
-      limit: wire.config.max_concurrent,
+      limit: wire.config.max_concurrent ?? null,
       timeout: wire.config.default_timeout,
       models: wire.config.models,
       status: r.status(),
     };
-    await receipt(`save-${limit}-${status}`, safe);
+    await receipt(`save-${expectedWireLimit ?? "omitted"}-${r.status()}`, safe);
     expect(safe).toEqual({
       name,
-      limit,
+      limit: expectedWireLimit,
       timeout: 60,
       models: expectedModels,
-      status,
+      status: 200,
     });
-    if (status === 400)
-      expect((await r.json()).details).toEqual({
-        config: ["max_concurrent: Must be greater than or equal to zero."],
-      });
-    else {
-      expect((await r.json()).result.gateway_synced).toBe(true);
-      await expect(dialog).toBeHidden({ timeout: UI_READY });
-    }
+    expect((await r.json()).result.gateway_synced).toBe(true);
+    await expect(dialog).toBeHidden({ timeout: UI_READY });
   };
-  await page.route(
-    (url) => url.pathname.endsWith(FETCH_MODELS),
-    (route) =>
-      route.fulfill({
-        json: { status: true, result: { models: [first, second] } },
-      }),
-  );
+
   try {
     await test.step(
       "Add a scoped provider at seven",
@@ -393,11 +373,11 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
           .getByRole("option", { name: "Custom / Self-hosted" })
           .click();
         await dialog.getByLabel(/^Name/).fill(name);
-        await dialog.getByLabel(/^Base URL/).fill(`https://${name}.invalid`);
+        await dialog.getByLabel(/^Base URL/).fill(baseUrl);
         await dialog.getByLabel(/^API key/).fill(`synthetic-${suffix}`);
-        await expect(dialog.getByText("(2 available)")).toBeVisible();
-        await picker.click();
-        await page.getByRole("option", { name: first, exact: true }).click();
+        await picker.fill(first);
+        await picker.press("Enter");
+        await expect(chips).toHaveText([first], { timeout: UI_READY });
         await openAdvanced();
         await dialog.getByLabel("Timeout").fill("60");
         await field.fill("7");
@@ -425,23 +405,28 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
       "Save the actual model-only edit",
       async () => {
         await page.reload();
-        await edit();
+        await edit([first]);
+        // Legacy non-positive concurrency hydrates blank so saving is not blocked
+        // (AddProviderDialog.jsx:630-639); omitting max_concurrent applies the backend default 100.
+        await expect(field).toHaveValue("");
         await picker.fill(second);
-        await save("Save changes", 0, models);
+        await picker.press("Enter");
+        await expect(chips).toHaveText(models, { timeout: UI_READY });
+        await save("Save changes", null, models);
       },
       { timeout: UI_READY },
     );
-    await checkState(0, models, "legacy-saved");
+    await checkState(100, models, "legacy-saved");
     expect(await readConfig()).toMatchObject({
-      max_concurrent: 0,
+      max_concurrent: 100,
       default_timeout: 60,
       models,
     });
     await test.step(
-      "Reopen zero; establish nine before rejection",
+      "Reopen default; establish nine before rejection",
       async () => {
-        await edit();
-        await expect(field).toHaveValue("0");
+        await edit(models);
+        await expect(field).toHaveValue("100");
         await field.fill("9");
         await save("Save changes", 9, models);
       },
@@ -449,24 +434,77 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
     );
     await checkState(9, models, "positive-before-rejection");
     await test.step(
-      "Negative submission gives a field-specific error",
+      "Negative and zero UI inputs are blocked client-side without changing nine",
       async () => {
-        await edit();
-        await field.fill("-5");
-        await save("Save changes", -5, models, 400);
+        await edit(models);
+        for (const bad of ["-5", "0"]) {
+          await field.fill(bad);
+          await dialog
+            .getByRole("button", { name: "Save changes", exact: true })
+            .click();
+          await expect(
+            dialog
+              .getByText(
+                `Max concurrent must be a whole number of at least 1 (got "${bad}")`,
+              )
+              .first(),
+          ).toBeVisible({ timeout: UI_READY });
+          await expect(dialog).toBeVisible();
+        }
       },
       { timeout: UI_READY },
     );
     await checkState(9, models, "still-nine");
     await test.step(
-      "Explicit zero persists",
+      "Clearing back to gateway default persists via keyboard activation",
       async () => {
-        await field.fill("0");
-        // The rejection toast can cover the button; keyboard activation is still available.
-        await save("Save changes", 0, models, 200, true);
+        await field.fill("");
+        await save("Save changes", null, models, true);
       },
       { timeout: UI_READY },
     );
+    await checkState(100, models, "cleared-default");
+
+    // Backend API validation: negative concurrency returns a field-specific 400
+    // without changing stored state, while explicit zero persists as inherited.
+    const rejected = await actor.api.request<{
+      details: Record<string, string[]>;
+    }>("post", UPDATE_PROVIDER, {
+      data: {
+        name,
+        config: {
+          base_url: baseUrl,
+          api_format: "openai",
+          api_path_prefix: "/v1",
+          models,
+          default_timeout: 60,
+          max_concurrent: -5,
+        },
+      },
+    });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.details).toEqual({
+      config: ["max_concurrent: Must be greater than or equal to zero."],
+    });
+    await checkState(100, models, "unchanged-after-api-reject");
+
+    const explicitZero = await actor.api.request<{
+      result: { gateway_synced: boolean };
+    }>("post", UPDATE_PROVIDER, {
+      data: {
+        name,
+        config: {
+          base_url: baseUrl,
+          api_format: "openai",
+          api_path_prefix: "/v1",
+          models,
+          default_timeout: 60,
+          max_concurrent: 0,
+        },
+      },
+    });
+    expect(explicitZero.status).toBe(200);
+    expect(explicitZero.body.result.gateway_synced).toBe(true);
     await checkState(0, models, "explicit-zero");
   } finally {
     if ((await readPG()).length) {
