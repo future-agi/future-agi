@@ -58,21 +58,22 @@ def parse_topic_param(param) -> tuple[str, str] | None:
 
 def _parse_time(value, *, end: bool = False) -> datetime | None:
     if isinstance(value, datetime):
-        moment: datetime | None = value
+        moment = value
     else:
         text = str(value or "").strip()
         if not text:
             return None
-        moment = (
+        parsed = (
             None if len(text) == 10 else parse_datetime(text.replace("Z", "+00:00"))
         )
-        if moment is None:
+        if parsed is None:
             day = parse_date(text[:10])
             if day is None:
                 return None
-            moment = datetime.combine(day, datetime.min.time())
+            parsed = datetime.combine(day, datetime.min.time())
             if end:
-                moment += timedelta(days=1)
+                parsed += timedelta(days=1)
+        moment = parsed
     if timezone.is_naive(moment):
         moment = moment.replace(tzinfo=UTC)
     return moment
