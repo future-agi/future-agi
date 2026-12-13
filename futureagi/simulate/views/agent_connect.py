@@ -30,7 +30,10 @@ from simulate.serializers.response.agent_definition import (
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
 from simulate.services.agent_version_steps import reading_enabled
-from simulate.services.harness_provider import request_workspace
+from simulate.services.harness_provider import (
+    request_organization,
+    request_workspace,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
     ProductionProjectConflict,
@@ -71,9 +74,8 @@ class _ConnectView(APIView):
 
     @staticmethod
     def _scope(request):
-        """The organization and workspace the request resolved for the caller;
-        never the ones stored on the account."""
-        organization = getattr(request, "organization", None)
+        """The caller's organization and the workspace resolved for the request."""
+        organization = request_organization(request)
         if organization is None:
             raise HostedHarnessError(
                 "organization_not_found", "Organization not found", status_code=404
