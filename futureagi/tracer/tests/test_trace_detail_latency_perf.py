@@ -167,9 +167,38 @@ class TestClickHouseKeyPruningAndSettings:
         assert row["project_id"] == project_id
         assert "project_id_str" not in row
 
-    def test_trace_detail_read_settings_enable_parallel_threads_and_projections(self):
-        assert trace_detail_reads._READ_SETTINGS["max_threads"] == 4
+    def test_trace_detail_read_settings_default_to_one_thread_with_projections(
+        self, settings, monkeypatch
+    ):
+        monkeypatch.delenv("TRACE_DETAIL_READ_MAX_THREADS", raising=False)
+        if hasattr(settings, "TRACE_DETAIL_READ_MAX_THREADS"):
+            del settings.TRACE_DETAIL_READ_MAX_THREADS
+        assert trace_detail_reads._READ_SETTINGS["max_threads"] == 1
         assert trace_detail_reads._READ_SETTINGS["optimize_use_projections"] == 1
+        assert trace_detail_reads._read_settings(7) == {
+            **trace_detail_reads._READ_SETTINGS,
+            "max_threads": 1,
+            "max_result_rows": 7,
+        }
+
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [(4, 4), ("2", 2), (0, 1), (-3, 1), (64, 16), ("many", 1)],
+    )
+    def test_trace_detail_read_threads_follow_the_setting_within_bounds(
+        self, settings, monkeypatch, configured, expected
+    ):
+        monkeypatch.delenv("TRACE_DETAIL_READ_MAX_THREADS", raising=False)
+        settings.TRACE_DETAIL_READ_MAX_THREADS = configured
+        assert trace_detail_reads._read_settings(1)["max_threads"] == expected
+
+    def test_trace_detail_read_threads_fall_back_to_the_environment(
+        self, settings, monkeypatch
+    ):
+        if hasattr(settings, "TRACE_DETAIL_READ_MAX_THREADS"):
+            del settings.TRACE_DETAIL_READ_MAX_THREADS
+        monkeypatch.setenv("TRACE_DETAIL_READ_MAX_THREADS", "3")
+        assert trace_detail_reads._read_settings(1)["max_threads"] == 3
 
     def test_annotation_query_skips_when_org_has_zero_labels_and_scopes_when_present(
         self,

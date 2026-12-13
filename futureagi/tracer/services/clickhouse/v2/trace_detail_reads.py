@@ -43,8 +43,15 @@ MAX_TRACE_DETAIL_EVAL_CONFIGS = 4096
 MAX_TRACE_DETAIL_ANNOTATION_LABELS = 4096
 TRACE_DETAIL_DEADLINE_MS = 9_500
 _QUERY_TIMEOUT_MS = 9_500
+# One thread per statement is the production default (set when these reads
+# were hardened): a trace-detail request runs several statements, and more
+# threads per statement multiply ClickHouse CPU per request. An operator who
+# has measured latency and CPU on large traces can raise it through the
+# ``TRACE_DETAIL_READ_MAX_THREADS`` Django setting or environment variable.
+_DEFAULT_READ_MAX_THREADS = 1
+_MAX_READ_MAX_THREADS = 16
 _READ_SETTINGS = {
-    "max_threads": 4,
+    "max_threads": _DEFAULT_READ_MAX_THREADS,
     "optimize_use_projections": 1,
     "max_block_size": 8192,
     "max_memory_usage": 36 * 1024 * 1024 * 1024,
@@ -52,6 +59,36 @@ _READ_SETTINGS = {
     "read_overflow_mode": "throw",
     "result_overflow_mode": "throw",
 }
+
+
+def _read_max_threads() -> int:
+    """The configured per-statement thread count, clamped to [1, 16]."""
+    import os
+
+    from django.conf import settings as django_settings
+
+    raw = (
+        getattr(django_settings, "TRACE_DETAIL_READ_MAX_THREADS", None)
+        if django_settings.configured
+        else None
+    )
+    if raw is None:
+        raw = os.environ.get("TRACE_DETAIL_READ_MAX_THREADS") or None
+    try:
+        threads = int(raw) if raw is not None else _DEFAULT_READ_MAX_THREADS
+    except (TypeError, ValueError):
+        threads = _DEFAULT_READ_MAX_THREADS
+    # A value of 0 or less would let the application read policy substitute
+    # its own (higher) default, so never pass one through.
+    return min(max(threads, 1), _MAX_READ_MAX_THREADS)
+
+
+def _read_settings(max_result_rows: int) -> dict[str, Any]:
+    return {
+        **_READ_SETTINGS,
+        "max_threads": _read_max_threads(),
+        "max_result_rows": max_result_rows,
+    }
 
 
 class TraceDetailReadUnavailable(RuntimeError):
@@ -562,7 +599,7 @@ def read_trace_detail(
                 query,
                 params,
                 timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-                settings={**_READ_SETTINGS, "max_result_rows": max_result_rows},
+                settings=_read_settings(max_result_rows),
             )
         except Exception as exc:
             if is_read_budget_error(exc):
@@ -795,7 +832,7 @@ def read_span_detail(
             anchor_query,
             anchor_params,
             timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-            settings={**_READ_SETTINGS, "max_result_rows": 1},
+            settings=_read_settings(1),
         )
     except Exception as exc:
         if is_read_budget_error(exc):
