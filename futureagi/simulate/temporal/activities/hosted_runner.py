@@ -22,7 +22,8 @@ import json
 import os
 import shutil
 import tempfile
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -74,7 +75,10 @@ _CHILD_SLOT_HEARTBEAT_SECONDS = float(
 )
 
 
-async def _run_db(fn, /, *args, **kwargs):
+_T = TypeVar("_T")
+
+
+async def _run_db(fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
     """Recycle the ORM connection and run ``fn`` on the query's own thread.
 
     ``close_old_connections()`` must fire INSIDE the worker
@@ -83,7 +87,7 @@ async def _run_db(fn, /, *args, **kwargs):
     the executor's stale (server-closed) handle in place.
     """
 
-    def _call():
+    def _call() -> _T:
         close_old_connections()
         try:
             return fn(*args, **kwargs)
