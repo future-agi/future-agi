@@ -633,10 +633,10 @@ class InviteCreateAPIView(APIView):
             invite.status = InviteStatus.ACCEPTED
             invite.accepted_by = account
             invite.save(update_fields=["status", "accepted_by"])
-        elif invite.status == InviteStatus.PENDING:
+        elif invite.status == InviteStatus.PENDING and account.is_active:
             # Ensure invite.created_at is at or after _dual_write_legacy's
-            # OrganizationMembership.updated_at so accept() and resend() recognize
-            # a fresh admin re-invite as post-removal.
+            # OrganizationMembership.updated_at for active accounts being
+            # re-invited (without adding extra writes for new-account batches).
             invite.refresh_expiration()
 
         message = _prepare_for_account(account, organization, inviter, offer=invite)
