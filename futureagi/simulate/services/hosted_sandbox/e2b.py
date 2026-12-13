@@ -119,7 +119,8 @@ def _retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
         return min(cap, max(0.0, retry_after))
     if base <= 0:
         return 0.0
-    return min(cap, base * (2**attempt)) * random.uniform(0.5, 1.5)
+    backoff = min(cap, base * (2.0**attempt))
+    return float(backoff * random.uniform(0.5, 1.5))
 
 
 def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:

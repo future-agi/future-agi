@@ -48,15 +48,11 @@ def _reset_slots():
     e2b_mod._ACTIVE_SANDBOX_SLOTS.clear()
 
 
-def test_call_retries_429_and_succeeds(monkeypatch):
+def test_call_retries_429_and_succeeds(monkeypatch, settings):
     fake_e2b = _fake_e2b_module()
     monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4, raising=False
-    )
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS", 0.0, raising=False
-    )
+    settings.ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS = 4
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
 
     calls = {"count": 0}
 
@@ -70,15 +66,11 @@ def test_call_retries_429_and_succeeds(monkeypatch):
     assert calls["count"] == 3
 
 
-def test_call_retries_5xx_and_raises_retryable_on_exhaustion(monkeypatch):
+def test_call_retries_5xx_and_raises_retryable_on_exhaustion(monkeypatch, settings):
     fake_e2b = _fake_e2b_module()
     monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 3, raising=False
-    )
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS", 0.0, raising=False
-    )
+    settings.ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS = 3
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
 
     calls = {"count": 0}
 
@@ -95,12 +87,10 @@ def test_call_retries_5xx_and_raises_retryable_on_exhaustion(monkeypatch):
     assert calls["count"] == 3
 
 
-def test_call_does_not_retry_not_found_or_400(monkeypatch):
+def test_call_does_not_retry_not_found_or_400(monkeypatch, settings):
     fake_e2b = _fake_e2b_module()
     monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4, raising=False
-    )
+    settings.ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS = 4
 
     calls = {"count": 0}
 
@@ -124,7 +114,7 @@ def test_call_does_not_retry_not_found_or_400(monkeypatch):
     assert calls["count"] == 1
 
 
-def test_platform_concurrency_cap_enforced_and_released(monkeypatch):
+def test_platform_concurrency_cap_enforced_and_released(monkeypatch, settings):
     fake_e2b = _fake_e2b_module()
     created = []
 
@@ -141,26 +131,14 @@ def test_platform_concurrency_cap_enforced_and_released(monkeypatch):
 
     fake_e2b.Sandbox.create = fake_create
     monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", 2, raising=False
-    )
-    monkeypatch.setattr(e2b_mod.settings, "E2B_API_KEY", "test-key", raising=False)
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_E2B_TEMPLATE_BUILD_ID", "build-1", raising=False
-    )
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_E2B_TEMPLATE_REFERENCE", "tpl-1:build-1", raising=False
-    )
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4, raising=False
-    )
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192, raising=False
-    )
-    monkeypatch.setattr(e2b_mod.settings, "ALK_E2B_TEMPLATE_DISK_GB", 10, raising=False)
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_E2B_MAX_TTL_SECONDS", 3600, raising=False
-    )
+    settings.ALK_HOSTED_SANDBOX_MAX_CONCURRENT = 2
+    settings.E2B_API_KEY = "test-key"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "tpl-1:build-1"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 3600
 
     provider = e2b_mod.E2BSandboxRuntimeProvider()
     spec = SandboxLaunchSpec(
@@ -188,10 +166,8 @@ def test_platform_concurrency_cap_enforced_and_released(monkeypatch):
     assert len(e2b_mod._ACTIVE_SANDBOX_SLOTS) == 0
 
 
-def test_retry_delay_honors_retry_after_header(monkeypatch):
-    monkeypatch.setattr(
-        e2b_mod.settings, "ALK_HOSTED_SANDBOX_RETRY_MAX_SECONDS", 10.0, raising=False
-    )
+def test_retry_delay_honors_retry_after_header(settings):
+    settings.ALK_HOSTED_SANDBOX_RETRY_MAX_SECONDS = 10.0
     assert e2b_mod._retry_delay_seconds(0, 3.5) == 3.5
     assert e2b_mod._retry_delay_seconds(0, 99.0) == 10.0
     exc = SimpleNamespace(response=SimpleNamespace(headers={"Retry-After": "4"}))
