@@ -75247,6 +75247,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "scoring_status",
         "csat_status",
         "csat_reason",
+        "failure_domain",
+        "failure_code",
       ],
       type: "object",
       properties: {
@@ -75712,6 +75714,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        outcome_reason: {
+          title: "Outcome reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         cost_breakdown_cents: {
           $ref: "#/definitions/CostBreakdown",
         },
@@ -75811,6 +75819,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         csat_reason: {
           title: "Csat reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failure_domain: {
+          title: "Failure domain",
+          type: "string",
+          enum: [
+            "agent",
+            "simulator",
+            "environment",
+            "connectivity",
+            "infrastructure",
+            "grading",
+            "platform_sync",
+            "artifact",
+            "policy",
+            "trainer",
+          ],
+          "x-nullable": true,
+        },
+        failure_code: {
+          title: "Failure code",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -161081,6 +161112,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         live_web_metrics: {
           $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
+        },
+        has_step_trajectories: {
+          title: "Has step trajectories",
+          type: "boolean",
         },
       },
     },
