@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "synthesia"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/synthesia/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Synthesia API key"
+      help: "API credential from your Synthesia developer settings."
+      helpUrl: "https://docs.synthesia.io/reference/introduction"
+  verify:
+    tool: "list_avatar_videos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.synthesia.io/reference/introduction"
+    format: "openapi-3"
+    sha256: "71d430088ce648e6a919c813a2b55b66e08f64f954fceec08f446d51b3235528"
+    licence: "Vendor API specification at synthesia.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.synthesia.io/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.kyriba.com/",
+    "sha256": "6d79774947279147f46cc7f48cedbd6a040cb38afec3ab854610da2c30eb4a9f"
+  },
+  "tools": [
+    {
+      "name": "list_kyriba_bank_accts",
+      "title": "List Kyriba kyriba bank accts",
+      "description": "Retrieve a paginated list of kyriba bank accts from Kyriba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bank-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kyriba bank accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kyriba_bank_acct",
+      "title": "Get Kyriba kyriba bank acct",
+      "description": "Fetch full details for one Kyriba kyriba bank acct by kyriba_bank_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bank-accounts/{kyriba_bank_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kyriba_bank_acct_id": {
+            "type": "string",
+            "description": "Kyriba kyriba bank acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_bank_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kyriba_bank_acct",
+      "title": "Create Kyriba kyriba bank acct",
+      "description": "Create a new kyriba bank acct record in Kyriba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/bank-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Bank account code"
+          },
+          "company_code": {
+            "type": "string",
+            "description": "Subsidiary code"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "code",
+          "company_code",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kyriba_bank_acct",
+      "title": "Update Kyriba kyriba bank acct",
+      "description": "Update fields on an existing Kyriba kyriba bank acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/bank-accounts/{kyriba_bank_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kyriba_bank_acct_id": {
+            "type": "string",
+            "description": "Kyriba kyriba bank acct identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Bank account code"
+          },
+          "company_code": {
+            "type": "string",
+            "description": "Subsidiary code"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_bank_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kyriba_cash_flows",
+      "title": "List Kyriba kyriba cash flows",
+      "description": "Retrieve a paginated list of kyriba cash flows from Kyriba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "FORECAST/ACTUAL/RECONCILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kyriba cash flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kyriba_cash_flow",
+      "title": "Get Kyriba kyriba cash flow",
+      "description": "Fetch full details for one Kyriba kyriba cash flow by kyriba_cash_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-flows/{kyriba_cash_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "FORECAST/ACTUAL/RECONCILED"
+          },
+          "kyriba_cash_flow_id": {
+            "type": "string",
+            "description": "Kyriba kyriba cash flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_cash_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kyriba_cash_flow",
+      "title": "Create Kyriba kyriba cash flow",
+      "description": "Create a new kyriba cash flow record in Kyriba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cash-flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "FORECAST/ACTUAL/RECONCILED"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "Bank account code"
+          },
+          "value_date": {
+            "type": "string",
+            "description": "Value date YYYY-MM-DD"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Signed cash amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "account_code",
+          "value_date",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kyriba_cash_flow",
+      "title": "Delete Kyriba kyriba cash flow",
+      "description": "Permanently delete a kyriba cash flow from Kyriba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cash-flows/{kyriba_cash_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "FORECAST/ACTUAL/RECONCILED"
+          },
+          "kyriba_cash_flow_id": {
+            "type": "string",
+            "description": "Kyriba kyriba cash flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_cash_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kyriba_fx_deals",
+      "title": "List Kyriba kyriba fx deals",
+      "description": "Retrieve a paginated list of kyriba fx deals from Kyriba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/financial-transactions/fx"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_type": {
+            "type": "string",
+            "description": "SPOT/FORWARD/SWAP"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kyriba fx deals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kyriba_fx_deal",
+      "title": "Get Kyriba kyriba fx deal",
+      "description": "Fetch full details for one Kyriba kyriba fx deal by kyriba_fx_deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/financial-transactions/fx/{kyriba_fx_deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_type": {
+            "type": "string",
+            "description": "SPOT/FORWARD/SWAP"
+          },
+          "kyriba_fx_deal_id": {
+            "type": "string",
+            "description": "Kyriba kyriba fx deal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_fx_deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kyriba_fx_deal",
+      "title": "Create Kyriba kyriba fx deal",
+      "description": "Create a new kyriba fx deal record in Kyriba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/financial-transactions/fx"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_type": {
+            "type": "string",
+            "description": "SPOT/FORWARD/SWAP"
+          },
+          "buy_currency": {
+            "type": "string",
+            "description": "Bought ISO currency"
+          },
+          "sell_currency": {
+            "type": "string",
+            "description": "Sold ISO currency"
+          },
+          "buy_amount": {
+            "type": "number",
+            "description": "Notional value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "buy_currency",
+          "sell_currency",
+          "buy_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kyriba_fx_deal",
+      "title": "Update Kyriba kyriba fx deal",
+      "description": "Update fields on an existing Kyriba kyriba fx deal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/financial-transactions/fx/{kyriba_fx_deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_type": {
+            "type": "string",
+            "description": "SPOT/FORWARD/SWAP"
+          },
+          "kyriba_fx_deal_id": {
+            "type": "string",
+            "description": "Kyriba kyriba fx deal identifier"
+          },
+          "buy_currency": {
+            "type": "string",
+            "description": "Bought ISO currency"
+          },
+          "sell_currency": {
+            "type": "string",
+            "description": "Sold ISO currency"
+          },
+          "buy_amount": {
+            "type": "number",
+            "description": "Notional value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_fx_deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kyriba_pay_batches",
+      "title": "List Kyriba kyriba pay batches",
+      "description": "Retrieve a paginated list of kyriba pay batches from Kyriba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SIGNED/TRANSMITTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kyriba pay batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kyriba_pay_batch",
+      "title": "Get Kyriba kyriba pay batch",
+      "description": "Fetch full details for one Kyriba kyriba pay batch by kyriba_pay_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{kyriba_pay_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SIGNED/TRANSMITTED"
+          },
+          "kyriba_pay_batch_id": {
+            "type": "string",
+            "description": "Kyriba kyriba pay batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_pay_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kyriba_pay_batch",
+      "title": "Create Kyriba kyriba pay batch",
+      "description": "Create a new kyriba pay batch record in Kyriba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SIGNED/TRANSMITTED"
+          },
+          "originator_account": {
+            "type": "string",
+            "description": "Funding account code"
+          },
+          "payment_type": {
+            "type": "string",
+            "description": "SWIFT/SEPA/ACH"
+          },
+          "total_amount": {
+            "type": "number",
+            "description": "Batch total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "originator_account",
+          "payment_type",
+          "total_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kyriba_pay_batch",
+      "title": "Update Kyriba kyriba pay batch",
+      "description": "Update fields on an existing Kyriba kyriba pay batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{kyriba_pay_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SIGNED/TRANSMITTED"
+          },
+          "kyriba_pay_batch_id": {
+            "type": "string",
+            "description": "Kyriba kyriba pay batch identifier"
+          },
+          "originator_account": {
+            "type": "string",
+            "description": "Funding account code"
+          },
+          "payment_type": {
+            "type": "string",
+            "description": "SWIFT/SEPA/ACH"
+          },
+          "total_amount": {
+            "type": "number",
+            "description": "Batch total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "kyriba_pay_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kyriba_cash_pos",
+      "title": "Fetch Kyriba Global Cash Position",
+      "description": "Aggregate multi-bank opening, intraday, and closing liquidity positions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "Position date YYYY-MM-DD"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Consolidation currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_kyriba_bank_poll",
+      "title": "Poll Kyriba Bank Statements",
+      "description": "Initiate MT940/CAMT.053 bank statement ingestion from connected banks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/bank-statements/poll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank_code": {
+            "type": "string",
+            "description": "Partner bank code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kyriba.com",
+        "required": [
+          "bank_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

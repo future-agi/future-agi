@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "fireblocks"
+version: "1.0.0"
+name: "Fireblocks"
+description: "Institutional MPC digital asset custody, treasury settlement network, and policy engine."
+vendor:
+  name: "Fireblocks"
+  domains:
+    - "fireblocks.com"
+    - "fireblocks.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "custody"
+  - "crypto-payments"
+  - "security"
+tags:
+  - "fireblocks"
+  - "mpc"
+  - "vaults"
+  - "digital-assets"
+docsUrl: "https://developers.fireblocks.com/reference/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.fireblocks.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sisense"
+version: "1.0.0"
+name: "Sisense"
+description: "API-first embedded BI platform for ElastiCubes, live models, and widgets."
+vendor:
+  name: "Sisense"
+  domains:
+    - "sisense.com"
+    - "sisense.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "embedded-bi"
+  - "bi"
+  - "analytics"
+tags:
+  - "sisense"
+  - "elasticube"
+  - "embedded"
+  - "bi"
+docsUrl: "https://sisense.dev"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sisense.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

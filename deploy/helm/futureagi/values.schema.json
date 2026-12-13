@@ -219,7 +219,7 @@
         },
         "telemetry": {
           "type": "boolean",
-          "description": "Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains)."
+          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content."
         },
         "recaptcha": {
           "type": "boolean",
@@ -294,7 +294,7 @@
       "properties": {
         "existingSecret": {
           "type": "string",
-          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD and AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
+          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
         },
         "llm": {
           "type": "object",
@@ -341,6 +341,10 @@
         "agentccWebhookSecret": {
           "type": "string",
           "description": "[AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated."
+        },
+        "gatewayPoolMasterKey": {
+          "type": "string",
+          "description": "[GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated."
         },
         "extra": {
           "type": "object",
@@ -2595,6 +2599,18 @@
           "type": "boolean",
           "description": "Let org providers use base URLs on private networks, such as a local Ollama or vLLM [AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS], for the gateway and the backend. Loopback, link-local and cloud metadata addresses stay refused. Only when everyone who can add a provider is trusted: it puts every in-cluster service in reach of a provider URL. Gateway and backend images from before this setting ignore it and refuse every private URL."
         },
+        "hostedMcpQualification": {
+          "type": "string",
+          "description": "Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed."
+        },
+        "hostedToolsQualification": {
+          "type": "string",
+          "description": "Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed."
+        },
+        "deploymentEnvironment": {
+          "type": "string",
+          "description": "Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset."
+        },
         "redis": {
           "type": "object",
           "additionalProperties": false,
@@ -2738,6 +2754,10 @@
               "description": "At most this many gateway pods down during voluntary disruptions."
             }
           }
+        },
+        "poolStorePath": {
+          "type": "string",
+          "description": "[GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration."
         },
         "extraEnv": {
           "type": "object",

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "channable"
+version: "1.0.0"
+name: "Channable"
+description: "Ecommerce feed management and marketplace order sync platform automating catalog rules."
+vendor:
+  name: "Channable"
+  domains:
+    - "channable.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "feed-management"
+  - "marketplace-sync"
+  - "ecommerce"
+tags:
+  - "product-feeds"
+  - "marketplaces"
+  - "ppc-feeds"
+  - "europe"
+docsUrl: "https://api.channable.com/v1/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.channable.com/v1/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,751 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.influxdata.com/influxdb/cloud/api/",
+    "sha256": "9dd278365aafe34ba7665a1e04d9c51e896ed704d6705f23a893d2efcaea6120"
+  },
+  "tools": [
+    {
+      "name": "list_influx_buckets",
+      "title": "List InfluxDB Cloud influx buckets",
+      "description": "Retrieve a paginated list of influx buckets from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum influx buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_influx_bucket",
+      "title": "Get InfluxDB Cloud influx bucket",
+      "description": "Fetch full details for one InfluxDB Cloud influx bucket by bucket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_influx_bucket",
+      "title": "Create InfluxDB Cloud influx bucket",
+      "description": "Create a new influx bucket record in InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "orgID": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "retentionRules": {
+            "type": "array",
+            "description": "Retention duration rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "name",
+          "orgID",
+          "retentionRules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_influx_bucket",
+      "title": "Update InfluxDB Cloud influx bucket",
+      "description": "Update fields on an existing InfluxDB Cloud influx bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx bucket identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "orgID": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "retentionRules": {
+            "type": "array",
+            "description": "Retention duration rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_influx_bucket",
+      "title": "Delete InfluxDB Cloud influx bucket",
+      "description": "Permanently delete a influx bucket from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_influx_tasks",
+      "title": "List InfluxDB Cloud influx tasks",
+      "description": "Retrieve a paginated list of influx tasks from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum influx tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_influx_task",
+      "title": "Get InfluxDB Cloud influx task",
+      "description": "Fetch full details for one InfluxDB Cloud influx task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_influx_task",
+      "title": "Create InfluxDB Cloud influx task",
+      "description": "Create a new influx task record in InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orgID": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "flux": {
+            "type": "string",
+            "description": "Scheduled Flux script"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "orgID",
+          "flux"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_influx_task",
+      "title": "Update InfluxDB Cloud influx task",
+      "description": "Update fields on an existing InfluxDB Cloud influx task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx task identifier"
+          },
+          "orgID": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "flux": {
+            "type": "string",
+            "description": "Scheduled Flux script"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_influx_task",
+      "title": "Delete InfluxDB Cloud influx task",
+      "description": "Permanently delete a influx task from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_influx_telegrafs",
+      "title": "List InfluxDB Cloud influx telegrafs",
+      "description": "Retrieve a paginated list of influx telegrafs from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/telegrafs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum influx telegrafs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_influx_telegraf",
+      "title": "Get InfluxDB Cloud influx telegraf",
+      "description": "Fetch full details for one InfluxDB Cloud influx telegraf by telegraf_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/telegrafs/{telegraf_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "telegraf_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx telegraf identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "telegraf_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_influx_telegraf",
+      "title": "Create InfluxDB Cloud influx telegraf",
+      "description": "Create a new influx telegraf record in InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/telegrafs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Telegraf config name"
+          },
+          "orgID": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "config": {
+            "type": "string",
+            "description": "TOML agent config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "name",
+          "orgID",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_influx_telegraf",
+      "title": "Delete InfluxDB Cloud influx telegraf",
+      "description": "Permanently delete a influx telegraf from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/telegrafs/{telegraf_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "telegraf_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx telegraf identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "telegraf_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_influx_authorizations",
+      "title": "List InfluxDB Cloud influx authorizations",
+      "description": "Retrieve a paginated list of influx authorizations from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/authorizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum influx authorizations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_influx_authorization",
+      "title": "Get InfluxDB Cloud influx authorization",
+      "description": "Fetch full details for one InfluxDB Cloud influx authorization by auth_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/authorizations/{auth_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx authorization identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "auth_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_influx_authorization",
+      "title": "Create InfluxDB Cloud influx authorization",
+      "description": "Create a new influx authorization record in InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/authorizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orgID": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "permissions": {
+            "type": "array",
+            "description": "Read/write bucket scopes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string",
+            "description": "Token label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "orgID",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_influx_authorization",
+      "title": "Delete InfluxDB Cloud influx authorization",
+      "description": "Permanently delete a influx authorization from InfluxDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/authorizations/{auth_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_id": {
+            "type": "string",
+            "description": "InfluxDB Cloud influx authorization identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "auth_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "write_influx_line_proto",
+      "title": "Write InfluxDB line protocol",
+      "description": "Ingest batch time-series points in InfluxDB line protocol format.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/write"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Target bucket name"
+          },
+          "data": {
+            "type": "string",
+            "description": "Line protocol payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "org",
+          "bucket",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_influx_flux",
+      "title": "Execute InfluxDB Flux query",
+      "description": "Run a read-only Flux or InfluxQL query against an InfluxDB Cloud bucket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Flux query text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-east-1-1.aws.cloud2.influxdata.com",
+        "required": [
+          "org",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

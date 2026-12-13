@@ -27,6 +27,8 @@ import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harn
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
   ENV_STATUS,
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
@@ -74,7 +76,11 @@ const LIST_REFETCH_MS = 10000;
 
 const isParkedRow = (row) =>
   row?.stage === AWAITING_USER_INPUT_STAGE ||
+  row?.stage === SOURCE_READ_FAILED_STAGE ||
+  row?.stage === SOURCE_NEEDS_REPAIR_STAGE ||
   row?.status === ENV_STATUS.NEEDS_INPUT ||
+  row?.status === ENV_STATUS.SOURCE_FAILED ||
+  row?.status === ENV_STATUS.NEEDS_REVIEW ||
   (row?.stage === AWAITING_APPROVAL_STAGE && row?.source_kind !== "design");
 
 export const listRefetchInterval = (data) => {

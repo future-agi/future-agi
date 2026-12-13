@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "instatus"
+version: "1.0.0"
+name: "Instatus"
+description: "Update Instatus public and private status pages, component health, incidents, and custom metrics."
+vendor:
+  name: "Instatus"
+  domains:
+    - "instatus.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "status-pages"
+  - "incident-communication"
+  - "observability"
+tags:
+  - "instatus"
+  - "status-page"
+  - "components"
+  - "metrics"
+docsUrl: "https://instatus.com/help/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://instatus.com/help/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

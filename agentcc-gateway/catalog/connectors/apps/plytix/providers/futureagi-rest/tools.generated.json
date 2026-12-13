@@ -1,0 +1,725 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.plytix.com/",
+    "sha256": "77cdd650cbd7242d9b483275763d1bfa985b9cb7792a47e8a0ec9f288a1e2b74"
+  },
+  "tools": [
+    {
+      "name": "list_ply_products",
+      "title": "List Plytix PIM ply products",
+      "description": "Retrieve a paginated list of ply products from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ply products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ply_product",
+      "title": "Get Plytix PIM ply product",
+      "description": "Fetch full details for one Plytix PIM ply product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Plytix PIM ply product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ply_product",
+      "title": "Create Plytix PIM ply product",
+      "description": "Create a new ply product record in Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Unique product SKU"
+          },
+          "label": {
+            "type": "string",
+            "description": "Product display name"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Custom PIM attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "sku",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ply_product",
+      "title": "Update Plytix PIM ply product",
+      "description": "Update fields on an existing Plytix PIM ply product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Plytix PIM ply product identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Unique product SKU"
+          },
+          "label": {
+            "type": "string",
+            "description": "Product display name"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Custom PIM attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ply_product",
+      "title": "Delete Plytix PIM ply product",
+      "description": "Permanently delete a ply product from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Plytix PIM ply product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ply_assets",
+      "title": "List Plytix PIM ply assets",
+      "description": "Retrieve a paginated list of ply assets from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ply assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ply_asset",
+      "title": "Get Plytix PIM ply asset",
+      "description": "Fetch full details for one Plytix PIM ply asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Plytix PIM ply asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ply_asset",
+      "title": "Create Plytix PIM ply asset",
+      "description": "Create a new ply asset record in Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Product image or spec PDF URL"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Asset filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ply_asset",
+      "title": "Delete Plytix PIM ply asset",
+      "description": "Permanently delete a ply asset from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Plytix PIM ply asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ply_categories",
+      "title": "List Plytix PIM ply categories",
+      "description": "Retrieve a paginated list of ply categories from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/categories/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ply categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ply_category",
+      "title": "Get Plytix PIM ply category",
+      "description": "Fetch full details for one Plytix PIM ply category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/categories/product/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Plytix PIM ply category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ply_category",
+      "title": "Create Plytix PIM ply category",
+      "description": "Create a new ply category record in Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/categories/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product taxonomy category"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ply_category",
+      "title": "Update Plytix PIM ply category",
+      "description": "Update fields on an existing Plytix PIM ply category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/categories/product/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Plytix PIM ply category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product taxonomy category"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ply_category",
+      "title": "Delete Plytix PIM ply category",
+      "description": "Permanently delete a ply category from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/categories/product/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Plytix PIM ply category identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_channel_feeds",
+      "title": "List Plytix PIM channel feeds",
+      "description": "Retrieve a paginated list of channel feeds from Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum channel feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_channel_feed",
+      "title": "Get Plytix PIM channel feed",
+      "description": "Fetch full details for one Plytix PIM channel feed by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Plytix PIM channel feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_channel_feed",
+      "title": "Create Plytix PIM channel feed",
+      "description": "Create a new channel feed record in Plytix PIM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Marketplace or Shopify feed title"
+          },
+          "format": {
+            "type": "string",
+            "description": "csv, xml, or json"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "name",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_channel_feed",
+      "title": "Update Plytix PIM channel feed",
+      "description": "Update fields on an existing Plytix PIM channel feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Plytix PIM channel feed identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Marketplace or Shopify feed title"
+          },
+          "format": {
+            "type": "string",
+            "description": "csv, xml, or json"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_plytix_products",
+      "title": "Search Plytix PIM catalog",
+      "description": "Filter Plytix products by SKU, category, completeness, and custom attributes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/products/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "array",
+            "description": "Plytix search filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "array",
+            "description": "Returned attribute keys",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "process_plytix_channel_feed",
+      "title": "Rebuild Plytix storefront channel feed",
+      "description": "Trigger immediate regeneration of a syndicated marketplace product feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/channels/{channel_id}/process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pim.plytix.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

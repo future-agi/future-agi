@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mimecast"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mimecast/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mimecast Email Security API key"
+      help: "API credential from your Mimecast Email Security developer settings."
+      helpUrl: "https://integrations.mimecast.com/documentation/api-overview/"
+  verify:
+    tool: "list_mimecast_held_msgs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://integrations.mimecast.com/documentation/api-overview/"
+    format: "openapi-3"
+    sha256: "bcdeec21b71fd00cca4864cd68e1ebc5d7102bd557e758143ce12f3a0ab540c0"
+    licence: "Vendor API specification at mimecast.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://integrations.mimecast.com/documentation/api-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

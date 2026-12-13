@@ -24,6 +24,7 @@ import {
   CAPABILITY,
   useFeatureAllowed,
   useFeatureDenied,
+  useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
@@ -133,6 +134,8 @@ export function useNavData() {
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsHubLocked = insightsDenied && instantEvalDenied;
+  const errorFeedDenied = useOptionalFeatureDenied(CAPABILITY.ERROR_FEED);
+  const falconAIDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -231,6 +234,7 @@ export function useNavData() {
             title: "Error Feed",
             path: paths.dashboard.errorFeed.root,
             icon: <Iconify icon="solar:bug-linear" />,
+            ...(errorFeedDenied && { info: <EnterpriseMark /> }),
           },
           ...(insightsHubEnabled
             ? [
@@ -295,7 +299,7 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "Simulate",
+        subheader: "RL Environments",
         items: [
           {
             title: "Environment",
@@ -364,6 +368,7 @@ export function useNavData() {
           title: "Chat",
           path: paths.dashboard.falconAI,
           icon: ICONS.chat,
+          ...(falconAIDenied && { info: <EnterpriseMark /> }),
         },
       ],
     });
@@ -378,6 +383,8 @@ export function useNavData() {
     epochsAllowed,
     insightsHubEnabled,
     insightsHubLocked,
+    errorFeedDenied,
+    falconAIDenied,
   ]);
   return data;
 }
@@ -436,6 +443,51 @@ const settingsIcon = (name) => (
   />
 );
 
+export const OPENS_AI_GATEWAY_TEXT = "Opens AI Gateway";
+export const AI_GATEWAY_CUE = "In AI Gateway";
+
+export function isGatewaySettingsPath(path) {
+  return (
+    typeof path === "string" &&
+    (path === "/dashboard/gateway" || path.startsWith("/dashboard/gateway/"))
+  );
+}
+
+export const OPENS_AI_GATEWAY = (
+  <Box
+    component="span"
+    aria-hidden
+    title={OPENS_AI_GATEWAY_TEXT}
+    data-testid="opens-ai-gateway-cue"
+    sx={{
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 0.25,
+      typography: "caption",
+      color: "text.secondary",
+      whiteSpace: "nowrap",
+      flexShrink: 0,
+    }}
+  >
+    {AI_GATEWAY_CUE}
+    <Iconify
+      icon="solar:arrow-right-up-linear"
+      width={12}
+      sx={{ flexShrink: 0 }}
+    />
+  </Box>
+);
+
+export function annotateGatewaySettingsItem(item) {
+  if (!item || !isGatewaySettingsPath(item.path) || item.info) {
+    return item;
+  }
+  return {
+    ...item,
+    info: OPENS_AI_GATEWAY,
+  };
+}
+
 const SettingsIcons = {
   Summary: settingsIcon("usage_summary_new"),
   Management: settingsIcon("userManagement"),
@@ -478,6 +530,7 @@ export function useNavSettingsData() {
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
   const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const connectorsDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -558,6 +611,7 @@ export function useNavSettingsData() {
         title: "Connectors",
         path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
+        ...(connectorsDenied && { info: <EnterpriseMark /> }),
       });
     }
     if (wsSettingsItems.length > 0) {
@@ -571,7 +625,7 @@ export function useNavSettingsData() {
     const orgItems = [];
     if (isCloud && canAccess(RoutesName.usageSummary)) {
       orgItems.push({
-        title: "Usage Summary",
+        title: "Usage & Billing",
         path: "/dashboard/settings/usage-summary",
         icon: SettingsIcons.Summary,
       });
@@ -657,7 +711,10 @@ export function useNavSettingsData() {
       });
     }
 
-    return result;
+    return result.map((section) => ({
+      ...section,
+      items: (section.items || []).map(annotateGatewaySettingsItem),
+    }));
   }, [
     currentWorkspaceId,
     effectiveRole,
@@ -668,6 +725,7 @@ export function useNavSettingsData() {
     workspaces,
     isCloud,
     hostUpdatesAllowed,
+    connectorsDenied,
   ]);
 
   return sections;

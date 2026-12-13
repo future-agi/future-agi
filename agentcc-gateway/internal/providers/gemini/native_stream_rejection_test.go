@@ -11,10 +11,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// A native stream the provider refuses with a status in 400-599 reports that
-// status mapped to gateway-owned fields (code provider_<status>, a
-// status-derived message, and the upstream rejection marker). None of the
-// provider's response body is carried.
+// A native stream the provider refuses with a status in 400-599 preserves the
+// real upstream status (mapping 5xx to 502) and marks the error so
+// InspectedUpstreamRejection reconstructs a gateway-owned refusal with none of
+// the provider's response body carried.
 func TestStreamGenerateContent_ProviderRejectionKeepsMappedStatus(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -26,8 +26,8 @@ func TestStreamGenerateContent_ProviderRejectionKeepsMappedStatus(t *testing.T) 
 		{"forbidden", http.StatusForbidden, models.ErrTypePermission, http.StatusForbidden},
 		{"not found", http.StatusNotFound, models.ErrTypeNotFound, http.StatusNotFound},
 		{"rate limited", http.StatusTooManyRequests, models.ErrTypeRateLimit, http.StatusTooManyRequests},
-		{"server error", http.StatusInternalServerError, models.ErrTypeUpstream, http.StatusInternalServerError},
-		{"unavailable", http.StatusServiceUnavailable, models.ErrTypeUpstream, http.StatusServiceUnavailable},
+		{"server error", http.StatusInternalServerError, models.ErrTypeUpstream, http.StatusBadGateway},
+		{"unavailable", http.StatusServiceUnavailable, models.ErrTypeUpstream, http.StatusBadGateway},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -53,15 +53,21 @@ func TestStreamGenerateContent_ProviderRejectionKeepsMappedStatus(t *testing.T) 
 			if apiErr.Status != tt.wantStatus {
 				t.Errorf("APIError.Status = %d, want %d", apiErr.Status, tt.wantStatus)
 			}
-			if apiErr.Type != tt.wantType {
-				t.Errorf("APIError.Type = %q, want %q", apiErr.Type, tt.wantType)
+			if apiErr.UpstreamStatus != tt.status || apiErr.ProviderStatus != tt.status {
+				t.Errorf("UpstreamStatus=%d ProviderStatus=%d, want %d", apiErr.UpstreamStatus, apiErr.ProviderStatus, tt.status)
 			}
-			if want := models.UpstreamRejection(tt.status); apiErr.Code != want.Code || apiErr.Message != want.Message ||
-				apiErr.UpstreamStatus != tt.status || apiErr.InspectedUpstreamRejection() == nil {
-				t.Errorf("APIError = %+v, want the upstream rejection for status %d", apiErr, tt.status)
+			safe := apiErr.InspectedUpstreamRejection()
+			if safe == nil {
+				t.Fatalf("InspectedUpstreamRejection() = nil for %+v", apiErr)
 			}
-			if strings.Contains(apiErr.Message, "provider-detail-marker") {
-				t.Errorf("message %q carries the provider body", apiErr.Message)
+			if safe.Status != tt.wantStatus || safe.Type != tt.wantType || safe.UpstreamStatus != tt.status {
+				t.Errorf("safe = %+v, want status=%d type=%q upstream=%d", safe, tt.wantStatus, tt.wantType, tt.status)
+			}
+			if want := models.UpstreamRejection(tt.wantStatus); safe.Code != want.Code || safe.Message != want.Message {
+				t.Errorf("safe = %+v, want code=%q message=%q", safe, want.Code, want.Message)
+			}
+			if strings.Contains(safe.Message, "provider-detail-marker") {
+				t.Errorf("inspected message %q carries the provider body", safe.Message)
 			}
 		})
 	}

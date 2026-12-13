@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bill-com"
+version: "1.0.0"
+name: "BILL AP & AR"
+description: "Accounts payable, accounts receivable, and vendor payment automation for growing businesses."
+vendor:
+  name: "BILL"
+  domains:
+    - "bill.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "ar"
+  - "payments"
+tags:
+  - "bill-com"
+  - "payables"
+  - "approvals"
+  - "ach-checks"
+docsUrl: "https://developer.bill.com/reference/api-reference-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.bill.com/reference/api-reference-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

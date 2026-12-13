@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clicksend"
+version: "1.0.0"
+name: "ClickSend"
+description: "Business messaging gateway delivering global SMS, MMS, voice TTS, fax, and transactional email."
+vendor:
+  name: "ClickSend"
+  domains:
+    - "clicksend.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "sms-gateway"
+  - "voice-fax"
+  - "business-messaging"
+tags:
+  - "sms"
+  - "fax"
+  - "voice-tts"
+  - "contact-lists"
+docsUrl: "https://developers.clicksend.com/docs/rest/v3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.clicksend.com/docs/rest/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "saia-ltl-mcp"
+version: "1.0.0"
+name: "Saia LTL Freight MCP"
+description: "Calculate LTL pallet rates, schedule dock pickups, and pull POD scans via Saia MCP."
+vendor:
+  name: "Saia"
+  domains:
+    - "saia.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ltl-freight"
+  - "trucking"
+  - "mcp"
+tags:
+  - "saia"
+  - "pallet-freight"
+  - "pickups"
+  - "mcp"
+docsUrl: "https://www.saia.com/technology/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.saia.com/technology/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

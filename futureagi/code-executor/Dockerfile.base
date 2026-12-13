@@ -16,14 +16,15 @@
 # Same digest-pinned Python base as futureagi/Dockerfile.oss and
 # model_serving/Dockerfile.oss, so a distributed install downloads it once.
 
-ARG PYTHON_IMAGE=python:3.11-slim-bookworm@sha256:a36c24f9cbdf4fd0f52d67f0823eeac19c2028c637cecc392d97f980d4fec56b
+ARG PYTHON_IMAGE=python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
 
 # --------------- nsjail (build only) ---------------
 FROM ${PYTHON_IMAGE} AS nsjail
 ARG NSJAIL_REF=3.4
 # The commit the 3.4 tag points at; the build fails if the tag is moved.
 ARG NSJAIL_COMMIT=079d70dda4aa1edd9512cfd25ff1e47e316dc355
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
         protobuf-compiler libprotobuf-dev libnl-3-dev libnl-route-3-dev \
         pkg-config bison flex git make g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -47,7 +48,8 @@ RUN pip install --no-cache-dir --disable-pip-version-check --prefix=/install \
 FROM ${PYTHON_IMAGE}
 # Runtime libraries only: nodejs runs JavaScript evals; libprotobuf32 and
 # libnl-* are what nsjail links against.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
         nodejs \
         libprotobuf32 libnl-3-200 libnl-route-3-200 \
     && rm -rf /var/lib/apt/lists/*

@@ -1,5 +1,6 @@
+import { ClosableDialog } from "src/components/custom-dialog";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import {
-  Dialog,
   DialogContent,
   Box,
   CircularProgress,
@@ -21,16 +22,16 @@ const CustomBackdrop = styled(Backdrop)(({ theme }) => ({
 }));
 export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
   const theme = useTheme();
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setIsLoading(true);
+      setIsLoading(false);
     }
   }, [open]);
 
   const handleClose = () => {
-    setIsLoading(true);
+    setIsLoading(false);
     onClose();
   };
 
@@ -38,7 +39,7 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
     "https://meetings.hubspot.com/salil-kolhe/help-futureagi-app?uuid=e62632d9-9a9b-4fc3-b051-c2022d735bc0&embed=true&hideBranding=true";
 
   return (
-    <Dialog
+    <ClosableDialog
       onClose={handleClose}
       open={open}
       maxWidth={false}
@@ -109,7 +110,8 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
           </Box>
         )}
 
-        <iframe
+        <ExternalContentFrame
+          onRequestLoad={() => setIsLoading(true)}
           src={hubspotUrl}
           width="100%"
           height="100%"
@@ -156,7 +158,7 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
           </IconButton>
         )}
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

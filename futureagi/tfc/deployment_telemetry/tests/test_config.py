@@ -16,13 +16,13 @@ from tfc.deployment_telemetry.config import (
 @pytest.mark.parametrize(
     ("do_not_track", "analytics", "legacy", "expected"),
     [
-        (None, None, None, False),
+        (None, None, None, True),
         ("1", None, None, True),
         ("true", None, None, True),
         ("false", "on", None, True),
-        ("0", None, None, False),
-        (" 0 ", None, None, False),
-        ("", None, None, False),
+        ("0", None, None, True),
+        (" 0 ", "true", None, False),
+        ("", None, None, True),
         (None, "off", None, True),
         (None, "0", None, True),
         (None, "false", None, True),
@@ -32,13 +32,13 @@ from tfc.deployment_telemetry.config import (
         (None, "1", None, False),
         (None, "true", None, False),
         (None, " YES ", None, False),
-        (None, "", None, False),
+        (None, "", None, True),
         (None, "on", "true", True),
         (None, None, "1", True),
         (None, None, " TRUE ", True),
         (None, None, "yes", True),
         (None, None, "on", True),
-        (None, None, "false", False),
+        (None, None, "false", True),
     ],
 )
 def test_telemetry_is_disabled(monkeypatch, do_not_track, analytics, legacy, expected):

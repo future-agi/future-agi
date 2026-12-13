@@ -19,9 +19,12 @@ describe("vite config vendor chunks", () => {
   it("is the manualChunks function of the build", async () => {
     const { default: config, vendorChunkFor } = await loadConfig();
     const output = config.build?.rollupOptions?.output;
-    expect(Array.isArray(output) ? undefined : output?.manualChunks).toBe(
-      vendorChunkFor,
-    );
+    expect(output).toBeDefined();
+    expect(Array.isArray(output)).toBe(false);
+    if (!output || Array.isArray(output)) {
+      throw new Error("Expected one Rollup output configuration");
+    }
+    expect(output.manualChunks).toBe(vendorChunkFor);
   });
 
   it.each([

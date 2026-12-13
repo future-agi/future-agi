@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
 
 import GuardrailConfigTab from "./GuardrailConfigTab";
-import { MASK_ACTION_WARNING } from "./guardrailChecks";
+import { buildConfigPatch, guardrailsForSave } from "../hooks/useConfigPatch";
 
 vi.mock("src/utils/logger", () => ({
   logger: {
@@ -11,65 +11,116 @@ vi.mock("src/utils/logger", () => ({
   },
 }));
 
-// The card is a plain Section panel now; the nearest ancestor holding a button
-// is its header row. A saved card has two buttons (edit and Reset).
-const closestWithButton = (el) => {
-  let node = el;
-  while (node && within(node).queryAllByRole("button").length === 0)
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true, disabledReason: null }),
+}));
+
+// DS panels may have more than one action; keep candidate policy fixtures.
+const closestWithButton = (element) => {
+  let node = element;
+  while (node && within(node).queryAllByRole("button").length === 0) {
     node = node.parentElement;
+  }
   return node;
 };
-const cardFor = (label) => closestWithButton(screen.getByText(label));
-const editCard = (label) =>
-  fireEvent.click(within(cardFor(label)).getAllByRole("button")[0]);
-const timeoutInput = () =>
-  screen.getByRole("spinbutton", { name: "Timeout (ms)" });
 
 describe("GuardrailConfigTab", () => {
-  it("shows keyword input and saves keyword-blocklist words", async () => {
-    const onChange = vi.fn();
+  it.each([true, false])(
+    "shows keyword input and saves keyword-blocklist words with pipeline enabled=%s",
+    async (enabled) => {
+      const onChange = vi.fn();
 
-    render(
-      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
-    );
+      render(
+        <GuardrailConfigTab
+          guardrails={{ checks: {} }}
+          onChange={onChange}
+          nodePipeline={{ enabled }}
+        />,
+      );
 
-    const keywordBlocklistLabel = screen.getByText("Keyword Blocklist");
-    const keywordBlocklistCard = closestWithButton(keywordBlocklistLabel);
+      const keywordBlocklistLabel = screen.getByText("Keyword blocklist");
+      const keywordBlocklistCard = closestWithButton(keywordBlocklistLabel);
 
-    expect(keywordBlocklistCard).not.toBeNull();
+      expect(keywordBlocklistCard).not.toBeNull();
 
-    const editButton = within(keywordBlocklistCard).getByRole("button");
-    fireEvent.click(editButton);
+      const editButton = within(
+        /** @type {HTMLElement} */ (keywordBlocklistCard),
+      ).getByRole("button");
+      fireEvent.click(editButton);
 
-    expect(
-      await screen.findByText("Configure: Keyword Blocklist"),
-    ).toBeInTheDocument();
+      expect(
+        await screen.findByText("Configure: Keyword blocklist"),
+      ).toBeInTheDocument();
 
-    const blockedKeywordsInput = screen.getByPlaceholderText(
-      "Enter one keyword or phrase per line",
-    );
+      const blockedKeywordsInput = screen.getByPlaceholderText(
+        "Enter one keyword or phrase per line",
+      );
 
-    expect(blockedKeywordsInput).toBeInTheDocument();
+      expect(blockedKeywordsInput).toBeInTheDocument();
 
-    fireEvent.change(blockedKeywordsInput, {
-      target: { value: "alpha\nbeta, gamma\nalpha" },
-    });
+      fireEvent.change(blockedKeywordsInput, {
+        target: { value: "alpha\nbeta, gamma\nalpha" },
+      });
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(onChange).toHaveBeenCalledWith({
-      checks: {
-        "keyword-blocklist": {
-          enabled: true,
-          action: "block",
-          confidence_threshold: 0.8,
-          config: {
-            words: ["alpha", "beta", "gamma"],
+      expect(onChange).toHaveBeenCalledWith({
+        checks: {
+          "keyword-blocklist": {
+            enabled: true,
+            action: "block",
+            confidence_threshold: 0.8,
+            config: {
+              words: ["alpha", "beta", "gamma"],
+            },
           },
         },
-      },
-    });
-  });
+      });
+    },
+  );
+
+  it.each([undefined, false, true])(
+    "850(a): keeps the saved switch editable while off for stored enabled=%s",
+    (enabled) => {
+      const onChange = vi.fn();
+      const saved = {
+        checks: {
+          ...(enabled === undefined
+            ? {}
+            : {
+                "pii-detection": { enabled, action: "block", config: {} },
+              }),
+          "prompt-injection": { enabled: true, action: "warn" },
+        },
+      };
+      render(
+        <GuardrailConfigTab
+          guardrails={saved}
+          onChange={onChange}
+          nodePipeline={{ enabled: false }}
+        />,
+      );
+      const toggle = screen.getByRole("checkbox", {
+        name: "Turn PII detection on or off",
+      });
+      expect(toggle).toBeEnabled();
+      expect(toggle.checked).toBe(enabled === true);
+      fireEvent.click(toggle);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const draft = onChange.mock.calls[0][0];
+      expect(draft.checks["pii-detection"].enabled).toBe(!enabled);
+      expect(draft.checks["prompt-injection"]).toEqual(
+        saved.checks["prompt-injection"],
+      );
+      const patch = buildConfigPatch(
+        { guardrails: saved },
+        { guardrails: guardrailsForSave(draft, saved) },
+        ["guardrails"],
+      );
+      expect(patch.guardrails.checks["pii-detection"].enabled).toBe(!enabled);
+      expect(patch.guardrails.checks).not.toHaveProperty("prompt-injection");
+    },
+  );
 
   it("normalizes existing checks arrays before saving new checks", async () => {
     const onChange = vi.fn();
@@ -90,12 +141,14 @@ describe("GuardrailConfigTab", () => {
       />,
     );
 
-    const keywordBlocklistLabel = screen.getByText("Keyword Blocklist");
+    const keywordBlocklistLabel = screen.getByText("Keyword blocklist");
     const keywordBlocklistCard = closestWithButton(keywordBlocklistLabel);
 
     expect(keywordBlocklistCard).not.toBeNull();
 
-    const editButton = within(keywordBlocklistCard).getByRole("button");
+    const editButton = within(
+      /** @type {HTMLElement} */ (keywordBlocklistCard),
+    ).getByRole("button");
     fireEvent.click(editButton);
 
     const blockedKeywordsInput = await screen.findByPlaceholderText(
@@ -119,191 +172,146 @@ describe("GuardrailConfigTab", () => {
   });
 });
 
-describe("GuardrailConfigTab saved Mask rule under an alias key", () => {
-  // The backend accepts pii-detector as the same check as pii-detection.
-  const savedRule = {
-    enabled: true,
-    action: "mask",
-    confidence_threshold: 0.6,
-    config: { remediation: "mask" },
+// The gateway runs a check of a section stored as a checks map that carries
+// no action as log, and one with no threshold at 0 (release notes N7;
+// TestPlugin_OrgCheckWithoutAnActionLogs and
+// TestPlugin_OrgCheckWithoutAThresholdTriggersAboveZero). The Rules tab shows
+// such a check as the gateway runs it, and its dialog opens on those values,
+// so choosing Block is an edit, and is saved. A section stored as rules or as
+// the policy sync's list gets block and 0.8 from the config push for a check
+// without them, and is shown so.
+describe("GuardrailConfigTab, a check stored without an action or a threshold", () => {
+  const savedMap = {
+    checks: {
+      "data-leakage-prevention": { enabled: true },
+      "pii-detection": {
+        enabled: true,
+        action: "block",
+        confidence_threshold: 0.8,
+      },
+    },
   };
-  const guardrails = { checks: { "pii-detector": savedRule } };
 
-  it("shows the rule on its card with the Mask warning", () => {
-    render(<GuardrailConfigTab guardrails={guardrails} onChange={vi.fn()} />);
+  const leakageCard = () =>
+    screen.getAllByText(/Data Leakage/i)[0].closest(".MuiCard-root");
 
-    const card = cardFor("PII Detection");
-    expect(within(card).getByRole("checkbox")).toBeChecked();
-    expect(within(card).getByText("Custom")).toBeInTheDocument();
-    expect(screen.getByText("Action: mask")).toBeInTheDocument();
-    expect(screen.getByText(MASK_ACTION_WARNING)).toBeInTheDocument();
-  });
+  const shownOnCard = () =>
+    within(leakageCard())
+      .queryAllByText(/^(Action|Threshold):/)
+      .map((n) => n.textContent);
 
-  it("opens the saved action and saves one entry under the original key", async () => {
-    const onChange = vi.fn();
-    render(<GuardrailConfigTab guardrails={guardrails} onChange={onChange} />);
-
-    editCard("PII Detection");
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByRole("combobox", { name: "Action" }),
-    ).toHaveTextContent("Mask");
-    expect(within(dialog).getByText(MASK_ACTION_WARNING)).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange.mock.calls[0][0]).toEqual({
-      checks: { "pii-detector": savedRule },
-    });
-  });
-
-  it("switches the rule off under its original key", () => {
-    const onChange = vi.fn();
-    render(<GuardrailConfigTab guardrails={guardrails} onChange={onChange} />);
-
-    fireEvent.click(within(cardFor("PII Detection")).getByRole("checkbox"));
-
-    expect(onChange).toHaveBeenCalledWith({
-      checks: { "pii-detector": { ...savedRule, enabled: false } },
-    });
-  });
-
-  it("resets the rule under its original key", () => {
-    const onChange = vi.fn();
-    render(<GuardrailConfigTab guardrails={guardrails} onChange={onChange} />);
-
-    fireEvent.click(
-      within(cardFor("PII Detection")).getByRole("button", { name: "Reset" }),
-    );
-
-    expect(onChange).toHaveBeenCalledWith({ checks: {} });
-  });
-
-  it("shows no Mask warning for a supported action", () => {
+  async function openLeakage(onChange, saved = savedMap, guardrails = saved) {
     render(
       <GuardrailConfigTab
-        guardrails={{
-          checks: { "pii-detector": { ...savedRule, action: "log" } },
-        }}
+        guardrails={guardrails}
+        saved={saved}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(within(leakageCard()).getAllByRole("button")[0]);
+    return screen.findByRole("dialog");
+  }
+
+  const actionShown = () =>
+    within(screen.getByRole("dialog")).getByRole("combobox", {
+      name: /Action/,
+    }).textContent;
+
+  async function pickAction(name) {
+    fireEvent.mouseDown(
+      within(screen.getByRole("dialog")).getByRole("combobox", {
+        name: /Action/,
+      }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name }));
+  }
+
+  function saveAndPatch(onChange, saved = savedMap) {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const edited = onChange.mock.calls.at(-1)[0];
+    const toSave = guardrailsForSave(edited, saved);
+    return {
+      check: toSave.checks["data-leakage-prevention"],
+      patch: buildConfigPatch({ guardrails: saved }, { guardrails: toSave }, [
+        "guardrails",
+      ]),
+    };
+  }
+
+  it("shows a map check as the gateway runs it: log, at threshold 0", () => {
+    render(
+      <GuardrailConfigTab
+        guardrails={savedMap}
+        saved={savedMap}
         onChange={vi.fn()}
       />,
     );
 
-    expect(screen.getByText("Action: log")).toBeInTheDocument();
-    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+    expect(shownOnCard()).toEqual(["Action: log", "Threshold: 0.00"]);
   });
-});
 
-describe("GuardrailConfigTab timeout", () => {
-  it.each([
-    ["no timeout", {}],
-    ["a cleared timeout_ms", { timeout_ms: 0 }],
-    ["an empty timeout_ms", { timeout_ms: "" }],
-    ["a null timeout_ms", { timeout_ms: null }],
-    ["a cleared timeoutMs", { timeoutMs: 0 }],
-    ["an empty timeoutMs", { timeoutMs: "" }],
-  ])("shows the gateway default for %s", (_, settings) => {
+  it("opens the dialog on log and 0, so choosing Block saves block", async () => {
+    const onChange = vi.fn();
+    await openLeakage(onChange);
+
+    expect(actionShown()).toBe("Log");
+    expect(screen.getByText("Confidence Threshold: 0.00")).toBeInTheDocument();
+
+    await pickAction("Block");
+    const { check, patch } = saveAndPatch(onChange);
+    expect(check).toEqual({ enabled: true, action: "block" });
+    expect(patch).toEqual({
+      guardrails: {
+        checks: { "data-leakage-prevention": { action: "block" } },
+      },
+    });
+  });
+
+  it("saves Block chosen after Warn in one session", async () => {
+    const onChange = vi.fn();
+    await openLeakage(onChange);
+
+    await pickAction("Warn");
+    await pickAction("Block");
+    expect(saveAndPatch(onChange).check).toEqual({
+      enabled: true,
+      action: "block",
+    });
+  });
+
+  it("saves nothing for a map check opened and saved unchanged", async () => {
+    const onChange = vi.fn();
+    await openLeakage(onChange);
+
+    const { check, patch } = saveAndPatch(onChange);
+    expect(check).toEqual({ enabled: true });
+    expect(patch).toEqual({});
+  });
+
+  it("shows block and 0.80 for a check of a section stored as the policy sync's list", async () => {
+    // A list check without an action or a threshold runs with block and 0.8
+    // (the config push's defaults for the list), also once an edit turned
+    // the draft into a map.
+    const savedList = {
+      checks: [{ name: "data-leakage-prevention", enabled: true }],
+    };
+    const draftMap = {
+      checks: {
+        "data-leakage-prevention": {
+          name: "data-leakage-prevention",
+          enabled: true,
+          _originalName: "data-leakage-prevention",
+        },
+      },
+    };
     render(
       <GuardrailConfigTab
-        guardrails={{ checks: {}, ...settings }}
+        guardrails={draftMap}
+        saved={savedList}
         onChange={vi.fn()}
       />,
     );
 
-    expect(timeoutInput().value).toBe("");
-    expect(screen.getByText("Gateway default")).toBeInTheDocument();
-  });
-
-  it.each([
-    ["timeout_ms", { timeout_ms: 2500 }],
-    ["timeoutMs", { timeoutMs: 2500 }],
-  ])("shows a saved %s override", (_, settings) => {
-    render(
-      <GuardrailConfigTab
-        guardrails={{ checks: {}, ...settings }}
-        onChange={vi.fn()}
-      />,
-    );
-
-    expect(timeoutInput().value).toBe("2500");
-    expect(screen.queryByText("Gateway default")).toBeNull();
-  });
-
-  it("writes a timeout only when the field is edited", () => {
-    const onChange = vi.fn();
-    render(
-      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
-    );
-    expect(onChange).not.toHaveBeenCalled();
-
-    fireEvent.change(timeoutInput(), { target: { value: "1500" } });
-
-    expect(onChange).toHaveBeenCalledWith({ checks: {}, timeout_ms: 1500 });
-  });
-
-  it.each([
-    ["emptied", ""],
-    ["set to 0", "0"],
-  ])("unsets a timeout when the field is %s", (_, value) => {
-    const onChange = vi.fn();
-    render(
-      <GuardrailConfigTab
-        guardrails={{ checks: {}, timeoutMs: 2500 }}
-        onChange={onChange}
-      />,
-    );
-
-    fireEvent.change(timeoutInput(), { target: { value } });
-
-    expect(onChange).toHaveBeenCalledWith({ checks: {} });
-  });
-
-  it("sends a camelCase timeout as the field shows it after another change", () => {
-    const onChange = vi.fn();
-    render(
-      <GuardrailConfigTab
-        guardrails={{ checks: {}, timeoutMs: 1500 }}
-        onChange={onChange}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Fail Open" }));
-
-    expect(onChange).toHaveBeenCalledWith({
-      checks: {},
-      timeout_ms: 1500,
-      fail_open: true,
-    });
-  });
-
-  it("keeps a list entry's threshold when only the timeout changes", () => {
-    const onChange = vi.fn();
-    render(
-      <GuardrailConfigTab
-        guardrails={{
-          checks: [
-            {
-              name: "pii-detector",
-              enabled: true,
-              action: "block",
-              threshold: 0.3,
-            },
-          ],
-        }}
-        onChange={onChange}
-      />,
-    );
-    expect(screen.getByText("Threshold: 0.30")).toBeInTheDocument();
-
-    fireEvent.change(timeoutInput(), { target: { value: "1200" } });
-
-    const saved = onChange.mock.calls.at(-1)[0];
-    expect(saved.timeout_ms).toBe(1200);
-    expect(saved.checks["pii-detection"]).toMatchObject({
-      _originalName: "pii-detector",
-      confidence_threshold: 0.3,
-    });
-    expect(saved.checks["pii-detection"]).not.toHaveProperty("threshold");
+    expect(shownOnCard()).toEqual(["Action: block", "Threshold: 0.80"]);
   });
 });

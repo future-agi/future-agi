@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "transistor-fm"
+version: "1.0.0"
+name: "Transistor"
+description: "Podcast hosting and publishing platform supporting multiple shows, episodes, and private feeds."
+vendor:
+  name: "Transistor"
+  domains:
+    - "transistor.fm"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "podcast-hosting"
+  - "audio-publishing"
+  - "creator-media"
+tags:
+  - "podcasts"
+  - "private-feeds"
+  - "episodes"
+  - "analytics"
+docsUrl: "https://developers.transistor.fm/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.transistor.fm/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

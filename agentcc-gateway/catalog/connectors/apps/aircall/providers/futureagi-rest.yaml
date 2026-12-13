@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aircall"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aircall/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Aircall API key"
+      help: "API credential from your Aircall developer settings."
+      helpUrl: "https://developer.aircall.io/api-references/"
+  verify:
+    tool: "list_ac_calls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.aircall.io/api-references/"
+    format: "openapi-3"
+    sha256: "5ce8a05c62fa67d6557377cae69d56675faa3d2d98c2f8c64650cfa8d0068d47"
+    licence: "Vendor API specification at aircall.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.aircall.io/api-references/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

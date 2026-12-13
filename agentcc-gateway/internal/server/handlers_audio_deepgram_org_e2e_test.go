@@ -62,7 +62,7 @@ func newDeepgramOrgE2EServer(t *testing.T, adminToken string, platformProviders 
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), cost)
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, modelDB, tenantStore, nil)
 	t.Cleanup(srv.OrgProviderCache.EvictAll)
-	cost.SetPriceTables(srv.ServedPriceTableName)
+	cost.SetPriceTables(srv.PriceTableName)
 	srv.ready.Store(true)
 	return srv
 }

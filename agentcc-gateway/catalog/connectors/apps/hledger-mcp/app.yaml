@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "hledger-mcp"
+version: "1.0.0"
+name: "hledger Accounting MCP"
+description: "Local stdio MCP server running hledger balance sheets, income statements, and journal queries."
+vendor:
+  name: "hledger"
+  domains:
+    - "hledger.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "plain-text-accounting"
+  - "open-source"
+tags:
+  - "hledger"
+  - "ledger-cli"
+  - "reports"
+docsUrl: "https://hledger.org/hledger.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://hledger.org/hledger.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

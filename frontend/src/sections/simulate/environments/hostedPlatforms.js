@@ -71,9 +71,15 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
   ],
   [AGENT_TYPES.CHAT]: [
     {
-      // The only real chat connector today (maps to `retell_chat`); listed first
-      // so it's the default when Chat is selected. The rest are not connectors
-      // yet, so they're surfaced coming-soon (not selectable).
+      id: "chat_endpoint",
+      name: "Chat endpoint (HTTP / OpenAI-compatible)",
+      isChatEndpoint: true,
+      icon: "solar:chat-round-dots-linear",
+      idLabel: "Endpoint URL",
+      idPlaceholder: "https://api.example.com/v1/chat/completions",
+      keyLabel: "API key (optional)",
+    },
+    {
       id: "retell_chat",
       name: "Retell AI",
       icon: "solar:chat-round-line-linear",

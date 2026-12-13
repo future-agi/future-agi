@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "worldpay"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/worldpay/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Worldpay API key"
+      help: "API credential from your Worldpay developer settings."
+      helpUrl: "https://developer.worldpay.com/products/access"
+  verify:
+    tool: "list_wp_authorizations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.worldpay.com/products/access"
+    format: "openapi-3"
+    sha256: "ce8bffd3e8c396dd17889f8fc7894deb6b878f0358067640e18540e5b1a8a2d0"
+    licence: "Vendor API specification at worldpay.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.worldpay.com/products/access"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

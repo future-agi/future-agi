@@ -79,4 +79,28 @@ describe("mapScan", () => {
       "none",
     ]);
   });
+
+  it("reads the entry files a found agent offers", () => {
+    const options = [
+      { path: "desk.py", reason: "picked" },
+      { path: "server.py", reason: "start_command" },
+    ];
+    const scan = mapScan({
+      id: "scan-1",
+      status: "completed",
+      agents: [agentRow({ entry_options: options })],
+    });
+
+    expect(scan.agents[0].entryOptions).toEqual(options);
+  });
+
+  it("reads no entry options from an older scan", () => {
+    const scan = mapScan({
+      id: "scan-1",
+      status: "completed",
+      agents: [agentRow({})],
+    });
+
+    expect(scan.agents[0].entryOptions).toEqual([]);
+  });
 });

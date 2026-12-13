@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "node-red-mcp"
+version: "1.0.0"
+name: "Node-RED Flow MCP"
+description: "Local stdio MCP server inspecting, editing, and deploying Node-RED event flows."
+vendor:
+  name: "OpenJS Foundation"
+  domains:
+    - "nodered.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "flow-programming"
+  - "event-automation"
+  - "low-code"
+tags:
+  - "node-red"
+  - "flows"
+  - "nodes"
+  - "openjs"
+docsUrl: "https://nodered.org/docs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://nodered.org/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

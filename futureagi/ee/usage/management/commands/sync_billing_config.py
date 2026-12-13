@@ -119,3 +119,15 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  ({override_count} per-org overrides exist — NOT touched)"
             )
+
+        from ee.usage.services.saml_grandfather import (
+            grandfather_saml_sso_organizations,
+        )
+
+        saml_summary = grandfather_saml_sso_organizations(dry_run=dry_run)
+        if saml_summary["grandfathered"] or saml_summary["skipped_existing"]:
+            verb = "Would grandfather" if dry_run else "Grandfathered"
+            self.stdout.write(
+                f"  SAML SSO: {verb} {saml_summary['grandfathered']} org(s) "
+                f"({saml_summary['skipped_existing']} already had explicit overrides)"
+            )

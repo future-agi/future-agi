@@ -215,9 +215,11 @@ it("does not select an incompatible saved agent", async () => {
   mount();
   await openRetell();
   fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
-  expect(
-    await screen.findByText(/this world requires a chat agent/),
-  ).toBeVisible();
+  await waitFor(() =>
+    expect(
+      screen.getByText(/this world requires a chat agent/),
+    ).toBeVisible(),
+  );
   expect(screen.queryByRole("radio", { name: "New agent" })).toBeNull();
   expect(fit).toHaveBeenLastCalledWith({
     suiteId: "selected-suite",
@@ -245,4 +247,13 @@ it("installs GitHub in its own window and keeps the same world open", async () =
   expect(params.get("keep")).toBe("yes");
   expect(params.get("connectReady")).toBe("github");
   expect(params.get("return_to")).toBeNull();
+});
+
+it("offers Chat endpoint inside a Ready Chat environment for self-hosted workspaces", async () => {
+  window.history.replaceState({}, "", `${route}&connectReady=new`);
+  mount("chat", "world");
+  fireEvent.click(await screen.findByRole("tab", { name: /Other ways/i }));
+  expect(
+    screen.getByRole("button", { name: "Connect Chat endpoint" }),
+  ).toBeVisible();
 });

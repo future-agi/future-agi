@@ -51,6 +51,33 @@ func TestErrorFromCanonical(t *testing.T) {
 			wantType:   "rate_limit_error",
 		},
 		{
+			// A budget block is HTTP 429 of type insufficient_quota, as
+			// OpenAI answers an exhausted quota; not a rate limit.
+			name:       "budget_exceeded",
+			apiErr:     &models.APIError{Status: 429, Type: "insufficient_quota", Code: "budget_exceeded", Message: "Budget exceeded for team 'eng'."},
+			wantStatus: 429,
+			wantType:   "insufficient_quota",
+			wantCode:   "budget_exceeded",
+		},
+		{
+			// A guardrail's refusal is a permission error, as the native
+			// Anthropic surface writes a 403; api_error reads as Anthropic's
+			// own failure. Its code says it was a guardrail's block.
+			name:       "guardrail_block",
+			apiErr:     models.ErrGuardrailBlocked("content_blocked", "Request blocked by guardrail: pii"),
+			wantStatus: 403,
+			wantType:   "permission_error",
+			wantCode:   "content_blocked",
+		},
+		{
+			// A guardrail that could not run keeps its code too.
+			name:       "guardrail_unavailable",
+			apiErr:     models.ErrGuardrailUnavailable("guardrail_unavailable: pii"),
+			wantStatus: http.StatusServiceUnavailable,
+			wantType:   "api_error",
+			wantCode:   "guardrail_unavailable",
+		},
+		{
 			name:       "server_error",
 			apiErr:     &models.APIError{Status: 500, Type: models.ErrTypeServer, Message: "internal error"},
 			wantStatus: 500,
@@ -181,6 +208,17 @@ func TestErrorFromCanonical_BodyShape(t *testing.T) {
 	}
 	if resp.Error.Message != "max_tokens is required" {
 		t.Errorf("want error.message=%q, got %q", "max_tokens is required", resp.Error.Message)
+	}
+}
+
+// TestErrorFromCanonical_GuardrailBlockBody verifies the exact wire body of a
+// guardrail's block: Anthropic's permission_error for a 403, with the
+// gateway's content_blocked code.
+func TestErrorFromCanonical_GuardrailBlockBody(t *testing.T) {
+	status, body, _ := tr.ErrorFromCanonical(models.ErrGuardrailBlocked("content_blocked", "Request blocked by guardrail: pii"))
+	want := `{"type":"error","error":{"type":"permission_error","message":"Request blocked by guardrail: pii","code":"content_blocked"}}`
+	if status != http.StatusForbidden || string(body) != want {
+		t.Errorf("got %d %s, want 403 %s", status, body, want)
 	}
 }
 

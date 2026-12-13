@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "couchbase-capella"
+version: "1.0.0"
+name: "Couchbase Capella"
+description: "Control Couchbase Capella document clusters, buckets, scopes, XDCR replications, and App Services."
+vendor:
+  name: "Couchbase"
+  domains:
+    - "couchbase.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "nosql"
+  - "document-db"
+  - "databases"
+tags:
+  - "couchbase"
+  - "capella"
+  - "buckets"
+  - "xdcr"
+docsUrl: "https://docs.couchbase.com/cloud/management-api-reference/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.couchbase.com/cloud/management-api-reference/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,78 @@
+# Evidence pages saved under /tmp/b20/line on 2026-11-22, with sha256:
+#   https://developers.line.biz/en/docs/messaging-api/sending-messages/
+#     dcdf3cefdf971361506c15f32ee4d38138f8fad4750c00353cd669eeade369b1
+#     (Authorization: Bearer {channel access token} on https://api.line.me)
+#   https://developers.line.biz/en/docs/basics/channel-access-token/
+#     255c06e7be65dd1a1101a93fae65bb6c8c2ea50bb3d37836b9e5ef2aca268012
+#   https://developers.line.biz/en/docs/messaging-api/overview/
+#     a40d386e2759ba3cacf17018b53d21cc9297121c78d73ca0407807220063f8ff
+#   https://developers.line.biz/en/reference/messaging-api/
+#     c4a999c03bc2e46667f51a7aa37cc7cb04a24a2742358494d4a3c41e5a65af40
+# Weaker source: the OpenAPI spec (line/line-openapi messaging-api.yml, sha256
+# 0cb0d8f89372a3e85ed960df6d3b2f343da2f00c149edfd2730cdab6e3415b1b) is a vendor-published
+# description, not a rendered docs page; it alone backs the tool list.
+# Only the api.line.me host is used; operations served from api-data.line.me are left out.
+# No live-account verification has been performed; this provider remains listed.
+schema: "connector-manifest/v1#provider"
+app: line
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/line/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Channel access token
+      help: "Issue a channel access token for your Messaging API channel in the LINE Developers Console and paste it here."
+      helpUrl: https://developers.line.biz/en/docs/basics/channel-access-token/
+  verify: { tool: get_bot_info }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+  source: https://developers.line.biz/en/docs/messaging-api/overview/
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/line/line-openapi/967498a4e192914679ad0571d5845b29aa9755de/messaging-api.yml
+    format: openapi-3
+    sha256: 0cb0d8f89372a3e85ed960df6d3b2f343da2f00c149edfd2730cdab6e3415b1b
+    licence: Apache-2.0
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://developers.line.biz/en/docs/messaging-api/sending-messages/
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://developers.line.biz/en/docs/messaging-api/sending-messages/
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://developers.line.biz/en/docs/basics/channel-access-token/
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://raw.githubusercontent.com/line/line-openapi/967498a4e192914679ad0571d5845b29aa9755de/messaging-api.yml
+    fetchedAt: 2026-11-22
+  - fact: tools
+    url: https://raw.githubusercontent.com/line/line-openapi/967498a4e192914679ad0571d5845b29aa9755de/messaging-api.yml
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec
+    url: https://developers.line.biz/en/reference/messaging-api/
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec.licence
+    url: https://raw.githubusercontent.com/line/line-openapi/967498a4e192914679ad0571d5845b29aa9755de/messaging-api.yml
+    fetchedAt: 2026-11-22
+x-omega: { ee: exclude, oss: exclude }

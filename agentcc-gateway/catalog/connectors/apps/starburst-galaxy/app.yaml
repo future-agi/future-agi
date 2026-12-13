@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "starburst-galaxy"
+version: "1.0.0"
+name: "Starburst Galaxy"
+description: "Managed Trino distributed SQL lakehouse engine for federated cloud analytics."
+vendor:
+  name: "Starburst Data"
+  domains:
+    - "starburst.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "lakehouse"
+  - "trino"
+  - "sql-engine"
+tags:
+  - "starburst"
+  - "trino"
+  - "lakehouse"
+  - "federation"
+docsUrl: "https://docs.starburst.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.starburst.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

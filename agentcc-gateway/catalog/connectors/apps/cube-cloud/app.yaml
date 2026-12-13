@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cube-cloud"
+version: "1.0.0"
+name: "Cube Cloud"
+description: "Universal semantic layer providing governed metrics, caching, and SQL/REST APIs."
+vendor:
+  name: "Cube Dev"
+  domains:
+    - "cube.dev"
+    - "cubecloud.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "semantic-layer"
+  - "headless-bi"
+  - "pre-aggregations"
+tags:
+  - "cube"
+  - "semantic-layer"
+  - "cubes"
+  - "pre-aggregations"
+docsUrl: "https://cube.dev/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cube.dev/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "phenom"
+version: "1.0.0"
+name: "Phenom"
+description: "Intelligent Talent Experience platform uniting recruiting CRM and career site AI."
+vendor:
+  name: "Phenom People"
+  domains:
+    - "phenom.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "talent-experience"
+  - "recruiting-crm"
+  - "career-sites"
+tags:
+  - "phenom"
+  - "talent-crm"
+  - "campaigns"
+  - "recruiting"
+docsUrl: "https://docs.phenom.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.phenom.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

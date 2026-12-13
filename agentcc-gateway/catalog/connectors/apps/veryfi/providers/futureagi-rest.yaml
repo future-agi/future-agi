@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "veryfi"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/veryfi/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "AUTHORIZATION"
+      prefix: "apikey "
+      secret: true
+      label: "Veryfi API key"
+      help: "API credential from your Veryfi developer settings."
+      helpUrl: "https://docs.veryfi.com"
+  verify:
+    tool: "list_veryfi_documents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.veryfi.com"
+    format: "openapi-3"
+    sha256: "c78450d9fc04762575ebbc14b1785c992d4cd62f938ccf78c6d601dd2ba0ff5b"
+    licence: "Vendor API specification at veryfi.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.veryfi.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

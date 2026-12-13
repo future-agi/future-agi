@@ -13,11 +13,11 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-import requests
 import structlog
 
 from agentic_eval.core.utils.model_config import LiteLlmProvider
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage import download_image_from_url
 
 logger = structlog.get_logger(__name__)
@@ -52,30 +52,62 @@ def extract_media_bytes(input_value: Any) -> Optional[bytes]:
     return None
 
 
-def normalize_to_bytes(input_value: Any) -> Optional[bytes]:
-    """
-    Convert various input types to raw bytes.
+def _is_local_filesystem_path(value: str) -> bool:
+    """Return True if value looks like a local filesystem path or file:// URI."""
+    s = value.strip()
+    if not s:
+        return False
+    lower = s.lower()
+    if lower.startswith("file://"):
+        return True
+    if any(s.startswith(prefix) for prefix in ("/", "./", "../", "~/", "\\")):
+        return True
+    if len(s) >= 3 and s[0].isalpha() and s[1] == ":" and s[2] in ("\\", "/"):
+        return True
+    return os.path.isabs(s)
 
-    Handles:
-    - Raw bytes/dict with bytes
-    - Local file paths (reads file content)
+
+def _safe_download_remote_bytes(url: str, *, key: str = "file_id") -> bytes:
+    """Download remote media bytes via SSRF-safe safe_fetch (validates redirects)."""
+    try:
+        resp = safe_fetch(url, method="GET", timeout=60)
+    except SsrfBlocked as exc:
+        logger.warning(
+            "llm_payload_ssrf_blocked",
+            key=key,
+            url=url[:200],
+            error=str(exc),
+        )
+        raise MediaNotAccessibleError(key=key) from exc
+    except Exception as exc:
+        logger.warning(
+            "llm_payload_fetch_failed",
+            key=key,
+            url=url[:200],
+            error=str(exc),
+        )
+        raise MediaNotAccessibleError(key=key) from exc
+    if resp.status_code < 200 or resp.status_code >= 300:
+        logger.warning(
+            "llm_payload_fetch_status_error",
+            key=key,
+            url=url[:200],
+            status_code=resp.status_code,
+        )
+        raise MediaNotAccessibleError(key=key)
+    return bytes(resp.content)
+
+
+def normalize_to_bytes(input_value: Any) -> bytes | None:
+    """
+    Convert raw bytes/dict inputs to raw bytes.
+
+    Local filesystem paths are intentionally NOT read from disk (C1202).
 
     Returns:
-        bytes or None if normalization fails
+        bytes or None if extraction fails
     """
-    # 1. Direct bytes/dict extraction
-    raw = extract_media_bytes(input_value)
-    if raw:
-        return raw
-
-    # 2. Local file path resolution
-    if isinstance(input_value, str):
-        path = input_value.strip()
-        if any(path.startswith(p) for p in ("/", "./", "../")) and os.path.isfile(path):
-            with open(path, "rb") as f:
-                return f.read()
-
-    return None
+    return extract_media_bytes(input_value)
 
 
 def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
@@ -85,8 +117,8 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
     Handles:
     - Raw bytes/bytearrays → data URI
     - Dicts with bytes → data URI
-    - Local file paths → reads and converts to data URI
-    - Existing data URIs or URLs → returns as-is
+    - Existing data URIs or remote URLs → returns as-is
+    - Rejects local filesystem paths and file:// URIs (C1202)
 
     Args:
         input_value: The input to standardize
@@ -95,25 +127,29 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
     Returns:
         A data URI or URL string
     """
-    # 1. Attempt to get raw bytes from input (handles dicts/paths too)
+    # 1. Attempt to get raw bytes from input (bytes/bytearray/dict only — never local files)
     raw_bytes = normalize_to_bytes(input_value)
     if raw_bytes:
-        # Determine mime type if it was a file path
-        mime = default_mime
-        if isinstance(input_value, str) and os.path.isfile(input_value.strip()):
-            mime = mimetypes.guess_type(input_value.strip())[0] or default_mime
-
         b64 = base64.b64encode(raw_bytes).decode("utf-8")
-        return f"data:{mime};base64,{b64}"
+        return f"data:{default_mime};base64,{b64}"
 
     if isinstance(input_value, str):
         s = input_value.strip()
 
-        # 2. Return as-is if it's already a URL or encoded data
-        if s.startswith(("http://", "https://", "data:", "gs://", "s3://")):
+        # 2. Explicitly reject cloud-storage bucket URIs (gs://, s3://) and local paths
+        lower_s = s.lower()
+        if lower_s.startswith(("gs://", "s3://")):
+            raise MediaNotAccessibleError(key="disallowed_uri_scheme")
+
+        # 3. Return as-is if it's already an HTTP(S) URL or encoded data URI
+        if lower_s.startswith(("http://", "https://", "data:")):
             return s
 
-        # 3. If it's a plain string that looks like base64, assume it needs a prefix
+        # 4. Explicitly reject local filesystem paths and file:// URIs
+        if _is_local_filesystem_path(s):
+            raise MediaNotAccessibleError(key="local_file_path")
+
+        # 4. If it's a plain string that looks like base64, assume it needs a prefix
         if len(s) > 100 and "," not in s and not s.startswith("http"):
             return f"data:{default_mime};base64,{s}"
 
@@ -215,18 +251,22 @@ def build_audio_content(
     raise NotImplementedError(f"Audio payload not supported for provider={p}")
 
 
-def _coerce_pdf_bytes(pdf_input: Union[str, bytes]) -> bytes:
+def _coerce_pdf_bytes(pdf_input: str | bytes) -> bytes:
     if isinstance(pdf_input, bytes):
         return pdf_input
 
     s = str(pdf_input).strip()
     if s.startswith("data:") and ";base64," in s:
         return base64.b64decode(s.split(",", 1)[1])
+    if _is_local_filesystem_path(s):
+        raise MediaNotAccessibleError(key="pdf_input")
     try:
         return base64.b64decode(s, validate=True)
-    except Exception:
-        with open(s, "rb") as f:
-            return f.read()
+    except Exception as exc:
+        raise ValueError(
+            "Invalid PDF input: expected raw bytes, data URI, or base64 string; "
+            "local filesystem paths are not allowed."
+        ) from exc
 
 
 def build_pdf_content(
@@ -306,12 +346,9 @@ def build_pdf_content(
             }
 
         if file_id and str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
-            r.raise_for_status()
+            pdf_bytes = _safe_download_remote_bytes(str(file_id), key="file_id")
             pdf_data_url = (
-                f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
+                f"data:{mime_type};base64,{base64.b64encode(pdf_bytes).decode('utf-8')}"
             )
             return {
                 "type": "file",
@@ -355,12 +392,9 @@ def build_file_reference_content(
     if p == LiteLlmProvider.AWS_BEDROCK_ANTHROPIC.value:
         # Prefer inlining for Bedrock Claude to avoid URL limitations.
         if str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
-            r.raise_for_status()
+            raw_bytes = _safe_download_remote_bytes(str(file_id), key="file_id")
             data_url = (
-                f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
+                f"data:{mime_type};base64,{base64.b64encode(raw_bytes).decode('utf-8')}"
             )
             return {
                 "type": "file",
@@ -387,15 +421,13 @@ _IMAGE_EXT_PAT = re.compile(
 
 
 def is_url_like(value: Any) -> bool:
-    """Check if value is a remote reference or data URI."""
+    """Check if value is a remote HTTP(S) URL or data URI (never gs:// or s3://)."""
     if not isinstance(value, str):
         return False
     text = value.strip().lower()
     return (
         text.startswith("http://")
         or text.startswith("https://")
-        or text.startswith("s3://")
-        or text.startswith("gs://")
         or text.startswith("data:")
     )
 
@@ -594,6 +626,8 @@ def detect_and_build_media_blocks(
 
         try:
             detected = detect_input_type(remaining) or {}
+        except MediaNotAccessibleError:
+            raise
         except Exception:
             detected = {}
 

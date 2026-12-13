@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -8,13 +9,6 @@ from typing import Any
 
 import jwt
 import structlog
-
-from tfc.licensing.types import (
-    DenialReason,
-    LicenseSnapshot,
-    LicenseState,
-    LicenseType,
-)
 
 from ee.licensing.keyring import (
     ALLOWED_ALGORITHMS,
@@ -24,6 +18,12 @@ from ee.licensing.keyring import (
     get_clock_skew_seconds,
     get_key,
     has_any_keys,
+)
+from tfc.licensing.types import (
+    DenialReason,
+    LicenseSnapshot,
+    LicenseState,
+    LicenseType,
 )
 
 logger = structlog.get_logger(__name__)
@@ -123,8 +123,43 @@ def validate(license_key: str) -> LicenseSnapshot:
     return snapshot
 
 
+_HEARTBEAT_HMAC_DOMAIN = b"futureagi:license:heartbeat:v2"
+_ACTIVATION_HMAC_DOMAIN = b"futureagi:license:activate:v2"
+
+
 def hash_key(license_key: str) -> str:
     return hashlib.sha256(license_key.encode()).hexdigest()
+
+
+def derive_heartbeat_key(license_key: str) -> bytes:
+    """Derive a domain-separated heartbeat HMAC key from the license key.
+
+    Distinct from the stored ``sha256(license_key)`` lookup verifier so exposing
+    the stored verifier alone cannot forge a v2 heartbeat HMAC.
+    """
+    return hmac.new(
+        _HEARTBEAT_HMAC_DOMAIN,
+        license_key.encode(),
+        hashlib.sha256,
+    ).digest()
+
+
+def derive_activation_proof(license_key: str, instance_id: str, timestamp: str) -> str:
+    """Compute a timestamped, domain-separated HMAC proof of license key possession."""
+    key = hmac.new(
+        _ACTIVATION_HMAC_DOMAIN,
+        license_key.encode(),
+        hashlib.sha256,
+    ).digest()
+    msg = f"{instance_id}:{timestamp}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def verify_hmac_constant_time(expected: str, supplied: str) -> bool:
+    """Constant-time hex HMAC comparison."""
+    if not expected or not supplied:
+        return False
+    return hmac.compare_digest(expected.encode(), supplied.encode())
 
 
 def _snapshot_from_payload(

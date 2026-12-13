@@ -1,0 +1,57 @@
+schema: "connector-manifest/v1#provider"
+app: "brave-search"
+id: "managed"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/brave-search/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "managed_vendor"
+  managedBy: "futureagi"
+  billingModel: "managed_mcp_credits"
+  requiresUserKey: false
+  help: "Instant 1-click Brave Search connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits."
+  verify:
+    tool: "web_search"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "futureagi_managed"
+  billingModel: "managed_mcp_credits"
+upstream:
+  spec:
+    url: "https://api.search.brave.com/app/documentation/web-search/get-started"
+    format: "openapi-3"
+    sha256: "1c181c8f3f70a8b61ede7157d4349ed8f5f4810aa90931c103e41963cf105cc2"
+    licence: "Vendor API specification at search.brave.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.search.brave.com/app/documentation/web-search/get-started"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

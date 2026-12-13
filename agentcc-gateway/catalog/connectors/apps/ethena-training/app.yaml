@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ethena-training"
+version: "1.0.0"
+name: "Ethena"
+description: "Automate workplace compliance training, policy acknowledgements, and hotline cases in Ethena."
+vendor:
+  name: "Ethena"
+  domains:
+    - "goethena.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "compliance-training"
+  - "hr-compliance"
+  - "ethics"
+tags:
+  - "ethena"
+  - "harassment-training"
+  - "hotline"
+  - "policies"
+docsUrl: "https://docs.goethena.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.goethena.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

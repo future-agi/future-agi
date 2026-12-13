@@ -27,7 +27,7 @@ func TestCloseStopsOwnedLauncherWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tr.Close()
-	pid := tr.cmd.Process.Pid
+	pid := tr.proc.Pid()
 	if group, err := syscall.Getpgid(pid); err != nil || group != pid {
 		t.Fatal("launcher has no dedicated process group for its worker")
 	}
@@ -153,7 +153,7 @@ func TestLiveSessionCollectsAdoptedWorker(t *testing.T) {
 	}
 	ping(2)
 	// The launcher itself stays with Cmd.Wait.
-	if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(tr.cmd.Process.Pid))); err != nil {
+	if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(tr.proc.Pid()))); err != nil {
 		t.Fatalf("launcher was collected outside Cmd.Wait: %v", err)
 	}
 	if err := tr.Close(); err != nil {

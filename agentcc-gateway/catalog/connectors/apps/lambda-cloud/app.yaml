@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lambda-cloud"
+version: "1.0.0"
+name: "Lambda GPU Cloud"
+description: "Launch on-demand Lambda GPU Cloud H100/A100 instances, persistent filesystems, and SSH keys."
+vendor:
+  name: "Lambda Labs"
+  domains:
+    - "lambdalabs.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "gpu-cloud"
+  - "cloud-compute"
+  - "infrastructure"
+tags:
+  - "lambda"
+  - "gpu"
+  - "h100"
+  - "ssh"
+docsUrl: "https://cloud.lambdalabs.com/api/v1/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.lambdalabs.com/api/v1/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
