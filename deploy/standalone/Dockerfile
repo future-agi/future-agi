@@ -43,7 +43,8 @@ ARG TEMPORAL_IMAGE=temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e
 # Maintained Apache-2.0 S3-compatible object-storage binary (VersityGW, pinned
 # by multi-arch digest; build-arg name MINIO_IMAGE kept for CLI/CI compatibility).
 # Runs strictly confined to an unprivileged `objects` uid (18061, HOME=/nonexistent)
-# listening on loopback 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005.
+# listening on loopback 127.0.0.1:9007 behind nginx on :9005, which
+# docker-compose.yml publishes on the host's 127.0.0.1 only.
 # Production deployments should use external managed S3/GCS/Azure object storage
 # via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
 ARG MINIO_IMAGE=versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158

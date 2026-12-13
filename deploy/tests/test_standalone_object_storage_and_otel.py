@@ -48,10 +48,15 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         nginx = (ROOT / "deploy" / "standalone" / "nginx-objects.conf").read_text(
             encoding="utf-8"
         )
-        self.assertIn("listen 127.0.0.1:9005;", nginx)
-        self.assertNotIn("listen 9005;", nginx)
-        self.assertIn("allow 127.0.0.1;", nginx)
-        self.assertIn("deny all;", nginx)
+        # A published port reaches the container's own address, not its
+        # loopback, and a request through it never comes from 127.0.0.1: the
+        # listener takes every interface and admits every source. The host
+        # side publishes the port on 127.0.0.1 only.
+        self.assertRegex(nginx, r"(?m)^\s*listen 9005;$")
+        self.assertNotIn("listen 127.0.0.1:9005;", nginx)
+        self.assertNotIn("deny all;", nginx)
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn('"127.0.0.1:${MINIO_API_PORT:-9005}:9005"', compose)
         self.assertIn("proxy_pass http://127.0.0.1:9007;", nginx)
         self.assertIn("STREAMING-UNSIGNED-PAYLOAD-TRAILER", nginx)
         self.assertIn("$http_x_amz_meta_snowball_auto_extract", nginx)
