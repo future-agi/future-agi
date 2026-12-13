@@ -232,6 +232,9 @@ class ObjectReads(unittest.TestCase):
                 "FAKE_SEED_STATUS": str(seed_status),
                 "OBJECT_READS_BASE": self.base,
                 "OBJECT_READS_SEED": SEED,
+                # Sourcing install-smoke.sh as the Standalone install job runs
+                # the object store migration rehearsal unless told to skip it.
+                "FAGI_OBJECT_MIGRATION_REHEARSAL": "skip",
                 **extra_env,
             }
             result = subprocess.run(
