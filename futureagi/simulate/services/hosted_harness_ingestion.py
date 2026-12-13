@@ -515,9 +515,23 @@ def ingest_result_receipt(
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
         job = attempt.job
-    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not metadata.get("policy_routed_seen"):
+        from simulate.models.hosted_harness import TaskSplit
+        from simulate.services.rl_runs import (
+            fail_fast_if_policy_not_routed,
+            mark_policy_routed_seen,
+            receipt_shows_policy_routed,
+        )
 
-    fail_fast_if_policy_not_routed(job)
+        if (
+            job.split == TaskSplit.TRAIN
+            and "policy_endpoint" in metadata
+            and receipt_shows_policy_routed(body)
+        ):
+            mark_policy_routed_seen(job)
+        else:
+            fail_fast_if_policy_not_routed(job, remember_routed=True)
     return receipt, True
 
 
