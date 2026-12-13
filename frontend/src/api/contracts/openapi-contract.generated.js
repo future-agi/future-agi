@@ -165531,7 +165531,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         action: {
           title: "Action",
           type: "string",
-          enum: ["text_call", "voice_call"],
+          enum: [
+            "text_call",
+            "voice_call",
+            "rl_environment_model_usd",
+            "rl_environment_model_micros",
+          ],
         },
         scenario_key: {
           title: "Scenario key",
@@ -165552,7 +165557,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         funding: {
           title: "Funding",
           type: "string",
-          enum: ["platform", "customer"],
+          enum: ["platform", "customer", "byok"],
         },
         outcome: {
           title: "Outcome",
@@ -165575,6 +165580,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "policy",
             "trainer",
           ],
+          "x-nullable": true,
+        },
+        provider_cost_usd: {
+          title: "Provider cost usd",
+          type: "string",
+          format: "decimal",
           "x-nullable": true,
         },
       },

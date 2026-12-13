@@ -105646,7 +105646,12 @@ export const SimulateApiHarnessAttemptsUsageBody = zod.object({
     .array(
       zod.object({
         id: zod.string().uuid(),
-        action: zod.enum(["text_call", "voice_call"]),
+        action: zod.enum([
+          "text_call",
+          "voice_call",
+          "rl_environment_model_usd",
+          "rl_environment_model_micros",
+        ]),
         scenario_key: zod
           .string()
           .min(1)
@@ -105655,7 +105660,7 @@ export const SimulateApiHarnessAttemptsUsageBody = zod.object({
           .number()
           .min(simulateApiHarnessAttemptsUsageBodyRecordsItemAmountMin),
         occurred_at: zod.string().datetime({ offset: true }),
-        funding: zod.enum(["platform", "customer"]),
+        funding: zod.enum(["platform", "customer", "byok"]),
         outcome: zod
           .enum(["completed", "failed"])
           .default(
@@ -105675,6 +105680,7 @@ export const SimulateApiHarnessAttemptsUsageBody = zod.object({
             "trainer",
           ])
           .optional(),
+        provider_cost_usd: zod.string().optional(),
       }),
     )
     .optional(),

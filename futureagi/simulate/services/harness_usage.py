@@ -2531,7 +2531,8 @@ def _emit_usage_checked(event: Any) -> bool:
     default_emit = getattr(usage_emitter, "_DEFAULT_EMIT", None)
     if default_emit is not None and usage_emitter.emit is default_emit:
         return bool(usage_emitter.emit_checked(event))
-    res = usage_emitter.emit(event)
+    emit_fn: Any = usage_emitter.emit
+    res = emit_fn(event)
     return res is not False
 
 

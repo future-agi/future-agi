@@ -1925,6 +1925,7 @@ class TestAuditRegressionsB1ToB10:
         assert harness_usage.provisional_sim_usage(finished_run) == {
             "text_sim_tokens": Decimal(0),
             "voice_sim_minutes": Decimal(0),
+            "rl_environment_model_usd": Decimal(0),
         }
 
         attempt.usage_report = {

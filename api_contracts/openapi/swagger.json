@@ -246758,7 +246758,9 @@
                     "type": "string",
                     "enum": [
                         "text_call",
-                        "voice_call"
+                        "voice_call",
+                        "rl_environment_model_usd",
+                        "rl_environment_model_micros"
                     ]
                 },
                 "scenario_key": {
@@ -246782,7 +246784,8 @@
                     "type": "string",
                     "enum": [
                         "platform",
-                        "customer"
+                        "customer",
+                        "byok"
                     ]
                 },
                 "outcome": {
@@ -246809,6 +246812,12 @@
                         "policy",
                         "trainer"
                     ],
+                    "x-nullable": true
+                },
+                "provider_cost_usd": {
+                    "title": "Provider cost usd",
+                    "type": "string",
+                    "format": "decimal",
                     "x-nullable": true
                 }
             }

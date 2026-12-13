@@ -159,8 +159,8 @@ class TuringClient:
             + (cost.get("total_cost") or 0.0),
         }
         if (
-            cost.get("pricing_source") == "unknown"
-            or self._cost.get("pricing_source") == "unknown"
+            str(cost.get("pricing_source")) == "unknown"
+            or str(self._cost.get("pricing_source")) == "unknown"
         ):
             next_cost["pricing_source"] = "unknown"
         self._cost = next_cost

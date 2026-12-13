@@ -356,7 +356,7 @@ def _compute_cost(entry):
         ):
             continue
 
-        token_usage = {
+        token_usage: dict[str, object] = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
         }
