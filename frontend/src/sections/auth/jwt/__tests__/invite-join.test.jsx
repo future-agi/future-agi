@@ -1,7 +1,13 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import {
+  render,
+  renderWithRouter,
+  screen,
+  userEvent,
+  waitFor,
+} from "src/utils/test-utils";
 import InviteJoinPage from "../invite-join";
 
 const mocks = vi.hoisted(() => ({
@@ -60,6 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.history.replaceState({}, "", "/");
 });
 
 function renderPage() {
@@ -118,11 +125,21 @@ describe("following an invite link", () => {
   });
 
   it("signs out and comes back to the link to use another account", async () => {
+    const link = "/invite/join/invite-1/token-1";
+    // The page reads its path from the router, so open it at the link.
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, "", link);
+    vi.stubGlobal("location", { ...window.location, assign });
     mocks.get.mockRejectedValue(REFUSED);
     mocks.logout.mockResolvedValue(undefined);
     const user = userEvent.setup();
 
-    renderPage();
+    renderWithRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <InviteJoinPage />
+      </QueryClientProvider>,
+      { route: link },
+    );
     await user.click(
       await screen.findByRole("button", {
         name: "Sign in with another account",
@@ -130,8 +147,8 @@ describe("following an invite link", () => {
     );
 
     await waitFor(() => expect(mocks.logout).toHaveBeenCalled());
-    expect(assign).toHaveBeenCalledWith(
-      expect.stringMatching(/^\/auth\/jwt\/login\?returnTo=/),
+    expect(assign).toHaveBeenCalledExactlyOnceWith(
+      `/auth/jwt/login?returnTo=${encodeURIComponent(link)}`,
     );
   });
 
