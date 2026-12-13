@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "inorbit-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/inorbit-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "InOrbit API key"
+      help: "API credential from your InOrbit developer settings."
+      helpUrl: "https://developer.inorbit.ai/"
+  verify:
+    tool: "list_robops_robots"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.inorbit.ai/"
+    format: "openapi-3"
+    sha256: "4791fd9e9e1531142194d6b9f0f4b9ace76b384f1e14c30e542c446d94f936ad"
+    licence: "Vendor API specification at inorbit.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.inorbit.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,201 @@
+# Host api.line.me only. Operations served from api-data.line.me (content, rich menu images) are left out.
+# Retry-key headers are excluded because the runtime cannot send model-chosen headers.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/messaging-api.yml.gz
+server: https://api.line.me
+tools:
+  - name: reply_message
+    title: Reply to a LINE event
+    description: >-
+      Send up to 5 messages as a reply to a webhook event, using the replyToken from that event. The token is single-use and expires quickly. Example body: {"replyToken":"<token>","messages":[{"type":"text","text":"Hello"}]}.
+    operation: { operationId: replyMessage }
+    body:
+      description: The reply token and the 1 to 5 messages to send.
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: push_message
+    title: Push a message to one chat
+    description: >-
+      Send up to 5 messages to one user, group or room by its ID. Counts against the monthly message quota. Example body: {"to":"<userId>","messages":[{"type":"text","text":"Hello"}]}.
+    operation: { operationId: pushMessage }
+    params:
+      exclude: [X-Line-Retry-Key]
+    body:
+      description: The receiver ID and the 1 to 5 messages to send.
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: multicast_message
+    title: Send a message to several users
+    description: >-
+      Send up to 5 messages to up to 500 users by user ID in one call. Example body: {"to":["<userId1>","<userId2>"],"messages":[{"type":"text","text":"Hello"}]}.
+    operation: { operationId: multicast }
+    params:
+      exclude: [X-Line-Retry-Key]
+    body:
+      description: The receiver user IDs and the 1 to 5 messages to send.
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: broadcast_message
+    title: Broadcast a message to all friends
+    description: >-
+      Send up to 5 messages to every user who has added the Official Account as a friend. Reaches the whole audience and counts against the monthly quota, so confirm before use.
+    operation: { operationId: broadcast }
+    params:
+      exclude: [X-Line-Retry-Key]
+    body:
+      description: The 1 to 5 messages to send to all friends.
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: show_loading_animation
+    title: Show a loading indicator
+    description: >-
+      Show the loading indicator in a one-on-one chat for 5 to 60 seconds (a multiple of 5). Example body: {"chatId":"<userId>","loadingSeconds":10}.
+    operation: { operationId: showLoadingAnimation }
+    body:
+      description: The chat ID and how long to show the indicator.
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: get_bot_info
+    title: Get bot information
+    description: >-
+      Get the bot's own user ID, basic ID, display name, chat mode and mark-as-read mode.
+    operation: { operationId: getBotInfo }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_profile
+    title: Get a user profile
+    description: >-
+      Get the display name, picture URL, status message and language of a user who has added the bot as a friend, by userId from a webhook event.
+    operation: { operationId: getProfile }
+    annotations: { openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: get_message_quota
+    title: Get the monthly message quota
+    description: >-
+      Get the target limit for sending messages this month. The type is none (unlimited) or limited, with the value.
+    operation: { operationId: getMessageQuota }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_message_quota_consumption
+    title: Get messages sent this month
+    description: >-
+      Get the number of messages sent this month, which counts toward the quota.
+    operation: { operationId: getMessageQuotaConsumption }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_follower_ids
+    title: List follower user IDs
+    description: >-
+      List the user IDs of the bot's friends. Use limit=300 for a page and pass the returned next token as start for the next page. Available only to verified or premium accounts.
+    operation: { operationId: getFollowers }
+    annotations: { openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: get_group_summary
+    title: Get a group summary
+    description: >-
+      Get the group name, picture URL and ID for a group chat the bot has joined, by groupId.
+    operation: { operationId: getGroupSummary }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_group_member_count
+    title: Count group members
+    description: >-
+      Get the number of members in a group chat the bot has joined, by groupId.
+    operation: { operationId: getGroupMemberCount }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_group_member_ids
+    title: List group member IDs
+    description: >-
+      List the user IDs of members of a group chat the bot has joined. Pass the returned next token as start for the next page.
+    operation: { operationId: getGroupMembersIds }
+    annotations: { openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: get_group_member_profile
+    title: Get a group member profile
+    description: >-
+      Get the display name and picture URL of one member of a group chat the bot has joined, by groupId and userId.
+    operation: { operationId: getGroupMemberProfile }
+    annotations: { openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+
+  - name: list_rich_menus
+    title: List rich menus
+    description: >-
+      List the rich menus created for the channel, with their IDs, sizes, areas and names.
+    operation: { operationId: getRichMenuList }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_rich_menu
+    title: Get a rich menu
+    description: >-
+      Get one rich menu by richMenuId, as returned by list_rich_menus.
+    operation: { operationId: getRichMenu }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_default_rich_menu_id
+    title: Get the default rich menu ID
+    description: >-
+      Get the ID of the rich menu shown to every user by default.
+    operation: { operationId: getDefaultRichMenuId }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_sent_push_count
+    title: Count push messages sent on a date
+    description: >-
+      Get the number of push messages sent on a date. date is yyyyMMdd in UTC+9, for example 20261101.
+    operation: { operationId: getNumberOfSentPushMessages }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_sent_reply_count
+    title: Count reply messages sent on a date
+    description: >-
+      Get the number of reply messages sent on a date. date is yyyyMMdd in UTC+9, for example 20261101.
+    operation: { operationId: getNumberOfSentReplyMessages }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+
+  - name: get_webhook_endpoint
+    title: Get the webhook endpoint
+    description: >-
+      Get the webhook URL set for the channel and whether webhook delivery is active.
+    operation: { operationId: getWebhookEndpoint }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }

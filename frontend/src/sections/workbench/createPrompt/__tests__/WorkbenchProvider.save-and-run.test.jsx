@@ -20,7 +20,10 @@ vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock("src/sections/workbench/createPrompt/hooks/usePromptStreamUrl", () => ({
-  usePromptStreamUrl: () => mocks.streamUrl,
+  usePromptStreamUrl: () => () =>
+    mocks.streamUrl
+      ? Promise.resolve(mocks.streamUrl)
+      : Promise.reject(new Error("missing_prompt_stream_url")),
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },

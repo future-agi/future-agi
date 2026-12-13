@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.jitterbit.com",
+    "sha256": "dcc06d37c0314f29764f211f1f0e1dd5bf1ef93a0e29bd498db2782a46ca00a1"
+  },
+  "tools": [
+    {
+      "name": "list_jb_operations",
+      "title": "List Jitterbit jb operations",
+      "description": "Retrieve a paginated list of jb operations from Jitterbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jb operations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jb_operation",
+      "title": "Get Jitterbit jb operation",
+      "description": "Fetch full details for one Jitterbit jb operation by jb_operation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/operations/{jb_operation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_operation_id": {
+            "type": "string",
+            "description": "Jitterbit jb operation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_operation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jb_operation",
+      "title": "Create Jitterbit jb operation",
+      "description": "Create a new jb operation record in Jitterbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Operation name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Harmony project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jb_operation",
+      "title": "Update Jitterbit jb operation",
+      "description": "Update fields on an existing Jitterbit jb operation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/operations/{jb_operation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_operation_id": {
+            "type": "string",
+            "description": "Jitterbit jb operation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Operation name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Harmony project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_operation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jb_environments",
+      "title": "List Jitterbit jb environments",
+      "description": "Retrieve a paginated list of jb environments from Jitterbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jb environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jb_environment",
+      "title": "Get Jitterbit jb environment",
+      "description": "Fetch full details for one Jitterbit jb environment by jb_environment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/environments/{jb_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_environment_id": {
+            "type": "string",
+            "description": "Jitterbit jb environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jb_environment",
+      "title": "Create Jitterbit jb environment",
+      "description": "Create a new jb environment record in Jitterbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "agent_group_id": {
+            "type": "integer",
+            "description": "Agent group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "name",
+          "agent_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jb_environment",
+      "title": "Update Jitterbit jb environment",
+      "description": "Update fields on an existing Jitterbit jb environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/environments/{jb_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_environment_id": {
+            "type": "string",
+            "description": "Jitterbit jb environment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "agent_group_id": {
+            "type": "integer",
+            "description": "Agent group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jb_environment",
+      "title": "Delete Jitterbit jb environment",
+      "description": "Permanently delete a jb environment from Jitterbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/environments/{jb_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_environment_id": {
+            "type": "string",
+            "description": "Jitterbit jb environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jb_schedules",
+      "title": "List Jitterbit jb schedules",
+      "description": "Retrieve a paginated list of jb schedules from Jitterbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jb schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jb_schedule",
+      "title": "Get Jitterbit jb schedule",
+      "description": "Fetch full details for one Jitterbit jb schedule by jb_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules/{jb_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_schedule_id": {
+            "type": "string",
+            "description": "Jitterbit jb schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jb_schedule",
+      "title": "Create Jitterbit jb schedule",
+      "description": "Create a new jb schedule record in Jitterbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "name",
+          "cron_expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jb_schedule",
+      "title": "Update Jitterbit jb schedule",
+      "description": "Update fields on an existing Jitterbit jb schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/schedules/{jb_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jb_schedule_id": {
+            "type": "string",
+            "description": "Jitterbit jb schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "jb_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_operation_logs",
+      "title": "List Jitterbit operation logs",
+      "description": "Retrieve a paginated list of operation logs from Jitterbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/logs/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "integer",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum operation logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_operation_log",
+      "title": "Get Jitterbit operation log",
+      "description": "Fetch full details for one Jitterbit operation log by operation_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/logs/operations/{operation_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "integer",
+            "description": "Environment ID"
+          },
+          "operation_log_id": {
+            "type": "string",
+            "description": "Jitterbit operation log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "operation_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_operation_logs",
+      "title": "Search Jitterbit operation logs",
+      "description": "Search and filter Jitterbit operation logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/logs/operations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "integer",
+            "description": "Environment ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for operation logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_jb_operation",
+      "title": "Run Jitterbit Harmony operation",
+      "description": "Execute a Harmony integration operation with runtime variables.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/operations/{operation_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "description": "Operation GUID"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Global variable overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "operation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_jb_project",
+      "title": "Deploy Jitterbit project",
+      "description": "Deploy a Harmony Studio integration project to a runtime environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "environment_id": {
+            "type": "integer",
+            "description": "Target environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jitterbit.com",
+        "required": [
+          "project_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

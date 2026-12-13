@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rainforest-qa"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rainforest-qa/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "CLIENT_TOKEN"
+      secret: true
+      label: "Rainforest QA API key"
+      help: "API credential from your Rainforest QA developer settings."
+      helpUrl: "https://docs.rainforestqa.com/reference/introduction"
+  verify:
+    tool: "list_rfqa_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.rainforestqa.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "4e5b4568be7125b471a51f8b943cf7ca3f6f1528f76e5e254cfe2adb718f73a9"
+    licence: "Vendor API specification at rainforestqa.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.rainforestqa.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rive"
+version: "1.0.0"
+name: "Rive"
+description: "Manage interactive Rive animation files, state machine inputs, and runtime .riv releases."
+vendor:
+  name: "Rive"
+  domains:
+    - "rive.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "animation"
+  - "interactive-ui"
+  - "design"
+tags:
+  - "rive"
+  - "state-machines"
+  - "vector-animation"
+  - "riv"
+docsUrl: "https://rive.app/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://rive.app/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

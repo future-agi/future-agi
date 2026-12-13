@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import JsonResponse
+from django.http import Http404, HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -29,6 +29,7 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
+    ParseError,
     PermissionDenied,
 )
 from rest_framework.response import Response
@@ -246,10 +247,17 @@ def viewer_denied(action, *, advice=None):
     return mark
 
 
+def _is_simulation_route(request: HttpRequest) -> bool:
+    return (
+        request.path.startswith(_VIEWER_REASON_PREFIX)
+        or getattr(request, "urlconf", None) == "simulate.rl_root_urls"
+    )
+
+
 def workspace_write_denied(request) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
     what a Viewer tried; every other route keeps its original response."""
-    if request.path.startswith(_VIEWER_REASON_PREFIX):
+    if _is_simulation_route(request):
         handler = _write_handler(request)
         return ViewerReadOnly(
             _handler_text(handler, "_viewer_denied_action"),
@@ -487,6 +495,7 @@ class APIKeyAuthentication(BaseAuthentication):
 
                 # Set workspace context after JWT authentication
                 self._set_workspace_context(request, user)
+                self._enforce_org_2fa(request, user)
                 return user, token
             except SamlCredentialInvalid as exc:
                 security_logger.warning(
@@ -548,6 +557,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             self._set_api_key_context(request, user, org_api_key)
+            self._enforce_org_2fa(request, user)
             record_client_seen(
                 getattr(request, "workspace", None),
                 request.headers.get("User-Agent"),
@@ -561,6 +571,18 @@ class APIKeyAuthentication(BaseAuthentication):
         request.org_api_key = org_api_key
         self._bind_user_context(user)
         self._set_workspace_context(request, user)
+
+    def _enforce_org_2fa(self, request, user):
+        """Enforce organization Require-2FA policy for DRF-authenticated requests."""
+        from accounts.middleware.require_2fa import evaluate_org_2fa
+
+        org = getattr(request, "organization", None)
+        decision, grace_end = evaluate_org_2fa(request, user, org)
+        if decision == "block":
+            raise PermissionDenied("2FA required", code="2fa_required")
+        if decision == "grace" and grace_end is not None:
+            django_request = getattr(request, "_request", request)
+            django_request._two_factor_grace_ends = grace_end
 
     @staticmethod
     def _bind_request_scope(
@@ -1101,6 +1123,44 @@ class APIKeyAuthentication(BaseAuthentication):
             return default_workspace
 
 
+class MemberWorkspaceAuthentication(APIKeyAuthentication):
+    """Resolve a bound key on member endpoints to the key's own workspace.
+
+    The key's user is not given a seat there; MemberWorkspaceScope and the
+    view check the user's access to it.
+    """
+
+    def _get_requested_workspace(self, request, user, organization):
+        from tfc.permissions.rbac import (
+            BOUND_KEY_OTHER_WORKSPACE,
+            _is_workspace_bound_key,
+        )
+
+        if not _is_workspace_bound_key(request):
+            return super()._get_requested_workspace(request, user, organization)
+
+        # As on every route a bound key reaches: a route naming another
+        # workspace, or selections that disagree, are an unavailable selection.
+        # A header or query parameter naming another workspace on its own is
+        # refused by MemberWorkspaceScope.
+        explicit_scope_id(
+            request,
+            "workspace",
+            bound_id=_bound_workspace_id(request.org_api_key),
+            bound_route_only=True,
+        )
+        workspace = request.org_api_key.workspace
+        if (
+            workspace is None
+            or workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != organization.pk
+        ):
+            raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
+        # The caller checks the user's read and write access to this workspace.
+        return workspace
+
+
 class LangfuseBasicAuthentication(APIKeyAuthentication):
     """Authenticate Langfuse SDK requests that use HTTP Basic Auth.
 
@@ -1542,7 +1602,7 @@ class _AccessTokenCache:
             return None
 
 
-def decode_token(token: str, *, transport: str = "http"):
+def decode_token(token: str, *, transport: str = "http", touch: bool = True):
     token_cache = _AccessTokenCache()
     outcome = "credential_rejected"
     try:
@@ -1575,7 +1635,9 @@ def decode_token(token: str, *, transport: str = "http"):
 
         now = timezone.now()
         cache_key = f"access_token_{token_id}"
-        cache_data = token_cache.call("get", cache_key)
+        # Even a cache read may evict an expired entry, so bypass it entirely
+        # in no-touch mode rather than just suppressing set/delete calls.
+        cache_data = token_cache.call("get", cache_key) if touch else None
         # Older pods may cache SAML as ordinary. Only this code writes the
         # versioned marker, after authoritative classification and validation.
         # Keep the existing cache key so all revocation paths still evict it.
@@ -1628,7 +1690,7 @@ def decode_token(token: str, *, transport: str = "http"):
                 token_row, user_id, now=now, transport=transport
             )
             user = User.objects.select_related("organization").get(id=user_id)
-            if (
+            if touch and (
                 AuthToken.objects.filter(id=token_id, is_active=True).update(
                     last_used_at=now
                 )
@@ -1652,10 +1714,12 @@ def decode_token(token: str, *, transport: str = "http"):
             token_row["last_used_at"] is None
             or token_row["last_used_at"] < expiration_threshold
         ):
-            # Do not deactivate a token concurrently touched by a live request.
-            AuthToken.objects.filter(
-                id=token_id, last_used_at=token_row["last_used_at"]
-            ).update(is_active=False)
+            # Do not deactivate a token concurrently touched by a live request,
+            # or perform any cleanup from a read-only no-touch check.
+            if touch:
+                AuthToken.objects.filter(
+                    id=token_id, last_used_at=token_row["last_used_at"]
+                ).update(is_active=False)
             raise AuthenticationFailed(
                 f"Access token expired due to inactivity since {AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES} minutes"
             )
@@ -1663,15 +1727,16 @@ def decode_token(token: str, *, transport: str = "http"):
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True
         )
-        if not _touch_non_saml_access_token(token_id, user_id, now):
-            raise AuthenticationFailed("Invalid auth token")
+        if touch:
+            if not _touch_non_saml_access_token(token_id, user_id, now):
+                raise AuthenticationFailed("Invalid auth token")
 
-        token_cache.call(
-            "set",
-            cache_key,
-            {"token": token, "user": user, "non_saml_v1": True},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+            token_cache.call(
+                "set",
+                cache_key,
+                {"token": token, "user": user, "non_saml_v1": True},
+                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            )
 
         outcome = "authenticated"
         return user, token, None
@@ -1805,6 +1870,13 @@ def custom_exception_handler(exc, context):
             **_cache_unavailable_metadata(exc),
         )
         exc = CacheUnavailable()
+    if isinstance(exc, Http404):
+        msg = str(exc)
+        if re.fullmatch(r"No [A-Za-z0-9_]+ matches the given query\.", msg):
+            exc = Http404("Not found.")
+    elif isinstance(exc, ParseError):
+        exc = ParseError("Malformed JSON request body.")
+
     response = exception_handler(exc, context)
 
     if isinstance(exc, FeatureUnavailable):

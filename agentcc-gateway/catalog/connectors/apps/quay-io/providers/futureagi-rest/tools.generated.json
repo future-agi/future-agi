@@ -1,0 +1,769 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.quay.io/api/swagger/",
+    "sha256": "19dc23a370a316753c1b3eed64cbcf4625769673fb4bfae9545085a43926c788"
+  },
+  "tools": [
+    {
+      "name": "list_quay_repos",
+      "title": "List Red Hat Quay quay repos",
+      "description": "Retrieve a paginated list of quay repos from Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quay repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quay_repo",
+      "title": "Get Red Hat Quay quay repo",
+      "description": "Fetch full details for one Red Hat Quay quay repo by repo_path.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository/{repo_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_path": {
+            "type": "string",
+            "description": "Red Hat Quay quay repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "repo_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quay_repo",
+      "title": "Create Red Hat Quay quay repo",
+      "description": "Create a new quay repo record in Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repository"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay organization"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "description": {
+            "type": "string",
+            "description": "Repo description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repository",
+          "visibility"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quay_repo",
+      "title": "Update Red Hat Quay quay repo",
+      "description": "Update fields on an existing Red Hat Quay quay repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/repository/{repo_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_path": {
+            "type": "string",
+            "description": "Red Hat Quay quay repo identifier"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Quay organization"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "description": {
+            "type": "string",
+            "description": "Repo description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "repo_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_quay_repo",
+      "title": "Delete Red Hat Quay quay repo",
+      "description": "Permanently delete a quay repo from Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repository/{repo_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_path": {
+            "type": "string",
+            "description": "Red Hat Quay quay repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "repo_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quay_tags",
+      "title": "List Red Hat Quay quay tags",
+      "description": "Retrieve a paginated list of quay tags from Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository/{namespace}/{repo}/tag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quay tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quay_tag",
+      "title": "Get Red Hat Quay quay tag",
+      "description": "Fetch full details for one Red Hat Quay quay tag by tag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository/{namespace}/{repo}/tag/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Red Hat Quay quay tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quay_tag",
+      "title": "Update Red Hat Quay quay tag",
+      "description": "Update fields on an existing Red Hat Quay quay tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/repository/{namespace}/{repo}/tag/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Red Hat Quay quay tag identifier"
+          },
+          "manifest_digest": {
+            "type": "string",
+            "description": "Target OCI manifest digest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_quay_tag",
+      "title": "Delete Red Hat Quay quay tag",
+      "description": "Permanently delete a quay tag from Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repository/{namespace}/{repo}/tag/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Red Hat Quay quay tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quay_robots",
+      "title": "List Red Hat Quay quay robots",
+      "description": "Retrieve a paginated list of quay robots from Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/organization/{org}/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Quay organization"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quay robots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quay_robot",
+      "title": "Get Red Hat Quay quay robot",
+      "description": "Fetch full details for one Red Hat Quay quay robot by robot_shortname.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/organization/{org}/robots/{robot_shortname}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Quay organization"
+          },
+          "robot_shortname": {
+            "type": "string",
+            "description": "Red Hat Quay quay robot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "org",
+          "robot_shortname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quay_robot",
+      "title": "Create Red Hat Quay quay robot",
+      "description": "Create a new quay robot record in Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/organization/{org}/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Quay organization"
+          },
+          "robot_shortname": {
+            "type": "string",
+            "description": "Robot account shortname"
+          },
+          "description": {
+            "type": "string",
+            "description": "Automation scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "org",
+          "robot_shortname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_quay_robot",
+      "title": "Delete Red Hat Quay quay robot",
+      "description": "Permanently delete a quay robot from Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/organization/{org}/robots/{robot_shortname}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Quay organization"
+          },
+          "robot_shortname": {
+            "type": "string",
+            "description": "Red Hat Quay quay robot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "org",
+          "robot_shortname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quay_mirror_cfg",
+      "title": "Get Red Hat Quay quay mirror cfg",
+      "description": "Fetch full details for one Red Hat Quay quay mirror cfg by mirror_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository/{namespace}/{repo}/mirror/{mirror_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "mirror_id": {
+            "type": "string",
+            "description": "Red Hat Quay quay mirror cfg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "mirror_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quay_mirror_cfg",
+      "title": "Create Red Hat Quay quay mirror cfg",
+      "description": "Create a new quay mirror cfg record in Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repository/{namespace}/{repo}/mirror"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "external_reference": {
+            "type": "string",
+            "description": "Upstream registry image ref"
+          },
+          "sync_interval": {
+            "type": "integer",
+            "description": "Mirror cadence seconds"
+          },
+          "robot_username": {
+            "type": "string",
+            "description": "Robot principal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "external_reference",
+          "sync_interval",
+          "robot_username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quay_mirror_cfg",
+      "title": "Update Red Hat Quay quay mirror cfg",
+      "description": "Update fields on an existing Red Hat Quay quay mirror cfg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/repository/{namespace}/{repo}/mirror/{mirror_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "mirror_id": {
+            "type": "string",
+            "description": "Red Hat Quay quay mirror cfg identifier"
+          },
+          "external_reference": {
+            "type": "string",
+            "description": "Upstream registry image ref"
+          },
+          "sync_interval": {
+            "type": "integer",
+            "description": "Mirror cadence seconds"
+          },
+          "robot_username": {
+            "type": "string",
+            "description": "Robot principal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "mirror_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_quay_manifest_sec",
+      "title": "Fetch Quay Clair vulnerability scan",
+      "description": "Retrieve Clair CVE package scan findings for an OCI manifest digest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository/{namespace}/{repo}/manifest/{digest}/security"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "digest": {
+            "type": "string",
+            "description": "sha256 manifest digest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo",
+          "digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_quay_mirror_sync",
+      "title": "Trigger Quay repo mirror sync",
+      "description": "Immediately synchronize tags from an upstream registry into Red Hat Quay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repository/{namespace}/{repo}/mirror/sync-now"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Quay org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://quay.io",
+        "required": [
+          "namespace",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

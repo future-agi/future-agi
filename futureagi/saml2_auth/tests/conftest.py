@@ -33,6 +33,16 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.settings.settings import get_assertion_url, get_entity_id
 
 
+@pytest.fixture(autouse=True)
+def _allow_saml_sso_in_protocol_tests(monkeypatch):
+    """Allow SAML SSO through the Enterprise gate for SAML protocol tests.
+
+    Dedicated OSS/EE gating tests override ``_saml_sso_entitled`` or test the
+    real capability service directly.
+    """
+    monkeypatch.setattr("saml2_auth.views._saml_sso_entitled", lambda: True)
+
+
 @dataclass(frozen=True)
 class SamlTenants:
     org_a: Organization

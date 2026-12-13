@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sage-accounting"
+version: "1.0.0"
+name: "Sage Accounting"
+description: "Cloud accounting API for SMB sales invoices, purchase bills, ledger journals, and VAT returns."
+vendor:
+  name: "Sage"
+  domains:
+    - "sage.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "smb"
+  - "invoicing"
+tags:
+  - "sage"
+  - "ledger"
+  - "vat"
+  - "uk-mtd"
+docsUrl: "https://developer.sage.com/accounting/reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sage.com/accounting/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

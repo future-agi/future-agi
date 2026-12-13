@@ -77,3 +77,19 @@ class RlEvaluationSerializer(serializers.Serializer):
     provenance = RlEvaluationProvenanceSerializer()
     created_at = serializers.DateTimeField(allow_null=True)
     ended_at = serializers.DateTimeField(allow_null=True)
+
+
+class RlTrainingRunFinishRequestSerializer(serializers.Serializer):
+    training_run = serializers.CharField(min_length=1, max_length=128)
+    env_name = serializers.CharField(required=False, allow_blank=True)
+    checkpoint = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True, max_length=128
+    )
+    trials = serializers.IntegerField(min_value=1, max_value=3, default=1)
+    policy = RlEvaluationPolicySerializer(required=False, allow_null=True)
+
+
+class RlTrainingRunFinishSerializer(serializers.Serializer):
+    training_run = serializers.CharField()
+    state = serializers.CharField()
+    evaluation_id = serializers.UUIDField(allow_null=True)

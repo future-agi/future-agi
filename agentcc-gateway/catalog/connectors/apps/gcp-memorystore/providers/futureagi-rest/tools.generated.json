@@ -1,0 +1,867 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/memorystore/docs/redis/reference/rest",
+    "sha256": "83fe0dd960e8e3816a49b2a293f22540f1ab3065186f69bafa203771b35d55da"
+  },
+  "tools": [
+    {
+      "name": "list_mstore_instances",
+      "title": "List Google Cloud Memorystore mstore instances",
+      "description": "Retrieve a paginated list of mstore instances from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mstore instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mstore_instance",
+      "title": "Get Google Cloud Memorystore mstore instance",
+      "description": "Fetch full details for one Google Cloud Memorystore mstore instance by instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mstore_instance",
+      "title": "Create Google Cloud Memorystore mstore instance",
+      "description": "Create a new mstore instance record in Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "tier": {
+            "type": "string",
+            "description": "BASIC or STANDARD_HA"
+          },
+          "memorySizeGb": {
+            "type": "integer",
+            "description": "Memory GB"
+          },
+          "redisVersion": {
+            "type": "string",
+            "description": "REDIS_7_2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instanceId",
+          "tier",
+          "memorySizeGb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mstore_instance",
+      "title": "Update Google Cloud Memorystore mstore instance",
+      "description": "Update fields on an existing Google Cloud Memorystore mstore instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/locations/{location}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore instance identifier"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "tier": {
+            "type": "string",
+            "description": "BASIC or STANDARD_HA"
+          },
+          "memorySizeGb": {
+            "type": "integer",
+            "description": "Memory GB"
+          },
+          "redisVersion": {
+            "type": "string",
+            "description": "REDIS_7_2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mstore_instance",
+      "title": "Delete Google Cloud Memorystore mstore instance",
+      "description": "Permanently delete a mstore instance from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mstore_clusters",
+      "title": "List Google Cloud Memorystore mstore clusters",
+      "description": "Retrieve a paginated list of mstore clusters from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mstore clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mstore_cluster",
+      "title": "Get Google Cloud Memorystore mstore cluster",
+      "description": "Fetch full details for one Google Cloud Memorystore mstore cluster by cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mstore_cluster",
+      "title": "Create Google Cloud Memorystore mstore cluster",
+      "description": "Create a new mstore cluster record in Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "shardCount": {
+            "type": "integer",
+            "description": "Shard count"
+          },
+          "replicaCount": {
+            "type": "integer",
+            "description": "Replicas per shard"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "clusterId",
+          "shardCount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mstore_cluster",
+      "title": "Update Google Cloud Memorystore mstore cluster",
+      "description": "Update fields on an existing Google Cloud Memorystore mstore cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore cluster identifier"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "shardCount": {
+            "type": "integer",
+            "description": "Shard count"
+          },
+          "replicaCount": {
+            "type": "integer",
+            "description": "Replicas per shard"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mstore_cluster",
+      "title": "Delete Google Cloud Memorystore mstore cluster",
+      "description": "Permanently delete a mstore cluster from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mstore_backups",
+      "title": "List Google Cloud Memorystore mstore backups",
+      "description": "Retrieve a paginated list of mstore backups from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/backupCollections/{collection}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Backup collection ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mstore backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "collection"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mstore_backup",
+      "title": "Get Google Cloud Memorystore mstore backup",
+      "description": "Fetch full details for one Google Cloud Memorystore mstore backup by backup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/backupCollections/{collection}/backups/{backup}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Backup collection ID"
+          },
+          "backup": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "collection",
+          "backup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mstore_backup",
+      "title": "Delete Google Cloud Memorystore mstore backup",
+      "description": "Permanently delete a mstore backup from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/backupCollections/{collection}/backups/{backup}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Backup collection ID"
+          },
+          "backup": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "collection",
+          "backup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mstore_operations",
+      "title": "List Google Cloud Memorystore mstore operations",
+      "description": "Retrieve a paginated list of mstore operations from Google Cloud Memorystore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mstore operations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mstore_operation",
+      "title": "Get Google Cloud Memorystore mstore operation",
+      "description": "Fetch full details for one Google Cloud Memorystore mstore operation by operation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/operations/{operation}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "operation": {
+            "type": "string",
+            "description": "Google Cloud Memorystore mstore operation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "operation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_mstore_instance",
+      "title": "Failover Memorystore Redis HA",
+      "description": "Initiate a controlled primary-to-replica failover on Memorystore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/instances/{instance}:failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "dataProtectionMode": {
+            "type": "string",
+            "description": "LIMITED_DATA_LOSS or FORCE_DATA_LOSS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_mstore_rdb",
+      "title": "Export Memorystore RDB snapshot",
+      "description": "Export a Memorystore Redis RDB file to Google Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/instances/{instance}:export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "gcsUri": {
+            "type": "string",
+            "description": "Target gs:// path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instance",
+          "gcsUri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upgrade_mstore_version",
+      "title": "Upgrade Memorystore Redis version",
+      "description": "Perform an in-place Redis engine upgrade on a Memorystore instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/instances/{instance}:upgrade"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "redisVersion": {
+            "type": "string",
+            "description": "Target version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://redis.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "instance",
+          "redisVersion"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

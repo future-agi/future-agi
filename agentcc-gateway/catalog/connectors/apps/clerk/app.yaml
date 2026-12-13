@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "clerk"
+version: "1.0.0"
+name: "Clerk"
+description: "Manage application users, B2B organizations, and invitations via the Clerk Backend REST API v1."
+vendor:
+  name: "Clerk"
+  domains:
+    - "clerk.com"
+    - "clerk.dev"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "identity"
+  - "developer-tools"
+tags:
+  - "developer-tools"
+  - "hr-security"
+  - "identity"
+docsUrl: "https://clerk.com/docs/reference/backend-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://clerk.com/docs/reference/backend-api"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://clerk.com/docs/reference/backend-api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

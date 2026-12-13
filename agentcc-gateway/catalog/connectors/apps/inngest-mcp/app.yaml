@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "inngest-mcp"
+version: "1.0.0"
+name: "Inngest Durable Functions MCP"
+description: "Remote MCP server for inspecting Inngest event runs, step retries, and durable function logs."
+vendor:
+  name: "Inngest"
+  domains:
+    - "inngest.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "durable-execution"
+  - "background-jobs"
+  - "mcp"
+tags:
+  - "inngest"
+  - "workflows"
+  - "events"
+  - "mcp"
+docsUrl: "https://www.inngest.com/docs/ai-patterns/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.inngest.com/docs/ai-patterns/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spreaker"
+version: "1.0.0"
+name: "Spreaker"
+description: "Podcast publishing and programmatic monetization platform managing episodes and distribution."
+vendor:
+  name: "iHeartMedia"
+  domains:
+    - "spreaker.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "podcast-hosting"
+  - "audio-publishing"
+  - "monetization"
+tags:
+  - "podcasts"
+  - "episodes"
+  - "iheart"
+  - "monetization"
+docsUrl: "https://developers.spreaker.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.spreaker.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

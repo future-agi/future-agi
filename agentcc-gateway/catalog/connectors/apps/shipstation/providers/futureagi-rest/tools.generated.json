@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.shipstation.com/docs/api/",
+    "sha256": "5fa7c79346c87d744c0ce723933926c697a1b9ab7db16e1931ef8b173b5a5081"
+  },
+  "tools": [
+    {
+      "name": "list_ss_orders",
+      "title": "List ShipStation ss orders",
+      "description": "Retrieve a paginated list of ss orders from ShipStation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_order",
+      "title": "Get ShipStation ss order",
+      "description": "Fetch full details for one ShipStation ss order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipStation ss order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ss_orders",
+      "title": "Search ShipStation ss orders",
+      "description": "Search and filter ShipStation ss orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ss orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_order",
+      "title": "Create ShipStation ss order",
+      "description": "Create a new ss order record in ShipStation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Storefront order number"
+          },
+          "order_status": {
+            "type": "string",
+            "description": "awaiting_shipment or shipped"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "order_number",
+          "order_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ss_order",
+      "title": "Update ShipStation ss order",
+      "description": "Update fields on an existing ShipStation ss order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipStation ss order identifier"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Storefront order number"
+          },
+          "order_status": {
+            "type": "string",
+            "description": "awaiting_shipment or shipped"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ss_order",
+      "title": "Delete ShipStation ss order",
+      "description": "Permanently delete a ss order from ShipStation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipStation ss order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_shipments",
+      "title": "List ShipStation ss shipments",
+      "description": "Retrieve a paginated list of ss shipments from ShipStation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_shipment",
+      "title": "Get ShipStation ss shipment",
+      "description": "Fetch full details for one ShipStation ss shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "ShipStation ss shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_shipment",
+      "title": "Create ShipStation ss shipment",
+      "description": "Create a new ss shipment record in ShipStation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_code": {
+            "type": "string",
+            "description": "stamps_com, ups, or fedex"
+          },
+          "service_code": {
+            "type": "string",
+            "description": "Carrier service slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "carrier_code",
+          "service_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ss_shipment",
+      "title": "Delete ShipStation ss shipment",
+      "description": "Permanently delete a ss shipment from ShipStation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "ShipStation ss shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_warehouses",
+      "title": "List ShipStation ss warehouses",
+      "description": "Retrieve a paginated list of ss warehouses from ShipStation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss warehouses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_warehouse",
+      "title": "Get ShipStation ss warehouse",
+      "description": "Fetch full details for one ShipStation ss warehouse by warehouse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/warehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "ShipStation ss warehouse identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_warehouse",
+      "title": "Create ShipStation ss warehouse",
+      "description": "Create a new ss warehouse record in ShipStation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_name": {
+            "type": "string",
+            "description": "Ship-from warehouse label"
+          },
+          "origin_address": {
+            "type": "object",
+            "description": "Warehouse street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "warehouse_name",
+          "origin_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ss_warehouse",
+      "title": "Update ShipStation ss warehouse",
+      "description": "Update fields on an existing ShipStation ss warehouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/warehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "ShipStation ss warehouse identifier"
+          },
+          "warehouse_name": {
+            "type": "string",
+            "description": "Ship-from warehouse label"
+          },
+          "origin_address": {
+            "type": "object",
+            "description": "Warehouse street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ss_warehouse",
+      "title": "Delete ShipStation ss warehouse",
+      "description": "Permanently delete a ss warehouse from ShipStation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/warehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "ShipStation ss warehouse identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_stores",
+      "title": "List ShipStation ss stores",
+      "description": "Retrieve a paginated list of ss stores from ShipStation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss stores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_store",
+      "title": "Get ShipStation ss store",
+      "description": "Fetch full details for one ShipStation ss store by store_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stores/{store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "ShipStation ss store identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ss_store",
+      "title": "Update ShipStation ss store",
+      "description": "Update fields on an existing ShipStation ss store.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stores/{store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "ShipStation ss store identifier"
+          },
+          "store_name": {
+            "type": "string",
+            "description": "Connected marketplace store name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_ss_label",
+      "title": "Void ShipStation postage label",
+      "description": "Cancel an unused shipping label and request carrier postage refund.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/shipments/voidlabel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "integer",
+            "description": "ShipStation shipment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_carrier_rates",
+      "title": "Compare ShipStation carrier rates",
+      "description": "Fetch live postage rates across connected parcel carrier accounts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/shipments/getrates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_code": {
+            "type": "string",
+            "description": "Carrier code"
+          },
+          "from_postal_code": {
+            "type": "string",
+            "description": "Origin ZIP"
+          },
+          "to_postal_code": {
+            "type": "string",
+            "description": "Destination ZIP"
+          },
+          "weight_oz": {
+            "type": "number",
+            "description": "Parcel weight in ounces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ssapi.shipstation.com",
+        "required": [
+          "carrier_code",
+          "from_postal_code",
+          "to_postal_code",
+          "weight_oz"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

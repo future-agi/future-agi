@@ -63,11 +63,12 @@ def cascade_soft_delete_graph(graph: Graph) -> None:
 
 
 def _cancel_executions(execution_ids: list[UUID]) -> None:
+    """Request cancellation after commit; a failed request does not skip later ones."""
     for execution_id in execution_ids:
         try:
             cancel_graph_execution(str(execution_id))
         except Exception:
-            logger.error(
+            logger.exception(
                 "Failed to cancel Temporal workflow for execution",
                 execution_id=str(execution_id),
             )

@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.edgeimpulse.com/reference/remote-mgmt",
+    "sha256": "9162afcbbcd4641bcc1789abd6bb6d3e7297e14a5c51a1d872f1f5d1b03147d4"
+  },
+  "tools": [
+    {
+      "name": "list_ei_samples",
+      "title": "List Edge Impulse ei samples",
+      "description": "Retrieve a paginated list of ei samples from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/raw-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ei samples per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ei_sample",
+      "title": "Get Edge Impulse ei sample",
+      "description": "Fetch full details for one Edge Impulse ei sample by sample_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/raw-data/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "sample_id": {
+            "type": "string",
+            "description": "Edge Impulse ei sample identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ei_samples",
+      "title": "Search Edge Impulse ei samples",
+      "description": "Search and filter Edge Impulse ei samples by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/raw-data/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ei samples"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ei_sample",
+      "title": "Delete Edge Impulse ei sample",
+      "description": "Permanently delete a ei sample from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/{project_id}/raw-data/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "sample_id": {
+            "type": "string",
+            "description": "Edge Impulse ei sample identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ei_jobs",
+      "title": "List Edge Impulse ei jobs",
+      "description": "Retrieve a paginated list of ei jobs from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ei jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ei_job",
+      "title": "Get Edge Impulse ei job",
+      "description": "Fetch full details for one Edge Impulse ei job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Edge Impulse ei job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ei_job",
+      "title": "Delete Edge Impulse ei job",
+      "description": "Permanently delete a ei job from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/{project_id}/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Edge Impulse ei job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_impulse_blocks",
+      "title": "List Edge Impulse impulse blocks",
+      "description": "Retrieve a paginated list of impulse blocks from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/impulse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum impulse blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_impulse_block",
+      "title": "Get Edge Impulse impulse block",
+      "description": "Fetch full details for one Edge Impulse impulse block by block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/impulse/{block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "block_id": {
+            "type": "string",
+            "description": "Edge Impulse impulse block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_impulse_block",
+      "title": "Create Edge Impulse impulse block",
+      "description": "Create a new impulse block record in Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/{project_id}/impulse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "input_blocks": {
+            "type": "array",
+            "description": "Time-series or image input blocks",
+            "items": {
+              "type": "string"
+            }
+          },
+          "learn_blocks": {
+            "type": "array",
+            "description": "Classifier or anomaly blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "input_blocks",
+          "learn_blocks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_impulse_block",
+      "title": "Update Edge Impulse impulse block",
+      "description": "Update fields on an existing Edge Impulse impulse block.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/api/{project_id}/impulse/{block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "block_id": {
+            "type": "string",
+            "description": "Edge Impulse impulse block identifier"
+          },
+          "input_blocks": {
+            "type": "array",
+            "description": "Time-series or image input blocks",
+            "items": {
+              "type": "string"
+            }
+          },
+          "learn_blocks": {
+            "type": "array",
+            "description": "Classifier or anomaly blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ei_devices",
+      "title": "List Edge Impulse ei devices",
+      "description": "Retrieve a paginated list of ei devices from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ei devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ei_device",
+      "title": "Get Edge Impulse ei device",
+      "description": "Fetch full details for one Edge Impulse ei device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Edge Impulse ei device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ei_device",
+      "title": "Update Edge Impulse ei device",
+      "description": "Update fields on an existing Edge Impulse ei device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/api/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Edge Impulse ei device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connected MCU/SBC test bench device"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ei_device",
+      "title": "Delete Edge Impulse ei device",
+      "description": "Permanently delete a ei device from Edge Impulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Edge Impulse project ID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Edge Impulse ei device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "build_edge_deployment",
+      "title": "Build Edge Impulse C++/TFLite SDK",
+      "description": "Compile an INT8-quantized inference library for Cortex-M, Jetson, or WebAssembly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/{project_id}/jobs/build-ondevice-model"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "zip, arduino, or tensorrt"
+          },
+          "engine": {
+            "type": "string",
+            "description": "tflite-eon or tflite"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_model_profiling",
+      "title": "Profile TinyML RAM & latency",
+      "description": "Estimate on-device inference latency, RAM, and flash footprint for target MCU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/{project_id}/jobs/profile-tflite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "device": {
+            "type": "string",
+            "description": "Target hardware slug e.g. cortex-m4f-80mhz"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://studio.edgeimpulse.com",
+        "required": [
+          "project_id",
+          "device"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

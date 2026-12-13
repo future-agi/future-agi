@@ -1,9 +1,9 @@
-import { Box, Drawer } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import CustomEvalDrawer from "../CustomEvalDrawer/CustomEvalDrawer";
 import EvaluationConfigureForm from "../EvalDetails/EvaluationConfigureForm";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const AddDatasetDrawer = ({
   open,
@@ -31,24 +31,17 @@ const AddDatasetDrawer = ({
     setSelectedEval(null);
   };
 
-  const covered = useDrawerCovered(open);
-  const configCovered = useDrawerCovered(Boolean(selectedEval));
-
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
         onClose={onClose}
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "640px",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -71,19 +64,16 @@ const AddDatasetDrawer = ({
             refreshGrid={refreshGrid}
           />
         </Box>
-      </Drawer>
-      <Drawer
-        anchor="right"
+      </SideDrawer>
+      <SideDrawer
+        size="md"
         open={Boolean(selectedEval)}
         onClose={onClickClose}
-        sx={coveredDrawerSx(configCovered)}
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -111,7 +101,7 @@ const AddDatasetDrawer = ({
             datasetId={"2063cf96-40fc-4840-b5cd-ce48f06c24ea"}
           />
         </Box>
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

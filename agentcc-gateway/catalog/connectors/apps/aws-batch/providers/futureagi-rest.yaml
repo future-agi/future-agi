@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-batch"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-batch/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AWS4-HMAC-SHA256 "
+      secret: true
+      label: "AWS Batch API key"
+      help: "API credential from your AWS Batch developer settings."
+      helpUrl: "https://docs.aws.amazon.com/batch/latest/APIReference/"
+  verify:
+    tool: "list_batch_compute_envs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/batch/latest/APIReference/"
+    format: "openapi-3"
+    sha256: "df12c8a2f45bc59f8071196dfe7ecde4f8bc1508f9be5c97440654396c11e092"
+    licence: "Vendor API specification at aws.amazon.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/batch/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

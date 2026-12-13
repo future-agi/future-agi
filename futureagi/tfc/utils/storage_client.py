@@ -289,13 +289,20 @@ def get_presigned_object_url(
     object_key: str,
     *,
     expires: timedelta = DEFAULT_PRESIGN_EXPIRY,
+    response_headers: dict[str, str | list[str] | tuple[str]] | None = None,
 ) -> str:
     """Build a short-lived signed read URL for an object under a private storage prefix."""
     if expires <= timedelta(0) or expires > _MAX_PRESIGN_EXPIRY:
         raise ValueError("Presigned URL expiry must be between 1 second and 7 days")
-    return _get_presign_storage_client().presigned_get_object(
-        bucket_name, object_key, expires=expires
-    )
+    client = _get_presign_storage_client()
+    if response_headers:
+        return client.presigned_get_object(
+            bucket_name,
+            object_key,
+            expires=expires,
+            response_headers=response_headers,
+        )
+    return client.presigned_get_object(bucket_name, object_key, expires=expires)
 
 
 def get_object_url(bucket_name: str, object_key: str) -> str:
@@ -360,10 +367,8 @@ def extract_object_key(file_url: str, bucket_name: str) -> str:
 
 ANONYMOUS_READ_ACTION = "s3:GetObject"
 
-# Everything the app reads only with its own keys is private; prefixes served by
-# public URL (get_object_url) are the exceptions: run recordings and artifacts
-# (alk-harness/, alk-sim/), Falcon attachments (falcon-ai/) and user uploads. A
-# new prefix read only with the app's keys goes here.
+# Prefixes the app reads only with its own keys or serves through short-lived
+# signed URLs. A new prefix read that way goes here.
 PRIVATE_PREFIXES = (
     # Agent code: fix runs, uploaded sources, connected repository checkouts,
     # chat workspaces and the contracts read from them.
@@ -371,6 +376,7 @@ PRIVATE_PREFIXES = (
     "harness-sources/",
     "code-archives/",
     "harness-conversations/",
+    "falcon-ai/",
     "agent-contracts/",
     # Harness archives and records built around the agent.
     "harness-environments/",
@@ -389,6 +395,9 @@ PRIVATE_PREFIXES = (
     # Trial visual media (browser/desktop screenshots and replay videos) that may capture
     # authenticated portals and must only be served through short-lived presigned URLs.
     "harness-trial-media/",
+    # Knowledge base files: models read them through short-lived signed URLs,
+    # users through the authenticated download route.
+    "knowledge-base/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 

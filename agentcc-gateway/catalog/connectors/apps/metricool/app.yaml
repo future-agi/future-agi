@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "metricool"
+version: "1.0.0"
+name: "Metricool"
+description: "Social media calendar, AutoList scheduler, and multi-network analytics platform for brands."
+vendor:
+  name: "Metricool"
+  domains:
+    - "metricool.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-media"
+  - "social-analytics"
+  - "scheduling"
+tags:
+  - "autolists"
+  - "social-calendar"
+  - "brands"
+  - "analytics"
+docsUrl: "https://app.metricool.com/resources/apidocs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.metricool.com/resources/apidocs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

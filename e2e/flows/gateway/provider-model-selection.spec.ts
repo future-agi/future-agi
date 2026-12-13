@@ -127,15 +127,15 @@ test(
 
     // Add.
     await page.goto("/dashboard/gateway/providers/config");
-    await page.getByRole("button", { name: "Add Provider" }).first().click();
+    await page.getByRole("button", { name: "Add provider key" }).first().click();
     await expect(
-      dialog.getByText("Add Provider", { exact: true }).first(),
+      dialog.getByText("Add provider", { exact: true }).first(),
     ).toBeVisible({ timeout: UI_READY });
     await dialog.getByRole("combobox", { name: /^Provider/ }).click();
     await page.getByRole("option", { name: "Custom / Self-hosted" }).click();
     await dialog.getByLabel(/^Name/).fill(providerName);
     await baseUrlField.fill(baseUrl);
-    await dialog.getByLabel(/^API Key/).fill(apiKey);
+    await dialog.getByLabel(/^API key/).fill(apiKey);
     await expect(dialog.getByText("(2 available)")).toBeVisible({
       timeout: UI_READY,
     });
@@ -151,7 +151,7 @@ test(
     await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
 
     // Check 1: what the UI sends on Add.
-    const added = await savedProvider(page, "Add Provider");
+    const added = await savedProvider(page, "Add provider");
     expect(added.name).toBe(providerName);
     expect(added.config.models).toEqual([listedA, typedOne]);
     await expect(
@@ -161,13 +161,12 @@ test(
     expect(await configModels()).toEqual([listedA, typedOne]);
 
     // Edit: hover a selected and an unselected option, then click away.
-    const providerCard: Locator = page
-      .locator("div")
-      .filter({ hasText: providerName })
-      .filter({ has: page.getByTitle("Edit provider") })
-      .last();
-    await expect(providerCard).toBeVisible({ timeout: UI_READY });
-    await providerCard.getByTitle("Edit provider").click();
+    const editButton = page.getByRole("button", {
+      name: `Edit provider ${providerName}`,
+      exact: true,
+    });
+    await expect(editButton).toBeVisible({ timeout: UI_READY });
+    await editButton.click();
     await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
     await expect(dialog.getByText("(2 available)")).toBeVisible({
       timeout: UI_READY,
@@ -181,14 +180,14 @@ test(
     await baseUrlField.click();
     await expect(chips).toHaveText([listedA, typedOne], { timeout: UI_READY });
 
-    // Type and press Save Changes directly, without clicking away first.
+    // Type and press Save changes directly, without clicking away first.
     await picker.fill(typedTwo);
     // Check 3: the direct save posts and persists the typed model.
-    const edited = await savedProvider(page, "Save Changes");
+    const edited = await savedProvider(page, "Save changes");
     expect(edited.config.models).toEqual([listedA, typedOne, typedTwo]);
     expect(await configModels()).toEqual([listedA, typedOne, typedTwo]);
 
-    await providerCard.getByTitle("Edit provider").click();
+    await editButton.click();
     await expect(chips).toHaveText([listedA, typedOne, typedTwo], {
       timeout: UI_READY,
     });
@@ -217,8 +216,8 @@ test(
   },
 );
 
-// Public synthetic fixture credential used only by the local managed stack.
-const LOCAL_FIXTURE_TOKEN = "local-dev-only-admin-token-replace-me";
+// The managed stack's generated gateway admin token (bin/e2e).
+const LOCAL_FIXTURE_TOKEN = E2E.gatewayAdminToken;
 
 // A companion case of the existing catalog entry, not a second @flow ID.
 test("GW-E2E-024: model-only edit of stored negative concurrency preserves inheritance", async ({
@@ -312,18 +311,24 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
     await receipt(label, last);
   };
   const dialog = page.getByRole("dialog");
+  const openAdvanced = async () => {
+    const toggle = dialog.getByRole("button", {
+      name: "Advanced connection settings",
+    });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+      await toggle.click();
+    }
+  };
   const edit = async () => {
-    const card = page
-      .locator("div")
-      .filter({ hasText: name })
-      .filter({ has: page.getByTitle("Edit provider") })
-      .last();
-    await card.getByTitle("Edit provider").click({ timeout: UI_READY });
+    await page
+      .getByRole("button", { name: `Edit provider ${name}`, exact: true })
+      .click({ timeout: UI_READY });
     await expect(dialog.getByText("(2 available)")).toBeVisible({
       timeout: UI_READY,
     });
+    await openAdvanced();
   };
-  const field = dialog.getByLabel("Max Concurrent");
+  const field = dialog.getByLabel("Max concurrent");
   const picker = dialog.locator(".MuiAutocomplete-root input");
   const save = async (
     button: string,
@@ -380,7 +385,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
       async () => {
         await page.goto("/dashboard/gateway/providers/config");
         await page
-          .getByRole("button", { name: "Add Provider" })
+          .getByRole("button", { name: "Add provider key" })
           .first()
           .click();
         await dialog.getByRole("combobox", { name: /^Provider/ }).click();
@@ -389,13 +394,14 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
           .click();
         await dialog.getByLabel(/^Name/).fill(name);
         await dialog.getByLabel(/^Base URL/).fill(`https://${name}.invalid`);
-        await dialog.getByLabel(/^API Key/).fill(`synthetic-${suffix}`);
+        await dialog.getByLabel(/^API key/).fill(`synthetic-${suffix}`);
         await expect(dialog.getByText("(2 available)")).toBeVisible();
         await picker.click();
         await page.getByRole("option", { name: first, exact: true }).click();
+        await openAdvanced();
         await dialog.getByLabel("Timeout").fill("60");
         await field.fill("7");
-        await save("Add Provider", 7, [first]);
+        await save("Add provider", 7, [first]);
       },
       { timeout: UI_READY },
     );
@@ -421,7 +427,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
         await page.reload();
         await edit();
         await picker.fill(second);
-        await save("Save Changes", 0, models);
+        await save("Save changes", 0, models);
       },
       { timeout: UI_READY },
     );
@@ -437,7 +443,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
         await edit();
         await expect(field).toHaveValue("0");
         await field.fill("9");
-        await save("Save Changes", 9, models);
+        await save("Save changes", 9, models);
       },
       { timeout: UI_READY },
     );
@@ -447,7 +453,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
       async () => {
         await edit();
         await field.fill("-5");
-        await save("Save Changes", -5, models, 400);
+        await save("Save changes", -5, models, 400);
       },
       { timeout: UI_READY },
     );
@@ -457,7 +463,7 @@ test("GW-E2E-024: model-only edit of stored negative concurrency preserves inher
       async () => {
         await field.fill("0");
         // The rejection toast can cover the button; keyboard activation is still available.
-        await save("Save Changes", 0, models, 200, true);
+        await save("Save changes", 0, models, 200, true);
       },
       { timeout: UI_READY },
     );

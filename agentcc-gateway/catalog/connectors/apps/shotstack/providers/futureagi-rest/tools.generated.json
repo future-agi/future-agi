@@ -1,0 +1,625 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://shotstack.io/docs/api/",
+    "sha256": "a2de5e0666e9da310409afcc0b98ea190c2e50037025511f6a0031896b61961c"
+  },
+  "tools": [
+    {
+      "name": "list_timeline_renders",
+      "title": "List Shotstack timeline renders",
+      "description": "Retrieve a paginated list of timeline renders from Shotstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/render"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timeline renders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timeline_render",
+      "title": "Get Shotstack timeline render",
+      "description": "Fetch full details for one Shotstack timeline render by render_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/render/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Shotstack timeline render identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timeline_render",
+      "title": "Create Shotstack timeline render",
+      "description": "Create a new timeline render record in Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/edit/v1/render"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeline": {
+            "type": "object",
+            "description": "Multi-track Shotstack timeline JSON"
+          },
+          "output": {
+            "type": "object",
+            "description": "Format, resolution, and FPS config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "timeline",
+          "output"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_timeline_render",
+      "title": "Delete Shotstack timeline render",
+      "description": "Permanently delete a timeline render from Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/edit/v1/render/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Shotstack timeline render identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_edit_templates",
+      "title": "List Shotstack edit templates",
+      "description": "Retrieve a paginated list of edit templates from Shotstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edit templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edit_template",
+      "title": "Get Shotstack edit template",
+      "description": "Fetch full details for one Shotstack edit template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Shotstack edit template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_edit_template",
+      "title": "Create Shotstack edit template",
+      "description": "Create a new edit template record in Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/edit/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reusable video template name"
+          },
+          "template": {
+            "type": "object",
+            "description": "Parameterized Shotstack timeline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "name",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_edit_template",
+      "title": "Update Shotstack edit template",
+      "description": "Update fields on an existing Shotstack edit template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/edit/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Shotstack edit template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reusable video template name"
+          },
+          "template": {
+            "type": "object",
+            "description": "Parameterized Shotstack timeline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edit_template",
+      "title": "Delete Shotstack edit template",
+      "description": "Permanently delete a edit template from Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/edit/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Shotstack edit template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ingest_sources",
+      "title": "List Shotstack ingest sources",
+      "description": "Retrieve a paginated list of ingest sources from Shotstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ingest sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ingest_source",
+      "title": "Get Shotstack ingest source",
+      "description": "Fetch full details for one Shotstack ingest source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Shotstack ingest source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ingest_source",
+      "title": "Create Shotstack ingest source",
+      "description": "Create a new ingest source record in Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/edit/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Remote footage URL to ingest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ingest_source",
+      "title": "Delete Shotstack ingest source",
+      "description": "Permanently delete a ingest source from Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/edit/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Shotstack ingest source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hosted_outputs",
+      "title": "List Shotstack hosted outputs",
+      "description": "Retrieve a paginated list of hosted outputs from Shotstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hosted outputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hosted_output",
+      "title": "Get Shotstack hosted output",
+      "description": "Fetch full details for one Shotstack hosted output by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Shotstack hosted output identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hosted_output",
+      "title": "Delete Shotstack hosted output",
+      "description": "Permanently delete a hosted output from Shotstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/edit/v1/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Shotstack hosted output identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "probe_media_specs",
+      "title": "Probe remote video metadata",
+      "description": "Inspect codec, frame rate, duration, and audio streams of a remote video.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edit/v1/probe/{encoded_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoded_url": {
+            "type": "string",
+            "description": "URL-encoded media file address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "encoded_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "render_shotstack_template",
+      "title": "Render Shotstack template",
+      "description": "Merge JSON key-value overrides into a saved template and start render.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/edit/v1/templates/render"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Saved template UUID"
+          },
+          "merge": {
+            "type": "array",
+            "description": "Placeholder find-and-replace pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shotstack.io",
+        "required": [
+          "id",
+          "merge"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

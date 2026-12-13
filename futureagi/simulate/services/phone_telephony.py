@@ -186,8 +186,12 @@ def _livekit_room_request(
     method: str,
     body: Mapping[str, Any],
 ) -> dict[str, Any]:
+    from tfc.utils.ssrf_guard import assert_url_host_public
+
+    target_url = f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}"
+    assert_url_host_public(target_url)
     response = requests.post(
-        f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}",
+        target_url,
         headers={
             "Authorization": (
                 "Bearer "
@@ -201,7 +205,12 @@ def _livekit_room_request(
         },
         json=dict(body),
         timeout=_LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError(
+            f"Refused redirect ({response.status_code}) from LiveKit endpoint"
+        )
     response.raise_for_status()
     payload = response.json() if response.content else {}
     return payload if isinstance(payload, dict) else {}

@@ -41,7 +41,7 @@ func TestSelectedThresholdUnavailableEnvelope(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%v/%s", mode, open, action), func(t *testing.T) {
 					g := &runtimeAdmissionCheck{name: "custom", stage: StagePre}
 					pol := &tenant.KeyGuardrailPolicy{ID: "threshold", Mode: mode, KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{"custom": {Enabled: true, Action: action, ConfidenceThreshold: 1.1}}}
-					p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: open, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, map[string]Guardrail{"custom": g})
+					p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &open, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, map[string]Guardrail{"custom": g})
 					rc := keyTestContext("key-a")
 					defer rc.Release()
 					res := p.ProcessRequest(context.Background(), rc)

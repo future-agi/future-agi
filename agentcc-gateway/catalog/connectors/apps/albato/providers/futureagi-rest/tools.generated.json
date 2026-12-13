@@ -1,0 +1,658 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://albato.com/docs",
+    "sha256": "e2925c9c915b1aac4ca4f0be775fc45768ac21d7b09b864ef125094cd5f64c95"
+  },
+  "tools": [
+    {
+      "name": "list_albato_bundles",
+      "title": "List Albato albato bundles",
+      "description": "Retrieve a paginated list of albato bundles from Albato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum albato bundles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_albato_bundle",
+      "title": "Get Albato albato bundle",
+      "description": "Fetch full details for one Albato albato bundle by albato_bundle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations/{albato_bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_bundle_id": {
+            "type": "string",
+            "description": "Albato albato bundle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_albato_bundle",
+      "title": "Create Albato albato bundle",
+      "description": "Create a new albato bundle record in Albato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Automation bundle title"
+          },
+          "solution_id": {
+            "type": "integer",
+            "description": "Template solution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_albato_bundle",
+      "title": "Update Albato albato bundle",
+      "description": "Update fields on an existing Albato albato bundle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/automations/{albato_bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_bundle_id": {
+            "type": "string",
+            "description": "Albato albato bundle identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Automation bundle title"
+          },
+          "solution_id": {
+            "type": "integer",
+            "description": "Template solution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_albato_bundle",
+      "title": "Delete Albato albato bundle",
+      "description": "Permanently delete a albato bundle from Albato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/automations/{albato_bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_bundle_id": {
+            "type": "string",
+            "description": "Albato albato bundle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_albato_connections",
+      "title": "List Albato albato connections",
+      "description": "Retrieve a paginated list of albato connections from Albato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum albato connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_albato_connection",
+      "title": "Get Albato albato connection",
+      "description": "Fetch full details for one Albato albato connection by albato_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections/{albato_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_connection_id": {
+            "type": "string",
+            "description": "Albato albato connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_albato_connection",
+      "title": "Create Albato albato connection",
+      "description": "Create a new albato connection record in Albato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App catalog ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Connection label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "app_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_albato_connection",
+      "title": "Update Albato albato connection",
+      "description": "Update fields on an existing Albato albato connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/connections/{albato_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_connection_id": {
+            "type": "string",
+            "description": "Albato albato connection identifier"
+          },
+          "app_id": {
+            "type": "integer",
+            "description": "App catalog ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Connection label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_albato_solutions",
+      "title": "List Albato albato solutions",
+      "description": "Retrieve a paginated list of albato solutions from Albato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum albato solutions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_albato_solution",
+      "title": "Get Albato albato solution",
+      "description": "Fetch full details for one Albato albato solution by albato_solution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/solutions/{albato_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_solution_id": {
+            "type": "string",
+            "description": "Albato albato solution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_albato_solution",
+      "title": "Create Albato albato solution",
+      "description": "Create a new albato solution record in Albato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Embedded solution name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Solution category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_albato_solution",
+      "title": "Update Albato albato solution",
+      "description": "Update fields on an existing Albato albato solution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/solutions/{albato_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albato_solution_id": {
+            "type": "string",
+            "description": "Albato albato solution identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Embedded solution name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Solution category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "albato_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bundle_logs",
+      "title": "List Albato bundle logs",
+      "description": "Retrieve a paginated list of bundle logs from Albato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations/{bundle_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "integer",
+            "description": "Bundle ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bundle logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bundle_log",
+      "title": "Get Albato bundle log",
+      "description": "Fetch full details for one Albato bundle log by bundle_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations/{bundle_id}/logs/{bundle_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "integer",
+            "description": "Bundle ID"
+          },
+          "bundle_log_id": {
+            "type": "string",
+            "description": "Albato bundle log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "bundle_id",
+          "bundle_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bundle_logs",
+      "title": "Search Albato bundle logs",
+      "description": "Search and filter Albato bundle logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations/{bundle_id}/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "integer",
+            "description": "Bundle ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bundle logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "bundle_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_albato_bundle",
+      "title": "Start Albato automation bundle",
+      "description": "Activate a configured Albato automation workflow bundle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/automations/{bundle_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "integer",
+            "description": "Bundle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_albato_webhook",
+      "title": "Send Albato webhook event",
+      "description": "Trigger an Albato webhook catcher with custom JSON fields.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks/{hook_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_token": {
+            "type": "string",
+            "description": "Webhook token"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Event payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.albato.com",
+        "required": [
+          "hook_token",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

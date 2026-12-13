@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.humaans.io",
+    "sha256": "f76fd4db67eacad5ff33896ed87f7573ff2451095e55c303e9439e9638ada852"
+  },
+  "tools": [
+    {
+      "name": "list_hm_people",
+      "title": "List Humaans hm people",
+      "description": "Retrieve a paginated list of hm people from Humaans.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hm people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hm_person",
+      "title": "Get Humaans hm person",
+      "description": "Fetch full details for one Humaans hm person by hm_person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/people/{hm_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_person_id": {
+            "type": "string",
+            "description": "Humaans hm person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hm_person",
+      "title": "Create Humaans hm person",
+      "description": "Create a new hm person record in Humaans.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hm_person",
+      "title": "Update Humaans hm person",
+      "description": "Update fields on an existing Humaans hm person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/people/{hm_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_person_id": {
+            "type": "string",
+            "description": "Humaans hm person identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hm_person",
+      "title": "Delete Humaans hm person",
+      "description": "Permanently delete a hm person from Humaans.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/people/{hm_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_person_id": {
+            "type": "string",
+            "description": "Humaans hm person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hm_compensations",
+      "title": "List Humaans hm compensations",
+      "description": "Retrieve a paginated list of hm compensations from Humaans.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/compensations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hm compensations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hm_compensation",
+      "title": "Get Humaans hm compensation",
+      "description": "Fetch full details for one Humaans hm compensation by hm_compensation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/compensations/{hm_compensation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_compensation_id": {
+            "type": "string",
+            "description": "Humaans hm compensation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_compensation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hm_compensation",
+      "title": "Create Humaans hm compensation",
+      "description": "Create a new hm compensation record in Humaans.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/compensations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Salary amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "Effective YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "person_id",
+          "amount",
+          "currency",
+          "effective_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hm_compensation",
+      "title": "Update Humaans hm compensation",
+      "description": "Update fields on an existing Humaans hm compensation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/compensations/{hm_compensation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_compensation_id": {
+            "type": "string",
+            "description": "Humaans hm compensation identifier"
+          },
+          "person_id": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Salary amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "Effective YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_compensation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hm_time_away",
+      "title": "List Humaans hm time away",
+      "description": "Retrieve a paginated list of hm time away from Humaans.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/time-away"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hm time away per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hm_time_away_entry",
+      "title": "Get Humaans hm time away entry",
+      "description": "Fetch full details for one Humaans hm time away entry by hm_time_away_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/time-away/{hm_time_away_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_time_away_entry_id": {
+            "type": "string",
+            "description": "Humaans hm time away entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_time_away_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hm_time_away_entry",
+      "title": "Create Humaans hm time away entry",
+      "description": "Create a new hm time away entry record in Humaans.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/time-away"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          },
+          "time_away_type_id": {
+            "type": "string",
+            "description": "Leave type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "person_id",
+          "start_date",
+          "end_date",
+          "time_away_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hm_time_away_entry",
+      "title": "Update Humaans hm time away entry",
+      "description": "Update fields on an existing Humaans hm time away entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/time-away/{hm_time_away_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_time_away_entry_id": {
+            "type": "string",
+            "description": "Humaans hm time away entry identifier"
+          },
+          "person_id": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          },
+          "time_away_type_id": {
+            "type": "string",
+            "description": "Leave type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_time_away_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hm_job_roles",
+      "title": "List Humaans hm job roles",
+      "description": "Retrieve a paginated list of hm job roles from Humaans.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/job-roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hm job roles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hm_job_role",
+      "title": "Get Humaans hm job role",
+      "description": "Fetch full details for one Humaans hm job role by hm_job_role_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/job-roles/{hm_job_role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hm_job_role_id": {
+            "type": "string",
+            "description": "Humaans hm job role identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "hm_job_role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hm_job_role",
+      "title": "Create Humaans hm job role",
+      "description": "Create a new hm job role record in Humaans.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/job-roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Role title"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "person_id",
+          "job_title",
+          "effective_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_hm_onboarding",
+      "title": "Assign Humaans onboarding workflow",
+      "description": "Trigger a pre-built onboarding task sequence for a new hire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/people/{person_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io",
+        "required": [
+          "person_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_hm_company_meta",
+      "title": "Fetch Humaans company metadata",
+      "description": "Retrieve departments, office locations, and leave policies.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/company"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://app.humaans.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

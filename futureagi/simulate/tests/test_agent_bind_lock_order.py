@@ -281,6 +281,7 @@ def test_an_entry_claim_and_a_bind_of_one_version_never_deadlock(
         ),
     }
 
+    jobs_before = HostedHarnessJob.no_workspace_objects.count()
     built, done = _at_once(
         lambda: _post(_client(user), workspace, _repo(entry=E1)), others[other]
     )
@@ -288,6 +289,14 @@ def test_an_entry_claim_and_a_bind_of_one_version_never_deadlock(
     # Neither side failed, a deadlock (40P01) included.
     assert not isinstance(built, Exception), built
     assert not isinstance(done, Exception), done
+    if other == "first_reading":
+        assert built.status_code == 409, built.content
+        assert built.json()["error"] == "version_not_ready"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs_before
+        assert done.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        return
     job = HostedHarnessJob.no_workspace_objects.get(id=built.json()["job"]["job_id"])
     assert job.agent_version_id == admitted.id
     assert _entry_of(first) == E1

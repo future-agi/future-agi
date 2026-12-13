@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openrouteservice-mcp"
+version: "1.0.0"
+name: "OpenRouteService MCP"
+description: "Compute turn-by-turn routing, reachability isochrones, and elevation profiles via ORS MCP."
+vendor:
+  name: "HeiGIT"
+  domains:
+    - "openrouteservice.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "geospatial"
+  - "routing"
+  - "mcp"
+tags:
+  - "ors"
+  - "isochrones"
+  - "directions"
+  - "mcp"
+docsUrl: "https://openrouteservice.org/dev/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://openrouteservice.org/dev/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

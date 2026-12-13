@@ -1,6 +1,19 @@
 import { enqueueSnackbar } from "notistack";
+import {
+  isWorkspaceRecoveryHandled,
+  keepForUnexplainedRecovery,
+} from "src/contexts/workspaceRefusalHold";
 import { RESPONSE_CODES } from "./constants";
-import { getSafeActionErrorMessage } from "./errorUtils";
+import {
+  getGatewayAuthenticationErrorMessage,
+  getRefusalMessage,
+  getSafeActionErrorMessage,
+} from "./errorUtils";
+import {
+  MIXED_RUNS_TOAST_KEY,
+  MIXED_RUNS_WORDS,
+  isMixedRunsRefusal,
+} from "./mixedRunsRefusal";
 
 const _extractParts = (result) => {
   if (result == null || result === "") return "";
@@ -31,6 +44,94 @@ export const handleError = (error, variable, context, mutation) => {
     variable?.options?.meta?.errorHandled
   )
     return;
+  // The workspace recovery explains this refusal (one info line). If it ends
+  // without a line of its own, the usual toast is shown after all.
+  if (isWorkspaceRecoveryHandled(error)) {
+    const unhandled = { ...error };
+    delete unhandled.handledBy;
+    keepForUnexplainedRecovery(() =>
+      handleError(unhandled, variable, context, mutation),
+    );
+    return;
+  }
+  const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
+  if (gatewayRemedy) {
+    enqueueSnackbar(gatewayRemedy, { variant: "error" });
+    return;
+  }
+  // A refusal is FA declining on purpose, not a failure: its cause and next
+  // step in a calm (info) toast, once however many reads receive it. The
+  // mixed-runs read keeps its toast key, shared with its non-refusal toast.
+  const refusal = getRefusalMessage(error);
+  if (refusal) {
+    enqueueSnackbar(refusal, {
+      variant: "info",
+      preventDuplicate: true,
+      ...(isMixedRunsRefusal(error) && { key: MIXED_RUNS_TOAST_KEY }),
+    });
+    return;
+  }
+  // Runs that can't be lined up (different dataset version, trial plan or
+  // evaluators): plain words, one toast at a time.
+  if (isMixedRunsRefusal(error)) {
+    enqueueSnackbar(MIXED_RUNS_WORDS, {
+      variant: "error",
+      key: MIXED_RUNS_TOAST_KEY,
+      preventDuplicate: true,
+    });
+    return;
+  }
+  if (
+    error?.result &&
+    error.statusCode === RESPONSE_CODES.BAD_REQUEST &&
+    !mutation &&
+    typeof variable?.queryHash === "string" &&
+    Array.isArray(variable.queryKey)
+  ) {
+    const request = error[Symbol.for("futureagi.axios.errorRequest")];
+    if (
+      request?.method === "get" &&
+      /^\/model-hub\/datasets\/[^/]+\/results\/(?:analysis\/)?$/.test(
+        request.path,
+      )
+    ) {
+      // Match before display sanitization can replace a validator with a fallback.
+      const message = extractErrorMessage(error.result);
+      const idOrUuidValidator =
+        /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\blegacy:[^\s,;]+|\b(?:expected a uuid|must contain uuids|must be a (?:valid )?uuid)\b/i;
+      const lengthValidator = /\bno more than 36 characters\b/i;
+      const runField =
+        /^(?:runs?|baseline|cand(?:idate)?)(?:[ _-](?:run[ _-])?ids?)?$/i;
+      // A generic length error must name a run field in the same validator,
+      // not just elsewhere in the request. Flattening drops field-map keys.
+      const { details } = error.result;
+      const fields =
+        details && typeof details === "object" ? details : error.result;
+      if (
+        idOrUuidValidator.test(message) ||
+        (lengthValidator.test(message) &&
+          (message
+            .split(/[;,]/)
+            .some(
+              (part) =>
+                lengthValidator.test(part) &&
+                part.match(/[\w-]+/g)?.some((word) => runField.test(word)),
+            ) ||
+            (typeof fields === "object" &&
+              Object.entries(fields).some(
+                ([field, value]) =>
+                  runField.test(field) &&
+                  lengthValidator.test(_extractParts(value)),
+              ))))
+      ) {
+        enqueueSnackbar(
+          "Couldn't open this comparison. Go back to Experiments and pick the runs again.",
+          { variant: "error" },
+        );
+        return;
+      }
+    }
+  }
   if (error?.result) {
     const message = getSafeActionErrorMessage(
       {

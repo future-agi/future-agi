@@ -1,0 +1,385 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.printify.com/openapi.json",
+    "sha256": "09444552777f3bc2d52d765a3916c1bc09ba0cdebbfcf573010282cb9a2a9b77"
+  },
+  "tools": [
+    {
+      "name": "list_shops",
+      "title": "List shops",
+      "description": "List the shops connected to the Printify account, with their ids, titles and sales channels. Call it first: other tools need a shop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shops.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_blueprints",
+      "title": "List catalog blueprints",
+      "description": "List the product blueprints (base products such as t-shirts and mugs) in the Printify catalog, with ids, titles, brands and models.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalog/blueprints.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "get_blueprint",
+      "title": "Get a blueprint",
+      "description": "Get one catalog blueprint by id, with its description, images and brand.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalog/blueprints/{blueprint_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "integer",
+            "description": "The catalog blueprint id, from list_blueprints."
+          }
+        },
+        "required": [
+          "blueprint_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_blueprint_print_providers",
+      "title": "List print providers for a blueprint",
+      "description": "List the print providers that can produce a blueprint, for example blueprint_id 6.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalog/blueprints/{blueprint_id}/print_providers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "integer",
+            "description": "The catalog blueprint id, from list_blueprints."
+          }
+        },
+        "required": [
+          "blueprint_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_blueprint_variants",
+      "title": "List variants of a blueprint",
+      "description": "List the colour and size variants of a blueprint from one print provider, with variant ids and placeholders.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalog/blueprints/{blueprint_id}/print_providers/{print_provider_id}/variants.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "integer",
+            "description": "The catalog blueprint id, from list_blueprints."
+          },
+          "print_provider_id": {
+            "type": "integer",
+            "description": "The print provider id, from list_blueprint_print_providers."
+          },
+          "show-out-of-stock": {
+            "type": "string",
+            "enum": [
+              "0",
+              "1"
+            ],
+            "default": "0",
+            "examples": [
+              "0"
+            ],
+            "description": "Depending on the value, it shows all variants or only those not out of stock. Without passing this query param, the list will contain only those variants in stock.\n0 - show only variants that are in stock.\n1 - also show variants out of stock (all variants).\nOnly `0` and `1` are accepted; `true` and `false` are not."
+          }
+        },
+        "required": [
+          "blueprint_id",
+          "print_provider_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_print_providers",
+      "title": "List print providers",
+      "description": "List all print providers in the Printify catalog, with ids, titles and locations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/catalog/print_providers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_products",
+      "title": "List products",
+      "description": "List the products in a shop, paginated. Use page and limit to move through results.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shops/{shop_id}/products.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "integer",
+            "description": "The shop id, from list_shops."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Results per page\n(default: 50, maximum: 50)"
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "description": "Paginate through list of results"
+          }
+        },
+        "required": [
+          "shop_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "get_product",
+      "title": "Get a product",
+      "description": "Get one product in a shop by id, with its variants, print areas, images and publish state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shops/{shop_id}/products/{product_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "integer",
+            "description": "The shop id, from list_shops."
+          },
+          "product_id": {
+            "type": "string",
+            "description": "The product id, from list_products."
+          }
+        },
+        "required": [
+          "shop_id",
+          "product_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_orders",
+      "title": "List orders",
+      "description": "List the orders in a shop, paginated, optionally filtered by status or SKU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shops/{shop_id}/orders.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "integer",
+            "description": "The shop id, from list_shops."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Results per page\n(default: 10, maximum: 50)"
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "examples": [
+              1
+            ],
+            "description": "Paginate through list of results"
+          },
+          "status": {
+            "type": "string",
+            "description": "Filter results by order status"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Filter results by product SKU - response will contain only those orders that have at least one product with passed SKU"
+          }
+        },
+        "required": [
+          "shop_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "get_order",
+      "title": "Get an order",
+      "description": "Get one order in a shop by id, with its line items, shipping address, status and shipments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shops/{shop_id}/orders/{order_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shop_id": {
+            "type": "integer",
+            "description": "The shop id, from list_shops."
+          },
+          "order_id": {
+            "type": "string",
+            "description": "The order id, from list_orders."
+          }
+        },
+        "required": [
+          "shop_id",
+          "order_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    },
+    {
+      "name": "list_uploads",
+      "title": "List uploaded images",
+      "description": "List the images uploaded to the account's media library, paginated.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uploads.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Results per page\n(default: 10, maximum: 50)"
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "description": "Paginate through list of results"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.printify.com"
+      }
+    }
+  ]
+}

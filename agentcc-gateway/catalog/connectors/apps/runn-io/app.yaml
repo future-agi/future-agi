@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "runn-io"
+version: "1.0.0"
+name: "Runn"
+description: "Resource management and financial forecasting for professional services teams."
+vendor:
+  name: "Runn"
+  domains:
+    - "runn.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "resource-management"
+  - "forecasting"
+  - "capacity"
+tags:
+  - "runn"
+  - "assignments"
+  - "capacity"
+  - "projects"
+docsUrl: "https://developer.runn.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.runn.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

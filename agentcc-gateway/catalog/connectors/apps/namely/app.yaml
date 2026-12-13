@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "namely"
+version: "1.0.0"
+name: "Namely"
+description: "Mid-market HRIS managing employee profiles, teams, job tiers, and company feeds."
+vendor:
+  name: "Namely"
+  domains:
+    - "namely.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "people-ops"
+  - "directory"
+tags:
+  - "namely"
+  - "profiles"
+  - "hris"
+  - "org-chart"
+docsUrl: "https://developers.namely.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.namely.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.robinpowered.com/",
+    "sha256": "6c000cf9373fc95f6fa916aa80c6a90ba42250a531b6a1124cc018102d9d1ed9"
+  },
+  "tools": [
+    {
+      "name": "list_office_spaces",
+      "title": "List Robin Workplace office spaces",
+      "description": "Retrieve a paginated list of office spaces from Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum office spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_office_space",
+      "title": "Get Robin Workplace office space",
+      "description": "Fetch full details for one Robin Workplace office space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin Workplace office space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_office_spaces",
+      "title": "Search Robin Workplace office spaces",
+      "description": "Search and filter Robin Workplace office spaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spaces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for office spaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_office_space",
+      "title": "Update Robin Workplace office space",
+      "description": "Update fields on an existing Robin Workplace office space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin Workplace office space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conference room name"
+          },
+          "capacity": {
+            "type": "integer",
+            "description": "Seated room capacity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_room_events",
+      "title": "List Robin Workplace room events",
+      "description": "Retrieve a paginated list of room events from Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spaces/{space_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin conference room ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum room events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_room_event",
+      "title": "Get Robin Workplace room event",
+      "description": "Fetch full details for one Robin Workplace room event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spaces/{space_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin conference room ID"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Robin Workplace room event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_room_event",
+      "title": "Create Robin Workplace room event",
+      "description": "Create a new room event record in Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/spaces/{space_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin conference room ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Meeting room booking title"
+          },
+          "started_at": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "ended_at": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id",
+          "title",
+          "started_at",
+          "ended_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_room_event",
+      "title": "Update Robin Workplace room event",
+      "description": "Update fields on an existing Robin Workplace room event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/spaces/{space_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin conference room ID"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Robin Workplace room event identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Meeting room booking title"
+          },
+          "started_at": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "ended_at": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_room_event",
+      "title": "Delete Robin Workplace room event",
+      "description": "Permanently delete a room event from Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/spaces/{space_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Robin conference room ID"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Robin Workplace room event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "space_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hot_desks",
+      "title": "List Robin Workplace hot desks",
+      "description": "Retrieve a paginated list of hot desks from Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/seats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hot desks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hot_desk",
+      "title": "Get Robin Workplace hot desk",
+      "description": "Fetch full details for one Robin Workplace hot desk by seat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/seats/{seat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "description": "Robin Workplace hot desk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "seat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hot_desks",
+      "title": "Search Robin Workplace hot desks",
+      "description": "Search and filter Robin Workplace hot desks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/seats/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hot desks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_seat_bookings",
+      "title": "List Robin Workplace seat bookings",
+      "description": "Retrieve a paginated list of seat bookings from Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/reservations/seats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum seat bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_seat_booking",
+      "title": "Get Robin Workplace seat booking",
+      "description": "Fetch full details for one Robin Workplace seat booking by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/reservations/seats/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Robin Workplace seat booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_seat_booking",
+      "title": "Create Robin Workplace seat booking",
+      "description": "Create a new seat booking record in Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/reservations/seats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seat_id": {
+            "type": "integer",
+            "description": "Target hot desk ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO booking start"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO booking end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "seat_id",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_seat_booking",
+      "title": "Delete Robin Workplace seat booking",
+      "description": "Permanently delete a seat booking from Robin Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/reservations/seats/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Robin Workplace seat booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_in_room_event",
+      "title": "Check in to Robin meeting room",
+      "description": "Confirm room occupancy to prevent automatic abandoned-meeting release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/events/{event_id}/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Robin event UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_floor_occupancy",
+      "title": "Fetch Robin office occupancy",
+      "description": "Retrieve live desk utilization and conference room attendance by campus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/analytics/presence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "integer",
+            "description": "Campus location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.robinpowered.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

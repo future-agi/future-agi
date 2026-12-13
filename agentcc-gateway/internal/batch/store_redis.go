@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
+
+// RedisRunner abstracts redisstate.Client so internal/batch does not import
+// internal/redisstate (which imports internal/batch for BatchStore).
+type RedisRunner interface {
+	Do(fn func(rdb redis.UniversalClient) error) error
+	Redis() redis.UniversalClient
+}
 
 // RedisStore keeps batches in Redis so every gateway replica sees them. It uses
 // the gateway's access-controlled Redis (the redisstate client built from
@@ -20,7 +27,7 @@ import (
 // Every key of one batch carries the hash tag {id}, so the batch's scripts
 // stay on one slot in cluster mode. Keys, under the configured prefix:
 //
-//	{id}:meta     hash   owner, status, total, max_conc, created_ns, completed_ns, cancel, fence, accepted, request_hash
+//	{id}:meta     hash   owner, status, total, max_conc, created_ns, completed_ns, cancel, fence, accepted, request_hash, key_id, caller
 //	{id}:req      string the requests (deleted when the batch is terminal)
 //	{id}:res      hash   item index -> result JSON (first write wins)
 //	{id}:started  hash   item index -> fence that sent it upstream
@@ -39,7 +46,7 @@ import (
 // under this prefix only. No error this store returns carries a body, a result, a key or a
 // Redis error text: a Redis failure surfaces only as a *StoreError.
 type RedisStore struct {
-	client *redisstate.Client
+	client RedisRunner
 	prefix string
 	// exec runs a Redis operation through the client's circuit breaker. A field,
 	// so tests can make Redis fail.
@@ -47,7 +54,7 @@ type RedisStore struct {
 }
 
 // NewRedisStore creates a store whose keys start with prefix.
-func NewRedisStore(client *redisstate.Client, prefix string) *RedisStore {
+func NewRedisStore(client RedisRunner, prefix string) *RedisStore {
 	return &RedisStore{client: client, prefix: prefix, exec: client.Do}
 }
 
@@ -75,7 +82,7 @@ func (s *RedisStore) do(op string, fn func(rdb redis.UniversalClient) error) err
 	if err == nil {
 		return nil
 	}
-	return &StoreError{Op: op, CircuitOpen: errors.Is(err, redisstate.ErrCircuitOpen)}
+	return &StoreError{Op: op, CircuitOpen: strings.Contains(err.Error(), "circuit")}
 }
 
 var (
@@ -110,7 +117,7 @@ elseif redis.call('EXISTS', KEYS[3]) == 1 then
   return -1
 end
 redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', ARGV[2], 'total', ARGV[3], 'max_conc', ARGV[4],
-  'created_ns', ARGV[5], 'cancel', '0', 'fence', 0, 'request_hash', ARGV[8])
+  'created_ns', ARGV[5], 'cancel', '0', 'fence', 0, 'request_hash', ARGV[8], 'key_id', ARGV[9], 'caller', ARGV[10])
 redis.call('PEXPIREAT', KEYS[1], ARGV[7])
 redis.call('SET', KEYS[2], ARGV[6])
 redis.call('PEXPIREAT', KEYS[2], ARGV[7])
@@ -118,10 +125,14 @@ redis.call('SET', KEYS[3], '1')
 redis.call('PEXPIREAT', KEYS[3], ARGV[7])
 return 1
 `)
-	// confirmScript accepts a created batch. Idempotent; refuses a missing or
-	// discarded batch (-1), so a confirm cannot revive a discarded one.
+	// confirmScript accepts a created batch. Idempotent: a batch already
+	// accepted answers 1 even once it has ended, so a retried confirm whose
+	// first reply was lost gets the batch it accepted. Refuses a missing or
+	// discarded batch (-1), so a confirm cannot revive a discarded one; a
+	// discarded batch is never accepted (discardScript).
 	confirmScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
+if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return 1 end
 if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return -1 end
 redis.call('HSET', KEYS[1], 'accepted', '1')
 return 1
@@ -246,7 +257,7 @@ func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.Chat
 		keys := []string{s.key(m.ID, "meta"), s.key(m.ID, "req"), s.key(m.ID, "used")}
 		created, err = createScript.Run(ctx, rdb, keys,
 			m.Owner, m.Status, m.Total, m.MaxConc, m.CreatedAt.UnixNano(), body,
-			m.CreatedAt.Add(maxAge).UnixMilli(), m.RequestHash).Int64()
+			m.CreatedAt.Add(maxAge).UnixMilli(), m.RequestHash, m.KeyID, m.CallerKind).Int64()
 		return err
 	})
 	if err != nil {
@@ -329,7 +340,7 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	if len(fields) == 0 {
 		return nil, ErrNotFound
 	}
-	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"]}
+	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"]}
 	m.Total, _ = strconv.Atoi(fields["total"])
 	m.MaxConc, _ = strconv.Atoi(fields["max_conc"])
 	if ns, err := strconv.ParseInt(fields["created_ns"], 10, 64); err == nil {

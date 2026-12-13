@@ -1,0 +1,781 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://uptrace.dev/get/api.html",
+    "sha256": "1587876e147490e5b369418ea670b5d8dcdc33b1df08e69a954b9fa2def920cd"
+  },
+  "tools": [
+    {
+      "name": "list_uptrace_monitors",
+      "title": "List Uptrace uptrace monitors",
+      "description": "Retrieve a paginated list of uptrace monitors from Uptrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/monitors/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Uptrace project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uptrace monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uptrace_monitor",
+      "title": "Get Uptrace uptrace monitor",
+      "description": "Fetch full details for one Uptrace uptrace monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/monitors/{project_id}/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Uptrace project ID"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "Uptrace uptrace monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uptrace_monitor",
+      "title": "Create Uptrace uptrace monitor",
+      "description": "Create a new uptrace monitor record in Uptrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/v1/monitors/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Uptrace project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitor name"
+          },
+          "type": {
+            "type": "string",
+            "description": "metric or error"
+          },
+          "params": {
+            "type": "object",
+            "description": "UQL threshold query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "name",
+          "type",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uptrace_monitor",
+      "title": "Update Uptrace uptrace monitor",
+      "description": "Update fields on an existing Uptrace uptrace monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/internal/v1/monitors/{project_id}/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Uptrace project ID"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "Uptrace uptrace monitor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitor name"
+          },
+          "type": {
+            "type": "string",
+            "description": "metric or error"
+          },
+          "params": {
+            "type": "object",
+            "description": "UQL threshold query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_uptrace_monitor",
+      "title": "Delete Uptrace uptrace monitor",
+      "description": "Permanently delete a uptrace monitor from Uptrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/v1/monitors/{project_id}/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Uptrace project ID"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "Uptrace uptrace monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uptrace_dashboards",
+      "title": "List Uptrace uptrace dashboards",
+      "description": "Retrieve a paginated list of uptrace dashboards from Uptrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/dashboards/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uptrace dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uptrace_dashboard",
+      "title": "Get Uptrace uptrace dashboard",
+      "description": "Fetch full details for one Uptrace uptrace dashboard by dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/dashboards/{project_id}/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "dashboard_id": {
+            "type": "string",
+            "description": "Uptrace uptrace dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uptrace_dashboard",
+      "title": "Create Uptrace uptrace dashboard",
+      "description": "Create a new uptrace dashboard record in Uptrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/v1/dashboards/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard YAML name"
+          },
+          "template": {
+            "type": "string",
+            "description": "Dashboard template YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "name",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_uptrace_dashboard",
+      "title": "Delete Uptrace uptrace dashboard",
+      "description": "Permanently delete a uptrace dashboard from Uptrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/v1/dashboards/{project_id}/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "dashboard_id": {
+            "type": "string",
+            "description": "Uptrace uptrace dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uptrace_channels",
+      "title": "List Uptrace uptrace channels",
+      "description": "Retrieve a paginated list of uptrace channels from Uptrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/channels/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uptrace channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uptrace_channel",
+      "title": "Get Uptrace uptrace channel",
+      "description": "Fetch full details for one Uptrace uptrace channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/channels/{project_id}/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Uptrace uptrace channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uptrace_channel",
+      "title": "Create Uptrace uptrace channel",
+      "description": "Create a new uptrace channel record in Uptrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/v1/channels/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notification channel name"
+          },
+          "type": {
+            "type": "string",
+            "description": "slack, email, or webhook"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_uptrace_channel",
+      "title": "Delete Uptrace uptrace channel",
+      "description": "Permanently delete a uptrace channel from Uptrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/v1/channels/{project_id}/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Uptrace uptrace channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uptrace_alerts",
+      "title": "List Uptrace uptrace alerts",
+      "description": "Retrieve a paginated list of uptrace alerts from Uptrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/alerts/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uptrace alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uptrace_alert",
+      "title": "Get Uptrace uptrace alert",
+      "description": "Fetch full details for one Uptrace uptrace alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/alerts/{project_id}/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Uptrace uptrace alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uptrace_alert",
+      "title": "Update Uptrace uptrace alert",
+      "description": "Update fields on an existing Uptrace uptrace alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/internal/v1/alerts/{project_id}/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Uptrace uptrace alert identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open or closed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_uptrace_spans",
+      "title": "Search Uptrace OpenTelemetry spans",
+      "description": "Filter trace spans by service, status code, and latency in Uptrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/tracing/{project_id}/spans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Uptrace span filter query"
+          },
+          "time_gte": {
+            "type": "string",
+            "description": "ISO start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "query",
+          "time_gte"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_uptrace_metrics",
+      "title": "Query Uptrace metric series",
+      "description": "Evaluate UQL metric aggregations over OpenTelemetry instruments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/v1/metrics/{project_id}/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "UQL metric query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "silence_uptrace_monitor",
+      "title": "Silence Uptrace alert monitor",
+      "description": "Temporarily mute notifications for an Uptrace monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/v1/monitors/{project_id}/{monitor_id}/mute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "duration": {
+            "type": "string",
+            "description": "Mute duration e.g. 2h"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uptrace.dev",
+        "required": [
+          "project_id",
+          "monitor_id",
+          "duration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

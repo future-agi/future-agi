@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ubidots"
+version: "1.0.0"
+name: "Ubidots"
+description: "Collect industrial sensor dot streams, synthetic variables, and threshold alerts in Ubidots."
+vendor:
+  name: "Ubidots"
+  domains:
+    - "ubidots.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "iot"
+  - "industrial-iot"
+  - "dashboards"
+tags:
+  - "ubidots"
+  - "variables"
+  - "dots"
+  - "telemetry"
+docsUrl: "https://docs.ubidots.com/v1.6/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ubidots.com/v1.6/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -36,6 +36,16 @@ import { errorMessage, shortDigest } from "./harnessShared";
 // The agents an adaptation takes, as the agents list filters them.
 const PLATFORMS = [
   {
+    value: "chat_endpoint",
+    label: "Chat endpoint (HTTP / OpenAI-compatible)",
+    filters: { source: ["others"], agent_type: ["text"] },
+  },
+  {
+    value: "playground",
+    label: "Playground chat agent",
+    filters: { source: ["playground"], agent_type: ["text"] },
+  },
+  {
     value: "retell_chat",
     label: "Retell chat",
     filters: { source: ["retell"], agent_type: ["text"] },
@@ -53,10 +63,12 @@ const PLATFORMS = [
 ];
 const AGENTS_LIMIT = 100;
 
-// Gateway names: the `vertex_ai/` prefix keeps the call on Vertex (the platform's own key).
+// Curated gateway model presets; self-hosted deployments can also enter any gateway model ID.
 const HOSTED_AGENT_MODELS = [
   { value: "vertex_ai/gemini-3.7-flash", label: "Gemini 3.7 Flash" },
   { value: "vertex_ai/gemini-3.8-flash", label: "Gemini 3.8 Flash" },
+  { value: "openai/gpt-4o-mini", label: "OpenAI GPT-4o mini" },
+  { value: "anthropic/claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
 ];
 
 const originSummary = (origins = {}) =>
@@ -260,7 +272,9 @@ export function HostedAgentDialog({ release, open, onClose }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
-  const ready = Boolean(suiteId && name.trim() && instructions.trim());
+  const ready = Boolean(
+    suiteId && name.trim() && instructions.trim() && model.trim(),
+  );
 
   const submit = async () => {
     setSubmitting(true);
@@ -270,7 +284,7 @@ export function HostedAgentDialog({ release, open, onClose }) {
         suite_id: suiteId,
         name: name.trim(),
         instructions: instructions.trim(),
-        model,
+        model: model.trim(),
         idempotency_key: idempotencyKey,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
@@ -316,19 +330,23 @@ export function HostedAgentDialog({ release, open, onClose }) {
           value={instructions}
           onChange={(event) => setInstructions(event.target.value)}
         />
-        <TextField
-          select
+        <Autocomplete
+          freeSolo
           size="small"
-          label="Model"
+          options={HOSTED_AGENT_MODELS.map((item) => item.value)}
           value={model}
-          onChange={(event) => setModel(event.target.value)}
-        >
-          {HOSTED_AGENT_MODELS.map((item) => (
-            <MenuItem key={item.value} value={item.value}>
-              {item.label}
-            </MenuItem>
-          ))}
-        </TextField>
+          inputValue={model}
+          onChange={(_event, next) => setModel(next || "")}
+          onInputChange={(_event, next) => setModel(next || "")}
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              label="Model"
+              placeholder="e.g. openai/gpt-4o-mini or vertex_ai/gemini-3.8-flash"
+              helperText="Pick a preset or enter any model ID configured in your AI Gateway."
+            />
+          )}
+        />
         <TextField
           size="small"
           label="Environment name"

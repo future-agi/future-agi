@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-crm"
+version: "1.0.0"
+name: "Zoho CRM"
+description: "Query, create, update, and delete Leads, Contacts, Accounts, and Deals via Zoho CRM REST API v6."
+vendor:
+  name: "Zoho CRM"
+  domains:
+    - "zohoapis.com"
+    - "zoho.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales"
+tags:
+  - "crm"
+  - "sales"
+docsUrl: "https://www.zoho.com/crm/developer/docs/api/v6/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

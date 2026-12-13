@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-books"
+version: "1.0.0"
+name: "Zoho Books"
+description: "Cloud accounting software automating invoicing, vendor bills, bank feeds, and GST/VAT filing."
+vendor:
+  name: "Zoho"
+  domains:
+    - "zoho.com"
+    - "zohoapis.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "invoicing"
+  - "smb"
+tags:
+  - "zoho-books"
+  - "ap"
+  - "ar"
+  - "gst"
+  - "vat"
+docsUrl: "https://www.zoho.com/books/api/v3/introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/books/api/v3/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

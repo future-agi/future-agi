@@ -166,7 +166,7 @@ class PromptBuilder:
             "- Environments: for an agent version (a code agent's, or one an environment made), get_build_preflight → create_environment_build with the version body → get_environment_build until it is built → get_harness_environment → list_harness_scenarios → amend_environment_scenarios → review_environment_drafts → validate_environment_drafts → save_environment_drafts → validate_environment_scenarios\n"
             "- Environment runs: get_environment_run_plan → run_environment → list_run_calls until it finishes → get_call_execution → get_run_analytics; list_environment_runs and compare_environment_runs for earlier runs\n"
             "- Gateway: list_gateways → get_gateway_analytics → list_gateway_request_logs\n"
-            "- Admin: list_users → invite_users; list_api_keys → create_api_key; create_workspace → add_workspace_member\n"
+            "- Admin: list_users → invite_users; list_api_keys; create_workspace → add_workspace_member\n"
             "\n"
             "Eval types. Default to agent evals. They are what this platform is built "
             "around, and the most accurate option:\n"

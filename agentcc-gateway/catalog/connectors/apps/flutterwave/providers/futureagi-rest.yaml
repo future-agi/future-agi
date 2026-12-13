@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "flutterwave"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/flutterwave/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Flutterwave API key"
+      help: "API credential from your Flutterwave developer settings."
+      helpUrl: "https://developer.flutterwave.com/reference/introduction"
+  verify:
+    tool: "list_flw_charges"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.flutterwave.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "21a76d61c0932ee3d41b5b2241697af40ebb1fee517998e7cbe7016c02949032"
+    licence: "Vendor API specification at flutterwave.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.flutterwave.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

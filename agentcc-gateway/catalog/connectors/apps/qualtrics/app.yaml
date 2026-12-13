@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qualtrics"
+version: "1.0.0"
+name: "Qualtrics XM"
+description: "Enterprise experience management platform for CX surveys, XM Directory, and ticket follow-ups."
+vendor:
+  name: "Qualtrics"
+  domains:
+    - "qualtrics.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cx-surveys"
+  - "voice-of-customer"
+  - "experience-management"
+tags:
+  - "voc"
+  - "nps"
+  - "surveys"
+  - "enterprise-cx"
+docsUrl: "https://api.qualtrics.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.qualtrics.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

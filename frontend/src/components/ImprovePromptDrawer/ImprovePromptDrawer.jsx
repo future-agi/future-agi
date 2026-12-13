@@ -64,7 +64,31 @@ export default function ImprovePromptDrawer({
   });
 
   const { mutate: improvePrompt } = useMutation({
-    mutationFn: (data) => {
+    mutationFn: async (data) => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
@@ -91,7 +115,7 @@ export default function ImprovePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url: resolvedUrl,
           payload: {
             existing_prompt: data?.existingPrompt,
             improvement_requirements: data?.prompt,

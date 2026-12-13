@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "rippling"
+version: "1.0.0"
+name: "Rippling"
+description: "Read workforce directory, workers, departments, teams, and leave requests via Rippling Platform."
+vendor:
+  name: "Rippling"
+  domains:
+    - "rippling.com"
+    - "ripplingapis.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hr"
+  - "identity"
+tags:
+  - "hr"
+  - "hr-security"
+  - "identity"
+docsUrl: "https://developer.rippling.com/documentation/rest-api/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.rippling.com/documentation/rest-api/introduction"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developer.rippling.com/documentation/rest-api/introduction"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

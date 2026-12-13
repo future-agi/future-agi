@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "skydio-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/skydio-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Skydio Cloud API key"
+      help: "API credential from your Skydio Cloud developer settings."
+      helpUrl: "https://apidocs.skydio.com/"
+  verify:
+    tool: "list_uav_vehicles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.skydio.com/"
+    format: "openapi-3"
+    sha256: "19a65f98681d6509f795c0b5b7b88df0c7c9c66b66c32fa3d41f92d839768f9b"
+    licence: "Vendor API specification at skydio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.skydio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
