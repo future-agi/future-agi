@@ -1734,6 +1734,39 @@ HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
 HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
     "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
+
+
+def _dial_prefix_list(name: str) -> list[str]:
+    return [entry.strip() for entry in os.getenv(name, "").split(",") if entry.strip()]
+
+
+def _optional_positive_env_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+# Outbound SIP dial destination policy (TH-12113).
+# Comma-separated E.164 prefixes (e.g. "+1,+44,+91" and "+1900,+1976,+1876").
+# When both are empty, any valid E.164 destination is allowed with a warning
+# (OSS self-hosters pay for their own trunk; Cloud sets both in Helm).
+# Carrier-side geo permissions on the outbound trunk remain the primary control.
+PLATFORM_DIAL_ALLOWED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_ALLOWED_PREFIXES"
+)
+PLATFORM_DIAL_BLOCKED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_BLOCKED_PREFIXES"
+)
+# Optional per-run cap on PSTN calls (scenarios * trials) for jobs that dial over
+# platform phone telephony; applies in OSS as well. Unset / None disables the cap.
+PLATFORM_DIAL_MAX_CALLS_PER_RUN: int | None = _optional_positive_env_int(
+    "PLATFORM_DIAL_MAX_CALLS_PER_RUN"
+)
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 

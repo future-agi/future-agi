@@ -4962,6 +4962,7 @@ class HostedHarnessGateway:
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
         from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
             refuse_while_platform_telephony_paused,
         )
 
@@ -4973,6 +4974,9 @@ class HostedHarnessGateway:
         refuse_while_platform_telephony_paused(
             job.payload, _effective_connector(job.payload, credential_names)
         )
+        # Re-check the saved PSTN destination against current dial policy before any
+        # attempt or sandbox is created, whether or not the pause is on.
+        refuse_disallowed_destination(job.payload)
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))
