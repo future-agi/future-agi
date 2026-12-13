@@ -244,8 +244,9 @@ class Command(BaseCommand):
 
         out["organizations"] = [
             {"id": str(org["id"]), "name": org["name"]}
-            for org in Organization.objects.order_by("created_at")
-            .values("id", "name")[:500]
+            for org in Organization.objects.order_by("created_at").values("id", "name")[
+                :500
+            ]
         ]
         self.stdout.write(json.dumps(out, indent=2))
 

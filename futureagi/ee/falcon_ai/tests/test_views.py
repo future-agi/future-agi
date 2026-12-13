@@ -438,7 +438,9 @@ class TestFileUploadView:
         assert dl_resp.status_code == 200
         assert dl_resp.content == b"Falcon file upload text"
         assert dl_resp["X-Content-Type-Options"] == "nosniff"
-        assert dl_resp["Content-Disposition"] == 'attachment; filename="falcon notes.txt"'
+        assert (
+            dl_resp["Content-Disposition"] == 'attachment; filename="falcon notes.txt"'
+        )
         assert dl_resp["Cache-Control"] == "private, no-store"
         assert dl_resp["Content-Security-Policy"] == "sandbox"
 
@@ -516,6 +518,7 @@ class TestFileUploadView:
         assert client.secure is secure
         assert client.bucket_exists_calls == [UPLOAD_BUCKET_NAME]
         assert len(client.put_calls) == 1
+
     def test_upload_rejects_utf8_bom_prefixed_html_and_download_rejects_invalid_token(
         self, auth_client, monkeypatch, storage
     ):
@@ -531,7 +534,6 @@ class TestFileUploadView:
 
         tampered = auth_client.get("/falcon-ai/files/download/not-a-valid-token/")
         assert tampered.status_code == 403
-
 
     @pytest.mark.parametrize("setting", ["S3_ENDPOINT", "S3_ENDPOINT_URL", "MINIO_URL"])
     @pytest.mark.parametrize(

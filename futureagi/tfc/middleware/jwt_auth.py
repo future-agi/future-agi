@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import cast
 from urllib.parse import parse_qs, unquote, urlencode
 
 import structlog
@@ -20,7 +21,12 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.saml_credential import validate_saml_credential
-from accounts.services.handoff_exchange import KIND_WS, HandoffRefused, redeem
+from accounts.services.handoff_exchange import (
+    KIND_WS,
+    HandoffRefused,
+    WebSocketPayload,
+    redeem,
+)
 from sockets.exceptions import (
     WebsocketSendAfterClose,
     is_transport_disconnect,
@@ -282,7 +288,7 @@ class JWTAuthMiddleware:
         """Redeem a one-time WebSocket handoff ticket bound to ``path``."""
         try:
             close_old_connections()
-            payload = redeem(ticket, KIND_WS)
+            payload = cast(WebSocketPayload, redeem(ticket, KIND_WS))
             if payload.get("path") != path:
                 raise HandoffRefused()
             session_id = payload["session_id"]
@@ -318,7 +324,7 @@ class JWTAuthMiddleware:
             auth_scope = None
             if row["auth_origin"] == AuthTokenOrigin.SAML:
                 auth_scope = validate_saml_credential(
-                    row, user_id, now=now, transport="websocket"
+                    dict(row), user_id, now=now, transport="websocket"
                 )
             user = User.objects.select_related("organization").get(
                 id=user_id, is_active=True

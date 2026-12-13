@@ -663,7 +663,7 @@ class ProcessPromptV2Workflow:
                         dataset_id=input.dataset_id,
                         experiment_id=input.experiment_id,
                         messages=messages,
-                        model=model_name,
+                        model=model_name or "",
                         model_config=model_config,
                         output_format=output_format,
                         run_prompt_config=run_prompt_config,
