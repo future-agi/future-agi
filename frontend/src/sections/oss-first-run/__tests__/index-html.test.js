@@ -773,3 +773,19 @@ describe("index.html one-time sign-in names", () => {
     expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
   });
 });
+
+describe("index.html hash routes, anchor queries, and forwarding variants", () => {
+  const origin = "https://app.example.test";
+  it.each([
+    "/dashboard#tab?id_token=example-token",
+    "/dashboard#tab?onboarding_partner_token=example-token",
+    "/#/mcp/authorize?request_id=req-1",
+    "/#!/mcp/authorize?request_id=req-1",
+    "/auth/jwt/login?ReturnTo=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+    "/auth/jwt/login?next=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+    "/auth/jwt/login#returnTo=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+    "/auth/jwt/login?returnTo=/dashboard&returnTo=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+  ])("keeps tags off for %s", (path) => {
+    expect(addressAllowed(`${origin}${path}`)).toBe(false);
+  });
+});

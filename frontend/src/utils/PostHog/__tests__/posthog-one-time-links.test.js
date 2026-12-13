@@ -849,3 +849,24 @@ describe("PostHog stored values with one-time link codes", () => {
     });
   });
 });
+
+describe("PostHog hash routes and bare host links", () => {
+  it("masks page-scoped params inside hash routes and bare host text", async () => {
+    const send = await beforeSend();
+    const hashUrl = `${APP}/#/mcp/authorize?request_id=${CODE}&view=1`;
+    const bareText = `Open app.example.test/mcp/authorize?request_id=${CODE} now`;
+    const event = send({
+      event: "$pageview",
+      properties: {
+        $current_url: hashUrl,
+        note: bareText,
+      },
+    });
+    expect(event.properties.$current_url).toBe(
+      `${APP}/#/mcp/authorize?request_id=[one-time-code]&view=1`,
+    );
+    expect(event.properties.note).toBe(
+      "Open app.example.test/mcp/authorize?request_id=[one-time-code] now",
+    );
+  });
+});
