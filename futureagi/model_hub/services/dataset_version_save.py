@@ -153,7 +153,9 @@ def live_rows(dataset, columns):
         .iterator(chunk_size=500)
     ):
         size += len(json.dumps(cell.value, ensure_ascii=False).encode("utf-8")) + 40
-        require(size <= 10 * 1024 * 1024, "Row snapshot exceeds 10 MiB.")
+        require(
+            size <= max_bytes, f"Row snapshot exceeds {max_bytes // (1024 * 1024)} MiB."
+        )
         result[str(cell.row_id)]["values"][str(cell.column_id)] = cell.value
     for row_id, split_id in (
         DatasetSplitMembership.objects.filter(

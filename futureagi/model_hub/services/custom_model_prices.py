@@ -64,6 +64,18 @@ def add_price(ai_model, data, *, created_by):
         raise PriceRefused(BACKDATED_MESSAGE)
     try:
         with transaction.atomic():
+            now = timezone.now()
+            if (
+                data["effective_from"] > now
+                and not ai_model.price_history.filter(effective_from__lte=now).exists()
+            ):
+                CustomAIModelPrice.objects.create(
+                    custom_model=ai_model,
+                    effective_from=ai_model.created_at,
+                    input_token_cost=ai_model.input_token_cost,
+                    output_token_cost=ai_model.output_token_cost,
+                    created_by=ai_model.user,
+                )
             price = CustomAIModelPrice.objects.create(
                 custom_model=ai_model,
                 effective_from=data["effective_from"],

@@ -4753,14 +4753,38 @@ class ExperimentsTableV2View(APIView):
                 .first()
             )
             if existing:
+                def _existing_response(prev_state=None):
+                    wf_id = (
+                        (prev_state or {}).get("workflow_id")
+                        or (prev_state or {}).get("admission_id")
+                    )
+                    return self._gm.success_response(
+                        {
+                            "id": str(existing.id),
+                            "experiment_id": str(existing.id),
+                            "run_id": wf_id,
+                            "name": existing.name,
+                            "status": existing.status,
+                            "dataset_id": str(existing.dataset_id),
+                            "snapshot_dataset_id": (
+                                str(existing.snapshot_dataset_id)
+                                if existing.snapshot_dataset_id
+                                else None
+                            ),
+                            "experiment_type": existing.experiment_type,
+                            "workflow_id": wf_id,
+                            "message": (
+                                f"Experiment created successfully. experiment_id={existing.id}"
+                            ),
+                        }
+                    )
+
                 if execution_key is not None:
                     previous = keyed_submission(existing, data, "create", execution_key)
                     if previous is not None:
                         return Submission(
                             str(existing.id),
-                            self._gm.success_response(
-                                f"Experiment created successfully. experiment_id={existing.id}"
-                            ),
+                            _existing_response(previous),
                             admission_id=previous["admission_id"],
                         )
                     return self._gm.bad_request(
@@ -4769,9 +4793,7 @@ class ExperimentsTableV2View(APIView):
                 if matching_submission(existing, data, "create"):
                     return Submission(
                         str(existing.id),
-                        self._gm.success_response(
-                            f"Experiment created successfully. experiment_id={existing.id}"
-                        ),
+                        _existing_response(),
                     )
                 return self._gm.bad_request(get_error_message("EXPERIMENT_NAME_EXISTS"))
 

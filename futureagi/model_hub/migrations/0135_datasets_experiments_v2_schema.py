@@ -9,10 +9,10 @@ import django.utils.timezone
 from django.conf import settings
 from django.db import migrations, models
 
-
 UPDATE_SAFETY = {
     "schema_version": 1,
-    "risk_classes": ["constraint", "volatile_default"],
+    "risk_classes": ["constraint", "data_migration",
+        "volatile_default"],
     "tables": [
         "postgres:model_hub_queueitem",
         "postgres:model_hub_row",
@@ -30,6 +30,32 @@ UPDATE_SAFETY = {
     "review": "https://github.com/future-agi/future-agi/pull/9711#discussion_r1",
     "large_volume_rehearsal": True,
 }
+
+
+def _seed_custom_model_prices(apps, schema_editor):
+    alias = schema_editor.connection.alias
+    CustomAIModel = apps.get_model("model_hub", "CustomAIModel")
+    CustomAIModelPrice = apps.get_model("model_hub", "CustomAIModelPrice")
+    existing_ids = set(
+        CustomAIModelPrice.objects.using(alias).values_list(
+            "custom_model_id", flat=True
+        )
+    )
+    rows = [
+        CustomAIModelPrice(
+            custom_model_id=model.pk,
+            effective_from=model.created_at,
+            input_token_cost=model.input_token_cost,
+            output_token_cost=model.output_token_cost,
+            created_by_id=model.user_id,
+        )
+        for model in CustomAIModel._base_manager.using(alias).iterator(
+            chunk_size=500
+        )
+        if model.pk not in existing_ids
+    ]
+    if rows:
+        CustomAIModelPrice.objects.using(alias).bulk_create(rows, batch_size=500)
 
 
 class Migration(migrations.Migration):
@@ -3218,5 +3244,9 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("experiment", "tag"), name="experiment_tag_unique"
             ),
+        ),
+        migrations.RunPython(
+            _seed_custom_model_prices,
+            migrations.RunPython.noop,
         ),
     ]

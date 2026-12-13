@@ -6,12 +6,11 @@ from django.utils import timezone
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
-from model_hub.models.api_key import KeysAtRestMixin, validate_model_provider_choice
-from model_hub.services import key_at_rest
+from model_hub.models.api_key import ApiKey, mask_key, validate_model_provider_choice
 from tfc.utils.base_model import BaseModel
 
 
-class CustomAIModel(KeysAtRestMixin, BaseModel):
+class CustomAIModel(BaseModel):
     class EnvTypes(models.TextChoices):
         PRODUCTION = "Production", "Production"
         TRAINING = "Training", "Training"
@@ -72,32 +71,24 @@ class CustomAIModel(KeysAtRestMixin, BaseModel):
         blank=True,
     )
 
-    secret_fields = ("key_config",)
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._actual_json = {}
+        if self.key_config:
+            self._actual_json = ApiKey().decrypt_json(self.key_config)
 
     @property
     def actual_json(self):
-        """The clear credentials, for a provider call only; ``KeyUnreadable``
-        (a ``ValueError``) when this deployment cannot decrypt them."""
-        if not self.key_config:
-            return {}
-        return self._clear("key_config", f"key of custom model {self.user_model_id}")
+        return self._actual_json
 
     @property
     def masked_json(self):
-        """What every response shows: the masked credentials, a placeholder for
-        a value that cannot be decrypted, never a key or its ciphertext."""
-        if not self.key_config:
+        if not self.actual_json:
             return {}
-        return key_at_rest.mask(
-            self.key_config, self._stored_snapshot().get("key_config")
-        )
+        return mask_key(self.actual_json)
 
     def save(self, *args, **kwargs):
         adding = self._state.adding
-        # The stored columns before this save: only an actual input/output
-        # change appends a price. Comparing against the history alone would
-        # revert a scheduled price once it takes effect (POST /prices/ keeps
-        # the columns at the price effective at that moment).
         stored = (
             None
             if adding
@@ -106,6 +97,11 @@ class CustomAIModel(KeysAtRestMixin, BaseModel):
             .values_list("input_token_cost", "output_token_cost")
             .first()
         )
+        if self.key_config:
+            self._actual_json = self.key_config
+            self.key_config = ApiKey().encrypt_json(self.key_config)
+        else:
+            self._actual_json = {}
         super().save(*args, **kwargs)
         update_fields = kwargs.get("update_fields")
         if update_fields is not None and not (
@@ -192,7 +188,6 @@ class CustomAIModel(KeysAtRestMixin, BaseModel):
         history = self.price_history.all()
         price = (
             history.filter(effective_from__lte=when).order_by("-effective_from").first()
-            or history.order_by("effective_from").first()
         )
         if price is None:
             price = CustomAIModelPrice(

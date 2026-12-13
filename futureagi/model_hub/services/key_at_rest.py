@@ -33,7 +33,7 @@ secrets``):
 - **no stable key:** without ``INTEGRATION_ENCRYPTION_KEY``, with one made up
   per process, or with one Fernet refuses (a placeholder such as
   ``your-fernet-key``), keys are stored in the old encoding, as before, so
-  nothing that works today breaks; a warning names the variable and the fix
+  encrypt() fails closed outside local/test when no valid key is configured; a warning names the variable and the fix
   (at startup and on every save while the key is malformed, once per process
   while it is unset or made up), and ``--check`` reports the rows.
 """

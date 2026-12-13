@@ -1341,6 +1341,10 @@ export const endpoints = {
           experiment_id: experimentId,
         }),
       // deleteExperiment: () => `/model-hub/experiments/delete/`,
+      schedule: (id) =>
+        uncontractedApiPath("/model-hub/experiments/v2/{experiment_id}/schedule/", {
+          experiment_id: id,
+        }),
       rerun: apiPath("/model-hub/experiments/v2/re-run/"),
       delete: apiPath("/model-hub/experiments/v2/delete/"),
       stop: (id) =>
@@ -1397,6 +1401,457 @@ export const endpoints = {
       status: apiPath("/model-hub/develops/provider-status/"),
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
+    },
+    // Datasets + Experiments prototype endpoints (PRODUCT-SPEC §6.2). They
+    // are not in the generated contract yet: each template is registered in
+    // src/api/contracts/api-contract-exceptions.js and answered by MSW in
+    // prototype mode (shapes: src/_mock/prototype/CONTRACT.md). Switch them
+    // to apiPath(...) when the backend ships them.
+    versions: {
+      // GET N1 list · POST N2 save a version
+      list: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/versions/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH N5 tag / description
+      detail: (datasetId, versionId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/versions/{version_id}/", {
+          dataset_id: datasetId,
+          version_id: versionId,
+        }),
+      // GET N3 as-of table
+      table: (datasetId, versionId) =>
+        uncontractedApiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+      // GET N4 changes
+      changes: (datasetId, versionId) =>
+        uncontractedApiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+    },
+    splits: {
+      // GET list · POST create (N6)
+      list: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/splits/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH · DELETE (N6)
+      detail: (datasetId, splitId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/splits/{split_id}/", {
+          dataset_id: datasetId,
+          split_id: splitId,
+        }),
+    },
+    datasetRows: {
+      // GET N7 runs across experiments for one row
+      runs: (datasetId, rowId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/runs/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      // GET N8 row activity
+      activity: (datasetId, rowId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      // POST R6 add experiment results to a dataset (the target dataset's
+      // id, or `new`: datasets/new/rows/from-results/ is its own route)
+      fromResults: (targetDatasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/rows/from-results/", {
+          dataset_id: targetDatasetId,
+        }),
+    },
+    datasetRuns: {
+      // GET R1 runs on a dataset (leaderboard, pickers)
+      list: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/runs/", {
+          dataset_id: datasetId,
+        }),
+      // GET one run by id (header, status, item counts): the quick-test poll
+      run: (runId) =>
+        uncontractedApiPath("/model-hub/experiment-runs/{run_id}/", { run_id: runId }),
+      // GET each evaluator's score across the dataset's finished runs
+      trend: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/experiment-trend/", {
+          dataset_id: datasetId,
+        }),
+      // PUT · DELETE R2 pinned dataset baseline
+      baseline: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/baseline/", {
+          dataset_id: datasetId,
+        }),
+      // GET R3 results grid (+ summary on page 0)
+      results: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/results/", {
+          dataset_id: datasetId,
+        }),
+      // GET W1-3 what scoring a run with an eval version would change
+      evalVersionPreview: (templateId, version) =>
+        uncontractedApiPath(
+          "/model-hub/eval-templates/{template_id}/versions/{version}/preview/",
+          { template_id: templateId, version },
+        ),
+      // GET R5 analysis (Summary tab)
+      analysis: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
+          dataset_id: datasetId,
+        }),
+      // POST V2 review vote from the result drawer
+      resultReviews: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
+          dataset_id: datasetId,
+        }),
+      // POST E2 resume stopped runs (contracted: F06 run control backs it)
+      resume: (experimentId) =>
+        uncontractedApiPath("/model-hub/experiments/v2/{experiment_id}/resume/", {
+          experiment_id: experimentId,
+        }),
+      // POST E3 upload results for an external run
+      uploadResults: (experimentId, runId) =>
+        uncontractedApiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/results/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
+    },
+    // Round 2 prototype endpoints (R2-SPEC §6; shapes in CONTRACT.md
+    // "Round 2"): hooks in src/api/develop/r2.js.
+    r2: {
+      // POST I1 iterate a run, or a parentless quick test (`kind:"quick_test"`)
+      iterate: (experimentId) =>
+        uncontractedApiPath("/model-hub/experiments/v2/{experiment_id}/runs/", {
+          experiment_id: experimentId,
+        }),
+      // POST try a prompt on one dataset row (202 {run_id, experiment_id})
+      quickTests: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/quick-tests/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST S1 the live session of a My code run
+      codeSession: (experimentId, runId) =>
+        uncontractedApiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
+      // POST IM1 import traces / sessions / files into a dataset
+      imports: uncontractedApiPath("/model-hub/datasets/imports/"),
+      // GET an IM1 import job (an import above 1,000 rows; W3-5)
+      importJob: (jobId) =>
+        uncontractedApiPath("/model-hub/datasets/imports/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
+      // GET · POST a dataset's saved import sources (W3-5)
+      importSources: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/sources/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH · DELETE one saved source
+      importSource: (datasetId, sourceId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/sources/{source_id}/", {
+          dataset_id: datasetId,
+          source_id: sourceId,
+        }),
+      // POST Refresh now
+      importSourceRefresh: (datasetId, sourceId) =>
+        uncontractedApiPath(
+          "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/",
+          { dataset_id: datasetId, source_id: sourceId },
+        ),
+    },
+    // Round 3 prototype endpoints (R3 G0 §B10; shapes in CONTRACT.md
+    // "Round 3" and fixtures/world/r3Shapes.js): hooks in api/develop/r3.js.
+    r3: {
+      // GET side-by-side task compare (?row=&runs=&trials=)
+      taskCompare: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/task-compare/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST per-user review state of one task (?row=&runs=)
+      taskReview: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST saved views (?surface=&scope=)
+      savedViews: uncontractedApiPath("/model-hub/r3/saved-views/"),
+      // DELETE one saved view
+      savedView: (viewId) =>
+        uncontractedApiPath("/model-hub/r3/saved-views/{view_id}/", {
+          view_id: viewId,
+        }),
+    },
+    // Round 4 (lane F; CONTRACT.md "Round 4"). Owners fill the handlers.
+    r4: {
+      // GET run-source catalog (F)
+      catalog: uncontractedApiPath("/model-hub/r4/run-sources/catalog/"),
+      // GET one voice call (CallValue) and its audio (W)
+      call: (callId) =>
+        uncontractedApiPath("/model-hub/r4/calls/{call_id}/", {
+          call_id: callId,
+        }),
+      callAudio: (callId, channel) =>
+        uncontractedApiPath("/model-hub/r4/calls/{call_id}/audio/{channel}", {
+          call_id: callId,
+          channel: `${channel}.wav`,
+        }),
+      // GET machines · PATCH one machine {allow_teammates} (C)
+      connectMachines: uncontractedApiPath("/model-hub/r4/connect/machines/"),
+      connectMachine: (machineId) =>
+        uncontractedApiPath("/model-hub/r4/connect/machines/{machine_id}/", {
+          machine_id: machineId,
+        }),
+      // POST connect token (C)
+      connectTokens: uncontractedApiPath("/model-hub/r4/connect/tokens/"),
+      // GET session · POST simulate (C, prototype)
+      connectSession: (token) =>
+        uncontractedApiPath("/model-hub/r4/connect/sessions/{token}/", {
+          token,
+        }),
+      connectSimulate: (token) =>
+        uncontractedApiPath(
+          "/model-hub/r4/connect/sessions/{token}/simulate/",
+          { token },
+        ),
+      // POST try one row on a connected agent (C)
+      connectTry: (agentId) =>
+        uncontractedApiPath("/model-hub/r4/connect/agents/{agent_id}/try/", {
+          agent_id: agentId,
+        }),
+      // GET activity · POST control of a live run (C)
+      runActivity: (runId) =>
+        uncontractedApiPath("/model-hub/r4/runs/{run_id}/activity/", {
+          run_id: runId,
+        }),
+      runControl: (runId) =>
+        uncontractedApiPath("/model-hub/r4/runs/{run_id}/control/", {
+          run_id: runId,
+        }),
+      // POST simulated upload (Ra, prototype) · POST rerun with changes (Ra)
+      simulateUpload: (runId) =>
+        uncontractedApiPath("/model-hub/r4/runs/{run_id}/simulate-upload/", {
+          run_id: runId,
+        }),
+      rerun: (runId) =>
+        uncontractedApiPath("/model-hub/r4/runs/{run_id}/rerun/", {
+          run_id: runId,
+        }),
+      // GET aggregate paths of a run (T)
+      runPaths: (runId) =>
+        uncontractedApiPath("/model-hub/r4/runs/{run_id}/paths/", {
+          run_id: runId,
+        }),
+      // GET voice summary of a dataset's runs (X)
+      voiceSummary: (datasetId) =>
+        uncontractedApiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
+    },
+    // W4 collaboration, review and access (MOCK/CONTRACT.md "W4")
+    w4: {
+      // GET · PUT · POST per-dataset access (A)
+      access: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/access/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT workspace sharing policy (A)
+      sharingPolicy: (workspaceId) =>
+        uncontractedApiPath("/model-hub/workspaces/{workspace_id}/sharing-policy/", {
+          workspace_id: workspaceId,
+        }),
+      // GET audit trail (A)
+      audit: uncontractedApiPath("/model-hub/audit/"),
+      // GET all comments on a dataset (B)
+      datasetComments: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/comments/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST comments on one row (B)
+      rowComments: (datasetId, rowId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      // PATCH · DELETE one row comment (B)
+      rowComment: (datasetId, rowId, commentId) =>
+        uncontractedApiPath(
+          "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/{comment_id}/",
+          { dataset_id: datasetId, row_id: rowId, comment_id: commentId },
+        ),
+      // GET · POST row assignments (B)
+      assignments: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/assignments/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH one assignment (B)
+      assignment: (datasetId, assignmentId) =>
+        uncontractedApiPath(
+          "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/",
+          { dataset_id: datasetId, assignment_id: assignmentId },
+        ),
+      // GET · POST translate a field (B)
+      translate: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/translate/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST corrections (C)
+      corrections: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/corrections/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH one correction (C)
+      correction: (datasetId, correctionId) =>
+        uncontractedApiPath(
+          "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/",
+          { dataset_id: datasetId, correction_id: correctionId },
+        ),
+      // GET · POST outside-reviewer invites on a queue (C)
+      invites: (queueId) =>
+        uncontractedApiPath("/model-hub/annotation-queues/{queue_id}/invites/", {
+          queue_id: queueId,
+        }),
+      // PATCH · DELETE one invite (C)
+      invite: (queueId, inviteId) =>
+        uncontractedApiPath(
+          "/model-hub/annotation-queues/{queue_id}/invites/{invite_id}/",
+          { queue_id: queueId, invite_id: inviteId },
+        ),
+      // GET one review link (C)
+      reviewLink: (token) =>
+        uncontractedApiPath("/model-hub/review-links/{token}/", { token }),
+      // GET · POST one item behind a review link (C)
+      reviewLinkItem: (token, itemId) =>
+        uncontractedApiPath("/model-hub/review-links/{token}/items/{item_id}/", {
+          token,
+          item_id: itemId,
+        }),
+    },
+    // W9 dataset organisation (MOCK/CONTRACT.md "W9")
+    w9: {
+      // GET the dataset list query: filters, Group by, starred first (A)
+      datasetsQuery: uncontractedApiPath("/model-hub/datasets/query/"),
+      // POST · DELETE the caller's star on one dataset (A)
+      datasetStar: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/star/", {
+          dataset_id: datasetId,
+        }),
+    },
+    // W5 results analysis (MOCK/CONTRACT.md "W5")
+    w5: {
+      // GET · PUT a dataset's custom result columns (A)
+      resultColumns: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/result-columns/", {
+          dataset_id: datasetId,
+        }),
+      // GET the custom columns' values over a results view (A)
+      resultColumnValues: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/result-columns/values/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's run metrics (formulas); GET ?runs= values (B)
+      derivedMetrics: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/derived-metrics/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's classification setup; GET ?runs= metrics (B)
+      classification: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/classification/", {
+          dataset_id: datasetId,
+        }),
+      // GET two runs' rows matched by a key (B)
+      resultsMatch: uncontractedApiPath("/model-hub/results/match/"),
+      // GET options / one result · POST run best of N (B)
+      bestOf: (datasetId) =>
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/best-of/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST the workspace tag registry (C)
+      tags: uncontractedApiPath("/model-hub/tags/"),
+      // PATCH · DELETE one tag (C)
+      tag: (tagId) => uncontractedApiPath("/model-hub/tags/{tag_id}/", { tag_id: tagId }),
+      // PUT an experiment's tags (C)
+      experimentTags: (experimentId) =>
+        uncontractedApiPath("/model-hub/experiments/v2/{experiment_id}/tags/", {
+          experiment_id: experimentId,
+        }),
+      // GET · POST leaderboards across datasets (C)
+      leaderboards: uncontractedApiPath("/model-hub/leaderboards/"),
+      // GET · PATCH · DELETE one leaderboard (C)
+      leaderboard: (leaderboardId) =>
+        uncontractedApiPath("/model-hub/leaderboards/{leaderboard_id}/", {
+          leaderboard_id: leaderboardId,
+        }),
+      // GET a run's traces (C)
+      runTraces: (experimentId, runId) =>
+        uncontractedApiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/traces/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
+      // POST an Expression column on a dataset; dry_run tests it (A5, HO D7)
+      addExpressionColumn: (datasetId) =>
+        uncontractedApiPath("/model-hub/develops/{dataset_id}/add_expression_column/", {
+          dataset_id: datasetId,
+        }),
+    },
+    // KH parity pieces and integration (MOCK/CONTRACT.md "KH")
+    kh: {
+      // POST · record a run started with Record off (integration, K-2)
+      recordRun: (experimentId, runId) =>
+        uncontractedApiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/record/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
+    },
+    // W7 evaluator types and judge quality (MOCK/CONTRACT.md "W7")
+    w7: {
+      // Lane A: decision trees (POST create, GET · PATCH, Test on a row,
+      // a run's paths) and a composite's jury report
+      createDag: uncontractedApiPath("/model-hub/eval-templates/create-dag/"),
+      dag: (templateId) =>
+        uncontractedApiPath("/model-hub/eval-templates/{template_id}/dag/", {
+          template_id: templateId,
+        }),
+      dagExecuteAdhoc: uncontractedApiPath("/model-hub/eval-templates/dag/execute-adhoc/"),
+      dagPaths: (templateId) =>
+        uncontractedApiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
+          template_id: templateId,
+        }),
+      compositeJury: (templateId) =>
+        uncontractedApiPath("/model-hub/eval-templates/{template_id}/composite/jury/", {
+          template_id: templateId,
+        }),
+      // Lane B: agreement with reviewers (GET) and Improve judge (POST)
+      agreement: (templateId) =>
+        uncontractedApiPath("/model-hub/eval-templates/{template_id}/agreement/", {
+          template_id: templateId,
+        }),
+      improve: (templateId) =>
+        uncontractedApiPath(
+          "/model-hub/eval-templates/{template_id}/improve/",
+          {
+            template_id: templateId,
+          },
+        ),
+      // Lane C: remote scorers (create, GET · PATCH, Test on one row,
+      // Score a run, the job's progress)
+      createRemote: uncontractedApiPath(
+        "/model-hub/eval-templates/create-remote/",
+      ),
+      remote: (templateId) =>
+        uncontractedApiPath("/model-hub/eval-templates/{template_id}/remote/", {
+          template_id: templateId,
+        }),
+      remoteTest: uncontractedApiPath("/model-hub/eval-templates/remote/test/"),
+      remoteScoreRun: (templateId) =>
+        uncontractedApiPath(
+          "/model-hub/eval-templates/{template_id}/remote/score-run/",
+          { template_id: templateId },
+        ),
+      remoteJob: (jobId) =>
+        uncontractedApiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
     },
   },
   stripe: {

@@ -239,7 +239,7 @@ class TestAgentSinkAndExperimentCreateV2Integration:
     def test_v2_create_returns_structured_experiment_object(self):
         from accounts.models import Organization, User
         from accounts.models.organization_membership import OrganizationMembership
-        from accounts.models.workspace import Workspace
+        from accounts.models.workspace import Workspace, WorkspaceMembership
         from conftest import WorkspaceAwareAPIClient
         from model_hub.models.choices import (
             DatasetSourceChoices,
@@ -266,10 +266,23 @@ class TestAgentSinkAndExperimentCreateV2Integration:
             is_default=True,
             created_by=user,
         )
+        from tfc.constants.roles import OrganizationRoles
+
+        user.organization_role = OrganizationRoles.OWNER
+        user.save(update_fields=["organization_role"])
+        OrganizationMembership.objects.filter(user=user, organization=org).update(
+            role=OrganizationRoles.OWNER, is_active=True
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=workspace,
+            defaults={"role": "admin", "is_active": True},
+        )
         dataset = Dataset.objects.create(
             name="Create V2 Dataset",
             organization=org,
             workspace=workspace,
+            user=user,
             source=DatasetSourceChoices.BUILD.value,
         )
         Column.objects.create(
@@ -289,6 +302,8 @@ class TestAgentSinkAndExperimentCreateV2Integration:
             template_version="v1",
             prompt_config_snapshot=[{"role": "user", "content": "{{input}}"}],
         )
+        from model_hub.models.evals_metric import EvalTemplateVersion
+
         eval_template = EvalTemplate.objects.create(
             name="structured-output-json",
             organization=org,
@@ -298,6 +313,13 @@ class TestAgentSinkAndExperimentCreateV2Integration:
                 "required_keys": ["text"],
                 "output": "Pass/Fail",
             },
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=eval_template,
+            config_snapshot=eval_template.config,
+            user=user,
+            organization=org,
+            workspace=workspace,
         )
 
         client = WorkspaceAwareAPIClient()

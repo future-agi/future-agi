@@ -421,7 +421,8 @@ class PlatformValueRefusingForm(forms.ModelForm):
 
     def _as_checked(self, name):
         value = self.cleaned_data.get(name)
-        loaded = self.instance._stored_snapshot().get(name)
+        stored_snapshot = getattr(self.instance, "_stored_snapshot", None)
+        loaded = stored_snapshot().get(name) if callable(stored_snapshot) else None
         try:
             return key_at_rest.reveal_tree(value, name, loaded=loaded)
         except key_at_rest.KeyUnreadable:

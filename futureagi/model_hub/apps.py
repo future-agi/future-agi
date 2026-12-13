@@ -517,13 +517,6 @@ class ModelHubConfig(AppConfig):
                     sender=self,
                     dispatch_uid="model_hub_seed_default_prompt_labels",
                 )
-        # RF19: every Django process (backend, Celery and Temporal workers,
-        # management commands) names a malformed INTEGRATION_ENCRYPTION_KEY
-        # once at startup; model-hub keys stay in the old encoding until it is
-        # fixed. Reads settings only.
-        from model_hub.services import key_at_rest
-
-        key_at_rest.warn_at_startup()
         logger.info("Mutation-free startup; no implicit seed or schema setup")
         from evaluations.engine.version_switch import log_eval_version_switch_state
 

@@ -2547,9 +2547,9 @@ def submit_transaction(method):
                 return result
         try:
             if result.admission_id is None:
-                admit_submission(result.experiment_id)
+                admitted = admit_submission(result.experiment_id)
             else:
-                admit_submission(result.experiment_id, result.admission_id)
+                admitted = admit_submission(result.experiment_id, result.admission_id)
         except SubmissionCancelled as error:
             return Response(
                 {
@@ -2580,6 +2580,19 @@ def submit_transaction(method):
                 },
                 status=503,
             )
+        admitted_workflow_id = (
+            admitted.get("workflow_id") if isinstance(admitted, dict) else None
+        )
+        admitted_id = (
+            admitted.get("admission_id") if isinstance(admitted, dict) else None
+        )
+        if admitted_workflow_id and isinstance(getattr(result.response, "data", None), dict):
+            payload = result.response.data.get("result")
+            if isinstance(payload, dict):
+                if "workflow_id" in payload:
+                    payload["workflow_id"] = admitted_workflow_id
+                if "run_id" in payload and payload["run_id"] in (None, "", admitted_id, result.admission_id):
+                    payload["run_id"] = admitted_workflow_id
         return result.response
 
     return wrapped

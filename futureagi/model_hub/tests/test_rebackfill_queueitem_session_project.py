@@ -146,4 +146,7 @@ class RebackfillQueueItemSessionProjectTests(unittest.TestCase):
                 elif node.func.attr == "RunPython":
                     run_python_calls += 1
         self.assertIn("CustomAIModelPrice", created_models)
-        self.assertEqual(run_python_calls, 0)
+        self.assertEqual(run_python_calls, 1)
+        mig_src = mig_path.read_text(encoding="utf-8")
+        self.assertIn("alias = schema_editor.connection.alias", mig_src)
+        self.assertIn("CustomAIModelPrice.objects.using(alias).bulk_create", mig_src)

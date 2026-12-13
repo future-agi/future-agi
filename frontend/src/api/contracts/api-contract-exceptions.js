@@ -141,4 +141,265 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/eval-templates/{template_id}/composite/jury/config/": MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
   "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/annotation-queues/{queue_id}/invites/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/audit/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/imports/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/imports/jobs/{job_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/query/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/access/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/assignments/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/baseline/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/best-of/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/comments/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/corrections/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/derived-metrics/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/experiment-trend/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/quick-tests/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/result-columns/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/result-columns/values/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/results/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/results/analysis/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/rows/from-results/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/runs/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/runs/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/sources/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/sources/{source_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/splits/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/splits/{split_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/star/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/task-compare/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/task-compare/review/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/translate/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/versions/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/versions/{version_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/develops/{dataset_id}/add_expression_column/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/create-dag/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/create-remote/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/dag/execute-adhoc/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/remote/jobs/{job_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/remote/test/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/agreement/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/dag/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/dag/paths/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/improve/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/remote/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/remote/score-run/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiment-runs/{run_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/resume/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/runs/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/results/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/traces/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/schedule/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/tags/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/leaderboards/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/leaderboards/{leaderboard_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r3/saved-views/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r3/saved-views/{view_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/calls/{call_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/calls/{call_id}/audio/{channel}": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/connect/agents/{agent_id}/try/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/connect/machines/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/connect/machines/{machine_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/connect/sessions/{token}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/connect/sessions/{token}/simulate/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/connect/tokens/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/datasets/{dataset_id}/voice-summary/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/run-sources/catalog/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/runs/{run_id}/activity/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/runs/{run_id}/control/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/runs/{run_id}/paths/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/runs/{run_id}/rerun/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/r4/runs/{run_id}/simulate-upload/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/results/match/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/review-links/{token}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/review-links/{token}/items/{item_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/tags/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/tags/{tag_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/workspaces/{workspace_id}/sharing-policy/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/annotation-queues/{queue_id}/invites/{invite_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/{comment_id}/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/eval-templates/{template_id}/versions/{version}/preview/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/record/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
+  "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/": {
+    reason: "Datasets and Experiments V2 parity route",
+  },
 });
