@@ -5,6 +5,7 @@ import Button from "@mui/material/Button";
 import Step from "@mui/material/Step";
 import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
+import { useSnackbar } from "notistack";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { parseHubSource } from "./lib/hubBundle";
@@ -83,6 +84,7 @@ function useRequestKey(bundle, settings, env) {
 
 function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
@@ -144,10 +146,11 @@ function Wizard({ base, initialBundle = null }) {
         { idempotencyKey: key },
       );
       if (created?.id && typeof api.updateTracing === "function") {
+        // Turning tracing on leaves content capture to the server default, as
+        // the deployment's Settings tab does; turning it off turns capture off.
         const observePayload = normalizedTracing.enabled
           ? {
               enabled: true,
-              captureContent: true,
               ...(normalizedTracing.projectId
                 ? { projectId: normalizedTracing.projectId }
                 : {}),
@@ -160,7 +163,15 @@ function Wizard({ base, initialBundle = null }) {
         try {
           await api.updateTracing(created.id, observePayload);
         } catch {
-          // Non-fatal: deployment creation already succeeded.
+          // The deployment was created; say that its tracing setting was not
+          // applied, and where to apply it.
+          const project = normalizedTracing.projectName;
+          enqueueSnackbar(
+            normalizedTracing.enabled
+              ? `Deployed, but tracing isn't linked to ${project || "its Observe project"} yet. Open the deployment's Settings to try again.`
+              : "Deployed, but tracing couldn't be turned off yet. Open the deployment's Settings to try again.",
+            { variant: "warning" },
+          );
         }
       }
       return created;

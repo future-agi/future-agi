@@ -166,7 +166,13 @@ def _checked_agent(job: HostedHarnessJob) -> bool:
 def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
     """Refuse while the stopped build's gateway workflow is still returning. Its job
     turns terminal before the workflow returns, and starting the same id again then
-    attaches to the exiting run, which launches nothing and leaves the build Queued."""
+    attaches to the exiting run, which launches nothing and leaves the build Queued.
+
+    A build stopped before its first attempt is still asked: its workflow may be
+    returning too. A build whose reading failed is read again, not started, so no
+    gateway workflow is started for it and it is not refused when Temporal is down."""
+    if _reading_failed(job):
+        return
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
     try:
@@ -543,8 +549,15 @@ def retry_failed_build(
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
     fail_stale_reading(job)
-    from simulate.services.harness_versioning.first_build import rebase_moved_build
+    from simulate.services.harness_versioning.first_build import (
+        moved_build,
+        rebase_moved_build,
+    )
 
+    if moved_build(job) is not None:
+        # The rebase commits its changes before _queue_and_start asks under the lock,
+        # so a build still stopping is refused before anything is rebased.
+        _refuse_while_workflow_exits(job)
     rebased = rebase_moved_build(job, request=request, start_over=start_over)
     if rebased is not None:
         if rebased.redesigned:

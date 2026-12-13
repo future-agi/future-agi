@@ -157,8 +157,9 @@ Once the first administrator account exists, self-hosted OSS closes public sign-
 When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uniform response for known and unknown emails and remain subject to per-IP and per-domain daily caps (`SIGNUP_MAX_PER_IP_PER_DAY`, `SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY`).
 #### Bootstrap a rollout operator without SQL or `manage.py shell`
 
-Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
-`manage.py shell` is refused by design. Use the management commands
+With `NO_STARTUP_DB_MUTATIONS=true`, which the shipped compose files set,
+interactive `manage.py shell` is refused, except for the self-hosted
+break-glass recovery shell described below. Use the management commands
 `create_user` (records an audit entry with the OS invoker for `--staff`/`--superuser` grants)
 and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
 

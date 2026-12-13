@@ -105,6 +105,7 @@ func TestQuotaPlugin_GatewayRequestsPauseStillBlocks(t *testing.T) {
 }
 
 func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
+	period := time.Now().UTC().Format("2006-01")
 	cases := []struct {
 		name      string
 		quotaVal  string
@@ -120,8 +121,8 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const orgID = "org-float-quota"
 			store := fakeRedisHook{
-				"quota:" + orgID + ":gateway_requests":          tc.quotaVal,
-				"usage:" + orgID + ":gateway_requests:lifetime": tc.usageVal,
+				"quota:" + orgID + ":gateway_requests":           tc.quotaVal,
+				"usage:" + orgID + ":gateway_requests:" + period: tc.usageVal,
 			}
 			p := New(newFakeRedis(t, store), true)
 			rc := &models.RequestContext{
@@ -139,55 +140,41 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 	}
 }
 
-func TestQuotaPlugin_DeveloperLifetimeCapDoesNotResetOnMonthRollover(t *testing.T) {
-	const orgID = "org-dev-lifetime"
+// The request limit counts this month's requests only: a count kept under any
+// other key, such as a running total across months, neither refuses nor admits
+// a request.
+func TestQuotaPlugin_CountsThisMonthsRequestsOnly(t *testing.T) {
 	period := time.Now().UTC().Format("2006-01")
-	// Even when the current monthly bucket is 0 (simulating the 1st of a new month),
-	// an exhausted lifetime sign-up quota must still reject with 429 quota_exceeded.
-	store := fakeRedisHook{
-		"quota:" + orgID + ":gateway_requests":           "100000",
-		"usage:" + orgID + ":gateway_requests:lifetime":  "100000",
-		"usage:" + orgID + ":gateway_requests:" + period: "0",
-	}
-	p := New(newFakeRedis(t, store), true)
-	rc := &models.RequestContext{
-		Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
-	}
-	res := p.ProcessRequest(context.Background(), rc)
-	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
-		t.Fatalf("expected 429 quota_exceeded across month rollover, got %+v", res.Error)
-	}
-}
-
-func TestQuotaPlugin_DeveloperLifetimeUnderLimitAllows(t *testing.T) {
-	const orgID = "org-dev-under"
-	store := fakeRedisHook{
-		"quota:" + orgID + ":gateway_requests":          "100000",
-		"usage:" + orgID + ":gateway_requests:lifetime": "99999",
-	}
-	p := New(newFakeRedis(t, store), true)
-	rc := &models.RequestContext{
-		Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
-	}
-	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
-		t.Fatalf("expected request under lifetime cap to pass, got %+v", res.Error)
-	}
-}
-
-func TestQuotaPlugin_MonthlyFallbackEnforcesExistingOrgBeforeLifetimeBackfill(t *testing.T) {
-	const orgID = "org-dev-upgrade-carryover"
-	period := time.Now().UTC().Format("2006-01")
-	// Existing Developer org before lifetime counter backfill: only monthly key exists.
-	store := fakeRedisHook{
-		"quota:" + orgID + ":gateway_requests":           "100000",
-		"usage:" + orgID + ":gateway_requests:" + period: "100000",
-	}
-	p := New(newFakeRedis(t, store), true)
-	rc := &models.RequestContext{
-		Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
-	}
-	res := p.ProcessRequest(context.Background(), rc)
-	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
-		t.Fatalf("expected 429 quota_exceeded from monthly carryover counter, got %+v", res.Error)
+	for _, tc := range []struct {
+		name      string
+		monthly   string
+		wantError bool
+	}{
+		{name: "this month at the limit is refused", monthly: "100000", wantError: true},
+		{name: "this month under the limit is served", monthly: "5", wantError: false},
+		{name: "no count this month is served", monthly: "", wantError: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const orgID = "org-monthly-count"
+			store := fakeRedisHook{
+				"quota:" + orgID + ":gateway_requests":          "100000",
+				"usage:" + orgID + ":gateway_requests:lifetime": "250000",
+			}
+			if tc.monthly != "" {
+				store["usage:"+orgID+":gateway_requests:"+period] = tc.monthly
+			}
+			p := New(newFakeRedis(t, store), true)
+			rc := &models.RequestContext{
+				Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
+			}
+			res := p.ProcessRequest(context.Background(), rc)
+			if tc.wantError {
+				if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
+					t.Fatalf("got %+v, want 429 quota_exceeded", res.Error)
+				}
+			} else if res.Error != nil {
+				t.Fatalf("got unexpected error %+v", res.Error)
+			}
+		})
 	}
 }

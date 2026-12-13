@@ -171,9 +171,13 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 	}
 }
 
+// isAccountPoolAdminRole reports whether role manages an organization's
+// account pool: an organization Admin or Owner. A pool belongs to the
+// organization, so a workspace role such as "workspace_admin" (an
+// organization Member) is not one.
 func isAccountPoolAdminRole(role string) bool {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "admin", "owner", "workspace_admin":
+	case "admin", "owner":
 		return true
 	default:
 		return false
@@ -680,6 +684,100 @@ func poolProviderCacheOrg(workspaceID, accountID, secret string) string {
 	return workspaceID + ":pool:" + accountID + ":" + hex.EncodeToString(sum[:8])
 }
 
+// metaAccountPoolAttempt names the metadata key that says whose credential
+// the latest upstream attempt of a request routed to a pooled account used:
+// the pooled account's ID when the attempt was sent through that account's
+// own provider instance, "" when it was sent through any other provider.
+// It is absent until an attempt names its provider instance.
+const metaAccountPoolAttempt = "account_pool_attempt"
+
+// isAccountPoolInstance reports whether p is a provider instance that
+// selectAccountPoolProvider builds for pooled account accountID of
+// workspaceID: a Codex upstream (built only when a pooled Codex OAuth account
+// is selected, which also sets the account the request names), or the org
+// provider cache's instance keyed by poolProviderCacheOrg, whose ID ends in
+// "_org_<workspace>:pool:<account>:<16 hex digits>".
+func isAccountPoolInstance(p any, workspaceID, accountID string) bool {
+	if p == nil || accountID == "" {
+		return false
+	}
+	if _, ok := p.(*accountpool.CodexUpstreamProvider); ok {
+		return true
+	}
+	named, ok := p.(interface{ ID() string })
+	if !ok {
+		return false
+	}
+	id := named.ID()
+	marker := "_org_" + workspaceID + ":pool:" + accountID + ":"
+	i := strings.LastIndex(id, marker)
+	if i <= 0 {
+		return false
+	}
+	fingerprint := id[i+len(marker):]
+	if len(fingerprint) != 16 {
+		return false
+	}
+	_, err := hex.DecodeString(fingerprint)
+	return err == nil
+}
+
+// noteAccountPoolAttempt records on rc, for a request routed to a pooled
+// account, whose credential the attempt being sent uses
+// (metaAccountPoolAttempt). selected is the attempt's provider instance; an
+// attempt sent without one leaves no note, so its outcome is attributed to
+// neither side.
+func noteAccountPoolAttempt(rc *models.RequestContext, selected ...providers.Provider) {
+	if rc == nil || rc.Metadata == nil {
+		return
+	}
+	accountID := strings.TrimSpace(rc.Metadata["account_pool_id"])
+	if accountID == "" {
+		return
+	}
+	if len(selected) == 0 || selected[0] == nil {
+		rc.DeleteMetadata(metaAccountPoolAttempt)
+		return
+	}
+	workspaceID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
+	if isAccountPoolInstance(selected[0], workspaceID, accountID) {
+		rc.SetMetadata(metaAccountPoolAttempt, accountID)
+		return
+	}
+	rc.SetMetadata(metaAccountPoolAttempt, "")
+}
+
+// accountPoolOutcomeOwner reports whether rc's latest upstream call was made
+// with pooled account accountID (own), and whether that is known at all
+// (known). The latest attempt's note (noteAccountPoolAttempt) decides; with
+// no note, the instance that answered (rc.ServedBy) decides. Model fallback
+// and failover hops never resolve to a pooled account, so a hop sent after
+// the pooled account's attempt leaves a note that is not this account's.
+func accountPoolOutcomeOwner(rc *models.RequestContext, accountID string) (own, known bool) {
+	if rc == nil || rc.Metadata == nil || accountID == "" {
+		return false, false
+	}
+	if noted, ok := rc.Metadata[metaAccountPoolAttempt]; ok {
+		return noted == accountID, true
+	}
+	if rc.ServedBy != nil {
+		workspaceID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
+		return isAccountPoolInstance(rc.ServedBy, workspaceID, accountID), true
+	}
+	return false, false
+}
+
+// markAccountPoolReauth flags pooled account accountID reauth_required after
+// an upstream 401, only when own says the 401 came from that account's own
+// upstream call (accountPoolOutcomeOwner). A 401 that cannot be tied to the
+// account leaves it as it is.
+func (h *Handlers) markAccountPoolReauth(accountID string, own bool) {
+	if !own {
+		return
+	}
+	h.accountPoolMgr.MarkReauthRequired(accountID, true)
+}
+
 // recordAccountPoolOutcome feeds real inference traffic outcomes (tokens used,
 // estimated/settled USD cost, and HTTP 429/5xx cooldowns) back into the
 // Connected Accounts QuotaTracker so daily_token_cap, monthly_usd_cap, and
@@ -703,6 +801,16 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		return
 	}
 	rc.Metadata["account_pool_recorded"] = "true"
+
+	// Only the pooled account's own upstream call speaks for it. When the
+	// latest call went to another provider (a model fallback or failover hop
+	// tried after the pooled account), its status, cooldown and usage are
+	// never recorded on this account. reauth_required is set only on positive
+	// proof that the 401 came from this account's own call.
+	own, known := accountPoolOutcomeOwner(rc, accountID)
+	if known && !own {
+		return
+	}
 
 	if err == nil && len(rc.Errors) > 0 {
 		err = rc.Errors[len(rc.Errors)-1]
@@ -729,7 +837,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
 			if status == http.StatusUnauthorized {
-				h.accountPoolMgr.MarkReauthRequired(accountID, true)
+				h.markAccountPoolReauth(accountID, own)
 			}
 		}
 		return
@@ -738,7 +846,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if explicitStatus >= 400 {
 		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
 		if explicitStatus == http.StatusUnauthorized {
-			h.accountPoolMgr.MarkReauthRequired(accountID, true)
+			h.markAccountPoolReauth(accountID, own)
 		}
 		return
 	}

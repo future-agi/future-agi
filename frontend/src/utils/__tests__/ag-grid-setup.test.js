@@ -78,9 +78,12 @@ describe("AG Grid license resolution", () => {
     await import("../ag-grid-setup");
 
     expect(setLicenseKeyMock).not.toHaveBeenCalled();
+    // Without a key the server-side grids still need their modules.
     const registered = registerModulesMock.mock.calls[0][0].map(
       (m) => m.moduleName,
     );
-    expect(registered).toEqual(["AllCommunityModule"]);
+    expect(registered).toContain("AllCommunityModule");
+    expect(registered).toContain("ServerSideRowModelModule");
+    expect(registered).toContain("ServerSideRowModelApiModule");
   });
 });

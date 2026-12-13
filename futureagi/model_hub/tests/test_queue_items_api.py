@@ -204,13 +204,14 @@ class TestAddItems:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_add_nonexistent_source(self, auth_client, queue):
-        """TC-5: Non-existent source_id reports error."""
+        """TC-5: A call that adds nothing because every source is missing is a 400
+        that still reports what happened in ``result``."""
         resp = auth_client.post(
             add_items_url(queue),
             {"items": [{"source_type": "dataset_row", "source_id": str(uuid.uuid4())}]},
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
         result = resp.data.get("result", resp.data)
         assert len(result["errors"]) > 0
         assert result["added"] == 0
