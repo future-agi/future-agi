@@ -139,7 +139,7 @@ def test_standalone_app_service_contract() -> None:
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
     manifest_version = json.loads(
-        (REPO_ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
     )["."]
     assert app["image"] == (
         f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
