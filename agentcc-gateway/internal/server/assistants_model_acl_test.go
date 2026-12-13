@@ -287,3 +287,32 @@ func TestCreateRun_InheritedAssistantModelMissingModelFailsClosed(t *testing.T) 
 		t.Fatalf("upstream POST /runs should not be called when assistant model is missing")
 	}
 }
+
+func TestCreateRun_InheritedAssistantModelMatchesPrefixedKeyModel(t *testing.T) {
+	up, rec := newAssistantsACLUpstream(t, map[string]string{
+		"asst_mini": "gpt-4o-mini",
+	})
+	gw := newAssistantsACLGateway(t, up.URL, []config.AuthKeyConfig{
+		{KeyType: "internal", Name: "prefixed", Key: "sk-prefixed", Models: []string{"openai/gpt-4o-mini"}},
+		{KeyType: "internal", Name: "other", Key: "sk-other", Models: []string{"openai/gpt-4o"}},
+	}, nil, nil)
+
+	status, body := assistantsCall(t, gw, http.MethodPost, "/v1/threads/thread_1/runs", "sk-prefixed", `{"assistant_id":"asst_mini"}`, nil)
+	if status != http.StatusOK {
+		t.Fatalf("CreateRun inherited model with prefixed key status = %d, want 200; body=%s", status, body)
+	}
+	if rec.count("POST /v1/threads/thread_1/runs") != 1 {
+		t.Fatalf("upstream POST /runs calls = %d, want 1", rec.count("POST /v1/threads/thread_1/runs"))
+	}
+	if strings.Contains(rec.lastBody(), `"model"`) {
+		t.Fatalf("run body should not gain a model field, got %s", rec.lastBody())
+	}
+
+	status, body = assistantsCall(t, gw, http.MethodPost, "/v1/threads/thread_1/runs", "sk-other", `{"assistant_id":"asst_mini"}`, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("CreateRun inherited model with key lacking it status = %d, want 403; body=%s", status, body)
+	}
+	if rec.count("POST /v1/threads/thread_1/runs") != 1 {
+		t.Fatalf("upstream POST /runs was called despite key lacking the assistant model")
+	}
+}

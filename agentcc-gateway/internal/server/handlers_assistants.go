@@ -1012,14 +1012,32 @@ func (h *Handlers) enforceRunModelAccess(w http.ResponseWriter, ctx context.Cont
 		models.WriteError(w, models.ErrForbidden("cannot verify assistant model against caller permissions"))
 		return false
 	}
+	// OpenAI stores the model without the provider prefix, while key model
+	// lists may name it with one ("openai/gpt-4o-mini"). Try both forms and
+	// keep the first one admitted in rc.Model, because the pipeline's auth
+	// and RBAC plugins check rc.Model again.
+	candidates := []string{asstModel}
+	if !strings.HasPrefix(asstModel, openAIProviderID+"/") {
+		candidates = append(candidates, openAIProviderID+"/"+asstModel)
+	}
+	var firstErr error
+	for _, candidate := range candidates {
+		rc.Model = candidate
+		if err := h.keyModelAllowed(rc, candidate); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if apiErr := h.engine.AdmitModel(ctx, rc, candidate); apiErr != nil {
+			if firstErr == nil {
+				firstErr = apiErr
+			}
+			continue
+		}
+		return true
+	}
 	rc.Model = asstModel
-	if err := h.keyModelAllowed(rc, asstModel); err != nil {
-		models.WriteErrorFromError(w, err)
-		return false
-	}
-	if apiErr := h.engine.AdmitModel(ctx, rc, asstModel); apiErr != nil {
-		models.WriteError(w, apiErr)
-		return false
-	}
-	return true
+	models.WriteErrorFromError(w, firstErr)
+	return false
 }
