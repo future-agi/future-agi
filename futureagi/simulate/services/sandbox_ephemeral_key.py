@@ -42,6 +42,11 @@ _CACHE_ERRORS: tuple[type[Exception], ...] = (
 _ACTIVE_KEYS_LOCK = threading.Lock()
 _ACTIVE_KEY_IDS: dict[str, str] = {}
 
+# A revoke answered with one of these codes has taken effect: the replica that
+# answered had no copy of the key and recorded its revocation for every replica
+# (agentcc-gateway/internal/server/admin_keys.go, RevokeKey).
+_KEY_GONE_CODES = frozenset({"key_not_held_tombstoned"})
+
 
 @dataclass(frozen=True)
 class EphemeralSandboxKey:
@@ -143,11 +148,23 @@ def _peek_key_id(run_id: str) -> str | None:
     return None
 
 
-def _forget_key_id(run_id: str) -> None:
+def _forget_key_id(run_id: str, key_id: str, *, keep_cached: bool = False) -> None:
+    """Drop ``key_id`` as the key recorded for ``run_id``.
+
+    Only an entry that still holds ``key_id`` is dropped: a run id used again
+    may already record a newer key. With ``keep_cached`` the cache entry stays
+    (it expires with the key), so a later call can try the revoke again.
+    """
     with _ACTIVE_KEYS_LOCK:
-        _ACTIVE_KEY_IDS.pop(run_id, None)
+        if _ACTIVE_KEY_IDS.get(run_id) == key_id:
+            del _ACTIVE_KEY_IDS[run_id]
+    if keep_cached:
+        return
+    cache_key = f"{_CACHE_KEY_PREFIX}{run_id}"
     try:
-        cache.delete(f"{_CACHE_KEY_PREFIX}{run_id}")
+        cached = cache.get(cache_key)
+        if isinstance(cached, str) and cached.strip() == key_id:
+            cache.delete(cache_key)
     except _CACHE_ERRORS:
         logger.debug("sandbox_ephemeral_key_cache_delete_failed", run_id=run_id)
 
@@ -258,8 +275,9 @@ def issue_ephemeral_sandbox_key(
 def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> bool:
     """Revoke the ephemeral gateway key issued for ``run_id`` (best-effort, idempotent).
 
-    The key id is kept until the gateway confirms the key is gone (revoked, or
-    404), so a later call for the same run can try again.
+    The cached key id is kept until the gateway confirms the key is gone
+    (revoked, 404, or recorded for every replica by one without a copy),
+    so a later call for the same run can try again until the entry expires.
     """
     run_id = str(run_id)
     resolved_id = (key_id or "").strip() or _peek_key_id(run_id)
@@ -268,6 +286,7 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
 
     client = _build_gateway_admin_client()
     if client is None:
+        _forget_key_id(run_id, resolved_id, keep_cached=True)
         return False
     import httpx
 
@@ -283,13 +302,18 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
         TypeError,
         RuntimeError,
     ) as exc:
-        if getattr(exc, "status_code", None) != 404:
+        gone = (
+            getattr(exc, "status_code", None) == 404
+            or getattr(exc, "error_code", None) in _KEY_GONE_CODES
+        )
+        if not gone:
             logger.warning(
                 "sandbox_ephemeral_key_revoke_failed",
                 run_id=run_id,
                 key_id=resolved_id,
                 error_type=type(exc).__name__,
             )
+            _forget_key_id(run_id, resolved_id, keep_cached=True)
             return False
-    _forget_key_id(run_id)
+    _forget_key_id(run_id, resolved_id)
     return True

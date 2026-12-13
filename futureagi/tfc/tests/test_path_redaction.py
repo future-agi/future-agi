@@ -131,6 +131,8 @@ def test_capability_link_redaction_inside_a_url_or_request_line():
         "/simulate/api/harness/github/webhook/",
         "/simulate/api/harness/conversations/",
         f"/simulate/api/harness-environments/{TRACE_ID}/sources/",
+        "/falcon-ai/files/download/",
+        "/falcon-ai/files/upload/",
     ],
 )
 def test_ordinary_paths_are_unchanged(path):

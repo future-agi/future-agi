@@ -12,12 +12,18 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
+// pythonISOFormat is the layout of Python's datetime.isoformat() for an aware
+// UTC time with microseconds, which is how Simulate writes expires_at.
+const pythonISOFormat = "2006-01-02T15:04:05.000000-07:00"
+
 // sandboxKeyCreateBody is the create request Simulate sends for one sandbox
 // run (futureagi/simulate/services/sandbox_ephemeral_key.py): a models-scoped,
-// spend-capped key with an expiry, and no org_id or user_id.
-func sandboxKeyCreateBody(t *testing.T) string {
+// spend-capped key with an expiry, and no org_id or user_id. It returns the
+// body and the expiry it carries.
+func sandboxKeyCreateBody(t *testing.T) (string, time.Time) {
 	t.Helper()
-	expiresAt := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
+	expiresAt := expiry.Format(pythonISOFormat)
 	metadata := map[string]string{
 		"scopes":           "models",
 		"budget_limit_usd": "25.00",
@@ -39,7 +45,7 @@ func sandboxKeyCreateBody(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(body)
+	return string(body), expiry
 }
 
 // A gateway that loads its keys from the control plane creates only keys that
@@ -60,7 +66,8 @@ func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ks := auth.NewKeyStore(config.AuthConfig{Enabled: true}, tc.controlPlane)
 			h := NewKeyHandlers(ks, "synthetic-admin-fixture")
-			req := httptest.NewRequest(http.MethodPost, "/-/keys", strings.NewReader(sandboxKeyCreateBody(t)))
+			body, expiry := sandboxKeyCreateBody(t)
+			req := httptest.NewRequest(http.MethodPost, "/-/keys", strings.NewReader(body))
 			setAdminAuth(req, "synthetic-admin-fixture")
 			w := httptest.NewRecorder()
 			h.CreateKey(w, req)
@@ -87,8 +94,8 @@ func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 			if key == nil {
 				t.Fatal("created sandbox key did not authenticate")
 			}
-			if key.ExpiresAt == nil {
-				t.Fatal("created sandbox key has no expiry")
+			if key.ExpiresAt == nil || !key.ExpiresAt.Equal(expiry) {
+				t.Fatalf("created sandbox key expiry = %v, want %v", key.ExpiresAt, expiry)
 			}
 		})
 	}
