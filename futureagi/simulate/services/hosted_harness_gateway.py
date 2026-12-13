@@ -364,11 +364,13 @@ _ATTEMPT_ENDING_FIELDS = (
     "terminal_failure",
     "state",
 )
-# The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
+# The seal is one step of the cancel activity (6-minute start_to_close_timeout, up to
 # 3 attempts). The activity's bounded steps, in order:
-# - guest signal exec, 10 s; the seal, up to 45 s. For a completed guest the seal
-#   includes the spool recovery, whose lookup, tar and download each get at most
-#   what is left of the window;
+# - guest signal exec, 10 s; then the guest's shutdown window, 120 s from the first
+#   SIGTERM: the seal (up to 45 s of it) and then the wait for the guest to exit, each
+#   provider call of which gets at most what is left of the window. For a completed
+#   guest the seal includes the spool recovery, whose lookup, tar and download each
+#   get at most what is left of the seal's part;
 # - the delete: sandbox lookup 15 s; the final diagnostics, only when not already
 #   final (command-id download, command status, command logs and two execs, up to
 #   30 s each: at most 150 s; some failures skip later calls); usage read 5 s;
@@ -383,16 +385,29 @@ _ATTEMPT_ENDING_FIELDS = (
 # storage write. Not bounded: a spool entry whose replay started before the seal
 # ended (an artifact can be up to the job's byte budget) and the reading of the
 # archive's file list.
-# Worst case of the bounded steps: 210 s with neither diagnostics, a chat lease nor
-# phone telephony (30 s spare for everything else); phone telephony alone adds at
-# least 40 s, and diagnostics or a chat lease add 150 s each, so any of them takes
-# the activity past the 4-minute timeout.
-# A timed-out activity is retried; the retry returns at the seal's cache check and
-# skips the spool recovery and the wait: a result kept only in the spool is then
-# lost, and the Run ends canceled.
+# Worst case of the bounded steps: 285 s with neither diagnostics, a chat lease nor
+# phone telephony (75 s spare for everything else); phone telephony alone adds at
+# least 40 s and still fits, while diagnostics or a chat lease add 150 s each, so
+# either takes the activity past the 6-minute timeout.
+# A timed-out activity is retried. The retry signals the guest again but keeps the
+# first SIGTERM's time, so it waits only for what is left of that window (nothing
+# once it has ended) and then deletes; a spool recovery with under a second of the
+# seal's part left is skipped, and a result kept only in the spool is then lost, and
+# the Run ends canceled.
 _CANCEL_SEAL_CAP_SECONDS = 45
 _CANCEL_SEAL_POLL_SECONDS = 2
 _CANCEL_SIGNAL_TIMEOUT_SECONDS = 10
+# The guest's flush window after SIGTERM: the gateway must not delete the sandbox
+# before the guest exits or this window ends (api_contracts/harness/
+# hosted-execution-seams.md, cancel step 7). The guest starts the same window when it
+# sees the signal, and deletes the provider clones it made (Vapi, Retell) in it.
+_GUEST_SHUTDOWN_WINDOW_SECONDS = 120
+
+
+def _wall_clock() -> float:
+    """Seconds since the epoch: the time a stop signaled its guest is kept by this, so
+    a retried activity on another worker reads the same window."""
+    return time.time()
 
 
 def _cancel_seal_seconds() -> float:
@@ -7988,9 +8003,16 @@ class HostedHarnessGateway:
             # contract and must still run when the guest control channel is gone.
             self._mark_attempt_canceled(attempt, reason, clear_failure=True)
 
-        # The guest seals the call in flight with what it kept before its sandbox goes; off the request path only.
+        # Off the request path only: the guest seals the call in flight with what it
+        # kept, then deletes its provider clones and exits, before its sandbox goes.
+        # Both waits share one window from the first SIGTERM, which a retry continues.
         if await_seal:
-            self._await_guest_seal(attempt)
+            signaled = time.monotonic() - self._since_cancel_signal(attempt)
+            window_ends = signaled + _GUEST_SHUTDOWN_WINDOW_SECONDS
+            self._await_guest_seal(
+                attempt, deadline=min(window_ends, signaled + _cancel_seal_seconds())
+            )
+            self._await_guest_exit(attempt, sandbox, window_ends)
         deleted = self._delete_and_record(
             attempt,
             # Re-run after sandbox termination to close the create/delete race. Do
@@ -8016,9 +8038,89 @@ class HostedHarnessGateway:
             fields.append("terminal_failure")
         attempt.save(update_fields=fields)
 
-    def _await_guest_seal(self, attempt: HostedHarnessAttempt) -> None:
+    def _since_cancel_signal(self, attempt: HostedHarnessAttempt) -> float:
+        """Seconds since a stop first signaled this attempt's guest: 0 for the first
+        signal, which is kept, and for any signal when the cache cannot keep it (a
+        retry then gets a whole window again). Never raises."""
+        key = f"hosted-cancel-signaled:{attempt.id}"
+        now = _wall_clock()
+        try:
+            if cache.add(key, now, timeout=3600):
+                return 0.0
+            first = cache.get(key)
+        except Exception:  # noqa: BLE001 - any cache backend's failure; the stop still gets its window
+            logger.warning(
+                "hosted_cancel_signal_time_unavailable attempt=%s", attempt.id
+            )
+            return 0.0
+        try:
+            since = now - float(first)
+        except (TypeError, ValueError):
+            return 0.0
+        return min(max(0.0, since), float(_GUEST_SHUTDOWN_WINDOW_SECONDS))
+
+    def _await_guest_exit(
+        self, attempt: HostedHarnessAttempt, sandbox: Any, deadline: float
+    ) -> None:
+        """Wait until the guest's entrypoint command has exited, or until ``deadline``
+        (time.monotonic()). Never raises.
+
+        No call in flight, a receipt, the canceled event or the "canceled" stage the
+        stop writes itself proves nothing here: the guest deletes its provider clones
+        apart from its calls, and may still be deleting them after its terminal event
+        (also after a completed one), until it exits."""
+        command_id = ""
+
+        def poll_timeout() -> int:
+            # Each provider call gets at most what is left of the window.
+            left = deadline - time.monotonic()
+            return max(1, min(_PROVIDER_POLL_TIMEOUT_SECONDS, int(left)))
+
+        try:
+            while time.monotonic() < deadline:
+                if not command_id:
+                    try:
+                        command_id = (
+                            sandbox.fs.download_file(
+                                _ENTRYPOINT_COMMAND_ID_FILE, poll_timeout()
+                            )
+                            .decode()
+                            .strip()
+                        )
+                    except SandboxNotFoundError:
+                        raise
+                    except Exception:  # noqa: BLE001 - not known yet: asked again on the next poll
+                        command_id = ""
+                    if (
+                        not command_id
+                        and time.monotonic() < deadline
+                        and _sandbox_has_file(
+                            sandbox, _ENTRYPOINT_COMMAND_ID_FILE, poll_timeout()
+                        )
+                        is False
+                    ):
+                        return  # The guest was never started: nothing to wait for.
+                if (
+                    command_id
+                    and time.monotonic() < deadline
+                    and _command_ended(sandbox, command_id, poll_timeout())
+                ):
+                    return
+                left = deadline - time.monotonic()
+                if left > 0:
+                    time.sleep(min(_CANCEL_SEAL_POLL_SECONDS, left))
+            logger.warning("hosted_cancel_guest_exit_timeout attempt=%s", attempt.id)
+        except SandboxNotFoundError:
+            return  # The sandbox, or the guest's command in it, is already gone.
+        except Exception:
+            logger.exception("hosted cancel exit wait failed attempt=%s", attempt.id)
+
+    def _await_guest_seal(
+        self, attempt: HostedHarnessAttempt, *, deadline: float | None = None
+    ) -> None:
         """Wait, bounded, until every call of this job still in flight has its receipt or the attempt's terminal
-        event arrived. Never raises; a retried cancel never waits twice.
+        event arrived, or until ``deadline`` (time.monotonic(); by default the seal's
+        configured seconds from now). Never raises.
 
         A guest that completed is waited on until every result it sent is in, its
         offline spool replayed first in the same window."""
@@ -8048,17 +8150,8 @@ class HostedHarnessGateway:
         try:
             if not (results_missing() if completed else in_flight()):
                 return
-            key = f"hosted-cancel-seal:{attempt.id}"
-            try:
-                if cache.get(key):
-                    return
-                cache.set(key, True, timeout=3600)
-            except Exception:  # noqa: BLE001 - any cache backend's failure; the seal still gets its wait
-                # Without the cache a retry may wait again.
-                logger.warning(
-                    "hosted_cancel_seal_cache_unavailable attempt=%s", attempt.id
-                )
-            deadline = time.monotonic() + _cancel_seal_seconds()
+            if deadline is None:
+                deadline = time.monotonic() + _cancel_seal_seconds()
             if completed:
                 self._recover_spool_on_stop(attempt, deadline)
             while time.monotonic() < deadline:
