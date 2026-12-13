@@ -63,7 +63,9 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentMessageResponseSerializer,
     ExperimentNameSuggestionResponseSerializer,
     ExperimentNameValidationResponseSerializer,
+    ExperimentRerunStartResponseSerializer,
     ExperimentRowDiffResponseSerializer,
+    ExperimentRunStartResponseSerializer,
     ExperimentStatsResponseSerializer,
     ExperimentStopResponseSerializer,
     ExperimentStringResultResponseSerializer,
@@ -542,7 +544,7 @@ class ExperimentsTableView(APIView):
     @validated_request(
         request_serializer=ExperimentsTableSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -571,15 +573,18 @@ class ExperimentsTableView(APIView):
                 experiment.user_eval_template_ids.set(eval_metrics)
 
             # Start Temporal workflow immediately (don't wait for periodic task)
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_workflow
 
-                workflow_id = start_experiment_workflow(
+                started_id = start_experiment_workflow(
                     experiment_id=str(experiment.id),
                     max_concurrent_rows=10,
                 )
+                if isinstance(started_id, str) and started_id:
+                    workflow_id = started_id
                 logger.info(
-                    f"Started Temporal workflow {workflow_id} for new experiment {experiment.id}"
+                    f"Started Temporal workflow {started_id} for new experiment {experiment.id}"
                 )
             except Exception as e:
                 logger.warning(
@@ -587,7 +592,14 @@ class ExperimentsTableView(APIView):
                     "Will be picked up by periodic task."
                 )
 
-            return self._gm.success_response("Experiment created successfully.")
+            return self._gm.success_response(
+                {
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id or str(experiment.id),
+                    "status": experiment.status,
+                    "message": f"Experiment created successfully. experiment_id={experiment.id}",
+                }
+            )
         except Exception as e:
             logger.exception(f"Error in creating experiment: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_EXP"))
@@ -3740,7 +3752,7 @@ class ExperimentRerunView(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -3776,14 +3788,18 @@ class ExperimentRerunView(APIView):
                     status=StatusType.QUEUED.value
                 )
 
-                workflow_ids = []
+                run_ids: list[str] = []
                 for experiment_id in experiment_ids:
                     try:
                         workflow_id = start_experiment_workflow(
                             experiment_id=str(experiment_id),
                             max_concurrent_rows=max_concurrent_rows,
                         )
-                        workflow_ids.append(workflow_id)
+                        run_ids.append(
+                            workflow_id
+                            if isinstance(workflow_id, str) and workflow_id
+                            else str(experiment_id)
+                        )
                         logger.info(
                             f"Started Temporal workflow {workflow_id} for experiment {experiment_id}"
                         )
@@ -3799,9 +3815,17 @@ class ExperimentRerunView(APIView):
                             status=StatusType.RUNNING.value
                         )
                         process_experiments.apply_async(args=([str(experiment_id)],))
+                        run_ids.append(str(experiment_id))
 
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": run_ids[0] if run_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": run_ids,
+                        "status": StatusType.QUEUED.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
             else:
                 # Use Celery (legacy)
@@ -3810,7 +3834,14 @@ class ExperimentRerunView(APIView):
                 )
                 process_experiments.apply_async(args=(experiment_ids,))
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": experiment_ids[0] if experiment_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": list(experiment_ids),
+                        "status": StatusType.RUNNING.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
 
         except Exception as e:
@@ -4010,7 +4041,7 @@ class ExperimentsTableV2View(APIView):
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4304,16 +4335,19 @@ class ExperimentsTableV2View(APIView):
             _build_and_save_v2_column_order(experiment, snapshot_dataset)
 
             # Start V2 Temporal workflow
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_v2_workflow
 
-                workflow_id = start_experiment_v2_workflow(
+                started_id = start_experiment_v2_workflow(
                     experiment_id=str(experiment.id),
                     max_concurrent_rows=10,
                 )
+                if isinstance(started_id, str) and started_id:
+                    workflow_id = started_id
                 logger.info(
                     "Started V2 Temporal workflow for experiment",
-                    workflow_id=workflow_id,
+                    workflow_id=started_id,
                     experiment_id=str(experiment.id),
                 )
             except Exception as e:
@@ -4323,12 +4357,13 @@ class ExperimentsTableV2View(APIView):
                     error=str(e),
                 )
 
-            # Carry the id in the message: the response contract is
-            # {status, result: str}, and without the id a caller that just
-            # created an experiment has no handle to poll it with. Keeping it
-            # inside `result` avoids changing the published response shape.
             return self._gm.success_response(
-                f"Experiment created successfully. experiment_id={experiment.id}"
+                {
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id or str(experiment.id),
+                    "status": experiment.status,
+                    "message": f"Experiment created successfully. experiment_id={experiment.id}",
+                }
             )
 
         except ValueError as e:
@@ -5783,7 +5818,7 @@ class ExperimentRerunV2View(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -5814,19 +5849,39 @@ class ExperimentRerunV2View(APIView):
 
             from tfc.temporal.experiments import start_experiment_v2_workflow
 
+            run_ids_by_exp: dict[str, str] = {}
             for experiment in experiments:
+                exp_id_str = str(experiment.id)
                 try:
-                    start_experiment_v2_workflow(
-                        experiment_id=str(experiment.id),
+                    started_id = start_experiment_v2_workflow(
+                        experiment_id=exp_id_str,
                         max_concurrent_rows=max_concurrent_rows,
+                    )
+                    run_ids_by_exp[exp_id_str] = (
+                        started_id
+                        if isinstance(started_id, str) and started_id
+                        else exp_id_str
                     )
                     logger.info(f"Started V2 workflow for experiment {experiment.id}")
                 except Exception as e:
+                    run_ids_by_exp[exp_id_str] = exp_id_str
                     logger.exception(
                         f"Failed V2 workflow for experiment {experiment.id}: {e}"
                     )
 
-            return self._gm.success_response("Re-Run has started for the experiments.")
+            ordered_run_ids = [
+                run_ids_by_exp.get(exp_id, exp_id) for exp_id in experiment_ids
+            ]
+            return self._gm.success_response(
+                {
+                    "experiment_id": experiment_ids[0] if experiment_ids else None,
+                    "run_id": ordered_run_ids[0] if ordered_run_ids else None,
+                    "experiment_ids": experiment_ids,
+                    "run_ids": ordered_run_ids,
+                    "status": StatusType.QUEUED.value,
+                    "message": "Re-Run has started for the experiments.",
+                }
+            )
 
         except Exception as e:
             logger.exception(f"Error in re-run experiment: {str(e)}")

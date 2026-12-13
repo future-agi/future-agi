@@ -88,6 +88,10 @@ class DatasetOptimizationCreateSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False,
         default=list,
+        help_text=(
+            "Dataset UserEvalMetric UUIDs to optimize against "
+            "(metric IDs on the dataset, not EvalTemplate IDs)."
+        ),
     )
 
     class Meta:
