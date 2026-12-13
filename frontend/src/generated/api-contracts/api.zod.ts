@@ -110504,6 +110504,8 @@ export const SimulateCallExecutionsChatSendMessageCreateParams = zod.object({
 
 export const simulateCallExecutionsChatSendMessageCreateBodyInitiateChatDefault =
   false;
+export const simulateCallExecutionsChatSendMessageCreateBodyFinalTurnDefault =
+  false;
 
 export const SimulateCallExecutionsChatSendMessageCreateBody = zod.object({
   messages: zod
@@ -110535,6 +110537,9 @@ export const SimulateCallExecutionsChatSendMessageCreateBody = zod.object({
     .default(
       simulateCallExecutionsChatSendMessageCreateBodyInitiateChatDefault,
     ),
+  final_turn: zod
+    .boolean()
+    .default(simulateCallExecutionsChatSendMessageCreateBodyFinalTurnDefault),
 });
 
 export const simulateCallExecutionsChatSendMessageCreateResponseStatusDefault =

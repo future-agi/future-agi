@@ -6478,6 +6478,8 @@ def test_a_stop_after_the_guest_completed_waits_bounded_for_its_results(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     # The offline spool holds nothing more: only live delivery can land the result.
     monkeypatch.setattr(
         gateway, "_recover_offline_delivery", lambda _attempt, **_kwargs: False
@@ -6527,6 +6529,8 @@ def test_a_stop_after_the_guest_completed_replays_its_offline_spool_first(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     order = []
 
     def recover(stopped, *, within=None):
@@ -6816,6 +6820,8 @@ def test_a_spool_replay_cut_by_its_window_cancels_only_with_a_result_missing(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     gateway.client.sandbox.fs.download_file_stream = lambda path, timeout=None: iter(
         [archive]
     )
@@ -6892,6 +6898,8 @@ def test_a_spool_recovery_that_raises_on_a_stop_still_cancels_the_run(
 
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     sandbox = gateway.client.sandbox
     get, exec_ = gateway.client.get, sandbox.process.exec
 
