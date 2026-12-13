@@ -4,7 +4,12 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import DialogContent from "@mui/material/DialogContent";
+import Alert from "@mui/material/Alert";
 import DialogTitle from "@mui/material/DialogTitle";
+import FormControl from "@mui/material/FormControl";
+import InputLabel from "@mui/material/InputLabel";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
@@ -16,6 +21,12 @@ import Iconify from "src/components/iconify";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { API_KEY_ENV } from "../../models/snippets";
 import { PLACEHOLDER_BASE_URL } from "../../utils/snippetBaseUrl";
+import {
+  listVirtualServerOptions,
+  resolveEffectiveMcpEndpoint,
+} from "./universalMcpExposure";
+
+export { listVirtualServerOptions, resolveEffectiveMcpEndpoint };
 
 const PLACEHOLDER_MCP_ORIGIN = PLACEHOLDER_BASE_URL.replace(/\/v1\/?$/, "");
 
@@ -28,7 +39,11 @@ const CLIENT_TABS = [
   { id: "sdk", label: "Python / TS SDK" },
 ];
 
-export function buildUniversalMcpUrl(baseUrl) {
+export function buildUniversalMcpUrl(
+  baseUrl,
+  _visibility,
+  virtualServerSlug = "",
+) {
   const raw =
     typeof baseUrl === "string"
       ? baseUrl
@@ -38,7 +53,12 @@ export function buildUniversalMcpUrl(baseUrl) {
   const clean = (raw.trim() || PLACEHOLDER_MCP_ORIGIN)
     .replace(/\/+$/, "")
     .replace(/\/v1$/i, "")
-    .replace(/\/mcp(?:\/universal)?$/i, "");
+    .replace(/\/mcp(?:\/v\/[^/]+|\/universal)?$/i, "");
+  const slug =
+    typeof virtualServerSlug === "string" ? virtualServerSlug.trim() : "";
+  if (slug) {
+    return `${clean}/mcp/v/${encodeURIComponent(slug)}`;
+  }
   return `${clean}/mcp`;
 }
 
@@ -176,31 +196,97 @@ export default function UniversalMcpModal({
   workspaceCount = 0,
   personalTools = 0,
   workspaceTools = 0,
+  mcpConfig = null,
+  gatewayKeys = [],
+  connectedApps = [],
+  virtualServersEnabled = true,
+  onCreateVirtualServer = null,
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const [authMode, setAuthMode] = useState("token");
   const [visibility, setVisibility] = useState("all");
   const [clientTab, setClientTab] = useState("claude-code");
+  const [selectedKeyId, setSelectedKeyId] = useState("");
+  const [selectedVirtualSlug, setSelectedVirtualSlug] = useState("");
   const [copiedKey, setCopiedKey] = useState(null);
 
+  const hasGatewayConfig = Boolean(mcpConfig && typeof mcpConfig === "object");
+
+  const resolvedEndpoint = useMemo(() => {
+    if (!hasGatewayConfig) return null;
+    return resolveEffectiveMcpEndpoint({
+      mcpConfig,
+      selectedKeyId,
+      selectedVirtualSlug,
+      connectedApps,
+    });
+  }, [
+    hasGatewayConfig,
+    mcpConfig,
+    selectedKeyId,
+    selectedVirtualSlug,
+    connectedApps,
+  ]);
+
+  const activeVirtualSlug =
+    resolvedEndpoint?.mode === "virtual_endpoint"
+      ? resolvedEndpoint.virtualServer?.slug || ""
+      : "";
+
   const mcpUrl = useMemo(
-    () => buildUniversalMcpUrl(baseUrl, visibility),
-    [baseUrl, visibility],
+    () => buildUniversalMcpUrl(baseUrl, visibility, activeVirtualSlug),
+    [baseUrl, visibility, activeVirtualSlug],
   );
 
-  const exposedTools =
+  const inventoryTools =
     visibility === "workspace"
       ? workspaceTools
       : personalTools + workspaceTools;
 
+  const inventorySummary = useMemo(() => {
+    const toolsText = `${inventoryTools.toLocaleString()} ${inventoryTools === 1 ? "tool" : "tools"}`;
+    if (visibility === "workspace") {
+      return `Connected inventory: ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
+    }
+    return `Connected inventory: ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
+  }, [visibility, personalCount, workspaceCount, inventoryTools]);
+
+  const exposedTools = hasGatewayConfig
+    ? resolvedEndpoint?.effectiveTools ?? 0
+    : inventoryTools;
+
   const exposureSummary = useMemo(() => {
     const toolsText = `${exposedTools.toLocaleString()} ${exposedTools === 1 ? "tool" : "tools"}`;
-    if (visibility === "workspace") {
-      return `Exposes ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
+    if (!hasGatewayConfig) {
+      if (visibility === "workspace") {
+        return `Exposes ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
+      }
+      return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
     }
-    return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
-  }, [visibility, personalCount, workspaceCount, exposedTools]);
+    const mode = resolvedEndpoint?.mode;
+    const vs = resolvedEndpoint?.virtualServer;
+    if (mode === "virtual_endpoint" && vs) {
+      return `Exposes ${toolsText} at /mcp/v/${vs.slug}`;
+    }
+    if (mode === "key_bound" && vs) {
+      return `Exposes ${toolsText} at /mcp via ${vs.slug} (key-bound)`;
+    }
+    if (mode === "org_default" && vs) {
+      return `Exposes ${toolsText} at /mcp via ${vs.slug} (org default)`;
+    }
+    if (exposedTools === 0) {
+      return "Exposes 0 tools at /mcp";
+    }
+    return `Exposes ${toolsText} at /mcp`;
+  }, [
+    hasGatewayConfig,
+    resolvedEndpoint,
+    visibility,
+    personalCount,
+    workspaceCount,
+    exposedTools,
+  ]);
 
   const snippet = useMemo(
     () =>
@@ -346,13 +432,47 @@ export default function UniversalMcpModal({
                   width: 7,
                   height: 7,
                   borderRadius: "50%",
-                  bgcolor: "success.main",
+                  bgcolor:
+                    hasGatewayConfig && exposedTools === 0
+                      ? "warning.main"
+                      : "success.main",
                   flexShrink: 0,
                 }}
               />
               <span>{exposureSummary}</span>
             </Box>
           </Box>
+
+          {hasGatewayConfig && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 1,
+              }}
+            >
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="universal-mcp-inventory-pill"
+              >
+                {inventorySummary}
+              </Typography>
+              {activeVirtualSlug && (
+                <Button
+                  size="small"
+                  variant="text"
+                  data-testid="universal-mcp-reset-endpoint-btn"
+                  onClick={() => setSelectedVirtualSlug("")}
+                  sx={{ py: 0, minHeight: 24 }}
+                >
+                  Use unified /mcp instead
+                </Button>
+              )}
+            </Box>
+          )}
 
           <Box
             sx={{
@@ -406,6 +526,135 @@ export default function UniversalMcpModal({
               {copiedKey === "url" ? "Copied" : "Copy URL"}
             </Button>
           </Box>
+
+          {hasGatewayConfig && (
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: {
+                  xs: "1fr",
+                  sm:
+                    (resolvedEndpoint?.virtualServerOptions?.length || 0) > 0
+                      ? "1fr 1fr"
+                      : "1fr",
+                },
+                gap: 1.25,
+                mt: 0.5,
+              }}
+            >
+              <FormControl size="small" fullWidth>
+                <InputLabel id="universal-mcp-key-label">
+                  Gateway key (for /mcp resolution)
+                </InputLabel>
+                <Select
+                  labelId="universal-mcp-key-label"
+                  label="Gateway key (for /mcp resolution)"
+                  value={selectedKeyId}
+                  onChange={(event) => {
+                    setSelectedKeyId(event.target.value);
+                    setSelectedVirtualSlug("");
+                  }}
+                  inputProps={{ "data-testid": "universal-mcp-key-select" }}
+                >
+                  <MenuItem value="">
+                    Unbound gateway key (no virtual-server binding)
+                  </MenuItem>
+                  {(gatewayKeys || [])
+                    .filter((item) => item && item.status !== "revoked")
+                    .map((item) => {
+                      const keyId = item.gatewayKeyId || item.id;
+                      if (!keyId) return null;
+                      const label = item.name
+                        ? `${item.name}${item.keyPrefix ? ` (${item.keyPrefix})` : ""}`
+                        : item.keyPrefix || keyId;
+                      return (
+                        <MenuItem key={keyId} value={keyId}>
+                          {label}
+                        </MenuItem>
+                      );
+                    })}
+                </Select>
+              </FormControl>
+
+              {(resolvedEndpoint?.virtualServerOptions?.length || 0) > 0 && (
+                <FormControl size="small" fullWidth>
+                  <InputLabel id="universal-mcp-vs-label">
+                    Named endpoint (/mcp/v/&lt;slug&gt;)
+                  </InputLabel>
+                  <Select
+                    labelId="universal-mcp-vs-label"
+                    label="Named endpoint (/mcp/v/<slug>)"
+                    value={selectedVirtualSlug}
+                    onChange={(event) =>
+                      setSelectedVirtualSlug(event.target.value)
+                    }
+                    inputProps={{
+                      "data-testid": "universal-mcp-virtual-server-select",
+                    }}
+                  >
+                    <MenuItem value="">Unified /mcp (key or org default)</MenuItem>
+                    {resolvedEndpoint.virtualServerOptions.map((vs) => (
+                      <MenuItem key={vs.slug} value={vs.slug}>
+                        {`${vs.title} (/mcp/v/${vs.slug} · ${vs.toolCount} ${vs.toolCount === 1 ? "tool" : "tools"})`}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+            </Box>
+          )}
+
+          {hasGatewayConfig && exposedTools === 0 && (
+            <Alert
+              severity="warning"
+              data-testid="universal-mcp-zero-exposure-notice"
+              sx={{ mt: 0.5 }}
+            >
+              <Typography typography="s2" fontWeight={600} sx={{ mb: 0.5 }}>
+                This /mcp endpoint currently exposes 0 tools for this key.
+              </Typography>
+              <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
+                Catalog connectors are not served on the default /mcp
+                compatibility view unless the key is bound to a virtual server
+                or an organization default virtual server is set. To keep key
+                access explicit, pick a named /mcp/v/&lt;slug&gt; endpoint below
+                or create a virtual server.
+              </Typography>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 0.75,
+                }}
+              >
+                {virtualServersEnabled &&
+                  (resolvedEndpoint?.virtualServerOptions || []).map((vs) => (
+                    <Button
+                      key={vs.slug}
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      data-testid={`universal-mcp-pick-vs-${vs.slug}`}
+                      onClick={() => setSelectedVirtualSlug(vs.slug)}
+                    >
+                      {`Use /mcp/v/${vs.slug} (${vs.toolCount} ${vs.toolCount === 1 ? "tool" : "tools"})`}
+                    </Button>
+                  ))}
+                {virtualServersEnabled &&
+                  typeof onCreateVirtualServer === "function" && (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      data-testid="universal-mcp-create-vs-btn"
+                      onClick={onCreateVirtualServer}
+                    >
+                      Create virtual server
+                    </Button>
+                  )}
+              </Box>
+            </Alert>
+          )}
         </Box>
 
         {/* 2. Auth Mode Switch */}
@@ -688,4 +937,12 @@ UniversalMcpModal.propTypes = {
   workspaceCount: PropTypes.number,
   personalTools: PropTypes.number,
   workspaceTools: PropTypes.number,
+  mcpConfig: PropTypes.shape({
+    servers: PropTypes.object,
+    virtual_servers: PropTypes.object,
+  }),
+  gatewayKeys: PropTypes.arrayOf(PropTypes.object),
+  connectedApps: PropTypes.arrayOf(PropTypes.object),
+  virtualServersEnabled: PropTypes.bool,
+  onCreateVirtualServer: PropTypes.func,
 };

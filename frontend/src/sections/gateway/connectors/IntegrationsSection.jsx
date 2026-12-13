@@ -51,6 +51,7 @@ import {
 import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
+import { useApiKeys } from "../keys/hooks/useApiKeys";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import {
@@ -509,6 +510,14 @@ export default function IntegrationsSection() {
     deploymentModeConfirmed,
   });
   const statusRead = useMCPStatus(gatewayId);
+  const universalMcpConfigQuery = useGatewayConfig(gatewayId, {
+    enabled: Boolean(gatewayId) && universalMcpOpen,
+    meta: { errorHandled: true },
+  });
+  const universalMcpKeysQuery = useApiKeys(gatewayId, {
+    enabled: Boolean(gatewayId) && universalMcpOpen,
+    meta: { errorHandled: true },
+  });
   const {
     data: mcpStatus,
     isPending: statusPending,
@@ -1058,10 +1067,18 @@ export default function IntegrationsSection() {
     let workspaceCount = 0;
     let personalTools = 0;
     let workspaceTools = 0;
+    const connectedApps = [];
     for (const app of apps) {
       if (!isAppConnected(app, readinessByApp)) continue;
       const appScope = resolveConnectionScope(app);
       const count = appToolCount(app) || 12;
+      connectedApps.push({
+        id: app.id,
+        name: app.name,
+        serverIds: (app.servers || []).map((srv) => srv?.id).filter(Boolean),
+        toolCount: count,
+        scope: appScope,
+      });
       if (appScope === CONNECTION_SCOPES.PERSONAL) {
         personalCount += 1;
         personalTools += count;
@@ -1076,6 +1093,7 @@ export default function IntegrationsSection() {
       workspaceCount,
       personalTools,
       workspaceTools,
+      connectedApps,
     };
   }, [apps, readinessByApp]);
   const visible = useMemo(() => {
@@ -2122,6 +2140,16 @@ export default function IntegrationsSection() {
         workspaceCount={connectedSummary.workspaceCount}
         personalTools={connectedSummary.personalTools}
         workspaceTools={connectedSummary.workspaceTools}
+        mcpConfig={universalMcpConfigQuery.data?.mcp || null}
+        gatewayKeys={universalMcpKeysQuery.data || []}
+        connectedApps={connectedSummary.connectedApps}
+        virtualServersEnabled={
+          !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
+        }
+        onCreateVirtualServer={() => {
+          setUniversalMcpOpen(false);
+          setRouterOpen(true);
+        }}
       />
     </GatewayPageFrame>
   );
