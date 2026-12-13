@@ -123,6 +123,15 @@ architectures = ["amd64", "arm64"]
 size = "counted in `code-executor`"
 
 # Every org.opencontainers.image.* label the Dockerfiles set.
+[[image]]
+name = "futureagi/omega-gateway"
+runs = "Optional Omega gateway proxy for Console, Deployments and Sandboxes"
+setups = "Standalone (`COMPOSE_PROFILES=omega`), Distributed (`COMPOSE_PROFILES=omega`), Helm (`omega.enabled=true`)"
+ports = "8088 API (`/omega/api`), 8089 Console"
+user = "`node` (1000)"
+health_check = "`GET /healthz` on :8088"
+architectures = ["amd64", "arm64"]
+
 [[label]]
 name = "org.opencontainers.image.title"
 value = "e.g. `Future AGI backend`"

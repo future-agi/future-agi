@@ -9,7 +9,10 @@
     "Before the patches (v1.41, amd64, measured): future-agi 770.5, frontend 89.0, serving 3613 (arm64 650), code-executor 331 (arm64 319), fi-collector 22.6, agentcc-gateway 7.2; postgres:16 160.3, clickhouse-server:25.3-alpine 175.3.",
     "enforce=false: measured and reported, never fails."
   ],
-  "arches": ["amd64", "arm64"],
+  "arches": [
+    "amd64",
+    "arm64"
+  ],
   "images": [
     {
       "image": "futureagi/future-agi",
@@ -66,7 +69,9 @@
     {
       "image": "futureagi/serving",
       "tag_suffix": "-gpu",
-      "arches": ["amd64"],
+      "arches": [
+        "amd64"
+      ],
       "budget_mb": 3800,
       "projected_mb": 3340
     },
@@ -77,16 +82,28 @@
     },
     {
       "image": "futureagi/future-agi-simulation-runner",
-      "arches": ["amd64"],
+      "arches": [
+        "amd64"
+      ],
       "budget_mb": 1525,
       "projected_mb": 1325,
       "enforce": false,
       "note": "FROM the default futureagi/future-agi variant plus a ~443 MB SDK venv (v1.42.0: 1324.5 = 881.8 + 442.7). Checked by build-image-multiarch.yml before its tags move, but reported only until a release measures it."
+    },
+    {
+      "image": "futureagi/omega-gateway",
+      "budget_mb": 75,
+      "projected_mb": 55,
+      "enforce": false,
+      "note": "Optional --profile omega Node 22 Alpine proxy image for Omega Console, Deployments and Sandboxes; reported until a release measures it."
     }
   ],
   "standalone_install": {
     "app": "futureagi/standalone",
-    "with": ["postgres:16", "clickhouse/clickhouse-server:25.3-alpine"],
+    "with": [
+      "postgres:16",
+      "clickhouse/clickhouse-server:25.3-alpine"
+    ],
     "budget_mb": 954,
     "projected_mb": 909,
     "measured_mb": 927.4,
