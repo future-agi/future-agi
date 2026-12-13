@@ -315,19 +315,9 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	// Copy metadata (exclude internal keys).
-	if len(rc.Metadata) > 0 {
-		rec.Metadata = make(map[string]string, len(rc.Metadata))
-		for k, v := range rc.Metadata {
-			if k == "authorization" {
-				continue // Never log auth header value.
-			}
-			rec.Metadata[k] = v
-		}
-		if len(rec.Metadata) == 0 {
-			rec.Metadata = nil
-		}
-	}
+	// Copy metadata without credentials: the caller's gateway key is held
+	// under "authorization", and caller and key metadata are free-form.
+	rec.Metadata = models.ExportMetadata(rc.Metadata)
 	// An answer an output check withheld: the provider answered and the
 	// request was priced, but the client got the check's refusal. The mark
 	// is set on the record's own copy (rc is read-only here) and tells it
@@ -470,7 +460,7 @@ func redactMessage(m models.Message, r *privacy.Redactor, mode string) models.Me
 func sanitizeHeaders(h map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(h))
 	for k, v := range h {
-		if credentials.IsHeader(k) || strings.EqualFold(k, models.ProviderKeyHeader) {
+		if credentials.IsHeader(k) || strings.EqualFold(k, models.ProviderKeyHeader) || models.IsCredentialMetadataKey(k) {
 			out[k] = []string{"***"}
 		} else {
 			out[k] = v

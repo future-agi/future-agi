@@ -90,6 +90,7 @@ class EvalConfig:
     # The caller's ai_tools.base.ToolContext. MCP tools are run only as this
     # caller may run them.
     caller_context: Any = None
+    user: Any = None  # accounts.models.User
 
 
 class InputResolver:
@@ -1128,6 +1129,74 @@ class EvalOrchestrator:
         )
         return {"fewshots": fewshots, "count": count}
 
+    def _resolve_mcp_caller(self) -> tuple[Any, Any, Any, bool]:
+        """Return ``(tool_ctx, caller, workspace, has_user_field)`` for MCP calls.
+
+        ``caller_context`` wins when present. When absent, an ``EvalConfig``
+        with an explicit ``user`` field uses that field without falling back to
+        ambient request state; legacy/minimal callers without a ``user`` field
+        fall back to ``current_tool_context()``.
+        """
+        from ee.falcon_ai.tool_scope import current_tool_context
+
+        has_user_field = hasattr(self.eval_config, "user")
+        tool_ctx = getattr(self.eval_config, "caller_context", None)
+        if tool_ctx is not None:
+            return (
+                tool_ctx,
+                getattr(tool_ctx, "user", None),
+                getattr(tool_ctx, "workspace", None),
+                has_user_field,
+            )
+        if has_user_field:
+            return (
+                None,
+                self.eval_config.user,
+                getattr(self.eval_config, "workspace", None),
+                True,
+            )
+        tool_ctx = current_tool_context()
+        return (
+            tool_ctx,
+            getattr(tool_ctx, "user", None),
+            getattr(tool_ctx, "workspace", None),
+            False,
+        )
+
+    def _check_mcp_attempt(
+        self,
+        connector_id: Any,
+        organization_id: Any,
+        tool_name: str,
+        expected_target: tuple[str, str],
+    ) -> None:
+        """Recheck connector settings, target, and caller access/role before an
+        outbound MCP request; raises ``AttemptRefused`` when unavailable."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+        from ee.falcon_ai.mcp_tools import check_connector_tool_attempt
+        from ee.falcon_ai.tool_scope import caller_may_run_tool, connector_for_execution
+
+        tool_ctx, caller, workspace, has_user_field = self._resolve_mcp_caller()
+        refusal_message = (
+            f"Tool '{tool_name}' is no longer available"
+            if has_user_field
+            else "Connector is not available in this workspace."
+        )
+        error = check_connector_tool_attempt(
+            connector_id=connector_id,
+            tool_name=tool_name,
+            caller=caller,
+            workspace=workspace,
+            organization_id=organization_id,
+            expected_target=expected_target,
+        )
+        if error:
+            raise AttemptRefused(refusal_message)
+        if tool_ctx is not None:
+            live = connector_for_execution(connector_id, tool_name, tool_ctx)
+            if live is None or not caller_may_run_tool(live, tool_name, tool_ctx):
+                raise AttemptRefused(refusal_message)
+
     def _tool_call_mcp(self, tool_name: str, params: dict) -> dict:
         """Invoke an external MCP tool via Falcon AI connectors."""
         # Verify tool is in the available resources
@@ -1147,76 +1216,123 @@ class EvalOrchestrator:
             and t.get("name") == tool_name
             and t.get("connector_id")
         }
-        unavailable = {"error": "Connector is not available in this workspace."}
+        has_user_field = hasattr(self.eval_config, "user")
+        unavailable: dict[str, Any] = (
+            {
+                "tool_name": tool_name,
+                "result": {
+                    "content": f"Tool '{tool_name}' is no longer available",
+                    "is_error": True,
+                },
+            }
+            if has_user_field
+            else {"error": "Connector is not available in this workspace."}
+        )
 
         try:
-            from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.mcp_tools import (
+                _caller_has_connector_access,
+                _enabled_tool_schemas,
+            )
+            from ee.falcon_ai.models import MCPConnector
             from ee.falcon_ai.tool_scope import (
                 accessible_connectors,
                 caller_may_run_tool,
                 connector_for_execution,
-                current_tool_context,
             )
 
-            # Act as the caller the evaluation runs for. The caller bound to
-            # the current request is used only when the config carries none.
-            tool_ctx = getattr(self.eval_config, "caller_context", None)
-            if tool_ctx is None:
-                tool_ctx = current_tool_context()
+            tool_ctx, caller, workspace, _ = self._resolve_mcp_caller()
             org_id = self._resolve_organization_id()
-            organization = getattr(tool_ctx, "organization", None)
-            if (
-                getattr(tool_ctx, "user", None) is None
-                or getattr(tool_ctx, "workspace", None) is None
-                or organization is None
-                or org_id is None
-                or str(org_id) != str(organization.pk)
-            ):
-                return unavailable
+            connector: Any = None
 
-            # Only connectors usable from the caller's own workspace, and only
-            # those the listing gave for this tool.
-            connector = None
-            for c in accessible_connectors(tool_ctx):
-                if listed_ids and str(c.pk) not in listed_ids:
-                    continue
-                discovered = c.discovered_tools or []
-                enabled = c.enabled_tool_names or []
-                for tool_schema in discovered:
-                    name = tool_schema.get("name", "")
-                    if name == tool_name:
-                        if not enabled or name in enabled:
-                            connector = c
-                            break
-                if connector:
-                    break
+            if tool_ctx is not None:
+                organization = getattr(tool_ctx, "organization", None)
+                if (
+                    caller is None
+                    or workspace is None
+                    or organization is None
+                    or org_id is None
+                    or str(org_id) != str(organization.pk)
+                ):
+                    return unavailable
 
-            if not connector:
-                return {"error": "Connector is not available in this workspace."}
+                # Only connectors usable from the caller's own workspace, and only
+                # those the listing gave for this tool.
+                for c in accessible_connectors(tool_ctx):
+                    if listed_ids and str(c.pk) not in listed_ids:
+                        continue
+                    if any(
+                        schema.get("name") == tool_name
+                        for schema in _enabled_tool_schemas(c)
+                    ):
+                        connector = c
+                        break
 
-            # Re-read the connector, then require the caller's current role to
-            # allow this tool: write tools need write access to the workspace.
-            connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
-            if connector is None or not caller_may_run_tool(
-                connector, tool_name, tool_ctx
-            ):
-                return unavailable
-            connector_id = connector.pk
+                if connector is None:
+                    return unavailable
 
-            def _check_before_send() -> None:
-                live = connector_for_execution(connector_id, tool_name, tool_ctx)
-                if live is None or not caller_may_run_tool(live, tool_name, tool_ctx):
-                    raise AttemptRefused(unavailable["error"])
+                # Re-read the connector, then require the caller's current role to
+                # allow this tool: write tools need write access to the workspace.
+                connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
+                if connector is None or not caller_may_run_tool(
+                    connector, tool_name, tool_ctx
+                ):
+                    return unavailable
+            else:
+                if not org_id or getattr(caller, "pk", None) is None:
+                    return unavailable
+
+                connectors = MCPConnector.objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    is_verified=True,
+                ).select_related("organization")
+                if workspace is not None:
+                    from model_hub.utils.workspace_scope import workspace_filter
+
+                    connectors = connectors.filter(
+                        workspace_filter(workspace, field_name="workspace")
+                    )
+
+                for candidate in connectors:
+                    if listed_ids and str(candidate.pk) not in listed_ids:
+                        continue
+                    has_tool = any(
+                        schema.get("name") == tool_name
+                        for schema in _enabled_tool_schemas(candidate)
+                    )
+                    if not has_tool:
+                        continue
+                    if _caller_has_connector_access(candidate, caller, workspace):
+                        connector = candidate
+                        break
+
+                if connector is None:
+                    return unavailable
+
+            connector_id = connector.id
+            connector_org_id = connector.organization_id
+            expected_target = (connector.server_url, connector.transport)
+            sent = False
+
+            def before_send() -> None:
+                nonlocal sent
+                self._check_mcp_attempt(
+                    connector_id,
+                    connector_org_id,
+                    tool_name,
+                    expected_target,
+                )
+                sent = True
 
             # The proxy returns a refusal as an error result, not an exception.
             proxy = MCPConnectorProxy()
             result = proxy.execute_tool_sync(
-                connector, tool_name, params, before_send=_check_before_send
+                connector, tool_name, params, before_send=before_send
             )
 
-            # A refused or failed call does not count as consulting MCP.
-            failed = isinstance(result, dict) and result.get("is_error")
-            if not failed and "mcp" not in self._resources_used:
+            if sent and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:

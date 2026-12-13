@@ -1,6 +1,10 @@
 package guardrails
 
-import "github.com/futureagi/agentcc-gateway/internal/models"
+import (
+	"slices"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // A check runs in a goroutine of its own, and the gateway stops waiting for
 // it at its timeout; the goroutine goes on. A check that rewrites what it
@@ -61,6 +65,8 @@ func snapshot(input *CheckInput) *CheckInput {
 		return nil
 	}
 	in := *input
+	in.Metadata = models.ExportMetadata(input.Metadata)
+	in.CallerMetadataKeys = slices.Clone(input.CallerMetadataKeys)
 	if input.Request != nil {
 		req := *input.Request
 		req.Messages = copyMessages(input.Request.Messages)

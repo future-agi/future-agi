@@ -609,27 +609,46 @@ func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIK
 	rc.Metadata[privacy.KeyLogContentRequestMetadata] = apiKey.Metadata[privacy.KeyLogContentMetadata]
 }
 
-// applyOrgProviderOverride checks if the org has a custom API key for the
-// resolved provider and returns a provider instance with the org's key.
-// If no override exists, returns the original provider unchanged.
-func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+// orgProviderOverride returns the org's own provider instance for providerID
+// when the org has enabled credentials for it. It returns (nil, nil) when no
+// enabled org credentials exist for providerID, or (nil, err) when they do but
+// building the provider instance fails.
+func (h *Handlers) orgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, dryRun ...bool) (providers.Provider, error) {
 	if orgCfg == nil || h.orgProviderCache == nil || orgID == "" {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the org has a custom config for this provider.
 	provCfg, ok := orgCfg.Providers[providerID]
 	if !ok || provCfg == nil || !provCfg.HasCredentials() {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the provider is enabled for this org.
 	if !provCfg.Enabled {
-		return provider
+		return nil, nil
 	}
 
 	// Get or create a cached provider instance with the org's API key.
 	orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg, dryRun...)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(dryRun) == 0 || !dryRun[0] {
+		slog.Debug("using per-org provider API key",
+			"org_id", orgID,
+			"provider", providerID,
+		)
+	}
+	return orgProvider, nil
+}
+
+// applyOrgProviderOverride checks if the org has a custom API key for the
+// resolved provider and returns a provider instance with the org's key.
+// If no override exists, returns the original provider unchanged.
+func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+	orgProvider, err := h.orgProviderOverride(orgID, orgCfg, providerID, dryRun...)
 	if err != nil {
 		if len(dryRun) > 0 && dryRun[0] {
 			return provider
@@ -641,14 +660,9 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 		)
 		return provider
 	}
-
-	if len(dryRun) > 0 && dryRun[0] {
-		return orgProvider
+	if orgProvider == nil {
+		return provider
 	}
-	slog.Debug("using per-org provider API key",
-		"org_id", orgID,
-		"provider", providerID,
-	)
 	return orgProvider
 }
 

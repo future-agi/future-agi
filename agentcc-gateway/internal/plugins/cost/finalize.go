@@ -213,6 +213,11 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
+		if serving && usage == nil && !modality && (len(rc.Errors) > 0 || rc.Flags.Timeout) {
+			// A failed or timed-out request with no usage is not labeled unpriced.
+			c.source = ""
+			return c
+		}
 		if serving && usedNothing(rc, usage, modality) {
 			// The answer reported zero tokens, characters or seconds: there
 			// was nothing to price, so the request is not flagged unpriced.
