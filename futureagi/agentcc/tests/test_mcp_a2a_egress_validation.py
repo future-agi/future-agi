@@ -9,6 +9,13 @@ from rest_framework import serializers
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
 from agentcc.services.outbound_settings import a2a_settings_error, mcp_settings_error
 
+
+@pytest.fixture(autouse=True)
+def _no_operator_private_allow(monkeypatch):
+    """Each test starts with no operator list; tests that need one set it."""
+    monkeypatch.delenv("AGENTCC_MCP_EGRESS_PRIVATE_ALLOW", raising=False)
+
+
 BLOCKED_URLS = [
     "http://169.254.169.254/latest/meta-data/",
     "https://169.254.169.254/latest/meta-data/",
@@ -90,3 +97,106 @@ def test_org_config_serializer_rejects_blocked_mcp_and_a2a_urls():
         ser.validate_mcp({"servers": {"s1": {"url": "http://169.254.169.254/latest"}}})
     with pytest.raises(serializers.ValidationError):
         ser.validate_a2a({"agents": {"a1": {"url": "https://10.0.0.5/agent"}}})
+
+
+# The operator's mcp.egress.private_allow, as the backend reads it.
+PRIVATE_ALLOW_ENV = "AGENTCC_MCP_EGRESS_PRIVATE_ALLOW"
+
+
+def _answers(*addresses):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in addresses]
+
+
+@pytest.mark.parametrize(
+    "allow, url",
+    [
+        ("10.0.0.0/8", "http://10.0.0.5:8080/mcp"),
+        ("192.168.1.20", "https://192.168.1.20/mcp"),
+        ("127.0.0.1:9000", "http://127.0.0.1:9000/mcp"),
+        ("[::1]:9000", "http://[::1]:9000/mcp"),
+        ("10.0.0.0/8, 172.16.0.0/12", "http://172.20.0.4/mcp"),
+    ],
+)
+def test_a_private_address_the_operator_lists_can_be_saved(monkeypatch, allow, url):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, allow)
+
+    assert mcp_settings_error({"servers": {"lan": {"url": url}}}) is None
+    assert a2a_settings_error({"agents": {"lan": {"url": url}}}) is None
+
+
+def test_a_listed_host_name_resolving_to_a_private_address_can_be_saved(
+    monkeypatch,
+):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "mcp.lan:8080")
+
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo",
+        return_value=_answers("192.168.1.30"),
+    ):
+        listed = mcp_settings_error(
+            {"servers": {"lan": {"url": "http://mcp.lan:8080/mcp"}}}
+        )
+        other_port = mcp_settings_error(
+            {"servers": {"lan": {"url": "http://mcp.lan:9090/mcp"}}}
+        )
+
+    assert listed is None
+    assert other_port is not None
+
+
+def test_localhost_resolving_to_a_listed_loopback_address_can_be_saved(
+    monkeypatch,
+):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "127.0.0.1")
+
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo",
+        return_value=_answers("127.0.0.1"),
+    ):
+        reason = mcp_settings_error(
+            {"servers": {"local": {"url": "http://localhost/mcp"}}}
+        )
+
+    assert reason is None
+
+
+@pytest.mark.parametrize(
+    "allow, url",
+    [
+        ("10.0.0.0/8", "https://192.168.1.1/mcp"),
+        ("192.168.1.20", "https://192.168.1.21/mcp"),
+        ("127.0.0.1:9000", "http://127.0.0.1:9001/mcp"),
+        ("169.254.0.0/16", "http://169.254.169.254/latest/meta-data/"),
+        ("0.0.0.0/0", "http://169.254.169.254/latest/meta-data/"),
+        ("fe80::/10", "https://[fe80::1]/mcp"),
+        ("0.0.0.0/0", "http://metadata.google.internal/computeMetadata/v1/"),
+    ],
+)
+def test_an_address_the_list_does_not_open_is_still_rejected(monkeypatch, allow, url):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, allow)
+
+    assert mcp_settings_error({"servers": {"s": {"url": url}}}) is not None
+    assert a2a_settings_error({"agents": {"a": {"url": url}}}) is not None
+
+
+def test_one_unlisted_address_among_listed_ones_is_rejected(monkeypatch):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "10.0.0.0/8")
+
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo",
+        return_value=_answers("10.0.0.7", "192.168.1.7"),
+    ):
+        reason = mcp_settings_error(
+            {"servers": {"lan": {"url": "https://mcp.lan/mcp"}}}
+        )
+
+    assert reason is not None
+
+
+def test_org_config_serializer_saves_a_listed_lan_mcp_server(monkeypatch):
+    monkeypatch.setenv(PRIVATE_ALLOW_ENV, "10.0.0.0/8")
+    ser = AgentccOrgConfigWriteSerializer()
+
+    value = {"servers": {"lan": {"url": "http://10.1.2.3:8080/mcp"}}}
+
+    assert ser.validate_mcp(value) == value

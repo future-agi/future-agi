@@ -32,7 +32,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pcae"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
-	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -959,34 +958,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// A2A protocol.
 	if cfg.A2A.Enabled {
-		// Build agent configs for the registry.
-		agentConfigs := make(map[string]a2a.AgentConfig, len(cfg.A2A.Agents))
-		for name, agentCfg := range cfg.A2A.Agents {
-			skills := make([]a2a.Skill, 0, len(agentCfg.Skills))
-			for _, s := range agentCfg.Skills {
-				skills = append(skills, a2a.Skill{
-					ID: s.ID, Name: s.Name, Description: s.Description,
-				})
-			}
-			agentConfigs[name] = a2a.AgentConfig{
-				URL: agentCfg.URL,
-				Auth: a2a.A2AAuth{
-					Type:   agentCfg.Auth.Type,
-					Token:  agentCfg.Auth.Token,
-					Header: agentCfg.Auth.Header,
-					Key:    agentCfg.Auth.Key,
-				},
-				Description: agentCfg.Description,
-				Skills:      skills,
-			}
-		}
-
-		a2aRegistry := a2a.NewRegistry(agentConfigs)
-		if a2aEgress, egressErr := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow}); egressErr == nil {
-			a2aRegistry.SetEgress(a2aEgress)
-		} else {
-			slog.Warn("a2a: failed to build egress dialer", "error", egressErr)
-		}
+		a2aRegistry := configA2ARegistry(cfg.A2A)
 		// A task's chat request passes the RequestID middleware, as every
 		// request the HTTP server receives does: its run gets a request id of
 		// its own, and carries the trace id of the A2A request that started
@@ -2279,4 +2251,33 @@ func (s *Server) releaseRegistries() {
 		}
 		globalRoutings.Delete(s.handlers)
 	}
+}
+
+// configA2ARegistry is the registry of the A2A agents the operator's config
+// file names. Like the config-file guardrail rules, they are the operator's own
+// and keep a plain client: an in-cluster http:// or private agent is reached,
+// and a task may run for the client's full 120 s. The egress guard
+// (Registry.SetEgress) is for agents a caller can name.
+func configA2ARegistry(cfg config.A2AConfig) *a2a.Registry {
+	agentConfigs := make(map[string]a2a.AgentConfig, len(cfg.Agents))
+	for name, agentCfg := range cfg.Agents {
+		skills := make([]a2a.Skill, 0, len(agentCfg.Skills))
+		for _, s := range agentCfg.Skills {
+			skills = append(skills, a2a.Skill{
+				ID: s.ID, Name: s.Name, Description: s.Description,
+			})
+		}
+		agentConfigs[name] = a2a.AgentConfig{
+			URL: agentCfg.URL,
+			Auth: a2a.A2AAuth{
+				Type:   agentCfg.Auth.Type,
+				Token:  agentCfg.Auth.Token,
+				Header: agentCfg.Auth.Header,
+				Key:    agentCfg.Auth.Key,
+			},
+			Description: agentCfg.Description,
+			Skills:      skills,
+		}
+	}
+	return a2a.NewRegistry(agentConfigs)
 }
