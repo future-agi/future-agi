@@ -1082,6 +1082,56 @@ def test_reserved_value_key_adds_the_containers_that_hold_the_evidence():
     assert reserved_keys(["fi", "fi.skill"]) == ()
 
 
+# Flat keys that hold the namespace after other segments, as a legacy or
+# foreign row can store them in a flat map.
+MID_KEY_NAMES = [
+    "x.fi.skill.files_read.path",
+    "x.fi.skill.files_read",
+    "app.v1.fi.skill.files_read.ordinal",
+    "x.fi.skill.files\x00_read.path",
+]
+# Near misses: the namespace does not stand as whole segments in these.
+MID_KEY_NEAR_MISSES = [
+    "x.fi.skill.files_reader",
+    "fi.x.skill.files_read",
+    "xfi.skill.files_read.path",
+    "x.fi.skills.files_read.name",
+    "x.fi.skill.files_read_count",
+]
+
+
+def test_a_key_holding_the_namespace_after_other_segments_is_reserved():
+    from tracer.utils.filter_operators import validate_json_map_filter_value
+    from tracer.utils.skill_files_read import reserved_value_key
+
+    for key in MID_KEY_NAMES:
+        assert reserved(key), key
+        assert reserved_value_key(key), key
+    for key in MID_KEY_NEAR_MISSES:
+        assert not reserved(key), key
+        assert not reserved_value_key(key), key
+    # A map filter member is refused by the same check. A NUL character is
+    # refused there earlier, as a control character.
+    for key in MID_KEY_NAMES:
+        if "\x00" in key:
+            continue
+        with pytest.raises(ValueError) as refused:
+            validate_json_map_filter_value({key: PATHS[0], "n": 1})
+        assert str(refused.value) == RESERVED_KEY_MESSAGE, key
+    allowed = {**dict.fromkeys(MID_KEY_NEAR_MISSES, "x"), "n": 1}
+    assert validate_json_map_filter_value(allowed) == allowed
+    # Read back, and written, the reserved keys go and the near misses stay.
+    held = {
+        **dict.fromkeys(MID_KEY_NAMES, PATHS[0]),
+        **dict.fromkeys(MID_KEY_NEAR_MISSES, "kept"),
+    }
+    kept = dict.fromkeys(MID_KEY_NEAR_MISSES, "kept")
+    assert reserved_keys(held) == tuple(sorted(MID_KEY_NAMES))
+    assert nonspan_attributes(held) == kept
+    assert stored_file_attributes(held) == kept
+    assert sanitize_skill_files_read(held) == kept
+
+
 # A file-read key nested, under its own full name, below another key: its
 # flattened path ("fi.skill.fi.skill.files_read.path") falls outside the
 # namespace prefix, yet the key names the namespace.
@@ -1089,6 +1139,9 @@ NESTED_NAME = "fi.skill.files_read.path"
 # Nested keys that only hold the letters, in other namespaces: always kept.
 OTHER_NESTED = {"other.files_read.path": "kept", "fi.skill.files_reader": "kept"}
 NESTED_SKILL_TEXT = json.dumps({NESTED_NAME: PATHS[0], **LOAD})
+# JSON text holding a file-read key, as the Go collector keeps a span attribute
+# under an ordinary key ({"x": "{\"fi.skill.files_read.path\":\"P\"}"}).
+EVIDENCE_TEXT = json.dumps({NESTED_NAME: PATHS[0]}, separators=(",", ":"))
 OWN_NAME_FORMS = {
     "below-the-skill-container": (
         {"fi.skill": {NESTED_NAME: PATHS[0], **LOAD}},
@@ -1136,6 +1189,46 @@ OWN_NAME_FORMS = {
     "skill-text-below-an-ordinary-key": (
         {"app": {"fi.skill": NESTED_SKILL_TEXT}},
         {"app": {"fi.skill": LOAD}},
+    ),
+    # Text under an ordinary key that names the namespace is read as container
+    # text is, and served as text again with the evidence taken out.
+    "text-below-an-ordinary-key": ({"x": EVIDENCE_TEXT}, {"x": "{}"}),
+    "doubly-quoted-text-below-an-ordinary-key": (
+        {"x": json.dumps(EVIDENCE_TEXT)},
+        {"x": "{}"},
+    ),
+    "escaped-text-below-an-ordinary-key": ({"x": ESCAPED_DOTTED}, {"x": "{}"}),
+    "text-beside-other-keys": (
+        {"x": json.dumps({NESTED_NAME: PATHS[0], **OTHER_NESTED})},
+        {"x": json.dumps(OTHER_NESTED)},
+    ),
+    "text-holding-a-container": (
+        {"x": json.dumps({"fi": {"skill": {"files_read": PATHS}}, "n": 1})},
+        {"x": json.dumps({"n": 1})},
+    ),
+    "text-holding-a-list": (
+        {"x": json.dumps([{NESTED_NAME: PATHS[0], "n": 1}, "kept"])},
+        {"x": json.dumps([{"n": 1}, "kept"])},
+    ),
+    "text-inside-text": (
+        {"x": json.dumps({"y": EVIDENCE_TEXT, "n": 1})},
+        {"x": json.dumps({"y": "{}", "n": 1})},
+    ),
+    "text-in-a-list-item": (
+        {"items": [EVIDENCE_TEXT, "kept"]},
+        {"items": ["{}", "kept"]},
+    ),
+    "text-in-a-nested-map": (
+        {"app": {"x": EVIDENCE_TEXT, "n": 1}},
+        {"app": {"x": "{}", "n": 1}},
+    ),
+    # Text that names the namespace but does not read as a map or a list
+    # cannot be shown free of evidence: a map drops its key, and a list keeps
+    # the item's place as "".
+    "cut-text-below-an-ordinary-key": ({"x": EVIDENCE_TEXT[:-2]}, {}),
+    "cut-text-in-a-list-item": (
+        {"items": [EVIDENCE_TEXT[:-2], "kept"]},
+        {"items": ["", "kept"]},
     ),
 }
 
@@ -1237,6 +1330,115 @@ def test_an_event_key_named_in_the_namespace_is_removed_at_any_depth():
     assert stored_events(events) == expected
     assert stored_events(json.dumps(events)) == expected
     assert stored_events(events)[1] is events[1]
+
+
+def test_text_below_an_ordinary_key_is_checked_in_every_span_column():
+    # The Go collector keeps the span attribute as text in the typed string
+    # map; the same text in the metadata, resource and event columns.
+    held = {"x": EVIDENCE_TEXT, "kept": "value"}
+    served = {"x": "{}", "kept": "value"}
+    span = replace(
+        ch_span(str(uuid.uuid4()), str(uuid.uuid4()), held, json.dumps(held)),
+        span_events=json.dumps([{"name": "read", "attributes": held}]),
+        resource_attrs=json.dumps(held),
+    )
+
+    source = chspan_to_annotation_source_dict(span)
+
+    assert source["span_attributes"] == served
+    assert source["metadata"] == served
+    assert source["resource_attributes"] == served
+    assert source["events"] == [{"name": "read", "attributes": served}]
+    assert PATHS[0] not in json.dumps(source, default=str)
+    assert merge_span_attributes(held, {}, {}, {}) == served
+    obj = SimpleNamespace(span_attributes=held, eval_attributes=None)
+    assert ObservationSpanSerializer().get_span_attributes(obj) == served
+    # An event's own keys, and an event held as text, are checked as well.
+    events = [{"name": "read", "x": EVIDENCE_TEXT}, EVIDENCE_TEXT, "text"]
+    assert stored_events(events) == [{"name": "read", "x": "{}"}, "{}", "text"]
+
+
+def test_text_below_an_ordinary_key_that_repeats_a_key_is_written_again():
+    # The first copy holds the evidence; the text reads as the last one.
+    hidden = '{"a": ' + EVIDENCE_TEXT + ', "a": 1}'
+    again = json.dumps({"a": 1})
+    held = {"x": hidden, "items": [hidden], "kept": "value"}
+    served = {"x": again, "items": [again], "kept": "value"}
+
+    assert nonspan_attributes(held) == served
+    assert stored_file_attributes(held) == served
+    assert stored_events([hidden]) == [again]
+
+
+# Text that names the namespace, looks like JSON and does not read as a map or
+# a list within the two decodings container text gets: cut short (the mark
+# written, then escaped), quoted more times than that, and the JSON text of a
+# string.
+UNREAD_TEXT = [
+    EVIDENCE_TEXT[:-2],
+    ESCAPED_DOTTED[:-2],
+    json.dumps(json.dumps(EVIDENCE_TEXT)),
+    json.dumps(NESTED_NAME + "=" + PATHS[0]),
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a note on files_read", "files_read = []\nfor path in files_read: pass"],
+)
+def test_prose_or_code_that_mentions_the_name_is_served_as_stored(text):
+    """Only text that looks like JSON can hold evidence as structure."""
+    held = {"x": text, "items": [text, "kept"], "kept": "value"}
+
+    assert nonspan_attributes(held) is held
+    assert stored_file_attributes(held) is held
+    assert merge_span_attributes(held, {}, {}, {}) == held
+    assert stored_events([text]) == [text]
+
+
+@pytest.mark.parametrize("text", UNREAD_TEXT)
+def test_unread_text_naming_the_namespace_is_not_served(text):
+    """It cannot be shown free of evidence: a map drops its key, as it drops
+    container text that does not decode, and a list keeps the item's place."""
+    held = {"x": text, "items": [text, "kept"], "kept": "value"}
+    served = {"items": ["", "kept"], "kept": "value"}
+
+    assert nonspan_attributes(held) == served
+    assert stored_file_attributes(held) == served
+    assert merge_span_attributes(held, {}, {}, {}) == served
+    event = {"name": "read", "x": text, "attributes": held}
+    assert stored_events([event, text]) == [
+        {"name": "read", "attributes": served},
+        "",
+    ]
+
+
+def test_ordinary_text_with_nothing_to_take_out_is_served_as_stored():
+    """Text that does not name the namespace is never decoded. JSON text that
+    names it with nothing to take out is decoded, and kept as the same text."""
+    from tracer.utils import skill_files_read
+
+    mention = json.dumps(OTHER_NESTED)
+    held = {
+        "json": json.dumps({"n": 1, "items": [1, 2]}),
+        "prose": 'plain prose, a backslash \\ and a quote "',
+        "mention": mention,
+        "items": [json.dumps({"n": 1}), "plain prose", mention],
+        "app": {"text": json.dumps([{"n": 1}])},
+        "kept": "value",
+    }
+    event = {"name": "note", "meta": held}
+
+    assert nonspan_attributes(held) is held
+    assert stored_file_attributes(held) is held
+    assert merge_span_attributes(held, {}, {}, {}) == held
+    decode = skill_files_read._decoded_flagged
+    with patch.object(skill_files_read, "_decoded_flagged", wraps=decode) as decoded:
+        [served] = stored_events([event])
+    assert served is event
+    assert [call.args[0] for call in decoded.call_args_list] == [mention, mention]
+    text = held["json"]
+    assert stored_events([text, "plain prose"])[0] is text
 
 
 def test_a_value_nested_past_the_walk_depth_is_kept_or_emptied():

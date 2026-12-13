@@ -28,11 +28,22 @@ RESERVED_KEY_MESSAGE = "Skill file-read evidence keys cannot be requested."
 
 
 def reserved(key: Any) -> bool:
+    """Whether ``key`` names the evidence namespace: the namespace itself, a
+    key below it, or a dotted key that holds it after other segments, as
+    ``x.fi.skill.files_read`` and ``x.fi.skill.files_read.path`` do. The
+    namespace must stand as whole segments, so ``x.fi.skill.files_reader`` and
+    ``fi.x.skill.files_read`` are not reserved."""
     if not isinstance(key, str):
         return False
     # COPY drops NUL characters from jsonb keys: match a key as it is stored.
     stored = key.replace("\x00", "")
-    return stored == "fi.skill.files_read" or stored.startswith(PREFIX)
+    namespace = PREFIX[:-1]
+    return (
+        stored == namespace
+        or stored.startswith(PREFIX)
+        or f".{PREFIX}" in stored
+        or stored.endswith(f".{namespace}")
+    )
 
 
 # The exact keys that hold the evidence namespace as a nested value: a stored
@@ -120,9 +131,10 @@ _MAX_WALK_DEPTH = 64
 
 
 def _without_nested_file_evidence_list(values, depth=0):
-    """Clean the maps and lists inside an ordinary list read from storage.
+    """Clean the maps, lists and text inside an ordinary list read from storage.
 
-    Items keep their places: a map that loses every key stays as ``{}``."""
+    Items keep their places: a map that loses every key stays as ``{}``, and
+    text that cannot be shown free of evidence stays as ``""``."""
     if depth > _MAX_WALK_DEPTH:
         return _unread(values, [])
     result = values
@@ -131,6 +143,8 @@ def _without_nested_file_evidence_list(values, depth=0):
             cleaned = _without_nested_file_evidence(value, depth=depth + 1)
         elif isinstance(value, list):
             cleaned = _without_nested_file_evidence_list(value, depth + 1)
+        elif isinstance(value, str):
+            cleaned = _without_nested_file_evidence_text(value, depth + 1)
         else:
             continue
         if cleaned is value:
@@ -141,6 +155,35 @@ def _without_nested_file_evidence_list(values, depth=0):
     return result
 
 
+def _without_nested_file_evidence_text(text, depth=0):
+    """Ordinary text read from storage, checked as container text is.
+
+    Text that does not name the namespace is returned as it is, and is never
+    decoded. Text that does is decoded as container text is, at most twice.
+    When it reads as a map or a list, what it reads as is walked, and the text
+    is written again from what the walk leaves. It stays as stored when the
+    walk took nothing out and the text repeats no key. Text that names the
+    namespace and looks like JSON (it starts with ``{``, ``[`` or ``"``) but
+    does not read as a map or a list cannot be shown free of evidence, so it
+    comes back as ``""``: a map drops its key, as it drops container text that
+    does not decode, and a list keeps the item's place. Other text, such as
+    prose or code that mentions the name, is served as stored."""
+    if not _text_names_namespace(text):
+        return text
+    decoded, repeated = _decoded_flagged(text)
+    if isinstance(decoded, dict):
+        cleaned = _without_nested_file_evidence(decoded, depth=depth)
+    elif isinstance(decoded, list):
+        cleaned = _without_nested_file_evidence_list(decoded, depth)
+    elif text.lstrip()[:1] in ("{", "[", '"'):
+        return ""
+    else:
+        return text
+    if cleaned is decoded and not repeated:
+        return text
+    return _json_text(cleaned)
+
+
 def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
     """Remove evidence keys at any depth of a map read from storage.
 
@@ -149,12 +192,13 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
     read also walks ordinary maps and list items. A key is evidence when its
     expanded path is reserved (``files_read`` below the ``fi`` containers) or
     when its own name is, as stored: ``fi.skill.files_read.path`` nested below
-    ``fi.skill`` flattens to a path outside the namespace, yet names it. A key
+    ``fi.skill`` names the namespace whatever path it flattens to. A key
     named ``fi`` or ``fi.skill`` at any depth is read as a container is at the
     top, JSON text included. An ordinary map or list is walked on its own
     (with no prefix), so a key in another namespace keeps its value, and it
-    stays, as ``{}`` when evidence was all it held. Keys in *keep* are left
-    for the caller at this level."""
+    stays, as ``{}`` when evidence was all it held. Ordinary text that names
+    the namespace is read as container text is, and stays text. Keys in
+    *keep* are left for the caller at this level."""
     if depth > _MAX_WALK_DEPTH:
         return _unread(attributes, {})
     below = depth + 1
@@ -213,6 +257,11 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
                     result = attributes.copy()
                 result[key] = cleaned
             continue
+        elif isinstance(value, str):
+            # Ordinary text: checked as container text is, and kept as text.
+            cleaned = _without_nested_file_evidence_text(value, below)
+            if cleaned is value:
+                continue
         else:
             continue
         if result is attributes:
@@ -244,11 +293,15 @@ def _sanitize_read_file_attributes(attributes):
 
 def stored_attribute_value(value):
     """A decoded stored map or list without evidence at any depth, or *value*
-    itself when it holds none. Any other value is returned as it is."""
+    itself when it holds none. Text is checked as ordinary text in a map is:
+    as it is unless it names the namespace. Any other value is returned as it
+    is."""
     if isinstance(value, dict):
         return _without_nested_file_evidence(value)
     if isinstance(value, list):
         return _without_nested_file_evidence_list(value)
+    if isinstance(value, str):
+        return _without_nested_file_evidence_text(value)
     return value
 
 
@@ -293,8 +346,11 @@ def _loads_flagged(text):
     return json.loads(text, object_pairs_hook=to_dict), repeated
 
 
-def _read_flagged(value):
-    """``_read_object``, and whether the text it read repeats a key."""
+def _decoded_flagged(value):
+    """*value* with JSON text decoded, and decoded once more when it held
+    quoted JSON text, and whether the text it read repeats a key. A value that
+    is not text is returned as it is, and so is text still left after the
+    second decoding. None when the text is empty or is not JSON."""
     repeated = False
     for _ in range(2):
         if not isinstance(value, str):
@@ -307,6 +363,12 @@ def _read_flagged(value):
         except (ValueError, RecursionError):
             return None, repeated
         repeated = repeated or again
+    return value, repeated
+
+
+def _read_flagged(value):
+    """``_read_object``, and whether the text it read repeats a key."""
+    value, repeated = _decoded_flagged(value)
     return (value if isinstance(value, dict) else None), repeated
 
 
