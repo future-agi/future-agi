@@ -461,3 +461,55 @@ def test_search_spans_traces_and_sessions_share_status_message_predicate():
     assert span_counts == (1, 1)
     assert trace_total == 1
     assert session_counts == (1, 1)
+
+
+def test_search_sessions_resolves_session_at_trace_level_for_child_span_match():
+    """A match in a child span with NULL trace_session_id still finds the
+    session stamped only on the trace's root span (collector-written shape),
+    instead of reporting a false zero."""
+    spans = [
+        {"trace_id": "tr-1", "trace_session_id": "sess-root", "text": "weather?"},
+        {"trace_id": "tr-1", "trace_session_id": None, "text": "upstream timeout"},
+        {"trace_id": "tr-2", "trace_session_id": "sess-other", "text": "all good"},
+    ]
+    seen: list[str] = []
+
+    def _eval_sql(sql: str, params: dict, **kwargs) -> list:
+        seen.append(sql)
+        q = params["q"].lower()
+        scoped = [s for s in spans if s["trace_id"] in params["tids"]]
+        if "WHERE trace_id IN (SELECT trace_id FROM spans " in sql:
+            # Text predicate picks traces; the session comes from any span of
+            # those traces that carries one.
+            hit = {s["trace_id"] for s in scoped if q in s["text"].lower()}
+            rows = [s for s in scoped if s["trace_id"] in hit and s["trace_session_id"]]
+        else:
+            # Span-level: the matching span itself must carry the session.
+            rows = [
+                s for s in scoped if s["trace_session_id"] and q in s["text"].lower()
+            ]
+        if "uniqExact(trace_session_id), uniqExact(trace_id)" in sql:
+            return [
+                (
+                    len({r["trace_session_id"] for r in rows}),
+                    len({r["trace_id"] for r in rows}),
+                )
+            ]
+        return [(sid,) for sid in sorted({r["trace_session_id"] for r in rows})]
+
+    with patch(
+        "tracer.services.clickhouse.cluster_rca_spans._execute_read",
+        side_effect=_eval_sql,
+    ):
+        sessions, counts = search_sessions_in_traces(
+            "proj-1", ["tr-1", "tr-2"], "timeout"
+        )
+
+    assert sessions == ["sess-root"]
+    assert counts == (1, 1)
+    # The text-match subquery must not require a session on the matching span.
+    for sql in seen:
+        inner = sql.split("WHERE trace_id IN (", 1)[1]
+        assert "positionCaseInsensitive(status_message" in inner
+        assert "trace_session_id" not in inner
+        assert "AND trace_session_id IS NOT NULL" in sql.split("WHERE trace_id IN (")[0]

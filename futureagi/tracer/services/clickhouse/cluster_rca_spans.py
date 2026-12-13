@@ -611,8 +611,13 @@ def search_sessions_in_traces(
     *,
     limit: int = 20,
 ) -> tuple[list[str] | None, tuple[int, int] | None]:
-    """Distinct session_ids whose any span matches input/output/name/
+    """Distinct session_ids of traces whose any span matches input/output/name/
     status_message, plus ``(total_sessions, matched_traces)``.
+
+    The session is resolved at trace level: the matching span need not carry
+    ``trace_session_id`` itself (collector-written child spans often do not;
+    only the span with a ``session.id`` attribute, usually the root, is
+    stamped). ``matched_traces`` counts matching traces that have a session.
 
     Returns ``(None, None)`` if the page read fails, or ``(sessions, None)`` if
     only the capped count read fails.
@@ -620,12 +625,18 @@ def search_sessions_in_traces(
     ids = _ids_list(trace_ids)
     if not ids or not query_text:
         return [], (0, 0)
+    matching_trace_ids = (
+        "SELECT trace_id FROM spans "
+        "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND trace_id IN %(tids)s "
+        f"WHERE {_SPAN_TEXT_MATCH_PRED}"
+    )
     base = (
         "FROM spans "
         "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
         "AND trace_id IN %(tids)s "
         "AND trace_session_id IS NOT NULL "
-        f"WHERE {_SPAN_TEXT_MATCH_PRED}"
+        f"WHERE trace_id IN ({matching_trace_ids})"
     )
     count_params: dict[str, Any] = {
         "pid": str(project_id),
