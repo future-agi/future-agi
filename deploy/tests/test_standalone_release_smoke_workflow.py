@@ -109,17 +109,13 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertEqual(teardown["if"], "always()")
         self.assertIn("docker compose down -v", teardown["run"])
 
-        # The signed update manifest waits for the smoke: a failed smoke stops
-        # it, and a run that does not publish Standalone skips the smoke.
+        # The signed update manifest waits for the smoke: a failed smoke makes
+        # `failure()` true and stops it, and a run that does not publish
+        # Standalone skips the smoke (a skipped need is not a failure).
         manifest = jobs["update-manifest"]
         self.assertIn("standalone-release-smoke", manifest["needs"])
         manifest_if = " ".join(str(manifest["if"]).split())
         self.assertIn("!cancelled() && !failure()", manifest_if)
-        self.assertIn(
-            "(needs.standalone-release-smoke.result == 'success' "
-            "|| needs.standalone-release-smoke.result == 'skipped')",
-            manifest_if,
-        )
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
     def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(self) -> None:

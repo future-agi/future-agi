@@ -1106,10 +1106,10 @@ jobs:
       - helm-chart
       - build-digests
       # The signed manifest is published only for a release whose default
-      # Standalone install becomes ready; the smoke is skipped when this run
-      # does not publish Standalone.
+      # Standalone install becomes ready: a failed smoke makes `failure()`
+      # true below, and a run that does not publish Standalone skips it.
       - standalone-release-smoke
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && (needs.standalone-release-smoke.result == 'success' || needs.standalone-release-smoke.result == 'skipped') && contains(needs.guard.outputs.components, '"update-manifest"') }}
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
     permissions:
       contents: write # Release assets
       id-token: write # cosign keyless
