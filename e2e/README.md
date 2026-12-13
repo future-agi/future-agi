@@ -25,6 +25,7 @@ Playwright config — and it imports nothing from `frontend/` or `futureagi/`.
 │    backend · worker (ALL_QUEUES) · frontend · fi-collector · observation consumer                       │
 │    agentcc-gateway ──► mock-llm (OpenAI-compatible, deterministic, no host port) │
 │    backend / worker ─► mock-slack (OAuth and chat, host :28081)                  │
+│    browser (opted-in pages) ─► posthog-flags (feature flags, host :28086)        │
 │    peerdb (catalog · temporal · flow-api · flow-workers · server · minio · init) │
 │      └── CDC mirrors PG→CH: tracer_eval_logger, model_hub_score, datasets,       │
 │          prompts, simulate, usage_apicalllog …                                   │
@@ -558,6 +559,104 @@ so the continuation cannot pass merely by hitting a fresh ref cache. This models
 a later user check without sleeps, SQL changes or treating `unchanged_commit` as
 proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
 normal image and the disabled overlay retain the original clock and cache policy.
+
+### PostHog feature flags (`lib/posthog-flags.ts`)
+
+Both managed stacks start `posthog-flags` (`e2e/stack/posthog-flags/server.mjs`) on host
+`127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}`. It stands in for PostHog for the real posthog-js in
+the app: a flag request gets the flags a flow set, events are accepted and dropped, and nothing
+is forwarded. State is in memory only; restarting the service clears it.
+
+**PostHog stays off unless a flow opts in.** The stack gives the frontend no PostHog key, so
+every other flow runs as before. `usePostHogFlags(context)` turns it on for one browser
+context, before the first navigation: it adds a test key (`phc_e2e_flags_mock`, not a PostHog
+key) and the mock's address to the app's `/config.js`, which `src/config-global.js` reads
+before the build's values. It also provides the SDK's remote config and its web-vitals
+callbacks in the page, because posthog-js would otherwise load both as `<script>`s from the
+mock's origin, which the app's CSP refuses (a console error). The route and init script end
+with the test's context.
+
+```ts
+import { test, expect } from '../../lib/fixtures';
+import { resetFlags, setFlags, usePostHogFlags, waitForFlags } from '../../lib/posthog-flags';
+
+test('the hub follows its PostHog flag', async ({ page, context, actor }) => {
+  const org = { organization: actor.organizationId };
+  // The ordinary legs set VITE_INSIGHTS_HUB=on; "off" here lets the flag decide.
+  await usePostHogFlags(context, { gates: ['VITE_INSIGHTS_HUB'] });
+  try {
+    await setFlags(org, { insightsHub: false });
+    let answer = waitForFlags(page, org);
+    await page.goto('/dashboard/...');
+    expect((await answer).flags).toEqual({ insightsHub: false });
+    // ... the hub is hidden
+
+    await setFlags(org, { insightsHub: true });
+    answer = waitForFlags(page, org);
+    await page.reload();
+    await answer;
+    // ... the hub is shown
+  } finally {
+    await resetFlags(org);
+  }
+});
+```
+
+What a flow author needs to know:
+
+- **Targets.** `setFlags(target, flags)` replaces one target's flags (`{}` removes them). A
+  target is `'default'` (every identity), a distinct id, or `{ organization }`. For one request
+  the distinct id's values win over its organization's, which win over the default. Prefer
+  `{ organization: actor.organizationId }`: each worker's actor has its own organization, so
+  it is isolated from the other workers (2 in CI, 3 locally). The default reaches every
+  opted-in page on the stack, so use it only in a flow that runs alone, and reset it. After
+  sign-in the distinct id is the user's id (what `auth-provider.jsx` passes to
+  `identifyPostHogUser`); the actor does not carry it, but `waitForFlags` returns it.
+- **When a page sees a change.** posthog-js asks for flags when the page loads, when the
+  signed-in user or organization changes (sign-in, sign-out, switching organization) and
+  every 5 minutes. Until the answer arrives it serves the flags it stored on the last one. Set
+  flags before the navigation, or set them and reload. Start `waitForFlags(page, match)`
+  before the `goto`/`reload`, then assert on the UI. With the fixture's signed-in context a
+  page load can send two requests: one as the anonymous visitor (default flags only), then one
+  as the user with the organization; match `{ organization }` to wait for the second.
+- **Flags the app reads.** `insightsHub` (`sections/insights-hub/insightsHubFlag.js`) and
+  `skillTraces` (`sections/skills/runtime/skillTracesFlag.js`). Each checks its runtime setting
+  first, and the CI legs turn those on: `VITE_INSIGHTS_HUB=on` in the ordinary legs,
+  `VITE_SKILL_TRACES=on` in the Skills cohorts. Pass `gates: ['VITE_INSIGHTS_HUB']` or
+  `['VITE_SKILL_TRACES']` to set the setting to `off` on the flow's pages, so the PostHog flag
+  decides; without it, turning the flag off changes nothing there. With PostHog on, the hub
+  waits up to 4 s for the organization's flags (`INSIGHTS_HUB_FLAG_WAIT_MS`).
+- **Values.** `true`, `false`, or a variant name (a string). `false` is sent as a disabled
+  flag, so it reads `false`; a flag nobody set is absent and reads `undefined`. No payloads.
+- **Cleanup.** A flow resets every target it set, in `finally` or `test.afterEach`:
+  `resetFlags(target)`. `resetFlags()` with no target clears everything, other flows' flags
+  included.
+- **Events.** posthog-js drops events in an automated browser (it checks the user agent and
+  `navigator.webdriver`), so the mock receives few or none; it does not keep them. Flag
+  requests are not affected.
+- **Debugging.** `flagsState()` returns what the mock holds and its last 200 flag requests
+  (distinct id, groups and the values sent; never person properties). Attach it when a flag
+  assertion fails.
+- **Frontend image.** The opt-in needs a frontend that reads the PostHog key and host from
+  `/config.js` (`src/config-global.js`, added with the mock). CI builds the frontend from the
+  PR's code, so its legs have it. A local `bin/e2e up` on an older released `:latest` does not:
+  `usePostHogFlags` then changes nothing and `waitForFlags` times out. Use
+  `bin/e2e build frontend` and `FRONTEND_VERSION=e2e-local`.
+- **Attach mode.** The harness and the opted-in pages both reach the mock at
+  `E2E_POSTHOG_FLAGS_URL` (default `http://127.0.0.1:28086`, or `E2E_POSTHOG_FLAGS_PORT`). If
+  your stack has none, run `PORT=28086 node e2e/stack/posthog-flags/server.mjs`. The
+  `/config.js` route applies on `E2E_APP_URL`; a Vite dev server serves `public/config.js`
+  there, so it works against one too.
+- **SDK version.** The wire shapes are posthog-js 1.360.2's: `POST /flags/?v=2` with a
+  form-encoded base64 body, an answer read from its `flags` map, remote config from
+  `/array/<key>/config`. After a posthog-js upgrade, re-check them and the two page globals
+  `usePostHogFlags` sets (`_POSTHOG_REMOTE_CONFIG`, `__PosthogExtensions__.postHogWebVitalsCallbacks`).
+
+Unit test (also part of `yarn selftest`):
+
+```bash
+node --test e2e/scripts/posthog-flags.test.mjs
+```
 
 ### Harness self-tests
 
