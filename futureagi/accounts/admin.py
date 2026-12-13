@@ -713,7 +713,7 @@ class SOSLoginAdmin(admin.ModelAdmin):
 
         if query:
             matches = (
-                User.objects.filter(is_active=True)
+                User.objects.filter(is_active=True, is_staff=False, is_superuser=False)
                 .filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)
