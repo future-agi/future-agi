@@ -363,16 +363,19 @@ def test_hosted_runs_require_sandbox_reachable_gateway(monkeypatch):
     assert exc.value.code == "agentcc_not_configured"
 
 
-def test_claude_authoring_falls_back_to_internal_key(monkeypatch):
+def test_claude_authoring_refuses_internal_key_fallback(monkeypatch):
+    """OME-1933 AC1: sandboxes never fall back to AGENTCC_INTERNAL_API_KEY."""
     monkeypatch.setenv("ALK_HARNESS", "claude")
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-evaluator-key")
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as exc:
+        _platform_simulator_material()
 
-    assert values["AGENTCC_API_KEY"] == "internal-evaluator-key"
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "internal-evaluator-key"
+    assert exc.value.code == "agentcc_not_configured"
+    assert exc.value.status_code == 503
+    assert "internal-evaluator-key" not in str(exc.value)
 
 
 def test_provider_egress_includes_vertex_auth_and_both_model_regions():
