@@ -150,6 +150,7 @@ def _caller_connector_permissions(
             id=workspace_id,
             organization_id=connector.organization_id,
             is_active=True,
+            deleted=False,
         ).first()
         if live is None or not user.can_access_workspace(live):
             return False, False
@@ -275,6 +276,18 @@ class MCPToolWrapper(BaseTool):
             return True
         return _tool_name_is_read_only(connector, self._remote_tool_name)
 
+    def _connector_for_attempt(self, context: ToolContext):
+        """Return ``(connector, None)`` when the connector, tool, and caller
+        permissions are valid right now, else ``(None, refusal_message)``."""
+        connector = connector_for_execution(
+            self._connector.pk, self._remote_tool_name, context
+        )
+        # A user who cannot write to the connector's or the turn's workspace
+        # may run only tools whose current schema is annotated read-only.
+        if connector is None or not self._caller_has_access(connector, context):
+            return None, f"Tool '{self._remote_tool_name}' is no longer available"
+        return connector, None
+
     def _check_attempt(self, context: ToolContext) -> None:
         """Recheck connector/workspace/background authorization and the caller's
         role for this tool before each attempt."""
@@ -290,15 +303,9 @@ class MCPToolWrapper(BaseTool):
         guard = getattr(context, "background_analysis", None)
         if guard is not None:
             guard.check()
-        connector = connector_for_execution(
-            self._connector.pk, self._remote_tool_name, context
-        )
-        # A user who cannot write to the connector's or the turn's workspace
-        # may run only tools whose current schema is annotated read-only.
-        if connector is None or not self._caller_has_access(connector, context):
-            raise AttemptRefused(
-                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
-            )
+        _, unavailable = self._connector_for_attempt(context)
+        if unavailable is not None:
+            raise AttemptRefused(unavailable)
 
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
@@ -342,17 +349,11 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector = await database_sync_to_async(connector_for_execution)(
-            self._connector.pk, self._remote_tool_name, context
-        )
-        if connector is not None:
-            caller_has_access = database_sync_to_async(self._caller_has_access)
-            if not await caller_has_access(connector, context):
-                connector = None
-        if connector is None:
-            return ToolResult.permission_denied(
-                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
-            )
+        connector, unavailable = await database_sync_to_async(
+            self._connector_for_attempt
+        )(context)
+        if unavailable is not None:
+            return ToolResult.permission_denied(unavailable)
 
         proxy = MCPConnectorProxy()
         guard = getattr(context, "background_analysis", None)
@@ -387,12 +388,10 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector = connector_for_execution(
-            self._connector.pk, self._remote_tool_name, context
-        )
-        if connector is None or not self._caller_has_access(connector, context):
+        connector, unavailable = self._connector_for_attempt(context)
+        if unavailable is not None:
             return {
-                "content": f"Tool '{self._remote_tool_name}' is no longer available in this workspace.",
+                "content": unavailable,
                 "is_error": True,
             }
 

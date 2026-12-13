@@ -11643,6 +11643,55 @@
                 }
             ]
         },
+        "/agentcc/gateways/{id}/mcp-prompts/get/": {
+            "post": {
+                "operationId": "agentcc_gateways_mcp-prompts_get_mcp_prompt",
+                "description": "Render an MCP prompt through the org-scoped gateway admin endpoint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPPromptGetRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPPromptGetResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/gateways/{id}/mcp-resources/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_resources",
@@ -11665,6 +11714,55 @@
                 "tags": [
                     "agentcc"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/gateways/{id}/mcp-resources/read/": {
+            "post": {
+                "operationId": "agentcc_gateways_mcp-resources_read_mcp_resource",
+                "description": "Read an MCP resource through the org-scoped gateway admin endpoint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPResourceReadRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPResourceReadResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -130640,104 +130738,6 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
-        },
-        "/agentcc/gateways/{id}/mcp-resources/read/": {
-            "post": {
-                "operationId": "agentcc_gateways_mcp-resources_read_mcp_resource",
-                "description": "Read an MCP resource through the org-scoped gateway admin endpoint.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/GatewayMCPResourceReadRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/GatewayMCPResourceReadResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentccErrorResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "agentcc"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/agentcc/gateways/{id}/mcp-prompts/get/": {
-            "post": {
-                "operationId": "agentcc_gateways_mcp-prompts_get_mcp_prompt",
-                "description": "Render an MCP prompt through the org-scoped gateway admin endpoint.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/GatewayMCPPromptGetRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/GatewayMCPPromptGetResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentccErrorResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "agentcc"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
         }
     },
     "definitions": {
@@ -140026,6 +140026,243 @@
                 }
             },
             "description": "Failed probes return a result object with status (unreachable), error, and last_health_check (ISO 8601 completion time). Request validation and other errors return a string result without a probe timestamp."
+        },
+        "GatewayMCPPromptGetRequest": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "GatewayMCPPromptContentPart": {
+            "required": [
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "data": {
+                    "title": "Data",
+                    "type": "string"
+                },
+                "mimeType": {
+                    "title": "Mimetype",
+                    "type": "string"
+                },
+                "uri": {
+                    "title": "Uri",
+                    "type": "string"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "size": {
+                    "title": "Size",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "resource": {
+                    "title": "Resource",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "annotations": {
+                    "title": "Annotations",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "icons": {
+                    "title": "Icons",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
+        "GatewayMCPPromptMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "$ref": "#/definitions/GatewayMCPPromptContentPart"
+                }
+            }
+        },
+        "GatewayMCPPromptGetResult": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPPromptMessage"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number"
+                }
+            }
+        },
+        "GatewayMCPPromptGetResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPPromptGetResult"
+                }
+            }
+        },
+        "GatewayMCPResourceReadRequest": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                }
+            }
+        },
+        "GatewayMCPResourceContent": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mimeType": {
+                    "title": "Mimetype",
+                    "type": "string"
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "blob": {
+                    "title": "Blob",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResult": {
+            "type": "object",
+            "properties": {
+                "contents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPResourceContent"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPResourceReadResult"
+                }
+            }
         },
         "GatewayMCPStatusResult": {
             "required": [
@@ -302058,243 +302295,6 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
-                }
-            }
-        },
-        "GatewayMCPPromptGetRequest": {
-            "required": [
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 512,
-                    "minLength": 1
-                },
-                "arguments": {
-                    "title": "Arguments",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    },
-                    "default": {}
-                }
-            }
-        },
-        "GatewayMCPPromptGetResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "$ref": "#/definitions/GatewayMCPPromptGetResult"
-                }
-            }
-        },
-        "GatewayMCPResourceReadRequest": {
-            "required": [
-                "uri"
-            ],
-            "type": "object",
-            "properties": {
-                "uri": {
-                    "title": "Uri",
-                    "type": "string",
-                    "maxLength": 2048,
-                    "minLength": 1
-                }
-            }
-        },
-        "GatewayMCPResourceReadResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "$ref": "#/definitions/GatewayMCPResourceReadResult"
-                }
-            }
-        },
-        "GatewayMCPPromptGetResult": {
-            "type": "object",
-            "properties": {
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "messages": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/GatewayMCPPromptMessage"
-                    }
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string"
-                },
-                "server_id": {
-                    "title": "Server id",
-                    "type": "string"
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string"
-                },
-                "duration_ms": {
-                    "title": "Duration ms",
-                    "type": "number"
-                }
-            }
-        },
-        "GatewayMCPResourceReadResult": {
-            "type": "object",
-            "properties": {
-                "contents": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/GatewayMCPResourceContent"
-                    }
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string"
-                },
-                "server_id": {
-                    "title": "Server id",
-                    "type": "string"
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string"
-                },
-                "duration_ms": {
-                    "title": "Duration ms",
-                    "type": "number"
-                }
-            }
-        },
-        "GatewayMCPPromptMessage": {
-            "required": [
-                "role",
-                "content"
-            ],
-            "type": "object",
-            "properties": {
-                "role": {
-                    "title": "Role",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "content": {
-                    "$ref": "#/definitions/GatewayMCPPromptContentPart"
-                }
-            }
-        },
-        "GatewayMCPResourceContent": {
-            "required": [
-                "uri"
-            ],
-            "type": "object",
-            "properties": {
-                "uri": {
-                    "title": "Uri",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "mimeType": {
-                    "title": "Mimetype",
-                    "type": "string"
-                },
-                "text": {
-                    "title": "Text",
-                    "type": "string"
-                },
-                "blob": {
-                    "title": "Blob",
-                    "type": "string"
-                }
-            }
-        },
-        "GatewayMCPPromptContentPart": {
-            "required": [
-                "type"
-            ],
-            "type": "object",
-            "properties": {
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "text": {
-                    "title": "Text",
-                    "type": "string"
-                },
-                "data": {
-                    "title": "Data",
-                    "type": "string"
-                },
-                "mimeType": {
-                    "title": "Mimetype",
-                    "type": "string"
-                },
-                "uri": {
-                    "title": "Uri",
-                    "type": "string"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                },
-                "title": {
-                    "title": "Title",
-                    "type": "string"
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "size": {
-                    "title": "Size",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                },
-                "resource": {
-                    "title": "Resource",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                },
-                "annotations": {
-                    "title": "Annotations",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                },
-                "icons": {
-                    "title": "Icons",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
                 }
             }
         }

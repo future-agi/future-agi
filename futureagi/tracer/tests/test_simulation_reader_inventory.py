@@ -1840,6 +1840,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
+    },
     "tracer.services.clickhouse.v2.query_builders.why_events": {
         "model_ramp_query": filed(
             PROJECT_SET,

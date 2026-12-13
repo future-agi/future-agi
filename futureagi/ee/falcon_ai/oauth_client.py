@@ -541,7 +541,7 @@ def token_refresh_due(connector) -> bool:
     """Whether ``get_valid_access_token`` refreshes this connector's token now,
     with a request to the provider's token endpoint: its expiry is set and is
     less than ``REFRESH_MARGIN`` away."""
-    expires_at = connector.oauth_token_expires_at
+    expires_at = getattr(connector, "oauth_token_expires_at", None)
     if not expires_at:
         return False
     return bool(timezone.now() >= expires_at - REFRESH_MARGIN)

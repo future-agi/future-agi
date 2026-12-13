@@ -467,6 +467,8 @@ def api_key_kwargs(config):
     if is_filled_secret(api_key):
         kwargs["api_key"] = api_key
     if config.get("api_base"):
+        if is_secret_reference(config["api_base"]):
+            raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
         kwargs["api_base"] = validate_custom_api_base(config["api_base"])
     return kwargs
 

@@ -2753,8 +2753,9 @@ class NginxAccessLog(unittest.TestCase):
         self.assertEqual(len(mapping), 1)
         for page in ("verify", "invitation/accept", "invitation/set-password"):
             self.assertIn(page, mapping[0])
+        self.assertIn("/invite/join/", mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertEqual(mapping[0].count('"$1:token"'), 3)
         self.assertIn("default $uri;", mapping[0])
 
 

@@ -112,7 +112,8 @@ redact() {
     -e 's#<(AWSAccessKeyId|StringToSign|StringToSignBytes|CanonicalRequest|CanonicalRequestBytes|SignatureProvided)>[^<]*</#<\1>[redacted]</#g'
 }
 
-if ! docker compose exec -T -e OBJECT_READS_SEED="$seed" -e OBJECT_READS_BODY="$body" \
+if ! docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true \
+    -e OBJECT_READS_SEED="$seed" -e OBJECT_READS_BODY="$body" \
     -e OBJECT_READS_PNG="$png" "$service" python manage.py shell -c "$seed_code" \
     > "$work/seed.log" 2>&1; then
   echo "seeding objects in the $service container failed:" >&2
@@ -170,7 +171,8 @@ else
   failures+=("agent-fix/ object, signed by the app in the $service container: $signed")
 fi
 
-docker compose exec -T -e OBJECT_READS_KEYS="$(jq -c .keys <<<"$seeded")" "$service" \
+docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true \
+  -e OBJECT_READS_KEYS="$(jq -c .keys <<<"$seeded")" "$service" \
   python manage.py shell -c "$cleanup_code" > "$work/cleanup.log" 2>&1 \
   || echo "removing the seeded objects failed (ignored): $(tail -n 5 "$work/cleanup.log" | redact)" >&2
 

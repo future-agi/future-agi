@@ -1097,8 +1097,8 @@ def test_with_network_on_the_jail_uid_is_the_same_outside_its_namespace(
         netns_path="/run/netns/cxr0" if allow else None,
     )
     uid, gid = executor.NSJAIL_RUN_UID, executor.NSJAIL_RUN_GID
-    expected_uid = f"{uid}:{uid}:1" if allow else str(uid)
-    expected_gid = f"{gid}:{gid}:1" if allow else str(gid)
+    expected_uid = f"{uid}:{uid}:1" if allow else f"{uid}:{uid}"
+    expected_gid = f"{gid}:{gid}:1" if allow else f"{gid}:{gid}"
     assert cmd[cmd.index("-u") + 1] == expected_uid
     assert cmd[cmd.index("-g") + 1] == expected_gid
 

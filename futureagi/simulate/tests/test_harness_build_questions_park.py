@@ -1851,7 +1851,7 @@ def test_workflow_running_check_times_out_as_retryable_503(monkeypatch):
     monkeypatch.setattr("tfc.temporal.common.client.get_client", _fake_get_client)
 
     with pytest.raises(HostedHarnessError) as exc_info:
-        _refuse_while_workflow_exits(SimpleNamespace(id=uuid.uuid4()))
+        _refuse_while_workflow_exits(SimpleNamespace(id=uuid.uuid4(), payload={}))
 
     assert exc_info.value.code == "scheduler_unavailable"
     assert exc_info.value.status_code == 503

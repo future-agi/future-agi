@@ -46,7 +46,7 @@ async function sdkValues(response) {
   return Object.fromEntries(Object.entries(answer.flags).map(([key, detail]) => [key, detail.variant ?? detail.enabled]));
 }
 
-const control = (origin, path, body, { method = 'POST', type = 'application/json' } = {}) => fetch(origin + path, {
+const control = (origin, path, body, { method = body === undefined ? 'GET' : 'POST', type = 'application/json' } = {}) => fetch(origin + path, {
   method, headers: body === undefined ? {} : { 'Content-Type': type },
   ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
 

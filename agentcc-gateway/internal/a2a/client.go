@@ -91,6 +91,10 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		c.agent.healthy.Store(false)
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("http request: %w", refused)
+		}
 		return nil, fmt.Errorf("http request: %w", models.RedactURLError(err))
 	}
 	defer resp.Body.Close()
@@ -142,6 +146,10 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, refused
+		}
 		return nil, models.RedactURLError(err)
 	}
 	defer resp.Body.Close()
