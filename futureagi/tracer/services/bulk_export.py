@@ -55,7 +55,6 @@ def read_observe_page(job, cursor):
     Sorting is presentation only; use the list's stable default keyset ordering.
     """
     from tfc.middleware.workspace_context import workspace_context
-
     from tracer.serializers.bulk_export import validate_export_query
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.utils.workspace_scope import project_queryset_for_request

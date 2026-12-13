@@ -244,7 +244,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var out models.OCRResponse
@@ -296,7 +296,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.CompletionResponse
@@ -368,7 +368,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.ChatCompletionResponse
@@ -463,7 +463,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 			return
 		}
 
@@ -488,7 +488,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data)); failure != nil {
+			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -594,7 +594,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.ImageResponse
@@ -649,7 +649,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, "", p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -746,7 +746,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -788,7 +788,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, nil
@@ -830,7 +830,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 			return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("responses error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -903,7 +903,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -953,7 +953,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.EmbeddingResponse
@@ -1113,7 +1113,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1185,7 +1185,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.RelayReadFailure(readErr)))
 		}
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1233,7 +1233,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1249,15 +1249,15 @@ func (p *Provider) Close() error {
 	return nil
 }
 
-func parseProviderErrorWithHeaders(status int, header http.Header, body []byte) *models.APIError {
-	e := parseProviderError(status, body)
+func parseProviderErrorWithHeaders(status int, header http.Header, body []byte, secrets ...string) *models.APIError {
+	e := parseProviderError(status, body, secrets...)
 	if e != nil && header != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
 		e.RetryAfter = strings.TrimSpace(header.Get("Retry-After"))
 	}
 	return e
 }
 
-func parseProviderError(status int, body []byte) (result *models.APIError) {
+func parseProviderError(status int, body []byte, secrets ...string) (result *models.APIError) {
 	// HTTP failures can carry paid generation evidence too. Decode only the
 	// known fields; never keep the raw error body in billing records.
 	defer func() {
@@ -1293,7 +1293,9 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 				}
 			}
 		}
-		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		// The provider's own key is removed exactly first: it may not have a
+		// shape the pattern redaction recognises.
+		errType := privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Type, secrets...), common.ProviderRedacted)
 		synthesizedType := false
 		if errType == "" {
 			switch status {
@@ -1305,7 +1307,7 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 				synthesizedType = true
 			}
 		}
-		errCode := privacy.RedactCredentials(codeStr, common.ProviderRedacted)
+		errCode := privacy.RedactCredentials(models.RemoveNamedSecrets(codeStr, secrets...), common.ProviderRedacted)
 		synthesizedCode := false
 		if errCode == "" && status == http.StatusForbidden {
 			errCode = "permission_denied"
@@ -1319,7 +1321,7 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 			Code:            errCode,
 			SynthesizedType: synthesizedType,
 			SynthesizedCode: synthesizedCode,
-			Message:         privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:         privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Message, secrets...), common.ProviderRedacted),
 			UpstreamStatus:  status,
 			ProviderStatus:  status,
 		}
@@ -1328,13 +1330,11 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 		return e
 	}
 
-	// Fallback: use raw body as message.
+	// Fallback: use redacted raw body excerpt as message.
 	// Redact before the cut: a cut inside a URL or token can leave part of a
-	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	// credential that no longer reads as one. The provider's own key goes
+	// first, exactly, then the patterns.
+	msg := common.ErrorExcerpt([]byte(privacy.RedactCredentials(models.RemoveNamedSecrets(string(body), secrets...), common.ProviderRedacted)), common.DefaultErrorExcerptLength, secrets...)
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
 	if msg == "" {
 		fallbackMsg = fmt.Sprintf("provider error (HTTP %d)", status)

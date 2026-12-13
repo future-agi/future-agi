@@ -19,11 +19,11 @@ from typing import cast
 
 import numpy as np
 import structlog
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from django.core.cache import cache
 from django.db.models import Avg
 from django.utils.dateparse import parse_datetime
 
+from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from tracer.services.clickhouse.clustering_tables import (
     TRACE_INPUTS_TABLE,
     ensure_trace_inputs_table,

@@ -130,6 +130,9 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     if (key.startsWith('AGENTCC_')) requireSafe(allowed[key] === value || wiring[key] === value ||
       (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret') ||
       (key === 'AGENTCC_GATEWAY_PORT' && (value === '28090' || value === '28091')) ||
+      (key === 'AGENTCC_GOMEMLIMIT' && value === '768MiB') ||
+      (key === 'AGENTCC_BASE_URL' && value === topology.gateway) ||
+      (key === 'AGENTCC_HARNESS_API_KEY' && value === MOCK_KEY) ||
       ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
     if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {
@@ -144,6 +147,8 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     if (key.startsWith('SLACK_') && ['backend', 'worker'].includes(service) &&
         env.SLACK_API_URL === MOCK_SLACK_ENV.SLACK_API_URL &&
         MOCK_SLACK_ENV[key] === value) continue;
+    if (service === 'backend' && key === 'DAYTONA_API_KEY' &&
+        env.DAYTONA_API_URL === 'http://mock-daytona:8080/api' && value === 'e2e-mock') continue;
     requireSafe(!CREDENTIAL_OVERRIDE.test(key), `${service} has a license, notification or credential override (${key})`);
     if (key === 'EMAIL_BACKEND') requireSafe(value === 'django.core.mail.backends.console.EmailBackend', 'nonlocal email backend');
     if (key === 'SENTRY_ENABLED') requireSafe(value === 'false', 'Sentry must be disabled');

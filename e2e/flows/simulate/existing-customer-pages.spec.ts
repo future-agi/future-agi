@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { backdateToExistingCustomer } from '../../lib/existing-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { test as signInTest, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { test as signInTest, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import type { UserInfo } from '../../lib/provisioning';
 import { seedAgentTypeLists, type SimulateListRow } from '../../lib/simulate-seed';
 import { exactPath } from '../../lib/url';

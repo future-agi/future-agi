@@ -140,6 +140,7 @@ class TestManagedToolSettlementP11ZeroDoubleCharge:
         """If Attempt 1 settled against wallet (no scoped grant), and Attempt 2 replays
         the same event_id after an mcp scoped grant was added, consume_scoped_credits
         MUST NOT be called and charged_micros MUST be 0."""
+        _managed_tool_pricing()
         fake_org = SimpleNamespace(pk="org-p11")
         existing_entry = SimpleNamespace(pk="entry-1", charge_state="settled_wallet")
 

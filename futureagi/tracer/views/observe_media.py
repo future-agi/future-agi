@@ -11,11 +11,11 @@ from rest_framework.exceptions import APIException
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
-
 from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
@@ -220,8 +220,8 @@ class ObserveMediaCollectorView(APIView):
     )
     def post(self, request):
         data = request.validated_data
-        # Like the collector's settings read: any live project, simulation ones too.
-        project = Project.with_simulation.filter(
+        # The manager the project routes use: a simulation project is not found.
+        project = Project.no_workspace_objects.filter(
             id=data["project_id"], deleted=False
         ).first()
         if project is None:

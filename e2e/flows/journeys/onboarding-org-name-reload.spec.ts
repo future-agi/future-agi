@@ -1,5 +1,6 @@
 import { expect, test } from "../../lib/backend-request";
 import { E2E } from "../../lib/env";
+import { provisionActor } from "../../lib/provisioning";
 
 const ROLE = "Backend / Platform Engineer / DevOps";
 const GOAL = "Monitor LLMs and Agents";
@@ -11,30 +12,13 @@ test.describe("Onboarding organization name reload recovery", () => {
     request,
   }) => {
     const unique = Date.now().toString(36);
-    const email = `owner-${unique}@acme-${unique}.example`;
-    const password = `LaunchPass!${unique}9`;
     const submittedOrgName = `Acme Reload Org ${unique}`;
+    const owner = await provisionActor(request, "org-reload");
 
-    await page.goto(`${E2E.appUrl}/auth/jwt/register`);
-    const fullName = page.getByLabel(/Full Name/i);
-    const testFlight = page.getByText("Test flight", { exact: true });
-    await expect(fullName.or(testFlight)).toBeVisible({ timeout: UI_READY });
-    if (await testFlight.isVisible()) {
-      await testFlight.click();
-      await page.getByRole("button", { name: "Continue", exact: true }).click();
-      const next = page.getByRole("button", { name: "Continue", exact: true });
-      await expect(next).toBeEnabled({ timeout: UI_READY });
-      await next.click();
-    }
-    const signUp = page.getByRole("link", { name: "Create an account", exact: true });
-    await expect(fullName.or(signUp)).toBeVisible({ timeout: UI_READY });
-    if (await signUp.isVisible()) await signUp.click();
-
-    await fullName.fill("Reload Owner");
-    await page.getByLabel("Email address", { exact: true }).fill(email);
-    await page.getByLabel("Set password", { exact: true }).fill(password);
-    await page.getByLabel("Confirm password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create account", exact: true }).click();
+    await page.goto(`${E2E.appUrl}/auth/jwt/login`);
+    await page.getByLabel(/email/i).fill(owner.email);
+    await page.getByLabel("Password", { exact: true }).fill(owner.password);
+    await page.getByRole("button", { name: "Log in", exact: true }).click();
     await page.waitForURL(/setup-org/, { timeout: UI_READY });
 
     // Complete step 0 (role) and step 1 (goals) to reach step 2 (Organization Name).

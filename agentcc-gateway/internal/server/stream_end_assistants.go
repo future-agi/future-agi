@@ -55,13 +55,15 @@ func failAssistantsStream(w http.ResponseWriter, flusher http.Flusher, ctx conte
 }
 
 // assistantsStreamErrorEvent is an error as an Assistants stream event; the
-// OpenAI SDKs raise on an error event whose data carries an error object.
+// OpenAI SDKs raise on an error event whose data carries an error object. The
+// message, type and code can be the provider's text, and lose every
+// registered value and URL credential.
 func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 	data, _ := json.Marshal(models.ErrorResponse{Error: models.ErrorDetail{
 		Message:  models.RedactForCaller(apiErr.Message),
-		Type:     apiErr.Type,
+		Type:     models.RedactForCaller(apiErr.Type),
 		Param:    apiErr.Param,
-		Code:     apiErr.Code,
+		Code:     models.RedactForCaller(apiErr.Code),
 		Metadata: apiErr.Metadata,
 	}})
 	return fmt.Appendf(nil, "event: error\ndata: %s\n\n", data)

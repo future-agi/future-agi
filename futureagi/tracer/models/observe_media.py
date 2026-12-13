@@ -9,13 +9,13 @@ outright.
 import uuid
 
 import structlog
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
 from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
-from tfc.utils.base_model import BaseModel
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)

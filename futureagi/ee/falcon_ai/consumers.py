@@ -1042,11 +1042,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         try:
             # Build ToolContext
+            organization_wide = (
+                self.workspace is None and await self._has_global_workspace_access()
+            )
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
                 support_session=bool(getattr(self, "scope", {}).get("support_session")),
+                organization_wide=organization_wide,
             )
             cast(Any, tool_context).interactive_falcon_socket = True
 
