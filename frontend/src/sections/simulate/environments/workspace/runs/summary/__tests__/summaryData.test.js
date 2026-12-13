@@ -1,9 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
+  baselineForRow,
+  baselineRowIds,
+  buildRunFilterFields,
   buildSummaryRow,
   buildEvalSeries,
   countCoveredScenarios,
   deriveEvals,
+  matchesRunFilters,
+  normalizeRunFilters,
 } from "../summaryData";
 
 // A run row as produced by `mapExecutions` (newest-first ordinal already
@@ -164,5 +169,153 @@ describe("countCoveredScenarios", () => {
     expect(countCoveredScenarios([{ scenarioIds: [] }, {}], 20)).toBe(20);
     expect(countCoveredScenarios([], 20)).toBe(20);
     expect(countCoveredScenarios(undefined, 20)).toBe(20);
+  });
+});
+
+describe("baselineForRow and baselineRowIds", () => {
+  const mk = (id, ordinal, envLabel, suiteLabel = "v1", extra = {}) =>
+    buildSummaryRow({
+      id,
+      executionId: id,
+      ordinal,
+      label: `Run ${ordinal}`,
+      runState: "finished",
+      passRate: 70,
+      scenarioPassRate: 60,
+      scenarioCounts: { passed: 6, flaky: 1, failed: 3, scored: 10 },
+      environmentVersion: { id: envLabel, label: envLabel },
+      suiteVersion: { id: suiteLabel, label: suiteLabel },
+      ...extra,
+    });
+
+  const base1 = {
+    id: "a",
+    executionId: "a",
+    ordinal: 1,
+    label: "Run 1",
+    passRate: 50,
+    scenarioPassRate: 40,
+    scenarioCounts: { flaky: 3 },
+  };
+  const base3 = {
+    id: "c",
+    executionId: "c",
+    ordinal: 3,
+    label: "Run 3",
+    passRate: 65,
+    scenarioPassRate: 55,
+    scenarioCounts: { flaky: 2 },
+  };
+
+  it("returns row.defaultBaseline when it is older, and null for self or newer defaults", () => {
+    const row1 = mk("a", 1, "v1", "v1", { defaultBaseline: base1 });
+    const row2 = mk("b", 2, "v1", "v1", { defaultBaseline: base1 });
+    const rowWithNewer = mk("b", 2, "v1", "v1", { defaultBaseline: base3 });
+
+    expect(baselineForRow(row2)).toEqual(base1);
+    expect(baselineForRow(row1)).toBeNull();
+    expect(baselineForRow(rowWithNewer)).toBeNull();
+  });
+
+  it("returns a valid picked baseline on the same version and null on another version", () => {
+    const row3 = mk("c", 3, "v1", "v1", { defaultBaseline: base1 });
+    const picked = mk("b", 2, "v1", "v1", { defaultBaseline: base1 });
+    const otherVersion = mk("d", 4, "v1", "v2", { defaultBaseline: base1 });
+
+    expect(baselineForRow(row3, picked)).toEqual(picked);
+    expect(baselineForRow(picked, picked)).toBeNull();
+    expect(baselineForRow(otherVersion, picked)).toBeNull();
+  });
+
+  it("falls back to defaultBaseline when the picked baseline is grading or unscored", () => {
+    const row3 = mk("c", 3, "v1", "v1", { defaultBaseline: base1 });
+    const gradingPick = mk("b", 2, "v1", "v1", { runState: "grading" });
+    const unscoredPick = mk("b", 2, "v1", "v1", {
+      passRate: null,
+      scenarioPassRate: null,
+    });
+
+    expect(baselineForRow(row3, gradingPick)).toEqual(base1);
+    expect(baselineForRow(row3, unscoredPick)).toEqual(base1);
+  });
+
+  it("returns the valid pick in baselineRowIds, and falls back to self-default rows when invalid", () => {
+    const row3 = mk("c", 3, "v2", "v1", { defaultBaseline: base3 });
+    const row2 = mk("b", 2, "v1", "v1", { defaultBaseline: base1 });
+    const row1 = mk("a", 1, "v1", "v1", { defaultBaseline: base1 });
+    const rows = [row3, row2, row1];
+
+    expect([...baselineRowIds(rows, row2)]).toEqual(["b"]);
+    expect([
+      ...baselineRowIds(
+        rows,
+        mk("b", 2, "v1", "v1", { runState: "grading" }),
+      ),
+    ]).toEqual(expect.arrayContaining(["a", "c"]));
+    expect([
+      ...baselineRowIds(
+        rows,
+        mk("b", 2, "v1", "v1", { passRate: null, scenarioPassRate: null }),
+      ),
+    ]).toEqual(expect.arrayContaining(["a", "c"]));
+  });
+});
+
+describe("buildRunFilterFields, normalizeRunFilters and matchesRunFilters", () => {
+  it("offers only properties that have choices in the index or active filters and supports positive and negative filters", () => {
+    const rows = [
+      buildSummaryRow({
+        id: "r2",
+        agentVersion: "v2",
+        runState: "finished",
+        environmentVersion: { id: "e3", label: "v3" },
+        suiteVersion: { id: "s1", label: "v1" },
+        startedFrom: "CI",
+        startedBy: "Vel",
+      }),
+      buildSummaryRow({
+        id: "r1",
+        agentVersion: "v1",
+        runState: "timed_out",
+      }),
+    ];
+
+    const fields = buildRunFilterFields(rows);
+    expect(fields.map((f) => f.label)).toEqual([
+      "Agent version",
+      "Status",
+      "Environment version",
+      "Started from",
+      "Started by",
+    ]);
+    expect(
+      buildRunFilterFields([
+        buildSummaryRow({ id: "bare", agentVersion: "v1" }),
+      ]).map((f) => f.label),
+    ).toEqual(["Agent version"]);
+
+    const withActiveEnv = buildRunFilterFields(
+      [buildSummaryRow({ id: "bare", agentVersion: "v1" })],
+      { env: ["environment v9 · scenarios v9"] },
+    );
+    expect(withActiveEnv.find((f) => f.value === "env")).toEqual({
+      value: "env",
+      label: "Environment version",
+      type: "enum",
+      choices: ["environment v9 · scenarios v9"],
+    });
+
+    expect(matchesRunFilters(rows[0], { agent: ["v2"], via: ["CI"] })).toBe(
+      true,
+    );
+    expect(matchesRunFilters(rows[1], { status_not: ["Timed out"] })).toBe(
+      false,
+    );
+  });
+
+  it("normalizes null to {} and returns filter objects unchanged", () => {
+    expect(normalizeRunFilters(null)).toEqual({});
+    const active = { agent: ["v2"], status_not: ["Timed out"] };
+    expect(normalizeRunFilters(active)).toBe(active);
   });
 });

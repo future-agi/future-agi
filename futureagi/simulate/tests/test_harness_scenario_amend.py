@@ -2,6 +2,7 @@
 
 import sys
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -537,6 +538,25 @@ def test_a_scenario_with_no_attack_reads_as_no_attack_on_every_attack_axis():
     assert level_label("prompt_injection") == "Injected instruction"
 
 
+@contextmanager
+def _modules_set(entries):
+    """Put `entries` in sys.modules, then restore only those keys.
+
+    patch.dict(sys.modules) restores the whole dict, dropping modules first imported
+    in the block (urls, views) that Django's cached resolver still uses.
+    """
+    saved = {name: sys.modules[name] for name in entries if name in sys.modules}
+    sys.modules.update(entries)
+    try:
+        yield
+    finally:
+        for name in entries:
+            if name in saved:
+                sys.modules[name] = saved[name]
+            else:
+                sys.modules.pop(name, None)
+
+
 def _gate_refusing(name):
     """The harness gates, failing `name` as a scenario written under older rules would."""
     import importlib.util
@@ -558,7 +578,7 @@ def _gate_refusing(name):
             present = False
         if not present:
             modules[parent] = types.ModuleType(parent)
-    return patch.dict(sys.modules, modules)
+    return _modules_set(modules)
 
 
 def _amend_with_gate(user, job, refusing, changes):
@@ -608,7 +628,7 @@ def test_an_edit_that_breaks_the_gates_is_still_refused(user, workspace):
 def _amend_without_harness(user, job, changes):
     """Amend as the web backend does, where the harness package is not installed."""
     with (
-        patch.dict(sys.modules, {"fi.alk.harness.scenario": None}),
+        _modules_set({"fi.alk.harness.scenario": None}),
         patch(
             "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
             return_value=False,
@@ -837,7 +857,41 @@ def test_the_harness_is_sent_every_key_the_environment_has_used(user, workspace)
         {"name": name, "scenario_key": name, "tests": "t"} for name in ("one", "two")
     ]
     job = _job(user, workspace, suite)
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["state"])
     index_scenarios(job, suite)
     index_scenarios(job, [suite[0]], prune=True)
     document = _with_used_scenario_keys({"metadata": {"name": "x"}}, job)
     assert document["metadata"] == {"name": "x", "used_scenario_keys": ["one", "two"]}
+
+
+def test_a_retried_build_writes_its_cases_again_under_their_own_keys(user, workspace):
+    """TH-13989: a build that failed after its harness wrote its cases is tried again from
+    the world. The cases the failed attempt indexed were never run, so they are not keys
+    taken from the new attempt: the same case written again keeps its key and its row,
+    instead of coming back as a `-2` copy beside it."""
+    from simulate.models import HostedHarnessScenario
+    from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.hosted_harness_gateway import _with_used_scenario_keys
+
+    suite = [
+        {"name": name, "scenario_key": name, "tests": "t"} for name in ("one", "two")
+    ]
+    job = _job(user, workspace, suite)
+    job.state = HostedHarnessJob.State.FAILED
+    job.save(update_fields=["state"])
+    index_scenarios(job, suite)
+    rows = {
+        row.scenario_key: row.id
+        for row in HostedHarnessScenario.all_objects.filter(job=job)
+    }
+
+    for _retry in range(2):
+        document = _with_used_scenario_keys({"metadata": {}}, job)
+        assert document["metadata"]["used_scenario_keys"] == []
+        # The retried attempt writes the same cases; ALK keys them by name.
+        index_scenarios(job, suite)
+        assert {
+            row.scenario_key: row.id
+            for row in HostedHarnessScenario.all_objects.filter(job=job)
+        } == rows

@@ -87,6 +87,7 @@ from simulate.serializers.evidence_import import (
     EvidenceImportDraftSerializer,
     EvidenceImportListItemSerializer,
     EvidenceImportMergeSerializer,
+    EvidenceImportRefusalSerializer,
     EvidenceImportRejectSerializer,
     EvidenceImportReviewSerializer,
     EvidenceImportRunEpochSerializer,
@@ -167,6 +168,8 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentRunEvaluationQueuedSerializer,
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
     HarnessEnvironmentRunEvaluationsSerializer,
+    HarnessEnvironmentSurfaceSitesResponseSerializer,
+    HarnessEnvironmentSurfaceSitesSerializer,
     HarnessEnvironmentToolCallEvaluationSerializer,
     HarnessHistoryQuerySerializer,
     HarnessHistoryResponseSerializer,
@@ -2539,7 +2542,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=EvidenceCaseIdsSerializer,
-        responses={200: EvidenceImportReviewSerializer},
+        responses={
+            200: EvidenceImportReviewSerializer,
+            409: EvidenceImportRefusalSerializer,
+        },
         reject_unknown_fields=True,
         operation_id="simulate_api_harness-environments_unreject_evidence_cases",
     )
@@ -2549,7 +2555,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/unreject",
     )
     def unreject_evidence_cases(self, request, pk=None, import_id=None):
-        """Restore rejected cases back to drafted (or blocked) so Remove is reversible."""
+        """Restore rejected cases back to drafted (or blocked), all of them or none.
+        When a rejection made another import's copy of any of the cases the one to
+        draft, nothing is restored and the answer is 409 ``case_copy_promoted``."""
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
@@ -2618,6 +2626,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         body = dict(request.validated_data)
         case_ids = [str(one) for one in body.pop("case_ids")]
+        if body.pop("notify_me", False):
+            body["notify_user_ids"] = [str(request.user.id)]
         evidence_import = _editable_import(job, identifier)
         launch = IssueLaunch.model_validate(body)
         traces = _asked(request, job, evidence_import)
@@ -3306,6 +3316,38 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if version == 2:
             return Response(HarnessEnvironmentDetailV2Serializer(detail).data)
         return Response(detail)
+
+    @action(detail=True, methods=["patch"], url_path="surface-sites")
+    @viewer_denied("edit an environment")
+    @validated_request(
+        request_serializer=HarnessEnvironmentSurfaceSitesSerializer,
+        responses={200: HarnessEnvironmentSurfaceSitesResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def surface_sites(self, request, pk=None):
+        """Update allowed/simulated sites and Browser/CUA surface overrides on an environment."""
+        from simulate.services.browser_surface import SurfaceValidationError
+        from simulate.services.harness_environment import (
+            update_environment_surface_sites,
+        )
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(job)
+        try:
+            surface = update_environment_surface_sites(
+                job,
+                dict(request.validated_data),
+                user=getattr(request, "user", None)
+                if getattr(getattr(request, "user", None), "is_authenticated", False)
+                else None,
+            )
+        except SurfaceValidationError as exc:
+            return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"surface": surface})
 
     @viewer_denied("edit an environment")
     @validated_request(

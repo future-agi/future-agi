@@ -125,7 +125,9 @@ describe("social sign-in refusals on the login page", () => {
     expect(
       screen.getByText(/Sign-up needs a work email address/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Sign up with your work email" }),
     ).toHaveAttribute("href", paths.auth.jwt.register);
@@ -225,10 +227,10 @@ describe("social sign-in refusals on the login page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     // Email sign-in reaches only an account that exists, so it stays.
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
     expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
@@ -246,7 +248,9 @@ describe("social sign-in refusals on the login page", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Try again" }),
     ).not.toBeInTheDocument();
@@ -254,13 +258,13 @@ describe("social sign-in refusals on the login page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     // Sign-up from here would start outside the subscription too.
     expect(
-      screen.queryByRole("link", { name: /Sign up/ }),
+      screen.queryByRole("link", { name: /Create an account/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
   });
 
   it("keeps the Marketplace next step after a failed email sign-in", async () => {
@@ -275,15 +279,12 @@ describe("social sign-in refusals on the login page", () => {
       JwtLoginView,
     );
     await user.type(
-      screen.getByPlaceholderText("Enter email ID"),
+      screen.getByLabelText("Email address"),
       "synthetic_login_4b8e@acme-synthetic.test",
     );
-    await user.type(
-      screen.getByPlaceholderText("Enter password"),
-      "synthetic-password",
-    );
+    await user.type(screen.getByLabelText("Password"), "synthetic-password");
 
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Log in" }));
 
     expect(
       await screen.findByText("Enter a valid Email and password combination"),
@@ -294,10 +295,10 @@ describe("social sign-in refusals on the login page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: /Sign up/ }),
+      screen.queryByRole("link", { name: /Create an account/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -311,9 +312,11 @@ describe("social sign-in refusals on the login page", () => {
       screen.getByRole("button", { name: /Continue with Google/ }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Continue with Github/ }),
+      screen.getByRole("button", { name: /Continue with GitHub/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Sign up/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Create an account/ }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(MARKETPLACE_LINK_NOTICE)).not.toBeInTheDocument();
   });
 
@@ -330,7 +333,10 @@ describe("social sign-in refusals on the login page", () => {
     "offers a retry for the callback's text %s without a reason code",
     (text, shown) => {
       sessionStorage.setItem("oauthProvider", "google");
-      renderAt(`/auth/jwt/login?denied=true&reason=${reason(text)}`, JwtLoginView);
+      renderAt(
+        `/auth/jwt/login?denied=true&reason=${reason(text)}`,
+        JwtLoginView,
+      );
 
       expect(screen.getByText(shown)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
@@ -346,7 +352,9 @@ describe("social sign-in refusals on the login page", () => {
     expect(
       screen.getByText("Sign-in was cancelled. Please try again."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
   });
 
   it("points an existing account to sign-in and password reset", () => {
@@ -426,8 +434,12 @@ describe("social buttons while the redirect starts", () => {
     async (_page, url, View) => {
       const user = userEvent.setup();
       renderAt(url, View);
-      const google = screen.getByRole("button", { name: /Continue with Google/ });
-      const github = screen.getByRole("button", { name: /Continue with Github/ });
+      const google = screen.getByRole("button", {
+        name: /Continue with Google/,
+      });
+      const github = screen.getByRole("button", {
+        name: /Continue with GitHub/,
+      });
 
       await user.click(google);
 
@@ -471,7 +483,7 @@ describe("reCAPTCHA on the login form", () => {
     Object.assign(mocks.mode, CLOUD);
   });
 
-  it("keeps Continue busy while the token loads, then offers an inline retry", async () => {
+  it("keeps Log in busy while the token loads, then offers an inline retry", async () => {
     const user = userEvent.setup();
     let failToken;
     mocks.getRecaptchaToken.mockReturnValueOnce(
@@ -482,14 +494,11 @@ describe("reCAPTCHA on the login form", () => {
     mocks.post.mockReturnValue(new Promise(() => {}));
     renderAt("/auth/jwt/login", JwtLoginView);
     await user.type(
-      screen.getByPlaceholderText("Enter email ID"),
+      screen.getByLabelText("Email address"),
       "synthetic_login_2e9a@acme-synthetic.test",
     );
-    await user.type(
-      screen.getByPlaceholderText("Enter password"),
-      "synthetic-password",
-    );
-    const continueButton = screen.getByRole("button", { name: "Continue" });
+    await user.type(screen.getByLabelText("Password"), "synthetic-password");
+    const continueButton = screen.getByRole("button", { name: "Log in" });
 
     await user.click(continueButton);
 
@@ -537,7 +546,7 @@ describe("social sign-up from the register page", () => {
     const { unmount } = renderAt("/auth/jwt/register", JwtRegisterView);
 
     await user.click(
-      screen.getByRole("button", { name: /Continue with Github/ }),
+      screen.getByRole("button", { name: /Continue with GitHub/ }),
     );
 
     await waitFor(() =>
@@ -614,7 +623,7 @@ describe("social sign-up from the register page", () => {
       ).not.toBeInTheDocument();
       // The sign-in link leaves the refusal and the onboarding token behind,
       // carries only the Marketplace marker, and says so beside it.
-      const signIn = screen.getByRole("link", { name: /Sign In/ });
+      const signIn = screen.getByRole("link", { name: "Log in" });
       expect(signIn).toHaveAttribute(
         "href",
         `${paths.auth.jwt.login}?marketplace=gcp`,
@@ -644,7 +653,7 @@ describe("social sign-up from the register page", () => {
       JwtRegisterView,
     );
     const href = screen
-      .getByRole("link", { name: /Sign In/ })
+      .getByRole("link", { name: "Log in" })
       .getAttribute("href");
     expect(href).not.toContain(ONBOARDING_TOKEN);
     unmount();
@@ -658,13 +667,13 @@ describe("social sign-up from the register page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: /Sign up/ }),
+      screen.queryByRole("link", { name: /Create an account/ }),
     ).not.toBeInTheDocument();
     // Email sign-in reaches only an account that exists, so it stays.
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
     expect(window.location.href).not.toContain(ONBOARDING_TOKEN);
   });
 
@@ -675,7 +684,7 @@ describe("social sign-up from the register page", () => {
     );
     // The login page's sign-up link carries the AWS onboarding token back to
     // the sign-up page, so the sign-in link keeps it and adds no marker.
-    expect(screen.getByRole("link", { name: /Sign In/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute(
       "href",
       `${paths.auth.jwt.login}?onboarding_token=${ONBOARDING_TOKEN}`,
     );
@@ -699,16 +708,13 @@ describe("social sign-up from the register page", () => {
     expect(
       screen.getByText(MARKETPLACE_OTHER_ACCOUNT_NOTICE),
     ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Full name"), "Synthetic Buyer");
     await user.type(
-      screen.getByPlaceholderText("Enter fullname"),
-      "Synthetic Buyer",
-    );
-    await user.type(
-      screen.getByPlaceholderText("Enter Email address"),
+      screen.getByLabelText(/email/i),
       "synthetic_buyer_7c1d@acme-synthetic.test",
     );
 
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create account" }));
 
     await waitFor(() =>
       expect(mocks.marketplaceRegister).toHaveBeenCalledWith(

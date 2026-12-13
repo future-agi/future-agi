@@ -73,6 +73,15 @@ def test_fallback_is_order_independent_and_excludes_unscored_scenarios():
     assert "unscored" not in first
 
 
+def test_fallback_excludes_scenarios_when_catalogue_has_only_worker_sub_goals():
+    entries = [{"key": "worker_only", "path": "scenarios/worker_only"}]
+    files = {
+        "sub_goals.json": b'{"sub_goals":[{"name":"w_check","subject":"worker:refund"}]}',
+        "scenarios/worker_only/scenario.json": b'{"sub_goals":["w_check"]}',
+    }
+    assert suite_splits("retail", {"scenarios": entries}, files.get) == {}
+
+
 def test_existing_assignments_never_move_and_added_scenarios_are_train():
     ready_test, legacy_train, added, unscored = [
         Task(uuid4(), key, "retail") for key in ("test", "legacy", "added", "unscored")

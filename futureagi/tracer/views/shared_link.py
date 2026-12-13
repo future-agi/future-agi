@@ -22,9 +22,11 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
+    restored_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
@@ -45,6 +47,7 @@ from tracer.serializers.feed import (
 )
 from tracer.serializers.shared_link import (
     AddAccessSerializer,
+    SharedIssueTraceQuerySerializer,
     SharedLinkAccessSerializer,
     SharedLinkCreateSerializer,
     SharedLinkDetailSerializer,
@@ -272,8 +275,10 @@ def resolve_shared_link(request, token):
     if error is not None:
         return error
 
-    # Resolve the resource
-    resource_data = _resolve_resource(link)
+    # Resolve the resource. The link decides what it shows, so a signed-in
+    # viewer with no workspace reads it as an anonymous viewer does.
+    with restored_workspace_context(no_workspace_access=False):
+        resource_data = _resolve_resource(link)
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
@@ -289,6 +294,7 @@ def resolve_shared_link(request, token):
 
 @swagger_auto_schema(
     method="get",
+    query_serializer=SharedIssueTraceQuerySerializer,
     responses={
         200: TraceDetailResponseSerializer,
         401: SharedLinkResolveErrorSerializer,
@@ -296,10 +302,23 @@ def resolve_shared_link(request, token):
         404: SharedLinkResolveErrorSerializer,
         410: SharedLinkResolveErrorSerializer,
     },
+    runtime_request_validation=True,
+    runtime_response_validation=True,
 )
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([TraceDetailJSONRenderer])
+@validated_api_request(
+    query_serializer=SharedIssueTraceQuerySerializer,
+    responses={
+        200: TraceDetailResponseSerializer,
+        401: SharedLinkResolveErrorSerializer,
+        403: SharedLinkResolveErrorSerializer,
+        404: SharedLinkResolveErrorSerializer,
+        410: SharedLinkResolveErrorSerializer,
+    },
+    document=False,
+)
 def resolve_shared_issue_trace(request, token, trace_id):
     """One trace of a shared Error Feed issue, under the issue link's rules.
 
@@ -442,10 +461,11 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    _, _, group = scope
+    shared_cluster_id, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
-    # issue's project, never the viewer's own scope.
+    # issue's project, never the viewer's own scope. The projects searched
+    # are the ones the issue page itself resolves for this link.
     scoped_request = SimpleNamespace(
         organization=link.organization,
         workspace=link.workspace,
@@ -461,7 +481,22 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         trace_id,
         V2AnalyticsQueryService(),
         project_id=str(group.project_id),
+        cluster_id=shared_cluster_id,
+        restrict_to_cluster=True,
+        scope_project_ids=project_ids,
     )
+    if isinstance(detail, dict) and "issues" in detail:
+        filtered_issues = [
+            item
+            for item in (detail.get("issues") or [])
+            if isinstance(item, dict) and item.get("cluster_id") == shared_cluster_id
+        ]
+        if filtered_issues:
+            detail["issues"] = filtered_issues
+            detail["active_cluster_id"] = shared_cluster_id
+        else:
+            detail.pop("issues", None)
+            detail.pop("active_cluster_id", None)
     if link.organization is None and isinstance(detail, dict):
         from typing import cast
 
@@ -482,6 +517,9 @@ def _resolve_resource(link):
         if link.resource_type == "trace":
             from tracer.services.clickhouse.v2 import get_reader
             from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+            from tracer.services.simulation_recordings import (
+                recording_resource_marks,
+            )
 
             trace_id = str(uuid.UUID(str(link.resource_id)))
             project_id = _get_shared_trace_project_id(
@@ -498,12 +536,21 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            # The mark and run fields of each span's resource attributes, in
+            # the order of ``spans_data``: gate input only, never served.
+            span_resources = [
+                recording_resource_marks(getattr(s, "resource_attrs", None))
+                for s in ch_spans
+            ]
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
             # Before the header reads the root span: as the trace detail does.
             recording_urls = _withhold_shared_trace_recordings(
-                link.organization, spans_data, trace_row
+                link.organization,
+                spans_data,
+                trace_row,
+                span_resources=span_resources,
             )
 
             # Build tree structure (parent→children)
@@ -545,8 +592,6 @@ def _resolve_resource(link):
             }
 
         elif link.resource_type == "dashboard":
-            from tracer.serializers.dashboard import DashboardDetailSerializer
-
             dashboard = _get_shared_dashboard(
                 link.resource_id,
                 link.organization,
@@ -554,9 +599,7 @@ def _resolve_resource(link):
             )
             if not dashboard:
                 return None
-            data = DashboardDetailSerializer(dashboard).data
-            data["widget_count"] = len(data.get("widgets", []))
-            return data
+            return _serialize_shared_dashboard(dashboard)
 
         elif link.resource_type == "project":
             project = _get_shared_project(
@@ -601,18 +644,30 @@ def _resolve_shared_call_execution(link):
 
 
 def _in_link_workspace(link, build, *args):
-    """Run ``build`` scoped to the link's workspace, not the viewer's."""
+    """Run ``build`` scoped to the link's workspace, not the viewer's.
+
+    A viewer whose own request reads no workspace rows still reads the link's
+    resource as any other viewer does.
+    """
     previous = (
         get_current_workspace(),
         get_current_organization(),
         get_current_user(),
+        no_workspace_access_bound(),
     )
-    set_workspace_context(workspace=link.workspace, organization=link.organization)
+    set_workspace_context(
+        workspace=link.workspace,
+        organization=link.organization,
+        no_workspace_access=False,
+    )
     try:
         return build(*args)
     finally:
         set_workspace_context(
-            workspace=previous[0], organization=previous[1], user=previous[2]
+            workspace=previous[0],
+            organization=previous[1],
+            user=previous[2],
+            no_workspace_access=previous[3],
         )
 
 
@@ -790,7 +845,9 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     return live_projects.pop() if len(live_projects) == 1 else None
 
 
-def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
+def _withhold_shared_trace_recordings(
+    organization, spans_data, trace_row=None, span_resources=()
+):
     """Serve a shared trace's spans without recordings where its run keeps none.
 
     As the trace detail serves them: where any span, or the metadata of the
@@ -800,7 +857,10 @@ def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
     (``withhold_trace_spans``), whoever opens the link, the linked calls'
     own recording URLs included, and with no URL at all, whether or not the
     links resolve. A span's link is read by the resolver every surface
-    shares, its metadata included. Where the link's organization is unknown
+    shares, its metadata included, and the simulation mark and run
+    references held only in its resource attributes are read from
+    ``span_resources`` (in the order of ``spans_data``), which is never
+    served. Where the link's organization is unknown
     no link can be checked there, so every span is served without
     recordings and with no URL at all. Changes the spans in place. Returns
     the recording URLs left out, or ``None`` when nothing is withheld.
@@ -814,12 +874,21 @@ def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
         return withhold_trace_spans(spans_data, every_url=True)
     span_attributes = [span.get("span_attributes") for span in spans_data]
     span_metadata = [span.get("metadata") for span in spans_data]
+    resources = (list(span_resources or ()) + [None] * len(spans_data))[
+        : len(spans_data)
+    ]
     if trace_row is not None:
         # The Postgres trace row's own metadata may link the call too, as
         # the trace detail reads it: one more row with no attributes.
         span_attributes.append({})
         span_metadata.append(trace_row.get("metadata"))
-    gate = PageRecordingGate(organization, span_attributes, span_metadata=span_metadata)
+        resources.append(None)
+    gate = PageRecordingGate(
+        organization,
+        span_attributes,
+        span_metadata=span_metadata,
+        span_resources=resources,
+    )
     if not gate.withholds_any:
         return None
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
@@ -880,6 +949,114 @@ def _get_shared_dashboard(resource_id, organization, workspace):
         .filter(_workspace_scope_q(workspace, "workspace"))
         .first()
     )
+
+
+def _serialize_shared_dashboard(dashboard):
+    """The dashboard fields the read-only shared view renders, and no others.
+
+    The in-app serializer also carries authors, the workspace and each widget's
+    full saved query (project ids, filter values, eval and label ids), none of
+    which a link holder needs.
+    """
+    widgets = [
+        _serialize_shared_dashboard_widget(widget)
+        for widget in dashboard.widgets.filter(deleted=False).order_by(
+            "position", "created_at"
+        )
+    ]
+    return {
+        "name": dashboard.name,
+        "description": dashboard.description,
+        "widget_count": len(widgets),
+        "widgets": widgets,
+    }
+
+
+def _serialize_shared_dashboard_widget(widget):
+    from tracer.serializers.dashboard import (
+        DASHBOARD_CHART_TYPES,
+        DASHBOARD_TIME_RANGE_PRESETS,
+    )
+
+    query_config = _json_object(widget.query_config)
+    chart_config = _json_object(widget.chart_config)
+    metrics = query_config.get("metrics")
+    if not isinstance(metrics, list):
+        metrics = []
+    preset = _choice(
+        _json_object(query_config.get("time_range")).get("preset"),
+        DASHBOARD_TIME_RANGE_PRESETS,
+    ) or _choice(
+        _json_object(query_config.get("timeRange")).get("preset"),
+        DASHBOARD_TIME_RANGE_PRESETS,
+    )
+    return {
+        "id": str(widget.id),
+        "name": widget.name,
+        "description": widget.description,
+        "width": widget.width,
+        "height": widget.height,
+        "chart_config": {
+            "chart_type": _choice(chart_config.get("chart_type"), DASHBOARD_CHART_TYPES)
+        },
+        "query_config": {
+            "metrics": [
+                shared
+                for shared in map(_serialize_shared_dashboard_metric, metrics)
+                if shared is not None
+            ],
+            "time_range": {"preset": preset},
+        },
+    }
+
+
+def _serialize_shared_dashboard_metric(metric):
+    """A metric's label and aggregation; its ids, filters and source stay private.
+
+    The label is the display name. Only system metrics fall back to their
+    ``name``; for eval, config and column metrics ``name`` is an internal id.
+    A missing, blank or UUID-shaped label becomes ``"Metric"``.
+    """
+    from tracer.constants.dashboard import DASHBOARD_AGGREGATIONS
+
+    if not isinstance(metric, dict):
+        return None
+    # A metric saved without a type is a system metric, as in the serializer.
+    is_system = (metric.get("type") or "system_metric") == "system_metric"
+    keys = ("display_name", "displayName") + (("name",) if is_system else ())
+    label = next(
+        (
+            metric[key].strip()
+            for key in keys
+            if isinstance(metric.get(key), str) and metric[key].strip()
+        ),
+        None,
+    )
+    if label is None or _is_uuid(label):
+        label = _SHARED_METRIC_FALLBACK_LABEL
+    return {
+        "display_name": label,
+        "aggregation": _choice(metric.get("aggregation"), DASHBOARD_AGGREGATIONS),
+    }
+
+
+_SHARED_METRIC_FALLBACK_LABEL = "Metric"
+
+
+def _is_uuid(value):
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _json_object(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _choice(value, choices):
+    return value if isinstance(value, str) and value in choices else None
 
 
 def _get_shared_project(resource_id, organization, workspace):

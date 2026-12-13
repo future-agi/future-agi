@@ -94,7 +94,7 @@ def _connect(member):
     consumer.close = AsyncMock()
     consumer.channel_layer = AsyncMock()
     consumer.channel_name = "synthetic-channel"
-    consumer._membership = MagicMock(spec=consumer._membership)
+    consumer._membership = MagicMock(spec=consumer._membership, closed=False)
     with patch("ee.falcon_ai.consumers.check_ee_feature"):
         async_to_sync(consumer.connect)()
     return consumer
