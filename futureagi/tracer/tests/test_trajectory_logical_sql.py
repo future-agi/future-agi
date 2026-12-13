@@ -1557,3 +1557,176 @@ def test_v2_monitor_statements_bind_every_placeholder_and_rewrite_once():
         assert params["end_date"] == params["end_time"]
         assert "attributes_extra AS span_attributes_raw" in sql
         assert "AS attributes_extra AS" not in sql
+
+
+# --------------------------------------------------------------------------- #
+# SYSTEM_METRIC input/output: the stored column, guarded or refused
+# --------------------------------------------------------------------------- #
+_SYSTEM_METRIC_CONTENT = (
+    ("output", "equals", "lighthouse-birch"),
+    ("input", "contains", "abc"),
+    ("output", "not_contains", "abc"),
+)
+_SYSTEM_METRIC_EMPTINESS = (
+    ("input", "is_null", None),
+    ("output", "is_not_null", None),
+)
+_MODES = (
+    ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+    ClickHouseFilterBuilderV2.QUERY_MODE_TRACE,
+)
+
+
+def _system_metric(column, op, value):
+    return {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+def _system_metric_builder(compiler, mode):
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
+
+    cls = ClickHouseFilterBuilder if compiler == "v1" else ClickHouseFilterBuilderV2
+    return cls(project_id=PROJECT_ID, query_mode=mode)
+
+
+def _translate_system_metric(compiler, state, mode, column, op, value):
+    with pinned_read_state(state):
+        return _system_metric_builder(compiler, mode).translate(
+            [_system_metric(column, op, value)]
+        )
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(
+    ("column", "op", "value"), _SYSTEM_METRIC_CONTENT + _SYSTEM_METRIC_EMPTINESS
+)
+def test_v2_system_metric_content_not_ready_is_the_dev_sql(
+    mode, column, op, value, monkeypatch
+):
+    """NOT_READY: the v2 compiler returns exactly what the shared base method
+    builds for the same builder, and never asks about the project scope."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
+
+    def no_scope_read(*_args, **_kwargs):
+        raise AssertionError("NOT_READY must not read the compacted scope")
+
+    monkeypatch.setattr(trajectory_sql, "require_logical_reads_for", no_scope_read)
+    with pinned_read_state(NOT_READY):
+        dev_builder = _system_metric_builder("v2", mode)
+        dev = ClickHouseFilterBuilder._build_system_metric_condition(
+            dev_builder, column, "text", op, value
+        )
+        builder = _system_metric_builder("v2", mode)
+        sql = builder._build_system_metric_condition(column, "text", op, value)
+    assert sql == dev
+    assert builder._params == dev_builder._params
+    assert "throwIf(" not in sql
+    assert "payload_envelope" not in sql
+    if op not in ("is_null", "is_not_null"):
+        assert f"JSONExtractString({column})" in sql
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(
+    ("column", "op", "value"), _SYSTEM_METRIC_CONTENT + _SYSTEM_METRIC_EMPTINESS
+)
+def test_v1_system_metric_content_outside_a_compacted_scope_keeps_the_dev_sql(
+    mode, column, op, value, monkeypatch
+):
+    def no_scope_read(*_args, **_kwargs):
+        raise AssertionError("NOT_READY must not read the compacted scope")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(trajectory_sql, "require_logical_reads_for", no_scope_read)
+        dev = _translate_system_metric("v1", NOT_READY, mode, column, op, value)
+    assert column in dev[0]
+    with trajectory_sql.pinned_compacted_scope(False):
+        for state in (READY, KILLED):
+            assert (
+                _translate_system_metric("v1", state, mode, column, op, value) == dev
+            )
+
+
+@pytest.mark.parametrize("compiler", ["v1", "v2"])
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(("column", "op", "value"), _SYSTEM_METRIC_EMPTINESS)
+def test_system_metric_emptiness_stays_on_the_stored_column(
+    compiler, mode, state, column, op, value
+):
+    """A compacted side keeps a non-empty preview exactly when its content is
+    non-empty, so emptiness keeps the dev SQL in a compacted scope too."""
+    dev = _translate_system_metric(compiler, NOT_READY, mode, column, op, value)
+    assert _translate_system_metric(compiler, state, mode, column, op, value) == dev
+
+
+@pytest.mark.parametrize("compiler", ["v1", "v2"])
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(("column", "op", "value"), _SYSTEM_METRIC_CONTENT)
+def test_system_metric_content_in_a_compacted_scope_refuses(
+    compiler, mode, state, column, op, value
+):
+    """The SYSTEM_METRIC comparison reads the stored column, a preview on a
+    compacted side, and has no logical rewrite in either compiler: it refuses
+    instead of matching the preview."""
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _translate_system_metric(compiler, state, mode, column, op, value)
+    if state is READY:
+        assert caught.value.code == (
+            "logical_v1_content_filter_unsupported"
+            if compiler == "v1"
+            else "logical_system_metric_content_unsupported"
+        )
+        assert not caught.value.retryable
+    else:
+        assert caught.value.code == "kill_switch"
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(("column", "op", "value"), _SYSTEM_METRIC_CONTENT)
+def test_v2_system_metric_content_in_an_inline_scope_guards_the_span_predicate(
+    state, column, op, value
+):
+    """In a scope the item gate found without items the span-mode predicate
+    is the dev SQL under the row-local guard, so a compacted row the gate
+    could not see fails the statement instead of matching its preview."""
+    span = ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
+    dev, dev_params = _translate_system_metric("v2", NOT_READY, span, column, op, value)
+    with trajectory_sql.pinned_compacted_scope(False):
+        where, params = _translate_system_metric("v2", state, span, column, op, value)
+    assert where == trajectory_sql.inline_scope_guard_sql(
+        trajectory_sql.CONTENT_SIDES[column], dev
+    )
+    assert where.startswith(f"((({dev}) + throwIf(")
+    assert "trajectory_items" not in where
+    assert params == dev_params
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(("column", "op", "value"), _SYSTEM_METRIC_CONTENT)
+def test_v2_system_metric_content_in_trace_mode_refuses_outside_a_compacted_scope(
+    state, column, op, value
+):
+    """The trace-mode predicate runs inside a membership subquery over the
+    builder's relation, which need not carry the pointer columns the guard
+    reads, so it refuses in every readable state."""
+    trace = ClickHouseFilterBuilderV2.QUERY_MODE_TRACE
+    with (
+        trajectory_sql.pinned_compacted_scope(False),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        _translate_system_metric("v2", state, trace, column, op, value)
+    assert caught.value.code == "logical_system_metric_content_unsupported"
+    assert not caught.value.retryable

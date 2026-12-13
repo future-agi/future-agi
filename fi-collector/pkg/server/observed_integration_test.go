@@ -140,9 +140,9 @@ func observedIntegrationOrigin(t *testing.T) string {
 	return origin
 }
 
-// observedDatabases creates sourceDB with the canonical spans table and each
-// catalog database with the observed-catalog tables, all dropped when the
-// test ends.
+// observedDatabases creates sourceDB with the canonical spans table (002 plus
+// 028) and each catalog database with the observed-catalog tables, all
+// dropped when the test ends.
 func observedDatabases(t *testing.T, origin, sourceDB string, catalogDBs ...string) {
 	t.Helper()
 	for _, database := range append([]string{sourceDB}, catalogDBs...) {
@@ -156,6 +156,12 @@ func observedDatabases(t *testing.T, origin, sourceDB string, catalogDBs ...stri
 		t.Fatal("canonical source DDL boundary changed")
 	}
 	observedLocalSQL(t, origin, sourceDB, sourceDDL+"\nSETTINGS deduplicate_merge_projection_mode = 'rebuild'")
+	// 028's environment and release, which the converter writes on every row.
+	for _, statement := range strings.Split(observedDDL(t, "schema", "028_environment_release.sql"), ";") {
+		if strings.TrimSpace(statement) != "" {
+			observedLocalSQL(t, origin, sourceDB, statement)
+		}
+	}
 	for _, database := range catalogDBs {
 		for _, statement := range strings.Split(observedDDL(t, "observed_catalog", "schema.sql"), ";") {
 			if strings.TrimSpace(statement) != "" {

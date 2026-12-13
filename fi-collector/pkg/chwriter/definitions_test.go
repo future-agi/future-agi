@@ -114,10 +114,11 @@ func definitionRow(col trajectory.ColumnContract) map[string]string {
 		"default_kind": col.DefaultKind, "default_expression": col.DefaultExpression}
 }
 
-// spans040 is a spans table after 040: one base column and the six pointer
-// columns with their 040 types and defaults.
+// spans040 is a spans table after 028 and 040: one 002 column, the 028 base
+// columns and the six pointer columns with their 028 and 040 types and
+// defaults.
 func spans040() []trajectory.ColumnContract {
-	return append([]trajectory.ColumnContract{{Name: "span_id", Type: "String"}}, trajectory.SpansPointerColumns...)
+	return append([]trajectory.ColumnContract{{Name: "span_id", Type: "String"}}, trajectory.SpansGateColumns()...)
 }
 
 // edited returns a copy of cols with the column name changed by edit, or

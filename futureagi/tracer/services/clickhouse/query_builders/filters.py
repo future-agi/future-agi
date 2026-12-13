@@ -3440,6 +3440,10 @@ class ClickHouseFilterBuilder:
             elif filter_op == "is_not_null":
                 inner = f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '""')"
             else:
+                # The stored column of a compacted side is a preview; this
+                # compiler has no logical rewrite for it (see
+                # ``_refuse_preview_content_filter``).
+                self._refuse_preview_content_filter(col_id, filter_op)
                 inner = self._build_expr_condition(
                     io_expr,
                     filter_op,

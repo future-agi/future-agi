@@ -25,9 +25,12 @@ import (
 //     with exactly the 040 types, and the spans pointer columns with exactly
 //     the 040 defaults when the prober reports defaults (DefinitionProber),
 //     which is what the backend's read-state probe compares;
-//   - with GateConfig.Cluster set, the six spans pointer columns exact on
-//     every replica of that cluster (ClusterProber), as the backend checks
-//     them with FI_TRAJECTORY_READ_PROBE_CLUSTER;
+//   - the spans base columns every span row carries that are newer than 002
+//     (SpansBaseColumns, from 028) with exactly the 028 types and defaults,
+//     since a strict pointer batch is refused without them;
+//   - with GateConfig.Cluster set, the spans base and pointer columns exact
+//     on every replica of that cluster (ClusterProber), as the backend checks
+//     the pointer columns with FI_TRAJECTORY_READ_PROBE_CLUSTER;
 //   - spans and trajectory_items stored in local MergeTree-family tables
 //     (a Distributed facade keeps the gate closed);
 //   - for a Replicated trajectory_items, every replica active (the insert
@@ -364,7 +367,7 @@ func (g *Gate) probe(ctx context.Context) (open bool, reason string, settings ur
 		name     string
 		contract []ColumnContract
 	}{
-		{g.cfg.SpansTable, SpansPointerColumns},
+		{g.cfg.SpansTable, SpansGateColumns()},
 		{ItemsTable, ItemsColumns},
 	} {
 		problems, err := g.tableProblems(ctx, table.name, table.contract)
@@ -372,7 +375,7 @@ func (g *Gate) probe(ctx context.Context) (open bool, reason string, settings ur
 			return false, "", nil, errors.Join(errProbe, err)
 		}
 		if len(problems) > 0 {
-			g.cfg.Log.Error("trajectory schema does not match 040_trajectory_items.sql; dedup stays off",
+			g.cfg.Log.Error("trajectory schema does not match 028_environment_release.sql and 040_trajectory_items.sql; dedup stays off",
 				"event", "trajectory_schema_missing", "table", table.name, "columns", problems)
 			return false, "schema_missing:" + table.name, nil, nil
 		}
@@ -439,8 +442,10 @@ func (g *Gate) tableProblems(ctx context.Context, table string, contract []Colum
 // every replica of g.cfg.Cluster, as the backend's read-state probe does with
 // FI_TRAJECTORY_READ_PROBE_CLUSTER: a replica missing one, or declaring one
 // otherwise, keeps the gate closed, because a reader on that replica would
-// not hydrate the pointer rows. A cluster that reports no replica is a probe
-// error. Called with g.mu held.
+// not hydrate the pointer rows. It checks the spans base columns the same
+// way, because a strict pointer batch reaching a replica without them is
+// refused. A cluster that reports no replica is a probe error. Called with
+// g.mu held.
 func (g *Gate) clusterSpansExact(ctx context.Context) (open bool, reason string, err error) {
 	cp, ok := g.cfg.Prober.(ClusterProber)
 	if !ok {
@@ -455,10 +460,11 @@ func (g *Gate) clusterSpansExact(ctx context.Context) (open bool, reason string,
 	if len(byHost) == 0 {
 		return false, "", errors.New("cluster " + strconv.Quote(g.cfg.Cluster) + " reported no replicas")
 	}
+	contract := SpansGateColumns()
 	lagging := map[string][]string{}
 	var hosts []string
 	for host, defs := range byHost {
-		if problems := DefinitionProblems(SpansPointerColumns, defs); len(problems) > 0 {
+		if problems := DefinitionProblems(contract, defs); len(problems) > 0 {
 			lagging[host] = problems
 			hosts = append(hosts, host)
 		}
@@ -467,7 +473,7 @@ func (g *Gate) clusterSpansExact(ctx context.Context) (open bool, reason string,
 		return true, "", nil
 	}
 	sort.Strings(hosts)
-	g.cfg.Log.Error("trajectory spans pointer columns are not exact on every replica; dedup stays off",
+	g.cfg.Log.Error("trajectory spans columns are not exact on every replica; dedup stays off",
 		"event", "trajectory_schema_lagging_replicas", "table", g.cfg.SpansTable, "cluster", g.cfg.Cluster,
 		"replicas", hosts, "columns", lagging)
 	return false, "schema_lagging_replicas:" + g.cfg.SpansTable, nil

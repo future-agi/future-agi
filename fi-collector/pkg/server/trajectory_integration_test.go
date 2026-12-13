@@ -60,7 +60,7 @@ func requireLiveTrajectoryEnv(t *testing.T) *liveTrajectoryEnv {
 	if err := json.Unmarshal(raw, &rendered); err != nil {
 		t.Fatalf("rendered v2 schema unreadable: %v", err)
 	}
-	for _, need := range []string{"002_spans_v2.sql", "040_trajectory_items.sql"} {
+	for _, need := range []string{"002_spans_v2.sql", "028_environment_release.sql", "040_trajectory_items.sql"} {
 		if len(rendered.Files[need]) == 0 {
 			t.Fatalf("rendered v2 schema lacks %s", need)
 		}
@@ -92,12 +92,20 @@ func (e *liveTrajectoryEnv) trajectory040(t *testing.T) (itemsTable, spansColumn
 	return itemsTable, spansColumns
 }
 
-// database creates an owned database with 002's spans table and the chosen
-// parts of 040, dropped when the test ends.
+// database creates an owned database with 002's spans table, 028's spans
+// columns and the chosen parts of 040, dropped when the test ends.
 func (e *liveTrajectoryEnv) database(t *testing.T, name string, withItemsTable, withSpansColumns bool) string {
 	t.Helper()
 	db := "traj_it_" + name + "_" + e.suffix
 	observedDatabases(t, e.origin, db)
+	// The rendered 028, whatever withSpansColumns says: the converter writes
+	// environment and release on every row, so a database without 040's
+	// columns differs from a complete one by those columns only.
+	for _, stmt := range e.schema["028_environment_release.sql"] {
+		if stmt = strings.TrimSuffix(strings.TrimSpace(stmt), ";"); stmt != "" {
+			observedLocalSQL(t, e.origin, db, stmt)
+		}
+	}
 	items, columns := e.trajectory040(t)
 	if withItemsTable {
 		observedLocalSQL(t, e.origin, db, items)
@@ -515,7 +523,7 @@ func newLiveTrajectoryGate(t *testing.T, w *chwriter.Writer, rdb *redis.Client) 
 	g.Check(context.Background())
 	if !g.Open() {
 		state, reason := g.State()
-		t.Fatalf("live stage gate did not open (state %s, reason %q): apply 040 first", state, reason)
+		t.Fatalf("live stage gate did not open (state %s, reason %q): apply 028 and 040 first", state, reason)
 	}
 	return g
 }

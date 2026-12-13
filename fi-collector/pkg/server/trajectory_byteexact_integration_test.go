@@ -23,8 +23,8 @@ import (
 
 // TestClickHouseTrajectoryByteExactRoundTrip posts a 10-turn pretty-printed
 // agent conversation over OTLP HTTP to two collectors writing two sibling
-// databases on a real ClickHouse: one with the trajectory store on (002 plus
-// 040), one with it off (002 only, as dev writes). Every span the dedup
+// databases on a real ClickHouse: one with the trajectory store on (002 and
+// 028 plus 040), one with it off (002 and 028 only, as dev writes). Every span the dedup
 // collector stored rebuilds from its envelope and trajectory_items, as read
 // back from ClickHouse, to exactly the bytes that were sent and that the
 // dedup-off collector stored in spans.input/output.

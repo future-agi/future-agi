@@ -22,6 +22,10 @@ from tracer.services.clickhouse.v2.adapter import (
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 
 def _trace_filter(col_id: str, op: str, value, *, col_type: str = "SYSTEM_METRIC", ftype: str = "text"):
@@ -40,7 +44,10 @@ def _trace_filter(col_id: str, op: str, value, *, col_type: str = "SYSTEM_METRIC
 
 def test_output_equals_filter_targets_normalized_output_column():
     builder = ClickHouseFilterBuilderV2(query_mode="trace")
-    where_sql, params = builder.translate(_trace_filter("output", "equals", "lighthouse-birch"))
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        where_sql, params = builder.translate(
+            _trace_filter("output", "equals", "lighthouse-birch")
+        )
 
     assert "JSONExtractString(output)" in where_sql
     assert "attrs_string['output']" not in where_sql

@@ -23,7 +23,11 @@ files = {
     path.name: rewriter.split_statements(path.read_text())
     for path in sorted((v2 / "schema").glob("*.sql"))
 }
-for required in ("002_spans_v2.sql", "040_trajectory_items.sql"):
+for required in (
+    "002_spans_v2.sql",
+    "028_environment_release.sql",
+    "040_trajectory_items.sql",
+):
     if not files.get(required):
         raise SystemExit(f"v2 schema file missing or empty: {required}")
 if len(sys.argv) != 2:

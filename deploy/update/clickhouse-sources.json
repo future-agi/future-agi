@@ -405,7 +405,7 @@
     {
       "pattern": "fi-collector/pkg/server/observed_integration_test.go",
       "reason": "Inspected testing.T disposable local stack fixtures, not a shipping entrypoint.",
-      "sha256": "8c3c09c59b71eab7e175f0afec5dcaa9e2ad329ce5c1ef5d96077df672d74c7e"
+      "sha256": "6d64498fc9c7da3a274c11ccb578a091febe825b72471ce6650ffdbcf2fbc570"
     },
     {
       "pattern": "fi-collector/pkg/server/project_version_clickhouse_integration_test.go",
@@ -415,7 +415,7 @@
     {
       "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
-      "sha256": "0b5e67e14d3e3f489ccf370cea039fbda6a1e5cd0edee26e2b1bd22c4c0c9233"
+      "sha256": "e060e92b3f89716bb882ba6169c0003298cbddb1ba54aeff81e8c1c2653b5088"
     },
     {
       "pattern": "futureagi/conftest.py",

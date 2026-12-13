@@ -98,7 +98,10 @@ READY_HANDLING: dict[str, str] = {
         "base class of the v2 builder of the same name; its own SQL reads only "
         "the fixed fi.skills.version_ids key, never a promoted key; a comparison "
         "filter on the attributes_extra column itself refuses (503) under "
-        "either compiler in a scope that can hold compacted rows"
+        "either compiler in a scope that can hold compacted rows; the "
+        "SYSTEM_METRIC input/output comparison over the stored column refuses "
+        "(503 logical_v1_content_filter_unsupported) in such a scope under "
+        "this compiler, and emptiness checks keep the stored column"
     ),
     "tracer/services/clickhouse/query_builders/latest_filter_predicates.py": (
         "JSON array/map filters on a promoted key or sentinel refuse (503) in "
@@ -126,7 +129,14 @@ READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/v2/query_builders/filters.py": (
         "content and length filters read the logical text and il "
         "(trajectory_sql); JSON attribute shapes go through "
-        "latest_filter_predicates"
+        "latest_filter_predicates; the SYSTEM_METRIC input/output comparison "
+        "reads the stored column with no logical rewrite, so it refuses (503 "
+        "logical_system_metric_content_unsupported) while readable in a scope "
+        "that can hold compacted rows (the kill switch refuses there too) and "
+        "in trace mode, whose membership subquery need not carry the pointer "
+        "columns; in span mode in a scope the item gate found without items it "
+        "carries inline_scope_guard_sql; emptiness checks keep the stored "
+        "column; NOT_READY keeps the dev SQL"
     ),
     "tracer/services/clickhouse/v2/query_builders/session_list.py": (
         "message filters and sorts refuse (503) in a scope that can hold "

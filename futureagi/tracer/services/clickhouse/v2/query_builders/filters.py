@@ -577,6 +577,38 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 f"{candidate_filter} "
                 f"AND {inner})"
             )
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        side = trajectory_sql.CONTENT_SIDES.get(col_id)
+        if side is not None and filter_op not in self._CONTENT_EMPTINESS_OPS:
+            # The SYSTEM_METRIC input/output comparison reads the stored
+            # column, which on a compacted side is a preview. It has no
+            # logical rewrite, so it refuses while readable in a scope that
+            # can hold compacted rows (the kill switch refuses there too);
+            # NOT_READY keeps the dev SQL. In a scope the item gate found
+            # without items the span-mode predicate carries the row-local
+            # guard. The trace-mode predicate runs inside a membership
+            # subquery over ``self.table``, which need not carry the pointer
+            # columns the guard reads, so it refuses there as well.
+            state = trajectory_sql.trajectory_read_state()
+            if state is not trajectory_sql.TrajectoryReadState.NOT_READY:
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    TrajectoryHydrationUnavailable,
+                )
+
+                if (
+                    trajectory_sql.require_logical_reads_for(self.project_ids, state)
+                    or self.query_mode != self.QUERY_MODE_SPAN
+                ):
+                    raise TrajectoryHydrationUnavailable(
+                        "logical_system_metric_content_unsupported"
+                    )
+                plain = super()._build_system_metric_condition(
+                    col_id, filter_type, filter_op, filter_value
+                )
+                if plain is None:
+                    return plain
+                return trajectory_sql.inline_scope_guard_sql(side, plain)
         return super()._build_system_metric_condition(
             col_id, filter_type, filter_op, filter_value
         )
