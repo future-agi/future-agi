@@ -381,6 +381,49 @@ def test_a_support_session_cannot_create_an_api_key_through_the_assistant(
     assert OrgApiKey.no_workspace_objects.filter(name=name).exists()
 
 
+@pytest.mark.parametrize("policy", ["off", "grace"])
+def test_the_assistant_creates_a_system_key_only_for_a_caller_with_2fa(
+    tool_context, policy
+):
+    """While the organization requires 2FA, grace period included, the system
+    key is created only for a caller with a second factor; with the policy off,
+    none is needed."""
+    import pyotp
+    from django.utils import timezone
+
+    from accounts.models.user import OrgApiKey
+    from accounts.services.totp_service import confirm_totp_device, create_totp_device
+
+    organization = tool_context.organization
+    if policy == "grace":
+        organization.require_2fa = True
+        organization.require_2fa_enforced_at = timezone.now()
+        organization.require_2fa_grace_period_days = 7
+        organization.save()
+    system_keys = OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="system", deleted=False
+    )
+    params = {"name": f"system-{uuid.uuid4().hex[:6]}", "key_type": "system"}
+
+    first = run_tool("create_api_key", params, tool_context)
+
+    if policy == "off":
+        assert not first.is_error, first.content
+        assert system_keys.count() == 1
+        return
+    assert first.is_error, first.content
+    assert first.error_code == "2fa_required", first.content
+    assert first.one_time_display is None
+    assert not system_keys.exists()
+
+    _device, _uri, secret = create_totp_device(tool_context.user)
+    confirm_totp_device(tool_context.user, pyotp.TOTP(secret).now())
+    created = run_tool("create_api_key", params, tool_context)
+
+    assert not created.is_error, created.content
+    assert system_keys.count() == 1
+
+
 @pytest.mark.parametrize(
     "tool_name",
     [
