@@ -27,7 +27,7 @@ export const useEvalsList = (
   payload,
   module = "dataset",
   experimentId,
-  options = {},
+  { refetchInterval = 5000, notifyOnChangeProps } = {},
 ) => {
   const queryKey = getUserEvalListKey(module, id, payload);
   const query = useQuery({
@@ -64,9 +64,10 @@ export const useEvalsList = (
     },
     enabled: !!id,
     // Poll every 5s while a drawer that shows eval status is open; callers
-    // that only warm the cache pass { refetchInterval: false }.
-    refetchInterval: 5000,
-    ...options,
+    // that only warm the cache pass { refetchInterval: false }. Only the
+    // polling and notification settings can be changed by a caller.
+    refetchInterval,
+    ...(notifyOnChangeProps === undefined ? {} : { notifyOnChangeProps }),
   });
   return query;
 };
