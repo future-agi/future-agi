@@ -213,7 +213,7 @@ def _client(user, workspace):
 def _invite(user, workspace, email):
     client = _client(user, workspace)
     try:
-        with patch("accounts.views.rbac_views.send_invite_email"):
+        with patch("django.core.mail.EmailMultiAlternatives.send"):
             return client.post(
                 INVITE_URL,
                 {
