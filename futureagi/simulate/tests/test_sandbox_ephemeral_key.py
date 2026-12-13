@@ -303,3 +303,45 @@ def test_finish_scan_scrubs_process_secrets_in_report_and_failure(monkeypatch):
     assert b64_secret not in str(captured["report"])
     assert secret not in str(captured["failure"])
     assert b64_secret not in str(captured["failure"])
+
+
+def test_revoke_with_explicit_key_id_preserves_newer_active_key_tracking(monkeypatch):
+    from unittest.mock import call
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-fence")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-old-1", "key": "sk-old-1"},
+        {"id": "key-new-2", "key": "sk-new-2"},
+    ]
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        first = issue_ephemeral_sandbox_key(
+            run_id="job-race-1",
+            models=["openai/gpt-4o-mini"],
+        )
+        second = issue_ephemeral_sandbox_key(
+            run_id="job-race-1",
+            models=["openai/gpt-4o-mini"],
+        )
+        assert first is not None and second is not None
+        assert revoke_ephemeral_sandbox_key("job-race-1", key_id=first.key_id) is True
+
+        # Revoking the older key_id must keep the newer active key tracked.
+        assert _ACTIVE_KEY_IDS.get("job-race-1") == "key-new-2"
+        assert cache.get("simulate:sandbox_ephemeral_key:job-race-1") == "key-new-2"
+        fake_client.revoke_key.assert_called_once_with("key-old-1")
+
+        assert revoke_ephemeral_sandbox_key("job-race-1") is True
+
+    assert fake_client.revoke_key.call_args_list == [
+        call("key-old-1"),
+        call("key-new-2"),
+    ]
+    assert "job-race-1" not in _ACTIVE_KEY_IDS
+    assert cache.get("simulate:sandbox_ephemeral_key:job-race-1") is None

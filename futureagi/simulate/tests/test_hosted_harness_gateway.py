@@ -14028,3 +14028,696 @@ def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
         )
     )
     assert deadline_out.active is True
+
+
+class _FakeEphemeralGatewayAdminClient:
+    def __init__(self) -> None:
+        self.minted_ids: list[str] = []
+        self.revoked_ids: list[str] = []
+        self._seq = 0
+
+    def create_key(self, **_kwargs):
+        self._seq += 1
+        key_id = f"ek-{self._seq}"
+        self.minted_ids.append(key_id)
+        return {"id": key_id, "key": f"sk-{key_id}"}
+
+    def revoke_key(self, key_id: str) -> None:
+        self.revoked_ids.append(key_id)
+
+    def reset_counts(self) -> None:
+        self.minted_ids.clear()
+        self.revoked_ids.clear()
+
+
+def _ephemeral_simulator_material() -> dict[str, str]:
+    return {
+        "ALK_HARNESS": "claude",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": "shared-harness-key",
+        "ALK_CLAUDE_GATEWAY_URL": "https://gateway.example.test",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "shared-harness-key",
+    }
+
+
+def _make_gateway_with_client(client) -> HostedHarnessGateway:
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    return gateway
+
+
+def _remote_launch_payload() -> dict:
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    return payload
+
+
+@pytest.mark.django_db
+def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_phase_a_error(
+    organization, settings, monkeypatch
+):
+    import threading
+
+    from django.core.cache import cache
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+    from simulate.services.hosted_harness import AlreadyLaunched, LaunchStopped
+    from simulate.services.hosted_harness_gateway import _LaunchCancelled
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        issue_ephemeral_sandbox_key,
+    )
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-gateway")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    admin = _FakeEphemeralGatewayAdminClient()
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+    sandbox_admission.clear_provider_cooldown()
+
+    try:
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            # 1. Inline slot unavailable (SandboxCapacityDeferred): 0 keys minted/leaked.
+            settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 1
+            settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+            settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 1
+            now = timezone.now()
+            blocker = SandboxSlot.no_workspace_objects.create(
+                kind=SandboxSlot.Kind.HOSTED_JOB,
+                owner_id=str(uuid.uuid4()),
+                provider_ref="sbx-blocker-ephemeral",
+                organization=organization,
+                state=SandboxSlot.State.ACTIVE,
+                acquired_at=now,
+                worker_heartbeat_at=now,
+                lease_expires_at=now + timedelta(minutes=10),
+            )
+            job_inline, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-inline-slot-full",
+            )
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                pytest.raises(SandboxCapacityDeferred),
+            ):
+                _make_gateway_with_client(_Daytona()).launch(
+                    job_inline,
+                    endpoint_base_url="https://platform.example.com",
+                    supports_capacity_deferral=True,
+                )
+            assert admin.minted_ids == []
+            assert admin.revoked_ids == []
+            assert f"job-{job_inline.id}" not in _ACTIVE_KEY_IDS
+            sandbox_admission.release_slot(blocker.id, reason="test_cleanup")
+            SandboxSlot.no_workspace_objects.filter(owner_id=str(job_inline.id)).update(
+                state=SandboxSlot.State.RELEASED,
+                released_at=timezone.now(),
+                release_reason="test_cleanup",
+            )
+
+            settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+            settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+            # 2. Provider 429 during create (SandboxCapacityDeferred): minted key revoked.
+            admin.reset_counts()
+            job_429, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-provider-429",
+            )
+            dec_429 = sandbox_admission.try_acquire_hosted_job_slot(str(job_429.id))
+            assert dec_429.admitted and dec_429.slot_id is not None
+            client_429 = _Daytona()
+
+            def _raise_429(_spec, *, timeout):
+                del timeout
+                raise SandboxCapacityError(
+                    "provider rate limited", status_code=429, retry_after_seconds=3.0
+                )
+
+            client_429.create = _raise_429
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                pytest.raises(SandboxCapacityDeferred),
+            ):
+                _make_gateway_with_client(client_429).launch(
+                    job_429,
+                    endpoint_base_url="https://platform.example.com",
+                    slot_id=dec_429.slot_id,
+                    supports_capacity_deferral=True,
+                )
+            assert len(admin.minted_ids) == 1
+            assert admin.revoked_ids == admin.minted_ids
+            assert f"job-{job_429.id}" not in _ACTIVE_KEY_IDS
+            sandbox_admission.clear_provider_cooldown()
+            SandboxSlot.no_workspace_objects.filter(owner_id=str(job_429.id)).update(
+                state=SandboxSlot.State.RELEASED,
+                released_at=timezone.now(),
+                release_reason="test_cleanup",
+            )
+
+            # 3. Phase A HostedHarnessError: 0 keys minted/leaked.
+            admin.reset_counts()
+            job_phase_a, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-phase-a-error",
+            )
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    side_effect=ValueError("bad capacity"),
+                ),
+                pytest.raises(HostedHarnessError) as phase_a_exc,
+            ):
+                _make_gateway_with_client(_Daytona()).launch(
+                    job_phase_a,
+                    endpoint_base_url="https://platform.example.com",
+                    supports_capacity_deferral=True,
+                )
+            assert phase_a_exc.value.code == "sandbox_capacity_unavailable"
+            assert admin.minted_ids == []
+            assert admin.revoked_ids == []
+
+            # 4. Pre-create LaunchStopped (job canceled before create): 0 keys minted/leaked.
+            admin.reset_counts()
+            job_stop, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-precreate-stop",
+            )
+            dec_stop = sandbox_admission.try_acquire_hosted_job_slot(str(job_stop.id))
+            assert dec_stop.admitted and dec_stop.slot_id is not None
+            gw_stop = _make_gateway_with_client(_Daytona())
+            gw_stop._delete_superseded_attempts_by_ids = lambda _ids: (
+                HostedHarnessJob.no_workspace_objects.filter(id=job_stop.id).update(
+                    cancel_requested_at=timezone.now()
+                )
+            )
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                pytest.raises(LaunchStopped),
+            ):
+                gw_stop.launch(
+                    job_stop,
+                    endpoint_base_url="https://platform.example.com",
+                    slot_id=dec_stop.slot_id,
+                    supports_capacity_deferral=True,
+                )
+            assert admin.minted_ids == []
+            assert admin.revoked_ids == []
+
+            # 5. Post-create _LaunchCancelled: minted key revoked.
+            admin.reset_counts()
+            job_cancel_create, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-postcreate-cancelled",
+            )
+            dec_cancel_create = sandbox_admission.try_acquire_hosted_job_slot(
+                str(job_cancel_create.id)
+            )
+            assert dec_cancel_create.admitted and dec_cancel_create.slot_id is not None
+            cancel_create_ev = threading.Event()
+            client_cancel_create = _Daytona()
+            real_create = client_cancel_create.create
+
+            def _create_then_cancel(spec, *, timeout):
+                cancel_create_ev.set()
+                return real_create(spec, timeout=timeout)
+
+            client_cancel_create.create = _create_then_cancel
+            client_cancel_create.delete = lambda _sb, **_kw: True
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                pytest.raises(_LaunchCancelled),
+            ):
+                _make_gateway_with_client(client_cancel_create).launch(
+                    job_cancel_create,
+                    endpoint_base_url="https://platform.example.com",
+                    slot_id=dec_cancel_create.slot_id,
+                    supports_capacity_deferral=True,
+                    cancel_event=cancel_create_ev,
+                )
+            assert len(admin.minted_ids) == 1
+            assert admin.revoked_ids == admin.minted_ids
+            assert f"job-{job_cancel_create.id}" not in _ACTIVE_KEY_IDS
+
+            # 6. Upload-phase LaunchStopped (_end_stopped_launch): minted key revoked.
+            admin.reset_counts()
+            job_upload_stop, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-upload-stop",
+            )
+            dec_upload_stop = sandbox_admission.try_acquire_hosted_job_slot(
+                str(job_upload_stop.id)
+            )
+            assert dec_upload_stop.admitted and dec_upload_stop.slot_id is not None
+            client_upload_stop = _Daytona()
+            client_upload_stop.delete = lambda _sb, **_kw: True
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                patch(
+                    f"{_GATEWAY}.activate_attempt_capability",
+                    side_effect=LaunchStopped(),
+                ),
+            ):
+                _make_gateway_with_client(client_upload_stop).launch(
+                    job_upload_stop,
+                    endpoint_base_url="https://platform.example.com",
+                    slot_id=dec_upload_stop.slot_id,
+                    supports_capacity_deferral=True,
+                )
+            assert len(admin.minted_ids) == 1
+            assert admin.revoked_ids == admin.minted_ids
+            assert f"job-{job_upload_stop.id}" not in _ACTIVE_KEY_IDS
+
+            # 7. Upload-phase _LaunchCancelled: minted key revoked.
+            admin.reset_counts()
+            job_cancel_upload, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-upload-cancelled",
+            )
+            dec_cancel_upload = sandbox_admission.try_acquire_hosted_job_slot(
+                str(job_cancel_upload.id)
+            )
+            assert dec_cancel_upload.admitted and dec_cancel_upload.slot_id is not None
+            client_cancel_upload = _Daytona()
+            client_cancel_upload.delete = lambda _sb, **_kw: True
+            real_upload = client_cancel_upload.sandbox.fs.upload_file
+
+            def _cancel_on_sim_secrets(content, path):
+                if path == _SIMULATOR_SECRETS_PATH:
+                    raise _LaunchCancelled()
+                return real_upload(content, path)
+
+            client_cancel_upload.sandbox.fs.upload_file = _cancel_on_sim_secrets
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                pytest.raises(_LaunchCancelled),
+            ):
+                _make_gateway_with_client(client_cancel_upload).launch(
+                    job_cancel_upload,
+                    endpoint_base_url="https://platform.example.com",
+                    slot_id=dec_cancel_upload.slot_id,
+                    supports_capacity_deferral=True,
+                )
+            assert len(admin.minted_ids) == 1
+            assert admin.revoked_ids == admin.minted_ids
+            assert f"job-{job_cancel_upload.id}" not in _ACTIVE_KEY_IDS
+
+            # 8. Post-create NothingToLaunch (AlreadyLaunched): revokes only loser's key,
+            #    preserving the winning live attempt's key.
+            admin.reset_counts()
+            job_race, _ = create_hosted_job(
+                organization,
+                _remote_launch_payload(),
+                idempotency_key="ephemeral-postcreate-nothing-to-launch",
+            )
+            dec_race = sandbox_admission.try_acquire_hosted_job_slot(str(job_race.id))
+            assert dec_race.admitted and dec_race.slot_id is not None
+            client_race = _Daytona()
+            client_race.delete = lambda _sb, **_kw: True
+            winner_holder: dict[str, object] = {}
+
+            def _race_winner_register(*_args, **_kwargs):
+                winner_key = issue_ephemeral_sandbox_key(
+                    run_id=f"job-{job_race.id}",
+                    models=["openai/gpt-4o-mini"],
+                )
+                assert winner_key is not None
+                winner_holder["key_id"] = winner_key.key_id
+                winner_attempt = HostedHarnessAttempt.no_workspace_objects.create(
+                    job=job_race,
+                    attempt_number=1,
+                    provider_ref="sbx-live-winner",
+                    token_hash=hashlib.sha256(b"winner-tok").hexdigest(),
+                    fence_hash=hashlib.sha256(b"winner-fen").hexdigest(),
+                    expires_at=timezone.now() + timedelta(hours=1),
+                    state=HostedHarnessAttempt.State.RUNNING,
+                )
+                winner_holder["attempt"] = winner_attempt
+                raise AlreadyLaunched(winner_attempt)
+
+            with (
+                patch(
+                    "simulate.services.harness_capacity.configured_capacity",
+                    return_value=selected_capacity,
+                ),
+                patch(
+                    f"{_GATEWAY}.register_attempt",
+                    side_effect=_race_winner_register,
+                ),
+            ):
+                returned = _make_gateway_with_client(client_race).launch(
+                    job_race,
+                    endpoint_base_url="https://platform.example.com",
+                    slot_id=dec_race.slot_id,
+                    supports_capacity_deferral=True,
+                )
+            assert returned.id == winner_holder["attempt"].id
+            loser_key_id = admin.minted_ids[0]
+            winner_key_id = winner_holder["key_id"]
+            assert admin.revoked_ids == [loser_key_id]
+            assert _ACTIVE_KEY_IDS.get(f"job-{job_race.id}") == winner_key_id
+    finally:
+        sandbox_admission.clear_provider_cooldown()
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_create_error(
+    monkeypatch,
+):
+    from django.core.cache import cache
+
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
+    from simulate.services.sandbox_ephemeral_key import _ACTIVE_KEY_IDS
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-chat")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.get_waiting_slot_enqueued_at", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.activate_slot", lambda *_a, **_kw: True)
+    monkeypatch.setattr(f"{_GATEWAY}.release_slot", lambda *_a, **_kw: 1)
+    monkeypatch.setattr(f"{_GATEWAY}.set_provider_cooldown", lambda *_a, **_kw: None)
+
+    admin = _FakeEphemeralGatewayAdminClient()
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    try:
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            job = _unbound_job()
+            conversation = SimpleNamespace(id=uuid.uuid4(), job_id=job.id)
+
+            # 1. acquire_platform_slot returns None -> SandboxCapacityDeferred, 0 keys minted.
+            monkeypatch.setattr(
+                f"{_GATEWAY}.acquire_platform_slot", lambda *_a, **_kw: None
+            )
+            with pytest.raises(SandboxCapacityDeferred):
+                _make_gateway_with_client(_Daytona())._start_chat_sandbox(
+                    job,
+                    conversation=conversation,
+                    endpoint_base_url="https://platform.example.com",
+                )
+            assert admin.minted_ids == []
+            assert admin.revoked_ids == []
+            assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
+
+            # 2. Provider 429 during client.create -> SandboxCapacityDeferred, key revoked.
+            admin.reset_counts()
+            monkeypatch.setattr(
+                f"{_GATEWAY}.acquire_platform_slot",
+                lambda *_a, **_kw: SimpleNamespace(id=uuid.uuid4()),
+            )
+            client_429 = _Daytona()
+
+            def _chat_429(_spec, *, timeout):
+                del timeout
+                raise SandboxCapacityError(
+                    "provider 429", status_code=429, retry_after_seconds=4.0
+                )
+
+            client_429.create = _chat_429
+            with pytest.raises(SandboxCapacityDeferred):
+                _make_gateway_with_client(client_429)._start_chat_sandbox(
+                    job,
+                    conversation=conversation,
+                    endpoint_base_url="https://platform.example.com",
+                )
+            assert len(admin.minted_ids) == 1
+            assert admin.revoked_ids == admin.minted_ids
+            assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
+
+            # 3. Non-capacity error during client.create -> error propagated, key revoked.
+            admin.reset_counts()
+            client_err = _Daytona()
+
+            def _chat_err(_spec, *, timeout):
+                del timeout
+                raise RuntimeError("provider create failed")
+
+            client_err.create = _chat_err
+            with pytest.raises(RuntimeError, match="provider create failed"):
+                _make_gateway_with_client(client_err)._start_chat_sandbox(
+                    job,
+                    conversation=conversation,
+                    endpoint_base_url="https://platform.example.com",
+                )
+            assert len(admin.minted_ids) == 1
+            assert admin.revoked_ids == admin.minted_ids
+            assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key(
+    organization, settings, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.services import sandbox_admission
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        _remember_key_id,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-superseded")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="ephemeral-superseded-attempt-retry",
+    )
+    stale_attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=1,
+        provider_ref="sbx-stale-1",
+        token_hash=hashlib.sha256(b"stale-tok").hexdigest(),
+        fence_hash=hashlib.sha256(b"stale-fen").hexdigest(),
+        expires_at=timezone.now() + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.PROVISIONING,
+        cleanup_verified_at=None,
+        diagnostics_final=True,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        current_attempt_number=1,
+        state=HostedHarnessJob.State.QUEUED,
+    )
+    job.refresh_from_db()
+
+    stale_sandbox = _Sandbox()
+    stale_sandbox.id = "sbx-stale-1"
+    stale_sandbox.fs.download_file = Mock(
+        side_effect=SandboxFileNotFoundError("no journal")
+    )
+    fresh_sandbox = _Sandbox()
+    fresh_sandbox.id = "sbx-fresh-2"
+
+    class _MultiSandboxClient(_Daytona):
+        def __init__(self) -> None:
+            super().__init__()
+            self.live = {"sbx-stale-1": stale_sandbox}
+            self.deleted_refs: list[str] = []
+
+        def create(self, params, **kwargs):
+            del kwargs
+            self.params = params
+            self.live[fresh_sandbox.id] = fresh_sandbox
+            return fresh_sandbox
+
+        def get(self, sandbox_id, request_timeout=None):
+            del request_timeout
+            if sandbox_id not in self.live:
+                raise SandboxNotFoundError("not found", status_code=404)
+            return self.live[sandbox_id]
+
+        def delete(self, sandbox, **kwargs):
+            del kwargs
+            ref = str(sandbox.id)
+            self.deleted_refs.append(ref)
+            self.live.pop(ref, None)
+            return True
+
+    client = _MultiSandboxClient()
+    admin = _FakeEphemeralGatewayAdminClient()
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+    _remember_key_id(f"job-{job.id}", "key-stale-1", 3600)
+
+    try:
+        dec = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+        assert dec.admitted and dec.slot_id is not None
+        with (
+            patch(
+                "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+                return_value=admin,
+            ),
+            patch(
+                "simulate.services.harness_capacity.configured_capacity",
+                return_value=selected_capacity,
+            ),
+        ):
+            new_attempt = _make_gateway_with_client(client).launch(
+                job,
+                endpoint_base_url="https://platform.example.com",
+                slot_id=dec.slot_id,
+                supports_capacity_deferral=True,
+            )
+
+        assert new_attempt.attempt_number == 2
+        assert new_attempt.provider_ref == "sbx-fresh-2"
+        stale_attempt.refresh_from_db()
+        assert stale_attempt.cleanup_verified_at is not None
+        assert client.deleted_refs == ["sbx-stale-1"]
+        assert admin.minted_ids == ["ek-1"]
+        assert admin.revoked_ids == ["key-stale-1"]
+        uploaded_env = json.loads(fresh_sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
+        assert uploaded_env["AGENTCC_API_KEY"] == "sk-ek-1"
+        assert uploaded_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ek-1"
+        assert _ACTIVE_KEY_IDS.get(f"job-{job.id}") == "ek-1"
+        assert "ek-1" not in admin.revoked_ids
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+def test_launch_strict_ephemeral_key_failure_refuses_before_sandbox_or_attempt(
+    organization, settings, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+    from simulate.services.sandbox_ephemeral_key import _ACTIVE_KEY_IDS
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="ephemeral-strict-503-before-create",
+    )
+    client = _Daytona()
+    client.create = Mock(
+        side_effect=AssertionError(
+            "client.create must not run when strict ephemeral key minting fails"
+        )
+    )
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    try:
+        dec = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+        assert dec.admitted and dec.slot_id is not None
+        with (
+            patch(
+                "simulate.services.harness_capacity.configured_capacity",
+                return_value=selected_capacity,
+            ),
+            pytest.raises(HostedHarnessError) as exc_info,
+        ):
+            _make_gateway_with_client(client).launch(
+                job,
+                endpoint_base_url="https://platform.example.com",
+                slot_id=dec.slot_id,
+                supports_capacity_deferral=True,
+            )
+
+        assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+        assert exc_info.value.status_code == 503
+        client.create.assert_not_called()
+        assert HostedHarnessAttempt.no_workspace_objects.filter(job=job).count() == 0
+        slot = SandboxSlot.no_workspace_objects.get(id=dec.slot_id)
+        assert slot.state == SandboxSlot.State.RELEASED
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
