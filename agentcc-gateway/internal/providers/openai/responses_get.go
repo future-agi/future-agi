@@ -45,7 +45,7 @@ func (p *Provider) GetResponse(ctx context.Context, responseID string) ([]byte, 
 		return nil, resp.StatusCode, models.ErrUpstreamProvider(http.StatusBadGateway, "response retrieval body exceeds maximum size")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), body)
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), body, p.credential(ctx))
 	}
 	return body, resp.StatusCode, nil
 }

@@ -63,6 +63,7 @@ function trackPointer() {
   window.addEventListener(
     "pointerdown",
     (e) => {
+      if (!e.isTrusted) return;
       pointerState.downX = e.clientX;
       pointerState.downY = e.clientY;
       pointerState.movedSinceDown = false;

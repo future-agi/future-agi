@@ -177,7 +177,9 @@ def no_evals():
 @pytest.fixture
 def simulator(monkeypatch):
     monkeypatch.setattr(
-        agent_reading_sandbox, "_platform_simulator_material", lambda: dict(MATERIAL)
+        agent_reading_sandbox,
+        "_platform_simulator_material",
+        lambda *_args, **_kwargs: dict(MATERIAL),
     )
     monkeypatch.setattr(
         agent_reading_sandbox,
@@ -618,7 +620,7 @@ class TestReadingSandbox:
         monkeypatch.setattr(
             agent_reading_sandbox,
             "_platform_simulator_material",
-            lambda: {**gateway, **withheld},
+            lambda *_args, **_kwargs: {**gateway, **withheld},
         )
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
@@ -644,7 +646,7 @@ class TestReadingSandbox:
         monkeypatch.setattr(
             agent_reading_sandbox,
             "_platform_simulator_material",
-            lambda: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
+            lambda *_args, **_kwargs: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
         )
         provider = _Provider()
         provider.name = "e2b"

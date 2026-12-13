@@ -30,7 +30,6 @@ from dataclasses import dataclass
 import structlog
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from tracer.services.omega_deployments.ensure.quota import AlertsDeferred
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -55,6 +54,7 @@ from tracer.services.omega_deployments.ensure.monitors import (
     ensure_default_monitors,
     live_default_monitors,
 )
+from tracer.services.omega_deployments.ensure.quota import AlertsDeferred
 from tracer.utils.otel import get_or_create_project
 
 logger = structlog.get_logger(__name__)

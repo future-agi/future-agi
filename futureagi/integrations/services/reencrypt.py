@@ -11,6 +11,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccEmailAlert.encrypted_config``
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
+  - ``tracer.ProjectOtlpForwarding.headers_encrypted``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
@@ -70,6 +71,7 @@ from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
+from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
 
@@ -91,6 +93,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (RlSession, ("sandbox_token",)),
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
+    (ProjectOtlpForwarding, ("headers_encrypted",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.

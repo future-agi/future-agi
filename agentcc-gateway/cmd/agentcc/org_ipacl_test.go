@@ -70,7 +70,7 @@ control_plane:
 admin:
   token: %s
 `, port, provider.URL, backend.URL, testAdminToken)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(cfg)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -323,7 +323,7 @@ control_plane:
 		cfg += "  sync_interval: 100ms\n"
 	}
 	cfg += extraYAML
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(cfg)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

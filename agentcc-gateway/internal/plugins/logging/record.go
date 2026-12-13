@@ -296,7 +296,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	if rc.Metadata["stream_outcome"] == "cancelled" && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
+	if (rc.Metadata["call_end"] == "client_cancelled" || rc.Metadata["stream_outcome"] == "cancelled") && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
 		rec.StatusCode = 499
 		if rec.ErrorCode == "" {
 			rec.ErrorCode = "client_cancelled"

@@ -33,13 +33,15 @@ from tracer.services.clickhouse.read_budget import (
     is_read_budget_error,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
-    _DETAIL_DEADLINE_MS,
     _MAX_ACCESSIBLE_PROJECTS,
     _QUERY_TIMEOUT_MS,
     _READ_SETTINGS,
     PhysicalSpanIdentity,
     TraceDetailReadUnavailable,
     _Analytics,
+)
+from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TRACE_DETAIL_DEADLINE_MS as _DETAIL_DEADLINE_MS,
 )
 
 MAX_TRACES_PER_READ = 200
