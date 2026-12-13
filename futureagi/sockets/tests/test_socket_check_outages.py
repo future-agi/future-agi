@@ -11,9 +11,10 @@ application frame is sent. A refused credential still closes with 4001.
 
 import asyncio
 import types
+from contextlib import contextmanager
 from itertools import chain, repeat
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from django.db import OperationalError
@@ -263,6 +264,29 @@ async def send_to_target(org, target, message):
     )
 
 
+@contextmanager
+def accessible_templates(*targets):
+    """Treat ``targets`` as prompt templates the member may read.
+
+    A bare UUID subscription is authorized as a prompt template, on subscribe
+    and on membership revalidation. These tests are about kept frames during
+    a check outage, not template access, so the lookup is stubbed; any other
+    UUID is unknown.
+    """
+
+    allowed = {UUID(str(target)) for target in targets}
+
+    def access(_user_id, _organization_id, template_id):
+        return True if template_id in allowed else None
+
+    lookup = AsyncMock(side_effect=access)
+    with (
+        patch("sockets.consumer.template_workspace_access", lookup),
+        patch("sockets.membership.template_workspace_access", lookup),
+    ):
+        yield lookup
+
+
 @pytest.mark.parametrize("answered_by", ["client-frame", "server-push"])
 def test_subscription_sent_during_a_pending_check_is_answered_after_it(answered_by):
     org, _, workspace, _ = create_organization()
@@ -301,6 +325,45 @@ def test_subscription_sent_during_a_pending_check_is_answered_after_it(answered_
             await send_to_target(org, target, chunk)
             events = await receive_frames(socket, 1)
             assert (frames(events), closed(events)) == ([chunk], [])
+        finally:
+            await socket.disconnect()
+
+    with membership, accessible_templates(target):
+        asyncio.run(run())
+
+
+def test_unknown_uuid_target_is_denied_after_a_pending_check():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    database, membership = membership_outage()
+    # A random UUID with no template row: the real lookup finds nothing.
+    unknown = str(uuid4())
+
+    async def run():
+        socket = await open_direct_socket(member, org, saml=False)
+        try:
+            database["available"] = False
+            await notify_membership_changed(member, org)
+            await until_failed_checks(database, 1)
+            await socket.send_json_to({"type": "subscribe", "uuid": unknown})
+            await until_failed_checks(database, 2)
+            assert await socket.receive_nothing(timeout=0.2)
+
+            database["available"] = True
+            await socket.send_json_to({"type": "ping"})
+            denied, then = frames(await receive_frames(socket, 2))
+            assert denied == {
+                "type": "subscription_denied",
+                "uuid": unknown,
+                "reason": "unknown_target",
+                "message": "Subscription unavailable",
+            }
+            assert then == {"type": "pong"}
+
+            # No group was joined: a stream for that UUID is not delivered.
+            await send_to_target(org, unknown, {"marker": uuid4().hex})
+            events = await outputs(socket, settle=0.5)
+            assert (frames(events), closed(events)) == ([], [])
         finally:
             await socket.disconnect()
 
@@ -344,7 +407,7 @@ def test_subscriptions_kept_during_a_pending_check_are_bounded():
             {"type": "pong"},
         ]
 
-    with membership:
+    with membership, accessible_templates(*targets):
         asyncio.run(run())
 
 
@@ -650,7 +713,7 @@ def test_window_check_recovery_answers_kept_subscriptions(settings):
         finally:
             await socket.disconnect()
 
-    with credential.patch(), recovered.patch():
+    with credential.patch(), recovered.patch(), accessible_templates(target):
         asyncio.run(run())
 
 
@@ -903,6 +966,7 @@ def test_window_recovery_stops_answering_when_a_new_check_is_pending(settings):
         changed.patch(),
         received.patch(),
         recovered.patch(),
+        accessible_templates(first, second),
     ):
         asyncio.run(run())
 
@@ -956,7 +1020,12 @@ def test_frames_kept_meanwhile_are_answered_when_the_forced_check_succeeds(setti
             blocked.released.set()
             await socket.disconnect()
 
-    with credential.patch(), blocked.patch(), forced_check.patch():
+    with (
+        credential.patch(),
+        blocked.patch(),
+        forced_check.patch(),
+        accessible_templates(first),
+    ):
         asyncio.run(run())
 
 
@@ -988,5 +1057,10 @@ def test_window_recovery_joins_no_group_after_disconnect(settings):
         await recovered.wait()
         assert not get_channel_layer().groups.get(group)
 
-    with credential.patch(), blocked.patch(), recovered.patch():
+    with (
+        credential.patch(),
+        blocked.patch(),
+        recovered.patch(),
+        accessible_templates(target),
+    ):
         asyncio.run(run())
