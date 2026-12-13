@@ -156,7 +156,10 @@ describe("live-web run export API", () => {
         format: "rlds_jsonl",
         include_unmeasured: false,
       },
-      { responseType: "blob" },
+      expect.objectContaining({
+        responseType: "blob",
+        validateStatus: expect.any(Function),
+      }),
     );
     expect(lastDownloadName).toBe("simulation-run-exec-42.rlds.jsonl");
   });
@@ -172,9 +175,37 @@ describe("live-web run export API", () => {
         format: "sft_jsonl",
         include_unmeasured: false,
       },
-      { responseType: "blob" },
+      expect.objectContaining({
+        responseType: "blob",
+        validateStatus: expect.any(Function),
+      }),
     );
     expect(lastDownloadName).toBe("simulation-run-exec-42.sft.jsonl");
+  });
+
+  it("extracts JSON error detail from a 400 Blob response without dropping it in axios error handling", async () => {
+    postSpy.mockResolvedValueOnce({
+      status: 400,
+      data: new Blob(['{"detail":"No step trajectories in this run."}'], {
+        type: "application/json",
+      }),
+      headers: {},
+    });
+
+    await expect(
+      exportRunResults("exec-42", {}, { format: "rlds_jsonl" }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      detail: "No step trajectories in this run.",
+      message: "No step trajectories in this run.",
+    });
+
+    const config = postSpy.mock.calls[0][2];
+    expect(config.validateStatus(200)).toBe(true);
+    expect(config.validateStatus(400)).toBe(true);
+    expect(config.validateStatus(401)).toBe(false);
+    expect(config.validateStatus(403)).toBe(false);
+    expect(config.validateStatus(500)).toBe(false);
   });
 
   it("keeps exportBody backwards-compatible when called without options", () => {
@@ -299,7 +330,10 @@ describe("RunDetail live-web summary strip and export menu", () => {
           format: "rlds_jsonl",
           include_unmeasured: false,
         }),
-        { responseType: "blob" },
+        expect.objectContaining({
+          responseType: "blob",
+          validateStatus: expect.any(Function),
+        }),
       );
     });
 
@@ -312,7 +346,10 @@ describe("RunDetail live-web summary strip and export menu", () => {
           format: "sft_jsonl",
           include_unmeasured: false,
         }),
-        { responseType: "blob" },
+        expect.objectContaining({
+          responseType: "blob",
+          validateStatus: expect.any(Function),
+        }),
       );
     });
   });
@@ -337,7 +374,10 @@ describe("RunDetail live-web summary strip and export menu", () => {
         expect(postSpy).toHaveBeenCalledWith(
           endpoints.runResultsV3.export("exec-live-1"),
           expect.objectContaining({ format: "csv" }),
-          { responseType: "blob" },
+          expect.objectContaining({
+            responseType: "blob",
+            validateStatus: expect.any(Function),
+          }),
         );
       });
     },
@@ -361,7 +401,10 @@ describe("RunDetail live-web summary strip and export menu", () => {
       expect(postSpy).toHaveBeenCalledWith(
         endpoints.runResultsV3.export("exec-live-1"),
         expect.objectContaining({ format: "csv" }),
-        { responseType: "blob" },
+        expect.objectContaining({
+          responseType: "blob",
+          validateStatus: expect.any(Function),
+        }),
       );
     });
     await waitFor(() => {
@@ -372,16 +415,13 @@ describe("RunDetail live-web summary strip and export menu", () => {
   });
 
   it("surfaces a readable Blob JSON error and falls back cleanly on export failure", async () => {
-    postSpy.mockRejectedValueOnce(
-      Object.assign(new Error("Request failed with status code 400"), {
-        response: {
-          status: 400,
-          data: new Blob(['{"detail":"No step trajectories in this run."}'], {
-            type: "application/json",
-          }),
-        },
+    postSpy.mockResolvedValueOnce({
+      status: 400,
+      data: new Blob(['{"detail":"No step trajectories in this run."}'], {
+        type: "application/json",
       }),
-    );
+      headers: {},
+    });
     const user = userEvent.setup();
     renderRunDetail();
 
@@ -395,6 +435,20 @@ describe("RunDetail live-web summary strip and export menu", () => {
       );
     });
     expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+
+    postSpy.mockRejectedValueOnce({
+      detail: "Export denied for workspace.",
+      statusCode: 403,
+    });
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export CSV"));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Export denied for workspace.",
+        { variant: "error" },
+      );
+    });
 
     postSpy.mockRejectedValueOnce(new Error("Network Error"));
     await user.click(screen.getByRole("button", { name: "Export" }));

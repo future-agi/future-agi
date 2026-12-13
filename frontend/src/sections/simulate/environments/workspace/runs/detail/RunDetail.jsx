@@ -1494,6 +1494,19 @@ async function exportErrorMessage(error) {
   } catch {
     return fallback;
   }
+  if (error && typeof error === "object") {
+    const explicit = error.detail || error.error;
+    if (typeof explicit === "string" && explicit.trim()) {
+      return explicit.trim();
+    }
+    if (
+      !(error instanceof Error) &&
+      typeof error.message === "string" &&
+      error.message.trim()
+    ) {
+      return error.message.trim();
+    }
+  }
   return fallback;
 }
 
