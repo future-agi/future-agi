@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"unicode/utf8"
@@ -272,9 +273,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		}
 		rc.TranslationResp = resp
 		rc.ResolvedModel = rc.Model
-		if secs, ok := wavDurationSeconds(rc.TranslationReq.FileData); ok {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
-		}
+		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranslationReq.FileData)
 		return nil
 	}
 
@@ -413,11 +412,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		}
 		rc.TranscriptionResp = resp
 		rc.ResolvedModel = rc.Model
-		if resp.AudioSeconds > 0 {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(resp.AudioSeconds))
-		} else if secs, ok := wavDurationSeconds(rc.TranscriptionReq.FileData); ok {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
-		}
+		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranscriptionReq.FileData)
 		return nil
 	}
 
@@ -458,6 +453,14 @@ func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestCont
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	w.Write(resp.Body)
+}
+
+func setAudioSecondsMetadata(rc *models.RequestContext, providerSeconds float64, fileData []byte) {
+	if providerSeconds > 0 && !math.IsInf(providerSeconds, 0) {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(providerSeconds))
+	} else if secs, ok := wavDurationSeconds(fileData); ok {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
+	}
 }
 
 func formatAudioSeconds(seconds float64) string {
