@@ -138,6 +138,7 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		Code:          outCode,
 		Param:         e.Param,
 		Metadata:      meta,
+		RetryAfter:    e.RetryAfter,
 		RetryAfterSec: e.RetryAfterSec,
 	}
 	// A provider's answer never reaches the client with one of the gateway's

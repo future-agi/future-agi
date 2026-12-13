@@ -81,6 +81,19 @@ def resolve_scoped_knowledge_base(kb_id, *, organization_id, workspace_id):
     return kb
 
 
+def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
+    """Return True when a knowledge base has at least one indexed file ready for use."""
+    from model_hub.models.choices import StatusType
+
+    active_files = kb.files.filter(deleted=False)
+    if active_files.exists():
+        return active_files.filter(status=StatusType.COMPLETED.value).exists()
+    return kb.status in (
+        StatusType.COMPLETED.value,
+        StatusType.PARTIAL_COMPLETED.value,
+    )
+
+
 def resolve_request_knowledge_base(kb_id, request):
     """Return knowledge base ``kb_id`` if the request's workspace can use it.
 

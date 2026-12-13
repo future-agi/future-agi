@@ -452,6 +452,7 @@ class TestIntegrationsReencryptLifecycle:
         from simulate.models.rl_session import RlSession
         from tracer.models.bulk_export import BulkExportJob
         from tracer.models.export_schedule import ExportSchedule
+        from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
@@ -468,6 +469,7 @@ class TestIntegrationsReencryptLifecycle:
             (RlSession, ("sandbox_token",)),
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
+            (ProjectOtlpForwarding, ("headers_encrypted",)),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
@@ -526,6 +528,10 @@ class TestIntegrationsReencryptLifecycle:
                     if (model, field.name) not in registered:
                         missing.append(f"{model._meta.label}.{field.name}")
                     assert (model, field.name) in discovered
+        from tracer.models.otlp_forwarding import ProjectOtlpForwarding
+
+        assert (ProjectOtlpForwarding, "headers_encrypted") in registered
+        assert (ProjectOtlpForwarding, "headers_encrypted") in discovered
         assert missing == [], (
             f"CredentialManager-encrypted columns missing from reencrypt.COLUMNS: {missing}"
         )
@@ -1059,3 +1065,48 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     decrypted = ext_cfg.get_decrypted_credentials()
     assert decrypted["langfuse_secret_key"] == "sk-rotate-secret-1"
     assert decrypted["langfuse_public_key"] == "pk-rotate-1"
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_project_otlp_forwarding_headers(
+    settings, organization, workspace
+):
+    """ProjectOtlpForwarding.headers_encrypted rotates under [key_b, key_a] and decrypts with key_b alone."""
+    from model_hub.models import AIModel
+    from tracer.models.otlp_forwarding import ProjectOtlpForwarding
+    from tracer.models.project import Project
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    project = Project.no_workspace_objects.create(
+        trace_type="observe",
+        name="OTLP Reencrypt Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    ciphertext_a = CredentialManager.encrypt({"Authorization": "Bearer otlp-secret-1"})
+    fwd = ProjectOtlpForwarding.objects.create(
+        project=project,
+        endpoint_url="https://otlp.example.com/v1/traces",
+        headers_encrypted=ciphertext_a,
+    )
+
+    _configure_keys(settings, "keys_list", f"{key_b},{key_a}")
+    pre = reencrypt.count_status()
+    col_key = f"{ProjectOtlpForwarding._meta.db_table}.headers_encrypted"
+    assert pre["remaining"][col_key] == 1
+    assert pre["undecryptable"][col_key] == 0
+
+    out = StringIO()
+    call_command("integrations_reencrypt", stdout=out)
+    assert "remaining 0; undecryptable 0" in out.getvalue()
+
+    _configure_keys(settings, "keys_list", key_b)
+    fwd.refresh_from_db()
+    assert CredentialManager.decrypt(bytes(fwd.headers_encrypted)) == {
+        "Authorization": "Bearer otlp-secret-1"
+    }

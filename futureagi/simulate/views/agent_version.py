@@ -194,6 +194,32 @@ class CreateAgentVersionView(APIView):
                 data = ProviderCredentialsInput.from_request(
                     validated, request.data, source.provider or agent.provider or ""
                 )
+                raw_lk_url = (data.livekit_url or "").strip()
+                if raw_lk_url:
+                    from rest_framework import serializers as drf_serializers
+
+                    from simulate.serializers.requests.agent_definition import (
+                        stored_livekit_url,
+                        validate_livekit_url_value,
+                    )
+
+                    existing_lk_url = stored_livekit_url(source) or stored_livekit_url(
+                        agent
+                    )
+                    try:
+                        validate_livekit_url_value(
+                            raw_lk_url,
+                            allow_legacy_schemes=bool(
+                                existing_lk_url and raw_lk_url == existing_lk_url
+                            ),
+                        )
+                    except drf_serializers.ValidationError as exc:
+                        detail = (
+                            exc.detail[0]
+                            if isinstance(exc.detail, list) and exc.detail
+                            else exc.detail
+                        )
+                        return Response(build_error_envelope("Invalid data for agent update", status_code=status.HTTP_400_BAD_REQUEST, details={"livekit_url": [str(detail)]}), status=status.HTTP_400_BAD_REQUEST)
                 plan = plan_write(source, data, copying=True)
                 merge_definition_identity(agent, validated, plan)
 

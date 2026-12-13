@@ -2,7 +2,8 @@
 ``CredentialManager``-encrypted column (integration credentials, AI Gateway
 provider keys, guardrail secret configs, email alert configs, simulate/harness/RL
 ``enc::`` credentials, Falcon AI MCP connector auth/OAuth credentials, alert
-monitor delivery webhooks, and external eval credentials) under the
+monitor delivery webhooks, external eval credentials, and OTLP forwarding
+headers) under the
 newest configured encryption key and report exact migrated, remaining, and
 undecryptable counts.
 
@@ -22,8 +23,9 @@ class Command(BaseCommand):
         "Re-encrypt all CredentialManager-encrypted columns (integrations, "
         "gateway provider credentials, guardrail secrets, email alert configs, "
         "simulate/harness/RL enc:: credentials, Falcon AI connector auth/OAuth "
-        "credentials, alert monitor delivery webhooks, and external eval secrets) "
-        "under the newest INTEGRATION_ENCRYPTION_KEYS / INTEGRATION_ENCRYPTION_KEY entry."
+        "credentials, alert monitor delivery webhooks, external eval secrets, and "
+        "OTLP forwarding headers) under the newest INTEGRATION_ENCRYPTION_KEYS / "
+        "INTEGRATION_ENCRYPTION_KEY entry."
     )
 
     def add_arguments(self, parser):
