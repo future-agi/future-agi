@@ -1196,7 +1196,7 @@ export default function WhyPage() {
       />
       {markable && (
         <MarkExpectedButton
-          key={shown}
+          key={`mark-${shown}`}
           explanationId={String(explanationId)}
           marked={marked}
           onMarked={() => {
@@ -1207,7 +1207,11 @@ export default function WhyPage() {
         />
       )}
       {/* A fresh menu per explanation, so its popover does not carry over. */}
-      <PageMenu key={shown} onAddMarker={addMarker} alertOffer={alertMenu} />
+      <PageMenu
+        key={`menu-${shown}`}
+        onAddMarker={addMarker}
+        alertOffer={alertMenu}
+      />
     </Stack>
   );
   // Sections in the order they answer: the answer, what caused how much,
@@ -1291,8 +1295,9 @@ export default function WhyPage() {
         onOpenLead={openLead}
       />
       <WhereItDropped
-        // A split picked on one explanation does not carry to the next.
-        key={explanationId}
+        // A split picked on one explanation does not carry to the next. No
+        // sibling shares its key, so the last explanation's section goes.
+        key={`where-${explanationId}`}
         model={whereModel(result)}
         explanation={explanation}
         // Only the explanation's own project, never the link's: a live split
@@ -1302,7 +1307,7 @@ export default function WhyPage() {
       <TopicEvidence explanation={explanation} />
       <BehaviourSection
         // Folded or open as each explanation starts, not as the last was left.
-        key={explanationId}
+        key={`behaviour-${explanationId}`}
         result={result}
         explanation={explanation}
         worse={worse}
