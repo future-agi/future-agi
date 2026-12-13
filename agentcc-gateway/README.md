@@ -459,6 +459,25 @@ never flushed unchecked. These boundaries add latency: incremental transcripts a
 unapproved synthesis text are not streamed through. Checks are per completed unit,
 not across separate utterances/contexts, and do not claim to classify raw audio.
 
+
+### Redis state-store durability
+
+When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, rate-limit, run-charge, and batch stores (plus video jobs when enabled) share one Redis client. Configure that Redis instance for durable state:
+
+- `maxmemory-policy noeviction`
+- `appendonly yes`
+- `appendfsync everysec`
+
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+
+- `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
+- `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
+- `unsafe_eviction`: any evicting `maxmemory-policy` (warns).
+- `no_persistence`: `noeviction` with both AOF and RDB persistence off or failing (warns).
+- `unknown`: eviction policy or persistence state could not be read (warns).
+
+Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
+
 ### 🎬 Video generation
 
 Video generation is a durable, Redis-backed job lifecycle behind `/v1/videos`.
