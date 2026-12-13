@@ -5049,10 +5049,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
             memo=memo,
         )
-        gate_attrs = [{}]
-        gate_keys = [evidence_key]
-        gate_meta = [trace_metadata]
-        gate_resources = [None]
+        gate_attrs: list[dict[str, Any]] = [{}]
+        gate_keys: list[Any] = [evidence_key]
+        gate_meta: list[Any] = [trace_metadata]
+        gate_resources: list[dict[str, Any] | None] = [None]
         for attrs, meta, resources in pg_span_rows:
             gate_attrs.append(attrs if isinstance(attrs, dict) else {})
             gate_keys.append(evidence_key)
