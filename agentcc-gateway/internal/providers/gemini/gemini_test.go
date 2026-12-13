@@ -144,13 +144,11 @@ func basicRequest() *models.ChatCompletionRequest {
 // A dropped setting must leave the upstream request identical to one without it.
 // The HTTP-level test checks the warning returned to the caller.
 func TestGeminiToolPolicyDropped(t *testing.T) {
-	f := false
 	for _, tc := range []struct {
 		name     string
 		parallel *bool
 		callers  []string
 	}{
-		{"parallel_tool_calls", &f, nil},
 		{"allowed_callers", nil, []string{"code_execution_20250825"}},
 		{"empty_allowed_callers", nil, []string{}},
 	} {

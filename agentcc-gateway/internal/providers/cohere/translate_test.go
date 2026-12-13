@@ -2,6 +2,7 @@ package cohere
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -254,7 +255,7 @@ func TestChatCompletion_ToolStrictOnWire(t *testing.T) {
 		want  bool
 	}{
 		{[]*bool{&strict}, true}, {[]*bool{&loose}, false}, {[]*bool{nil}, false},
-		{[]*bool{&strict, &strict}, true}, {[]*bool{&strict, &loose}, false},
+		{[]*bool{&strict, &strict}, true},
 	} {
 		req := &models.ChatCompletionRequest{Model: "command-r-plus", Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}}}
 		for i, flag := range tc.flags {
@@ -1045,5 +1046,57 @@ func TestMustMarshal(t *testing.T) {
 	got := mustMarshal("hello")
 	if got != `"hello"` {
 		t.Errorf("mustMarshal: got %q, want %q", got, `"hello"`)
+	}
+}
+
+func TestCohereMixedStrictToolsRefused400(t *testing.T) {
+	p := newTestProvider(t, "http://127.0.0.1:1")
+	strictTrue := true
+	strictFalse := false
+	mixed := []models.Tool{
+		{Type: "function", Function: models.ToolFunction{Name: "web_search", Parameters: rawJSON(`{"type":"object"}`), Strict: &strictTrue}},
+		{Type: "function", Function: models.ToolFunction{Name: "lookup", Parameters: rawJSON(`{"type":"object"}`), Strict: &strictFalse}},
+	}
+	mixedNil := []models.Tool{
+		{Type: "function", Function: models.ToolFunction{Name: "web_search", Parameters: rawJSON(`{"type":"object"}`), Strict: &strictTrue}},
+		{Type: "function", Function: models.ToolFunction{Name: "lookup", Parameters: rawJSON(`{"type":"object"}`)}},
+	}
+
+	cases := []struct {
+		name       string
+		tools      []models.Tool
+		toolChoice json.RawMessage
+	}{
+		{"mixed true/false with unset tool_choice", mixed, nil},
+		{"mixed true/nil with unset tool_choice", mixedNil, nil},
+		{"mixed true/false with auto tool_choice", mixed, rawJSON(`"auto"`)},
+		{"mixed true/false with required tool_choice", mixed, rawJSON(`"required"`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:      "command-a-03-2025",
+				Messages:   []models.Message{{Role: "user", Content: rawJSON(`"search"`)}},
+				Tools:      tc.tools,
+				ToolChoice: tc.toolChoice,
+			}
+			_, err := p.ChatCompletion(t.Context(), req)
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Code != "unsupported_tool_policy" {
+				t.Fatalf("non-stream: got %v, want 400 unsupported_tool_policy", err)
+			}
+
+			streamReq := *req
+			streamReq.Stream = true
+			chunks, errs := p.StreamChatCompletion(t.Context(), &streamReq)
+			for range chunks {
+				t.Fatal("unexpected streaming chunk on refused mixed strict tools")
+			}
+			streamErr := <-errs
+			apiErr = nil
+			if !errors.As(streamErr, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Code != "unsupported_tool_policy" {
+				t.Fatalf("stream: got %v, want 400 unsupported_tool_policy", streamErr)
+			}
+		})
 	}
 }

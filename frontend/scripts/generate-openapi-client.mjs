@@ -59,13 +59,17 @@ function collectDefinitionRefs(obj, refs = new Set()) {
 
 function resolveTransitiveDefinitions(allDefinitions, refs) {
   const allRefs = new Set(refs);
+  const danglingRefs = new Set();
   let changed = true;
   while (changed) {
     changed = false;
     for (const ref of [...allRefs]) {
       const name = ref.replace("#/definitions/", "");
       const definition = allDefinitions[name];
-      if (!definition) continue;
+      if (!definition) {
+        danglingRefs.add(ref);
+        continue;
+      }
       const nestedRefs = collectDefinitionRefs(definition);
       for (const nestedRef of nestedRefs) {
         if (!allRefs.has(nestedRef)) {
@@ -74,6 +78,11 @@ function resolveTransitiveDefinitions(allDefinitions, refs) {
         }
       }
     }
+  }
+  if (danglingRefs.size > 0) {
+    throw new Error(
+      `OpenAPI client codegen refused due to ${danglingRefs.size} dangling $ref(s): ${[...danglingRefs].sort().slice(0, 20).join(", ")}`,
+    );
   }
   return allRefs;
 }

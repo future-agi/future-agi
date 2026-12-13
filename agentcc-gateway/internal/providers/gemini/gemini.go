@@ -306,6 +306,16 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}
+	// Refuse unenforceable parallel_tool_calls=false (or native
+	// disable_parallel_tool_use) on Gemini whenever tools are callable.
+	if len(prepared.Tools) > 0 && !geminiToolChoiceIsNone(prepared.ToolChoice) && geminiDisablesParallelTools(req) {
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce parallel_tool_calls=false")
+	}
+	// Refuse mixed strict and non-strict function tool sets under AUTO
+	// instead of silently dropping strict schema enforcement.
+	if hasMixedStrictToolsUnderAuto(&prepared) {
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce mixed strict and non-strict tools under tool_choice=auto")
+	}
 	if !enforcesSchemas(&prepared) {
 		// The schemas go out unenforced, so a strict one has nothing to
 		// preserve here. Translation skips normalizing strict functions, so
@@ -342,6 +352,53 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 // for it, or VALIDATED in place of an omitted or AUTO choice when every
 // function is strict. NONE allows no call, and a mixed set under AUTO goes out
 // without schema enforcement.
+func geminiToolChoiceIsNone(raw json.RawMessage) bool {
+	choice, _ := parseToolChoice(raw)
+	return choice != nil && choice.Mode == "NONE"
+}
+
+func geminiDisablesParallelTools(req *models.ChatCompletionRequest) bool {
+	if req == nil {
+		return false
+	}
+	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
+		return true
+	}
+	if len(req.ToolChoice) == 0 {
+		return false
+	}
+	var obj struct {
+		DisableParallelToolUse *bool `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(req.ToolChoice, &obj) == nil && obj.DisableParallelToolUse != nil && *obj.DisableParallelToolUse {
+		return true
+	}
+	return false
+}
+
+func hasMixedStrictToolsUnderAuto(req *models.ChatCompletionRequest) bool {
+	if req == nil {
+		return false
+	}
+	choice, _ := parseToolChoice(req.ToolChoice)
+	if choice != nil && choice.Mode != "AUTO" {
+		return false
+	}
+	hasStrict := false
+	hasNonStrict := false
+	for _, tool := range req.Tools {
+		if !tool.IsFunction() {
+			continue
+		}
+		if tool.Function.Strict != nil && *tool.Function.Strict {
+			hasStrict = true
+		} else {
+			hasNonStrict = true
+		}
+	}
+	return hasStrict && hasNonStrict
+}
+
 func enforcesSchemas(req *models.ChatCompletionRequest) bool {
 	choice, _ := parseToolChoice(req.ToolChoice)
 	if choice != nil && choice.Mode != "AUTO" {

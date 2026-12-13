@@ -12,7 +12,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
   push:
-    branches: [dev, main]
+    branches: [dev, main, "release/*"]
   # The queue entrypoint calls this workflow without forwarding any secrets.
   workflow_call:
     inputs:

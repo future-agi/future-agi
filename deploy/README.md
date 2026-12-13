@@ -788,6 +788,8 @@ docker volume rm futureagi_property-catalog-sequencer-data
 - [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
+- [ ] `FI_COLLECTOR_ADMIN_TOKEN` is set so collector `/healthz` and `/metrics` require `Authorization: Bearer <token>`, and `TEMPORAL_DISABLE_WRITE_ACTIONS` remains `true` on `temporal-ui`
+- [ ] If running `deploy/hub-runner`, restrict port `2376` (mTLS Docker daemon) at the host/cloud firewall to the specific control-plane source IP(s) only (Docker-published ports bypass `ufw` by default; enforce rules in `DOCKER-USER` or cloud security groups)
 - [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`; it is on the `executor` network only, and any service your overrides add that calls it lists `networks: [default, executor]`
 - [ ] Postgres, ClickHouse, MinIO data volumes are on persistent storage
 - [ ] Backup crons (Postgres + ClickHouse) scheduled and tested with restore dry-run

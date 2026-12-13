@@ -9,6 +9,7 @@ import {
   processQueue,
   refreshTokenRequest,
   setIsRefreshing,
+  setRefreshToken,
   setSession,
 } from "src/auth/context/jwt/utils";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
@@ -255,6 +256,9 @@ axiosInstance.interceptors.response.use(
         // organization header, such as an organization switch's destination,
         // never becomes the default: the switch may still be turned away.
         setSession(newAccessToken);
+        if (res.data?.refresh) {
+          setRefreshToken(res.data.refresh);
+        }
 
         // 🔄 Re-apply per-tab headers from sessionStorage (survives refresh)
         const wsId = sessionStorage.getItem(SS_KEY_WORKSPACE_ID);

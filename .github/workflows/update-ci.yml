@@ -30,7 +30,7 @@ on:
   # update-rehearsal label is set); ready_for_review starts the full run.
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
-    branches: [dev, main]
+    branches: [dev, main, "release/*"]
     paths:
       - "bin/update"
       - "deploy/update/**"
@@ -83,7 +83,7 @@ on:
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
   push:
-    branches: [dev, main]
+    branches: [dev, main, "release/*"]
     paths:
       - "bin/update"
       - "deploy/update/**"

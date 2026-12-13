@@ -1360,6 +1360,8 @@ export interface TokenRefreshRequestApi {
 export interface AccountsAccessTokenResponseApi {
   /** @minLength 1 */
   access: string;
+  /** @minLength 1 */
+  refresh?: string;
 }
 
 export interface UserFullNameUpdateRequestApi {
@@ -7414,6 +7416,18 @@ export interface QueueDefaultResultApi {
 export interface QueueDefaultResponseApi {
   status?: boolean;
   result: QueueDefaultResultApi;
+}
+
+export interface QueueDeleteResultApi {
+  deleted: boolean;
+  archived: boolean;
+  /** @minLength 1 */
+  queue_id: string;
+}
+
+export interface QueueDeleteResponseApi {
+  status?: boolean;
+  result: QueueDeleteResultApi;
 }
 
 export interface QueueLabelRequestApi {
@@ -49590,6 +49604,42 @@ export interface CustomEvalConfigApi {
   readonly eval_group?: string;
 }
 
+export type CustomEvalConfigCheckExistsTagApiMapping = {
+  [key: string]: string;
+};
+
+export interface CustomEvalConfigCheckExistsTagApi {
+  /** @minLength 1 */
+  custom_eval_name: string;
+  /** @minLength 1 */
+  eval_name: string;
+  mapping?: CustomEvalConfigCheckExistsTagApiMapping;
+}
+
+export interface CustomEvalConfigCheckExistsRequestApi {
+  /** @minLength 1 */
+  project_name: string;
+  /** @minLength 1 */
+  project_type?: string;
+  eval_tags: CustomEvalConfigCheckExistsTagApi[];
+}
+
+export interface CustomEvalConfigCheckExistsResultApi {
+  exists: boolean;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface CustomEvalConfigCheckExistsResponseApi {
+  status?: boolean;
+  result: CustomEvalConfigCheckExistsResultApi;
+}
+
+export interface CustomEvalConfigListResponseApi {
+  status?: boolean;
+  result: CustomEvalConfigApi[];
+}
+
 export type UserApiOrganizationRole =
   (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
 
@@ -64781,6 +64831,16 @@ export type ModelHubDevelopsGetDatasetsListParams = {
   sort?: string;
 };
 
+export type ModelHubDevelopsDeleteColumnDelete200 = {
+  status: boolean;
+  result: string;
+};
+
+export type ModelHubDevelopsDeleteUserEvalDelete200 = {
+  status: boolean;
+  result: string;
+};
+
 export type ModelHubDevelopsGetDatasetTableListParams = {
   /**
    * @minLength 1
@@ -68974,21 +69034,9 @@ export type TracerCustomEvalConfigList200 = {
 };
 
 export type TracerCustomEvalConfigListCustomEvalConfigsParams = {
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type TracerCustomEvalConfigListCustomEvalConfigs200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: CustomEvalConfigApi[];
+  project_id?: string;
+  task_id?: string;
+  fresh?: boolean;
 };
 
 export type TracerDashboardFilterValuesParams = {

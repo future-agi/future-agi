@@ -387,6 +387,9 @@ import type {
   CustomAIModelEditResponseApi,
   CustomAIModelUpdateRequestApi,
   CustomEvalConfigApi,
+  CustomEvalConfigCheckExistsRequestApi,
+  CustomEvalConfigCheckExistsResponseApi,
+  CustomEvalConfigListResponseApi,
   CustomEvalTemplateCreateApi,
   CustomEvalTemplateCreateResponseApi,
   CustomMetricListResponseApi,
@@ -1061,6 +1064,8 @@ import type {
   ModelHubApiModelsListListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDevelopsDeleteColumnDelete200,
+  ModelHubDevelopsDeleteUserEvalDelete200,
   ModelHubDevelopsGetDatasetTableListParams,
   ModelHubDevelopsGetDatasetsListParams,
   ModelHubDevelopsGetEvalStructureReadParams,
@@ -1328,6 +1333,7 @@ import type {
   QueueBulkReviewItemsResponseApi,
   QueueDefaultRequestApi,
   QueueDefaultResponseApi,
+  QueueDeleteResponseApi,
   QueueDiscussionResponseApi,
   QueueExportAnnotationsResponseApi,
   QueueExportFieldsResponseApi,
@@ -1937,7 +1943,6 @@ import type {
   TracerAlertsOptionsListParams,
   TracerChartsFetchGraphParams,
   TracerCustomEvalConfigList200,
-  TracerCustomEvalConfigListCustomEvalConfigs200,
   TracerCustomEvalConfigListCustomEvalConfigsParams,
   TracerCustomEvalConfigListParams,
   TracerDashboardFilterValuesParams,
@@ -24475,24 +24480,55 @@ export const modelHubAnnotationQueuesPartialUpdate = async (
   );
 };
 
-export type modelHubAnnotationQueuesDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubAnnotationQueuesDeleteResponse200 = {
+  data: QueueDeleteResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubAnnotationQueuesDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubAnnotationQueuesDeleteResponseSuccess =
-  modelHubAnnotationQueuesDeleteResponse204 & {
+  modelHubAnnotationQueuesDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubAnnotationQueuesDeleteResponseError =
-  modelHubAnnotationQueuesDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubAnnotationQueuesDeleteResponseError = (
+  | modelHubAnnotationQueuesDeleteResponse400
+  | modelHubAnnotationQueuesDeleteResponse403
+  | modelHubAnnotationQueuesDeleteResponse404
+  | modelHubAnnotationQueuesDeleteResponse409
+  | modelHubAnnotationQueuesDeleteResponse500
+  | modelHubAnnotationQueuesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubAnnotationQueuesDeleteResponse =
   | modelHubAnnotationQueuesDeleteResponseSuccess
@@ -36810,18 +36846,18 @@ export const modelHubDevelopsAddUserEvalCreate = async (
   );
 };
 
-export type modelHubDevelopsDeleteColumnDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubDevelopsDeleteColumnDeleteResponse200 = {
+  data: ModelHubDevelopsDeleteColumnDelete200;
+  status: 200;
 };
 
 export type modelHubDevelopsDeleteColumnDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type modelHubDevelopsDeleteColumnDeleteResponseSuccess =
-  modelHubDevelopsDeleteColumnDeleteResponse204 & {
+  modelHubDevelopsDeleteColumnDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type modelHubDevelopsDeleteColumnDeleteResponseError =
@@ -36938,18 +36974,18 @@ export const modelHubDevelopsDeleteTemplateEvalDelete = async (
   );
 };
 
-export type modelHubDevelopsDeleteUserEvalDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubDevelopsDeleteUserEvalDeleteResponse200 = {
+  data: ModelHubDevelopsDeleteUserEvalDelete200;
+  status: 200;
 };
 
 export type modelHubDevelopsDeleteUserEvalDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type modelHubDevelopsDeleteUserEvalDeleteResponseSuccess =
-  modelHubDevelopsDeleteUserEvalDeleteResponse204 & {
+  modelHubDevelopsDeleteUserEvalDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type modelHubDevelopsDeleteUserEvalDeleteResponseError =
@@ -104479,18 +104515,18 @@ export const tracerCustomEvalConfigCreate = async (
   );
 };
 
-export type tracerCustomEvalConfigCheckExistsResponse201 = {
-  data: CustomEvalConfigApi;
-  status: 201;
+export type tracerCustomEvalConfigCheckExistsResponse200 = {
+  data: CustomEvalConfigCheckExistsResponseApi;
+  status: 200;
 };
 
 export type tracerCustomEvalConfigCheckExistsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type tracerCustomEvalConfigCheckExistsResponseSuccess =
-  tracerCustomEvalConfigCheckExistsResponse201 & {
+  tracerCustomEvalConfigCheckExistsResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type tracerCustomEvalConfigCheckExistsResponseError =
@@ -104507,7 +104543,7 @@ export const getTracerCustomEvalConfigCheckExistsUrl = () => {
 };
 
 export const tracerCustomEvalConfigCheckExists = async (
-  customEvalConfigApi: NonReadonly<CustomEvalConfigApi>,
+  customEvalConfigCheckExistsRequestApi: CustomEvalConfigCheckExistsRequestApi,
   options?: RequestInit,
 ): Promise<tracerCustomEvalConfigCheckExistsResponse> => {
   return apiMutator<tracerCustomEvalConfigCheckExistsResponse>(
@@ -104516,7 +104552,7 @@ export const tracerCustomEvalConfigCheckExists = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(customEvalConfigApi),
+      body: JSON.stringify(customEvalConfigCheckExistsRequestApi),
     },
   );
 };
@@ -104564,7 +104600,7 @@ export const tracerCustomEvalConfigGetCustomEvalByName = async (
 };
 
 export type tracerCustomEvalConfigListCustomEvalConfigsResponse200 = {
-  data: TracerCustomEvalConfigListCustomEvalConfigs200;
+  data: CustomEvalConfigListResponseApi;
   status: 200;
 };
 

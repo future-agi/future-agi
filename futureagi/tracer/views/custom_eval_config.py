@@ -12,6 +12,7 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from tfc.routers import uses_db
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
@@ -20,7 +21,10 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
 from tracer.queries.projects import projects_for_config_request
 from tracer.serializers.custom_eval_config import (
+    CustomEvalConfigCheckExistsRequestSerializer,
+    CustomEvalConfigCheckExistsResponseSerializer,
     CustomEvalConfigListQuerySerializer,
+    CustomEvalConfigListResponseSerializer,
     CustomEvalConfigSerializer,
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
@@ -188,6 +192,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in updating custom eval config: {str(e)}"
             )
 
+    @validated_request(
+        request_serializer=CustomEvalConfigCheckExistsRequestSerializer,
+        responses={200: CustomEvalConfigCheckExistsResponseSerializer},
+    )
     @action(detail=False, methods=["post"])
     def check_exists(self, request, *args, **kwargs):
         try:
@@ -266,7 +274,12 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in checking custom eval config existence: {str(e)}"
             )
 
-    @action(detail=False, methods=["get"])
+    @validated_request(
+        query_serializer=CustomEvalConfigListQuerySerializer,
+        responses={200: CustomEvalConfigListResponseSerializer},
+        auto_schema=ExplicitQueryAutoSchema,
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
     @uses_db(
         DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST,
         feature_key="feature:custom_eval_config_list",

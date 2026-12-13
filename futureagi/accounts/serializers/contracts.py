@@ -81,6 +81,7 @@ class AccountsTokenPairResponseSerializer(serializers.Serializer):
 
 class AccountsAccessTokenResponseSerializer(serializers.Serializer):
     access = serializers.CharField()
+    refresh = serializers.CharField(required=False)
 
 
 class LoginRequestSerializer(serializers.Serializer):

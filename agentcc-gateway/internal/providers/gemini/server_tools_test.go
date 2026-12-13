@@ -195,31 +195,11 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			wantMode:  "VALIDATED",
 		},
 		{
-			name:      "mixed strict and omitted",
-			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b"}}`,
-			wantDecls: 2,
-		},
-		{
-			name:      "mixed strict and false",
-			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b","strict":false}}`,
-			wantDecls: 2,
-		},
-		{
 			name:       "all strict and closed",
 			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b","strict":true,"parameters":` + closed + `}}`,
 			wantDecls:  2,
 			wantMode:   "VALIDATED",
 			wantSchema: closed,
-		},
-		{
-			name:      "mixed set with a closed strict function",
-			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b"}}`,
-			wantDecls: 2,
-		},
-		{
-			name:      "mixed set leaves a strict schema unenforced",
-			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}},{"type":"function","function":{"name":"b"}}`,
-			wantDecls: 2,
 		},
 		{
 			name:      "tool_choice none leaves a strict schema unenforced",
