@@ -79,6 +79,22 @@ def scenario_result(
     return "passed" if passed == len(outcomes) else "flaky"
 
 
+def majority_passed(trial_outcomes: Sequence[str | None]) -> bool | None:
+    """Whether a scenario passed in most of its trials: True once its passes are a strict
+    majority, False once they can no longer be, None while its undecided trials could
+    still tip it or it has none. A verify gate reads both versions with this rule, so one
+    lucky trial is never a fix and one unlucky trial is never a regression."""
+    total = len(trial_outcomes)
+    if not total:
+        return None
+    need = total // 2 + 1
+    if trial_outcomes.count("passed") >= need:
+        return True
+    if total - trial_outcomes.count("failed") < need:
+        return False
+    return None
+
+
 def cause_trial(trials: Iterable[tuple[str, str | None]]) -> str | None:
     """The ``(call_id, outcome)`` trial, in trial order, a scenario's cause is read
     from: its first failed trial, else its first that did not pass."""

@@ -596,8 +596,9 @@ def test_unconfigured_call_provider_payload_fallback_in_python_and_sql(
     # Fetch after clearing the definition's provider so the just-saved
     # assertion cannot see the old related object from the fixture call.
     call = execution.calls.get(pk=calls[0].pk)
+    call.call_metadata = {}
     call.provider_call_data = payload
-    call.save(update_fields=["provider_call_data"])
+    call.save(update_fields=["call_metadata", "provider_call_data"])
     assert call_agent_provider(call) == expected
     call.refresh_from_db()
     assert call_agent_provider(call) == expected
