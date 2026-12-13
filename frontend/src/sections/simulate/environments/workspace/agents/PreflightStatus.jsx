@@ -99,6 +99,7 @@ export function PreflightReport({
         <Box sx={{ pt: 0.5 }}>
           <LogExcerpt
             log={preflightLog}
+            defaultOpen
             onViewAll={() => openLogs(firstErrorOf(preflightLog)?.line?.id)}
           />
         </Box>
@@ -123,6 +124,8 @@ export function PreflightReport({
           log={preflightLog}
           loading={Boolean(logsQuery?.isLoading)}
           error={logsQuery?.error ?? null}
+          onRetry={logsQuery?.refetch}
+          retrying={Boolean(logsQuery?.isFetching)}
           title={
             preflightLog?.title ||
             (versionLabel ? `Check ${versionLabel}` : "Preflight check")
@@ -134,6 +137,7 @@ export function PreflightReport({
                 ? `Version ${versionLabel}`
                 : "Agent version check"
           }
+          backLabel="Back to the agent"
           focusLineId={focusLineId}
           emptyText="No sandbox log recorded for this check yet."
           onDownload={preflightLog ? logsQuery?.download : undefined}

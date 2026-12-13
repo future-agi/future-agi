@@ -12,6 +12,7 @@ import (
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
@@ -127,6 +128,9 @@ func piiActionFor(r auth.PIIReading, raceLimit, grace time.Duration) piiAction {
 type piiOutcome struct {
 	rejectedSpans int64
 	projects      map[string]*PIIScrubProjectStats
+	// saved, when set, receives the pricing names of the walked spans before
+	// the walk. It belongs to the request, not to this attempt.
+	saved *pricingname.SavedNames
 }
 
 func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
@@ -201,7 +205,10 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 		return piiOutcome{}, rejectPIIUnresolved
 	}
 	if walk {
-		if err := s.applyPII(td, actions, &out); err != nil {
+		out.saved = pricingname.SavedNamesFrom(ctx)
+		err = s.applyPII(td, actions, &out)
+		out.saved = nil // conversion reads the record from the context
+		if err != nil {
 			s.recordPIIWalkFailure()
 			return piiOutcome{}, rejectPIIScrub
 		}
@@ -242,6 +249,16 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		}
 		groups[id]++
 		order = append(order, i)
+	}
+	// Save the names pricing reads from every span about to be walked, before
+	// any of them is scrubbed (pricingname.SavedNames).
+	if out.saved != nil && len(order) > 0 {
+		projects := make([]string, len(order))
+		walked := make([]ptrace.ResourceSpans, len(order))
+		for k, i := range order {
+			projects[k], walked[k] = ids[i], resources.At(i)
+		}
+		out.saved.Save(projects, walked)
 	}
 	// Scan projects with less text to scan first, so each returns its unspent
 	// reserve before a larger one needs it. A text repeated within a project

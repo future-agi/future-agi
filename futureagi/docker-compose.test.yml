@@ -24,6 +24,14 @@ services:
       - synchronous_commit=off
       - -c
       - full_page_writes=off
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - maintenance_work_mem=128MB
     environment:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: test_password

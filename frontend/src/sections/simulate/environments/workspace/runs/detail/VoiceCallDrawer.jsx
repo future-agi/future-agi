@@ -1,11 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useMemo, useState } from "react";
-import {
-  Box,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import {
@@ -26,7 +21,11 @@ import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
 import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
-import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
+import {
+  LIVE_CALL_STATUSES,
+  callRowOutcome,
+  isCallNotStarted,
+} from "./trace/traceTable.constants";
 import {
   CALL_TRACES_COPY,
   CALL_WORKERS_COPY,
@@ -104,6 +103,9 @@ export default function VoiceCallDrawer({
   // A trial opened by id shows as loading until it replaces this call.
   const switching = Boolean(openingId) && openingId !== task.id;
 
+  const notStartedLabel = isCallNotStarted(task)
+    ? callRowOutcome(task).label
+    : null;
   const voiceData = useMemo(
     () =>
       data
@@ -116,6 +118,8 @@ export default function VoiceCallDrawer({
               data.evaluations,
             ),
             transcript: callTranscript(data),
+            // The call row says "Not started" for a usage-refused call; the stored status says failed.
+            ...(notStartedLabel && { status: notStartedLabel }),
             ended_reason:
               task.status === "error" && task.outcomeReason
                 ? task.outcomeReason
@@ -124,7 +128,7 @@ export default function VoiceCallDrawer({
             origin: "simulate",
           }
         : null,
-    [data, task.status, task.outcomeReason],
+    [data, notStartedLabel, task.status, task.outcomeReason],
   );
 
   const callTraces = useCallTraces(executionId, task.id);
@@ -207,6 +211,9 @@ export default function VoiceCallDrawer({
             projectId={callTraces.projectId}
             testExecutionId={executionId}
             isError={callTraces.isError}
+            isLoading={callTraces.isLoading}
+            isFetching={callTraces.isFetching}
+            onRetry={callTraces.refetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -225,6 +232,8 @@ export default function VoiceCallDrawer({
                   padded={false}
                   loading={trialLogLoading}
                   error={trialLogError}
+                  onRetry={trialLogQuery?.refetch}
+                  retrying={Boolean(trialLogQuery?.isFetching)}
                   onDownload={trialLog ? downloadTrialLog : undefined}
                   onLoadMore={loadMoreTrialLog}
                   loadingMore={trialLogLoadingMore}
@@ -304,6 +313,9 @@ export default function VoiceCallDrawer({
     trialState,
     callTraces.projectId,
     callTraces.isError,
+    callTraces.isLoading,
+    callTraces.isFetching,
+    callTraces.refetch,
     callTraces.traces,
     executionId,
     onTracePanelMountedChange,
@@ -336,7 +348,8 @@ export default function VoiceCallDrawer({
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {task.outcomeReason || data?.processing_skipped ? (
-        <Box sx={{ pt: 1.5 }}>
+        // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
+        <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
           <OutcomeReason
             reason={

@@ -23,6 +23,12 @@ func toolChoiceRequest(choice string) *models.ChatCompletionRequest {
 	}
 }
 
+// validateToolPolicy is the refusal prepareToolRequest raises for req, or nil.
+func validateToolPolicy(req *models.ChatCompletionRequest) error {
+	_, err := prepareToolRequest(req)
+	return err
+}
+
 func TestTranslateRequest_ToolChoiceShapes(t *testing.T) {
 	cases := []struct {
 		name      string

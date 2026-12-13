@@ -148,10 +148,11 @@ func TestDeriveHotKeys_OverflowingCostSumIsAbsent(t *testing.T) {
 			}
 		})
 	}
-	// A large sum that stays finite is kept.
+	// A large sum that stays finite is kept; a negative side is absent, not
+	// subtracted.
 	hk := DeriveHotKeys(map[string]string{"gen_ai.cost.input": "1e308", "gen_ai.cost.output": "-1e308"}, nil)
-	if !hk.CostUserSet || hk.Cost != 0 {
-		t.Fatalf("finite large sum: %+v, want user-set 0", hk)
+	if !hk.CostUserSet || hk.Cost != 1e308 {
+		t.Fatalf("finite large side with a negative side: %+v, want user-set 1e308", hk)
 	}
 	hk = DeriveHotKeys(map[string]string{"gen_ai.cost.input": "1e308", "gen_ai.cost.output": "1"}, nil)
 	if !hk.CostUserSet || hk.Cost != 1e308 {

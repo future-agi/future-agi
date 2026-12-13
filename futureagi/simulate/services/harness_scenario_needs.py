@@ -20,12 +20,17 @@ from simulate.models import (
     HarnessSuiteVersion,
 )
 from simulate.services.harness_check_reading import CheckReading, read_check
-from simulate.services.hosted_harness import grades_nothing
+from simulate.services.hosted_harness import (
+    grades_nothing,
+    has_sub_goal_catalogue,
+    is_worker_only_sub_goals,
+    sub_goal_catalogue,
+)
 from simulate.services.scenario_refs import arrives_on_tool, step_tools
 
 logger = structlog.get_logger(__name__)
 
-NEEDS_VERSION = "3"
+NEEDS_VERSION = "4"
 TOOL_ROWS = ("tool_discovery", "tool_routing")
 # ALK's default when a scenario does not say.
 _DEFAULT_MAX_TURNS = 10
@@ -58,6 +63,7 @@ class CaseNeeds:
     recorded: bool
     grading_gap: GradingGap | None
     ungradable: bool = False
+    worker_only: bool = False
     # What the case needs the world's door for: each world action a fault is set on, and `ACTING` when an actor acts
     # in the world (scheduled actions, or brought in by one of the agent's calls).
     door: frozenset[str] = frozenset()
@@ -129,7 +135,10 @@ def _compute(
         for one in (suite_version.documents or {}).get("scenarios") or []
         if isinstance(one, Mapping)
     ]
+    raw_sub_goals = (environment_version.documents or {}).get("sub_goals")
     catalogue = _catalogue(environment_version)
+    task_catalogue = sub_goal_catalogue(raw_sub_goals)
+    has_catalogue = has_sub_goal_catalogue(raw_sub_goals)
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite_version)
         .order_by("number", "scenario_key")
@@ -144,6 +153,8 @@ def _compute(
                 document,
                 catalogue,
                 connect_only,
+                task_catalogue=task_catalogue,
+                has_catalogue=has_catalogue,
             )
             for index, document in enumerate(documents, start=1)
         ]
@@ -159,7 +170,18 @@ def _compute(
         matched = by_token.get(_scenario_token(key)) or by_token.get(
             _scenario_token(content.get("name"))
         )
-        found.append(_needs(key, number, matched, content, catalogue, connect_only))
+        found.append(
+            _needs(
+                key,
+                number,
+                matched,
+                content,
+                catalogue,
+                connect_only,
+                task_catalogue=task_catalogue,
+                has_catalogue=has_catalogue,
+            )
+        )
     unmatched = sum(1 for one in found if not one.recorded)
     if unmatched:
         logger.warning(
@@ -193,9 +215,16 @@ def _needs(
     shown: Mapping[str, Any],
     catalogue: Mapping[str, Mapping[str, Any]],
     connect_only: bool,
+    *,
+    task_catalogue: frozenset[str] = frozenset(),
+    has_catalogue: bool = False,
 ) -> CaseNeeds:
     rows = {"start", "message"}
-    ungradable = grades_nothing(shown.get("sub_goals"), catalogue)
+    shown_sub_goals = shown.get("sub_goals")
+    ungradable = grades_nothing(
+        shown_sub_goals, task_catalogue, has_catalogue=has_catalogue
+    )
+    worker_only = ungradable and is_worker_only_sub_goals(shown_sub_goals, catalogue)
     if document is None:
         return CaseNeeds(
             key=key,
@@ -208,6 +237,7 @@ def _needs(
             recorded=False,
             grading_gap="check_unreadable",
             ungradable=ungradable,
+            worker_only=worker_only,
         )
     readings, unreadable = _checks(_sub_goal_names(document), catalogue)
     if any(one.world for one in readings):
@@ -241,6 +271,7 @@ def _needs(
         recorded=True,
         grading_gap=gap,
         ungradable=ungradable,
+        worker_only=worker_only,
         judged=any(one.judged for one in readings),
     )
 
