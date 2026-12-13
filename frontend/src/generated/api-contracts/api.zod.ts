@@ -6277,6 +6277,75 @@ export const AgentccGatewaysMcpPromptsResponse = zod.object({
 });
 
 /**
+ * Render an MCP prompt through the org-scoped gateway admin endpoint.
+ */
+export const AgentccGatewaysMcpPromptsGetMcpPromptParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccGatewaysMcpPromptsGetMcpPromptBodyNameMax = 512;
+
+export const agentccGatewaysMcpPromptsGetMcpPromptBodyArgumentsDefault = {};
+
+export const AgentccGatewaysMcpPromptsGetMcpPromptBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccGatewaysMcpPromptsGetMcpPromptBodyNameMax),
+  arguments: zod
+    .record(zod.string(), zod.string())
+    .default(agentccGatewaysMcpPromptsGetMcpPromptBodyArgumentsDefault),
+});
+
+export const AgentccGatewaysMcpPromptsGetMcpPromptResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    description: zod.string().optional(),
+    messages: zod
+      .array(
+        zod.object({
+          role: zod.string().min(1),
+          content: zod.object({
+            type: zod.string().min(1),
+            text: zod.string().optional(),
+            data: zod.string().optional(),
+            mimeType: zod.string().optional(),
+            uri: zod.string().optional(),
+            name: zod.string().optional(),
+            title: zod.string().optional(),
+            description: zod.string().optional(),
+            size: zod
+              .object({})
+              .passthrough()
+              .optional()
+              .describe("Any valid JSON value."),
+            resource: zod
+              .object({})
+              .passthrough()
+              .optional()
+              .describe("Any valid JSON value."),
+            annotations: zod
+              .object({})
+              .passthrough()
+              .optional()
+              .describe("Any valid JSON value."),
+            icons: zod
+              .object({})
+              .passthrough()
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        }),
+      )
+      .optional(),
+    error: zod.string().optional(),
+    server_id: zod.string().optional(),
+    code: zod.string().optional(),
+    duration_ms: zod.number().optional(),
+  }),
+});
+
+/**
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
@@ -6287,6 +6356,42 @@ export const AgentccGatewaysMcpResourcesParams = zod.object({
 export const AgentccGatewaysMcpResourcesResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(zod.object({}).passthrough()),
+});
+
+/**
+ * Read an MCP resource through the org-scoped gateway admin endpoint.
+ */
+export const AgentccGatewaysMcpResourcesReadMcpResourceParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccGatewaysMcpResourcesReadMcpResourceBodyUriMax = 2048;
+
+export const AgentccGatewaysMcpResourcesReadMcpResourceBody = zod.object({
+  uri: zod
+    .string()
+    .min(1)
+    .max(agentccGatewaysMcpResourcesReadMcpResourceBodyUriMax),
+});
+
+export const AgentccGatewaysMcpResourcesReadMcpResourceResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    contents: zod
+      .array(
+        zod.object({
+          uri: zod.string().min(1),
+          mimeType: zod.string().optional(),
+          text: zod.string().optional(),
+          blob: zod.string().optional(),
+        }),
+      )
+      .optional(),
+    error: zod.string().optional(),
+    server_id: zod.string().optional(),
+    code: zod.string().optional(),
+    duration_ms: zod.number().optional(),
+  }),
 });
 
 /**
@@ -169431,110 +169536,5 @@ export const WorkspaceConfigStateListResponse = zod.object({
         }),
       )
       .optional(),
-  }),
-});
-
-/**
- * Read an MCP resource through the org-scoped gateway admin endpoint.
- */
-export const AgentccGatewaysMcpResourcesReadMcpResourceParams = zod.object({
-  id: zod.string(),
-});
-
-export const agentccGatewaysMcpResourcesReadMcpResourceBodyUriMax = 2048;
-
-export const AgentccGatewaysMcpResourcesReadMcpResourceBody = zod.object({
-  uri: zod
-    .string()
-    .min(1)
-    .max(agentccGatewaysMcpResourcesReadMcpResourceBodyUriMax),
-});
-
-export const AgentccGatewaysMcpResourcesReadMcpResourceResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    contents: zod
-      .array(
-        zod.object({
-          uri: zod.string().min(1),
-          mimeType: zod.string().optional(),
-          text: zod.string().optional(),
-          blob: zod.string().optional(),
-        }),
-      )
-      .optional(),
-    error: zod.string().optional(),
-    server_id: zod.string().optional(),
-    code: zod.string().optional(),
-    duration_ms: zod.number().optional(),
-  }),
-});
-
-/**
- * Render an MCP prompt through the org-scoped gateway admin endpoint.
- */
-export const AgentccGatewaysMcpPromptsGetMcpPromptParams = zod.object({
-  id: zod.string(),
-});
-
-export const agentccGatewaysMcpPromptsGetMcpPromptBodyNameMax = 512;
-
-export const agentccGatewaysMcpPromptsGetMcpPromptBodyArgumentsDefault = {};
-
-export const AgentccGatewaysMcpPromptsGetMcpPromptBody = zod.object({
-  name: zod
-    .string()
-    .min(1)
-    .max(agentccGatewaysMcpPromptsGetMcpPromptBodyNameMax),
-  arguments: zod
-    .record(zod.string(), zod.string())
-    .default(agentccGatewaysMcpPromptsGetMcpPromptBodyArgumentsDefault),
-});
-
-export const AgentccGatewaysMcpPromptsGetMcpPromptResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    description: zod.string().optional(),
-    messages: zod
-      .array(
-        zod.object({
-          role: zod.string().min(1),
-          content: zod.object({
-            type: zod.string().min(1),
-            text: zod.string().optional(),
-            data: zod.string().optional(),
-            mimeType: zod.string().optional(),
-            uri: zod.string().optional(),
-            name: zod.string().optional(),
-            title: zod.string().optional(),
-            description: zod.string().optional(),
-            size: zod
-              .object({})
-              .passthrough()
-              .optional()
-              .describe("Any valid JSON value."),
-            resource: zod
-              .object({})
-              .passthrough()
-              .optional()
-              .describe("Any valid JSON value."),
-            annotations: zod
-              .object({})
-              .passthrough()
-              .optional()
-              .describe("Any valid JSON value."),
-            icons: zod
-              .object({})
-              .passthrough()
-              .optional()
-              .describe("Any valid JSON value."),
-          }),
-        }),
-      )
-      .optional(),
-    error: zod.string().optional(),
-    server_id: zod.string().optional(),
-    code: zod.string().optional(),
-    duration_ms: zod.number().optional(),
   }),
 });
