@@ -445,9 +445,11 @@ def literal_azure_ad_token(config):
 
 def validate_custom_api_base(url: object) -> str:
     """Validate a custom endpoint URL before creating a direct upstream client."""
-    from tfc.utils.ssrf_httpx import check_outbound_url
+    from tfc.utils.ssrf_httpx import SsrfBlocked, check_outbound_url
 
-    cleaned = url.strip() if isinstance(url, str) else url
+    if not isinstance(url, str):
+        raise SsrfBlocked("URL must be a string.")
+    cleaned = url.strip()
     check_outbound_url(cleaned, allow_private=False, allow_unresolvable=True)
     return cleaned
 
