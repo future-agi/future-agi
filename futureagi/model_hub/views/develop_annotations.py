@@ -2362,6 +2362,8 @@ class AnnotationSummaryView(APIView):
                 ),
             }
             return self._gm.success_response(self.nan_to_none(result))
+        except Http404:
+            raise
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

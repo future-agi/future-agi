@@ -1,21 +1,22 @@
-import math
 import json
+import math
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
 import numpy as np
 import structlog
-from django.db.models import Case, FloatField, Q, Value, When, Count, F, Sum
+from django.db.models import Case, Count, F, FloatField, Q, Sum, Value, When
 
-logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.utils.SQL_queries import SQLQueryHandler
-from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.clickhouse import ClickHouseClientSingleton
+
+logger = structlog.get_logger(__name__)
 
 
 def add_one_day_in_date(date_str):
