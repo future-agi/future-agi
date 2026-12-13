@@ -69,7 +69,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
 # Run the HTTP API server
 # --timeout 90: a run may take 60 s (MAX_TIMEOUT), nsjail is given 5 s more,
 # and a network-on run's namespace is set up and removed around it.
-CMD ["gunicorn", "--bind", "0.0.0.0:8060", "--workers", "4", "--timeout", "90", "server:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8060", "--workers", "4", "--preload", "--timeout", "90", "server:app"]
 
 # Image metadata (TESTING.md › Image conventions). Declared last: a new version, commit or
 # build time changes the image config only, never a cached layer.

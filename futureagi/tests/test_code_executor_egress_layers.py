@@ -238,8 +238,9 @@ def verdict(ruleset, *, uid, proto, daddr, dport, original=None):
 def forward_verdict(ruleset, *, daddr, dport, proto="tcp", **fields):
     """What chain fwd does with one packet: by default one a run (198.18.0.2,
     in through cxr0h) sends out of eth0 to open a connection."""
+    iif = fields.pop("iif", "cxr0h")
     packet = _packet(
-        ruleset, daddr=daddr, dport=dport, proto=proto, iif="cxr0h", **fields
+        ruleset, daddr=daddr, dport=dport, proto=proto, iif=iif, **fields
     )
     return evaluate(ruleset, "fwd", packet)
 
@@ -673,9 +674,9 @@ def test_network_on_loads_the_table_then_checks_a_run_namespace(tmp_path):
     ],
     ids=["nft-fails", "no-nft", "nft-hangs", "not-listed"],
 )
-def test_the_server_does_not_start_when_the_table_cannot_be_loaded(run):
+def test_the_server_does_not_start_when_the_table_cannot_be_loaded(run, tmp_path):
     with pytest.raises(RuntimeError, match="table inet codeexec could not be loaded"):
-        load_executor(NETWORK_ON, run=run)
+        load_executor(NETWORK_ON, run=run, tmp=tmp_path)
 
 
 def test_the_server_does_not_start_with_network_on_and_no_nsjail():
@@ -789,6 +790,53 @@ def test_a_changed_table_counts_as_not_loaded(tmp_path):
         assert executor._nftables_table_loaded() is False
         fake.ruleset = None
         assert executor._nftables_table_loaded() is False
+
+
+def test_dockerfile_preloads_gunicorn_workers():
+    dockerfile = (
+        Path(__file__).resolve().parents[1] / "code-executor" / "Dockerfile"
+    ).read_text(encoding="utf-8")
+    assert '"--preload"' in dockerfile
+
+
+def test_install_network_table_reuses_matching_saved_table_and_reloads_on_change(
+    tmp_path, monkeypatch
+):
+    executor, fake = network_on(tmp_path)
+    apply_calls = [
+        argv for argv, _ in fake.calls if argv[:3] == [executor.NFT_PATH, "-f", "-"]
+    ]
+    assert len(apply_calls) == 1
+    first_listing = executor._NFT_LISTING
+    assert first_listing is not None
+
+    fake.calls.clear()
+    monkeypatch.setattr(executor.subprocess, "run", fake)
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", True)
+    monkeypatch.setenv("CODE_EXECUTOR_DNS_IP", DNS_IP)
+    monkeypatch.setenv("CODE_EXECUTOR_BLOCKED_CIDRS", ",".join(POD_CIDRS))
+    monkeypatch.setenv("CODE_EXECUTOR_NET_POOL", "")
+    monkeypatch.setenv("CODE_EXECUTOR_NET_SLOTS", "")
+    monkeypatch.setattr(executor, "_NFT_LISTING", None)
+
+    # A second worker starting against the same live table and ruleset digest
+    # reuses the saved table without flushing/reloading nftables.
+    executor._install_network_table()
+    second_apply_calls = [
+        argv for argv, _ in fake.calls if argv[:3] == [executor.NFT_PATH, "-f", "-"]
+    ]
+    assert second_apply_calls == []
+    assert executor._NFT_LISTING == first_listing
+
+    # If the live table drifts, startup reloads it atomically.
+    fake.calls.clear()
+    fake.ruleset = fake.ruleset.replace("tcp dport { 80, 443 }", "tcp dport { 22 }")
+    executor._install_network_table()
+    reload_apply_calls = [
+        argv for argv, _ in fake.calls if argv[:3] == [executor.NFT_PATH, "-f", "-"]
+    ]
+    assert len(reload_apply_calls) == 1
 
 
 def test_network_off_never_runs_nft():

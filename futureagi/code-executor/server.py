@@ -44,6 +44,7 @@ Returns:
 import contextlib
 import ctypes
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
@@ -831,6 +832,62 @@ def _net_self_test() -> None:
             raise NetworkSetupError("a run's namespace has no default route")
 
 
+@contextlib.contextmanager
+def _init_lock() -> Iterator[None]:
+    """Serialize container-wide network initialization across gunicorn workers."""
+    os.makedirs(NET_STATE_DIR, mode=0o700, exist_ok=True)
+    os.chmod(NET_STATE_DIR, 0o700)
+    fd = os.open(
+        os.path.join(NET_STATE_DIR, "init.lock"),
+        os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC,
+        0o600,
+    )
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _table_matches_saved_ruleset(ruleset_digest: str) -> str | None:
+    """Return the live nftables listing if it already matches the saved digest
+    and listing for this worker's desired ruleset, avoiding a destructive reload."""
+    digest_path = os.path.join(NET_STATE_DIR, "nft.ruleset.sha256")
+    listing_path = os.path.join(NET_STATE_DIR, "nft.listing")
+    try:
+        with open(digest_path) as f:
+            saved_digest = f.read().strip()
+        if saved_digest != ruleset_digest:
+            return None
+        with open(listing_path) as f:
+            saved_listing = f.read()
+    except OSError:
+        return None
+    live = _nftables_listing()
+    if live is None or live != saved_listing:
+        return None
+    if any(
+        not re.search(rf"^\s*chain {name} \{{\s*$", live, re.MULTILINE)
+        for name in NFT_CHAINS
+    ):
+        return None
+    return live
+
+
+def _save_nftables_state(ruleset_digest: str, listing: str) -> None:
+    for name, content in (
+        ("nft.ruleset.sha256", f"{ruleset_digest}\n"),
+        ("nft.listing", listing),
+    ):
+        tmp = os.path.join(NET_STATE_DIR, f".{name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, content.encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, os.path.join(NET_STATE_DIR, name))
+
+
 def _install_network_table() -> None:
     """With CODE_EXECUTOR_ALLOW_NETWORK on, load the table and check that
     per-run network namespaces work before the server takes a request, or
@@ -838,7 +895,7 @@ def _install_network_table() -> None:
     is loaded and nothing is run.
 
     Network on needs nsjail, which runs each run in its namespace."""
-    global _NET_SLOTS
+    global _NET_SLOTS, _NFT_LISTING
     if not CODE_EXECUTOR_ALLOW_NETWORK:
         return
     if not NSJAIL_AVAILABLE:
@@ -852,16 +909,13 @@ def _install_network_table() -> None:
         extra = _blocked_cidrs_setting()
         pool = _net_pool_setting()
         _NET_SLOTS = _net_slots_setting()
-        _apply_nftables(
-            _nftables_ruleset(
-                _network_guard_uid(),
-                dns,
-                extra,
-                FALLBACK_EGRESS_PORTS,
-                pool=str(pool),
-            )
+        ruleset = _nftables_ruleset(
+            _network_guard_uid(),
+            dns,
+            extra,
+            FALLBACK_EGRESS_PORTS,
+            pool=str(pool),
         )
-        _record_nftables_listing()
     except (RuntimeError, ValueError) as e:
         raise RuntimeError(
             "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but the nftables "
@@ -870,23 +924,49 @@ def _install_network_table() -> None:
             "nft command, or turn CODE_EXECUTOR_ALLOW_NETWORK off."
         ) from e
     try:
-        _check_tools()
-        _uplink_mtu()
-        _check_pool_free(pool, dns, extra)
-        _write_resolv_conf(dns)
-        # Only now: the table's forward chain drops all but the runs' traffic.
-        _write_sysctl("net/ipv4/ip_forward", "1")
-        if not _ip_forward_enabled():
-            raise NetworkSetupError("net.ipv4.ip_forward stays 0")
-        _reap_idle_slots()
-        _net_self_test()
-    except (RuntimeError, ValueError, OSError) as e:
+        with _init_lock():
+            try:
+                ruleset_digest = hashlib.sha256(ruleset.encode("utf-8")).hexdigest()
+                existing = _table_matches_saved_ruleset(ruleset_digest)
+                if existing is not None:
+                    _NFT_LISTING = existing
+                else:
+                    _apply_nftables(ruleset)
+                    _record_nftables_listing()
+                    assert _NFT_LISTING is not None
+                    _save_nftables_state(ruleset_digest, _NFT_LISTING)
+            except (RuntimeError, ValueError, OSError) as e:
+                raise RuntimeError(
+                    "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but the nftables "
+                    f"table inet {NFT_TABLE} could not be loaded ({e}). The server does "
+                    "not start without it: run it as root with CAP_NET_ADMIN and the "
+                    "nft command, or turn CODE_EXECUTOR_ALLOW_NETWORK off."
+                ) from e
+            try:
+                _check_tools()
+                _uplink_mtu()
+                _check_pool_free(pool, dns, extra)
+                _write_resolv_conf(dns)
+                # Only now: the table's forward chain drops all but the runs' traffic.
+                _write_sysctl("net/ipv4/ip_forward", "1")
+                if not _ip_forward_enabled():
+                    raise NetworkSetupError("net.ipv4.ip_forward stays 0")
+                _reap_idle_slots()
+                _net_self_test()
+            except (RuntimeError, ValueError, OSError) as e:
+                raise RuntimeError(
+                    "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but per-run network "
+                    f"namespaces could not be set up ({e}). The server does not start "
+                    "without them: run it as root in a privileged container with "
+                    "iproute2, nsenter, setpriv and conntrack, or turn "
+                    "CODE_EXECUTOR_ALLOW_NETWORK off."
+                ) from e
+    except OSError as e:
         raise RuntimeError(
-            "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but per-run network "
-            f"namespaces could not be set up ({e}). The server does not start "
-            "without them: run it as root in a privileged container with "
-            "iproute2, nsenter, setpriv and conntrack, or turn "
-            "CODE_EXECUTOR_ALLOW_NETWORK off."
+            "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but the nftables "
+            f"table inet {NFT_TABLE} could not be loaded ({e}). The server does "
+            "not start without it: run it as root with CAP_NET_ADMIN and the "
+            "nft command, or turn CODE_EXECUTOR_ALLOW_NETWORK off."
         ) from e
 
 
