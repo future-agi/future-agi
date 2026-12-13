@@ -959,6 +959,25 @@ def _is_guardrail_secret_key(key: object) -> bool:
     return normalized in _EXTRA_SECRET_NAMES
 
 
+# Check settings whose names look like credential names but hold none: the
+# secret-detection threshold (gateway guardrails/secrets max_secrets) and token
+# limits. "auth" is the futureagi check's auth mode when it is one of the modes
+# the gateway accepts (guardrails/futureagi validate, config/eval_service.go);
+# any other "auth" value is treated as holding a credential.
+_NON_CREDENTIAL_FIELDS = frozenset({"max_secrets", "max_tokens"})
+_AUTH_MODES = frozenset({"gateway_service", "pair"})
+
+
+def _is_guardrail_credential(key: object, value: object) -> bool:
+    if not _is_guardrail_secret_key(key):
+        return False
+    if key in _NON_CREDENTIAL_FIELDS and not isinstance(value, str):
+        # The gateway reads these as numbers; a string there is treated as a
+        # credential like any other.
+        return False
+    return not (key == "auth" and isinstance(value, str) and value in _AUTH_MODES)
+
+
 def _has_secret_value(value: object) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
@@ -977,13 +996,31 @@ def _is_plaintext_secret_value(value: object) -> bool:
     return True
 
 
-def contains_plaintext_guardrail_secret(node: object) -> bool:
+# A dict under this key maps check names to check settings (guardrails.checks and
+# key_policies[].checks): its keys name checks, such as "secret-detection", and
+# are never field names, so they are never taken for credential fields.
+_CHECKS_KEY = "checks"
+
+
+def _is_plaintext_guardrail_credential(key: object, value: object) -> bool:
+    return _is_guardrail_credential(key, value) and _is_plaintext_secret_value(value)
+
+
+def contains_plaintext_guardrail_secret(
+    node: object, *, check_names: bool = False
+) -> bool:
     """Return True if ``node`` contains any non-sentinel plaintext secret value."""
     if isinstance(node, dict):
         for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(item):
+            # Under a checks map only a key naming a check (with its settings
+            # dict) is skipped; any other entry is still read as a field.
+            check_name = check_names and isinstance(item, dict)
+            if not check_name and _is_plaintext_guardrail_credential(key, item):
                 return True
-            if contains_plaintext_guardrail_secret(item):
+            names_below = (
+                not check_names and key == _CHECKS_KEY and isinstance(item, dict)
+            )
+            if contains_plaintext_guardrail_secret(item, check_names=names_below):
                 return True
         return False
     if isinstance(node, list):
@@ -991,11 +1028,16 @@ def contains_plaintext_guardrail_secret(node: object) -> bool:
     return False
 
 
-def _mask_guardrail_node(node: object) -> object:
+def _mask_guardrail_node(node: object, *, check_names: bool = False) -> object:
     if isinstance(node, dict):
         masked: dict[object, object] = {}
         for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _has_secret_value(item):
+            check_name = check_names and isinstance(item, dict)
+            if (
+                not check_name
+                and _is_guardrail_credential(key, item)
+                and _has_secret_value(item)
+            ):
                 if isinstance(item, dict):
                     # Preserve nested dict shape while masking every non-empty leaf.
                     masked[key] = {
@@ -1005,7 +1047,10 @@ def _mask_guardrail_node(node: object) -> object:
                 else:
                     masked[key] = ENCRYPTED_SENTINEL
             else:
-                masked[key] = _mask_guardrail_node(item)
+                names_below = (
+                    not check_names and key == _CHECKS_KEY and isinstance(item, dict)
+                )
+                masked[key] = _mask_guardrail_node(item, check_names=names_below)
         return masked
     if isinstance(node, list):
         return [_mask_guardrail_node(item) for item in node]
