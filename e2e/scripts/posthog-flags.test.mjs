@@ -427,3 +427,22 @@ test('the helpers talk to the mock from the test process, never to the browser',
     assert.match(lib, new RegExp(`^export async function ${name}\\(`, 'm'));
   }
 });
+
+// A path that only URL parsing turns into /__e2e (a dot segment, a backslash)
+// never reached the frontend's /ingest/__e2e refusal, so the mock refuses it.
+test('control routes answer only to their literal path', async (t) => {
+  const origin = await mock(t);
+  const { request } = await import('node:http');
+  const { port } = new URL(origin);
+  const rawGet = (rawPath) => new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(await rawGet('/__e2e/state'), 200);
+  assert.equal(await rawGet('/x/../__e2e/state'), 404);
+  assert.equal(await rawGet('/./__e2e/state'), 404);
+});

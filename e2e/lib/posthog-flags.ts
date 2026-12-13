@@ -109,7 +109,8 @@ export async function lastFlagsRequest(): Promise<number> {
 /**
  * Polls the mock's control API until it has answered a flag request for
  * `target`'s organization newer than `after`, and returns that answer. The
- * page then holds those values; assert on what it shows next.
+ * SDK applies an answer when its response arrives, which can be just after
+ * this returns; assert on what the page shows with a waiting locator.
  */
 export async function waitForFlags(target: { organization: string },
   options: { after?: number; timeout?: number } = {}): Promise<FlagsAnswer> {

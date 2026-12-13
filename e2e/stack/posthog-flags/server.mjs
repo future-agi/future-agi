@@ -363,6 +363,12 @@ export function createFlagsHandler() {
       url = new URL('http://posthog-flags.invalid/');
     }
     const isControl = url.pathname === '/__e2e' || url.pathname.startsWith('/__e2e/');
+    // Control routes answer only to their literal path. A backslash, an encoded
+    // character or a dot segment that URL parsing turns into /__e2e is one the
+    // frontend's /ingest/__e2e refusal never saw, so it is refused here too.
+    const raw = req.url ?? '/';
+    const rawIsControl = raw === '/__e2e' || raw.startsWith('/__e2e/') || raw.startsWith('/__e2e?');
+    if (isControl && !rawIsControl) return send(res, 404, { error: 'not found' });
     try {
       if (isControl) return await control(req, res, url.pathname);
       return await sdk(req, res, url);
