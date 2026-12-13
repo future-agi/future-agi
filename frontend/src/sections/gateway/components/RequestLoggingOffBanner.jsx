@@ -13,20 +13,13 @@ import { paths } from "src/routes/paths";
 export default function RequestLoggingOffBanner({ logging, sx }) {
   if (!logging || logging.request_logging !== false) return null;
 
-  const contentMode =
-    typeof logging.content_mode === "string" && logging.content_mode.trim()
-      ? logging.content_mode.trim()
-      : null;
-
   return (
     <Alert
       severity="info"
       data-testid="request-logging-off-banner"
       sx={sx}
     >
-      Request logging is off: requests are not stored.
-      {contentMode ? ` Mode: ${contentMode}.` : ""}{" "}
-      Check{" "}
+      Request logging is off, so new requests aren&apos;t stored. Check{" "}
       <Link
         component={RouterLink}
         href={paths.dashboard.gateway.settings}
@@ -43,7 +36,6 @@ export default function RequestLoggingOffBanner({ logging, sx }) {
 RequestLoggingOffBanner.propTypes = {
   logging: PropTypes.shape({
     request_logging: PropTypes.bool,
-    content_mode: PropTypes.string,
   }),
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
 };
