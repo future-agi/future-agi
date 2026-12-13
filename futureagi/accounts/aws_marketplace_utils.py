@@ -14,6 +14,7 @@ from accounts.models.aws_marketplace import AWSMarketplaceCustomer, Subscription
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.services.aws_marketplace import AWSMarketplaceService
+from accounts.services.token_service import issue_tokens
 from accounts.utils import generate_password, process_post_registration
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -192,11 +193,15 @@ def get_onboarding_session(onboarding_token):
     return customer_identifier, product_code
 
 
+def _normalize_email(email):
+    return (email or "").strip().lower()
+
+
 def check_if_user_exists(email):
     """
-    Check if a user with this email already exists
+    Check if a user with this email already exists, ignoring case
     """
-    if User.objects.filter(email=email).exists():
+    if User.objects.filter(email__iexact=_normalize_email(email)).exists():
         raise AWSMarketplaceUserError(ACCOUNT_EMAIL_EXISTS)
 
 
@@ -204,6 +209,7 @@ def _create_user_account(email, full_name, aws_customer):
     """
     Create a user account
     """
+    email = _normalize_email(email)
     generated_password = generate_password()
 
     user = User.objects.create_user(
@@ -232,6 +238,7 @@ def process_aws_signup(email, full_name, customer_identifier):
     """
     Process the AWS signup process
     """
+    email = _normalize_email(email)
     aws_customer = AWSMarketplaceCustomer.objects.get(
         customer_identifier=customer_identifier
     )
@@ -725,10 +732,12 @@ def process_aws_launch_software(registration_token):
 
         return response_data, None
 
-    except Exception:
-        logger.exception(
+    except Exception as e:
+        # The text can carry the registration token or a provider error body.
+        logger.error(
             "aws_marketplace_launch_processing_failed",
             token_ref=registration_token_ref(registration_token),
+            error_type=type(e).__name__,
         )
         return None, LAUNCH_PROCESSING_FAILED
 
@@ -737,6 +746,7 @@ def process_aws_onboarding(onboarding_token, email, full_name):
     """
     Process the AWS onboarding process
     """
+    email = _normalize_email(email)
     customer_identifier, product_code = get_onboarding_session(onboarding_token)
     process_aws_entitlements(customer_identifier, product_code)
     check_if_user_exists(email)

@@ -8,14 +8,14 @@ import { useActorCheck } from "src/api/simulate-environments/versions";
 import SideDrawer from "../../components/SideDrawer";
 import ActorActionFields from "./ActorActionFields";
 import ActorAdvancedFields from "./ActorAdvancedFields";
-import ActorField from "./ActorField";
+import ActorFallbackFields from "./ActorFallbackFields";
 import ActorFormFooter from "./ActorFormFooter";
 import ActorFormHeader from "./ActorFormHeader";
-import ActorIdentityFields from "./ActorIdentityFields";
 import ActorKnowledgeFields from "./ActorKnowledgeFields";
-import ActorPressureFields from "./ActorPressureFields";
+import ActorLeavesFields from "./ActorLeavesFields";
+import { SectionLabel } from "./ActorSentence";
 import ActorTriggerFields from "./ActorTriggerFields";
-import ActorVoiceFields from "./ActorVoiceFields";
+import ActorWhoFields from "./ActorWhoFields";
 import { ACTORS_COPY } from "./actors.constants";
 import { OPTIONS_SHAPE } from "./actors.shapes";
 import {
@@ -175,14 +175,10 @@ export default function ActorForm({
         });
   // A problem on a folded field opens the fold and keeps it open, so it shows under its field while being fixed.
   const openShown = screenOf(true);
-  const problemInFold =
-    (Boolean(actor) &&
-      fallbackActs(value("fallback")) &&
-      parsedArguments(value("fallback_arguments")) === null) ||
-    problems.some((one) => {
-      const name = PROBLEM_FIELDS[one.field];
-      return ADVANCED.includes(name) && openShown.has(name);
-    });
+  const problemInFold = problems.some((one) => {
+    const name = PROBLEM_FIELDS[one.field];
+    return ADVANCED.includes(name) && openShown.has(name);
+  });
   if (problemInFold && !advanced) setAdvanced(true);
   const foldOpen = advanced || problemInFold;
   const shown = screenOf(foldOpen);
@@ -199,9 +195,6 @@ export default function ActorForm({
       problems.filter(fieldOf).map((one) => [fieldOf(one), one.message]),
     ),
   };
-  const field = (name, label, extra = {}) => (
-    <ActorField form={form} name={name} label={label} {...extra} />
-  );
   const unknownActions = existing
     ? actor.permissions
         .filter(
@@ -213,23 +206,26 @@ export default function ActorForm({
   // Save is always on. It is the final check: it shows every problem, closes a form with nothing to save, and waits
   // on the button for a check still running.
   const [saveAsked, setSaveAsked] = useState(false);
-  // A blocked Save takes the person to the first field it marked, so a problem out of view is never missed.
+  // A blocked Save takes the person to the first field it marked, header included, so a problem out of view is
+  // never missed.
   const body = useRef(null);
   const [blockedSaves, setBlockedSaves] = useState(0);
   useEffect(() => {
     const marked = blockedSaves
       ? body.current?.querySelector(
-          '.MuiInputBase-root.Mui-error, [data-testid="actor-permission-conflict"]',
+          '[data-problem="true"], .MuiInputBase-root.Mui-error, [data-testid="actor-permission-conflict"]',
         )
       : null;
     if (!marked) return undefined;
     const go = () => {
       marked.scrollIntoView?.({ block: "center", behavior: "smooth" });
-      marked
-        .querySelector(
-          '[role="combobox"], textarea, input:not([type="hidden"]):not([aria-hidden="true"])',
-        )
-        ?.focus({ preventScroll: true });
+      // A token is itself the control; a field holds its input.
+      const control = marked.matches("button")
+        ? marked
+        : marked.querySelector(
+            'button, textarea, input:not([type="hidden"]):not([aria-hidden="true"])',
+          );
+      control?.focus({ preventScroll: true });
     };
     // A field in the opening fold has no room to scroll to until the fold has opened.
     const fold = marked.closest(".MuiCollapse-root:not(.MuiCollapse-entered)");
@@ -307,78 +303,79 @@ export default function ActorForm({
           onSubmit={(event) => event.preventDefault()}
           style={{ height: "100%" }}
         >
-          <Stack sx={{ height: "100%", minHeight: 0 }}>
+          <Stack ref={body} sx={{ height: "100%", minHeight: 0 }}>
             <ActorFormHeader
+              form={form}
               actor={actor}
+              idTyped={edited("id")}
+              suggestedId={verdict?.suggested_id || ""}
+              idHint={context.idHint}
+              channelOptions={context.channelOptions}
+              chosen={chosen}
               error={error}
               offline={offline}
               conflict={conflict}
             />
             <Stack
-              ref={body}
-              spacing={2}
-              sx={{ p: 2.5, flex: 1, minHeight: 0, overflowY: "auto" }}
+              spacing={2.75}
+              sx={{
+                px: 2.5,
+                pt: 2.25,
+                pb: 3,
+                flex: 1,
+                minHeight: 0,
+                overflowY: "auto",
+              }}
             >
-              <ActorIdentityFields
+              <ActorWhoFields
                 form={form}
-                actor={actor}
-                idTyped={edited("id")}
-                suggestedId={verdict?.suggested_id || ""}
-                idHint={context.idHint}
-                channelOptions={context.channelOptions}
                 chosen={chosen}
                 fieldOptions={options}
+                loudness={chosen?.loudness ? context.loudness : null}
               />
-              <ActorTriggerFields
-                form={form}
-                actor={actor}
-                triggerOptions={chosen ? chosen.trigger_options : []}
-                triggerKeys={triggerKeys[value("mode")] || []}
-                actionIds={context.actions.map((one) => one.action)}
-                collections={context.knowledgeSources.records.map(
-                  (one) => one.collection,
-                )}
-              />
-              {field("facts", F.facts, {
-                multiline: true,
-                minRows: 2,
-                helperText: F.factsHelp,
-              })}
+              <div>
+                <SectionLabel>{F.theirPart}</SectionLabel>
+                <ActorTriggerFields
+                  form={form}
+                  actor={actor}
+                  triggerOptions={chosen ? chosen.trigger_options : []}
+                  triggerKeys={triggerKeys[value("mode")] || []}
+                  actionIds={context.actions.map((one) => one.action)}
+                  collections={context.knowledgeSources.records.map(
+                    (one) => one.collection,
+                  )}
+                />
+                <ActorActionFields
+                  form={form}
+                  actions={context.actions}
+                  unknownActions={unknownActions}
+                  conflicts={conflicts}
+                  shareConfirmed={shareConfirmed}
+                  onShare={(checked) =>
+                    setConfirmedFor(checked ? conflictKey : "")
+                  }
+                  fieldOptions={options}
+                />
+                <ActorFallbackFields
+                  form={form}
+                  actor={actor}
+                  fallbackWords={options.fallback_word}
+                  others={others}
+                />
+                <ActorLeavesFields form={form} capField={capField} />
+              </div>
               <ActorKnowledgeFields
                 form={form}
                 sources={context.knowledgeSources}
                 upload={context.upload}
                 uploadRules={context.uploadRules}
               />
-              <ActorActionFields
-                form={form}
-                actions={context.actions}
-                unknownActions={unknownActions}
-                conflicts={conflicts}
-                shareConfirmed={shareConfirmed}
-                onShare={(checked) =>
-                  setConfirmedFor(checked ? conflictKey : "")
-                }
-              />
-              {value("channel") && (
-                <ActorVoiceFields
-                  form={form}
-                  options={options}
-                  loudness={chosen?.loudness ? context.loudness : null}
-                />
-              )}
-              <ActorPressureFields form={form} />
-              {field("style", F.style, { helperText: F.styleHelp })}
               <ActorAdvancedFields
                 form={form}
                 open={foldOpen}
                 onToggle={() => setAdvanced(!foldOpen)}
-                actor={actor}
                 others={others}
-                recordSources={context.knowledgeSources.records}
-                fieldOptions={options}
                 actorModels={context.actorModels}
-                capField={capField}
               />
             </Stack>
             <ActorFormFooter

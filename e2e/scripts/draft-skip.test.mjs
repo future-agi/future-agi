@@ -27,22 +27,36 @@ import test from "node:test";
 import { parse } from "yaml";
 
 const load = (file) =>
-  parse(readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), "utf8"));
-const flat = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+  parse(
+    readFileSync(
+      new URL(`../../.github/workflows/${file}`, import.meta.url),
+      "utf8",
+    ),
+  );
+const flat = (value) =>
+  String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-const NOT_DRAFT = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
+const NOT_DRAFT =
+  "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
 const GATE = "${{ always() }}";
 const DRAFT_STEP = "Fail while the pull request is a draft";
-const DRAFT_STEP_IF = "${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}";
-const NOTICE_STEP = "Draft pull request, heavy suites wait for ready for review";
-const NOTICE_IF = "github.event_name == 'pull_request' && github.event.pull_request.draft";
+const DRAFT_STEP_IF =
+  "${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}";
+const NOTICE_STEP =
+  "Draft pull request, heavy suites wait for ready for review";
+const NOTICE_IF =
+  "github.event_name == 'pull_request' && github.event.pull_request.draft";
 const TYPES = ["opened", "synchronize", "reopened", "ready_for_review"];
 
 // The top-level && terms of a job condition, or null when it has a top-level
 // ||. A heavy job must have NOT_DRAFT as one of these terms: then a draft
 // makes the whole condition false, whatever the other terms say.
 const conjuncts = (condition) => {
-  const text = flat(condition).replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+  const text = flat(condition)
+    .replace(/^\$\{\{\s*/, "")
+    .replace(/\s*\}\}$/, "");
   const terms = [];
   let depth = 0;
   let quoted = false;
@@ -70,15 +84,46 @@ const mergeGroupOnly = (condition) =>
   (conjuncts(condition) ?? []).includes("github.event_name == 'merge_group'");
 
 test("only a condition ANDed with merge_group counts as merge-group-only", () => {
-  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && vars.MERGE_GROUP_SCOPE == 'on'"), true);
-  assert.equal(mergeGroupOnly("${{ github.event_name == 'merge_group' }}"), true);
-  assert.equal(mergeGroupOnly("vars.X == 'on' && github.event_name == 'merge_group'"), true);
+  assert.equal(
+    mergeGroupOnly(
+      "github.event_name == 'merge_group' && vars.MERGE_GROUP_SCOPE == 'on'",
+    ),
+    true,
+  );
+  assert.equal(
+    mergeGroupOnly("${{ github.event_name == 'merge_group' }}"),
+    true,
+  );
+  assert.equal(
+    mergeGroupOnly("vars.X == 'on' && github.event_name == 'merge_group'"),
+    true,
+  );
   // An OR inside parentheses is one AND term: still merge groups only.
-  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && (vars.A == 'on' || vars.B == 'on')"), true);
+  assert.equal(
+    mergeGroupOnly(
+      "github.event_name == 'merge_group' && (vars.A == 'on' || vars.B == 'on')",
+    ),
+    true,
+  );
   // Reachable from a pull request: an OR at the top, or no merge_group term.
-  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' || github.event_name == 'pull_request'"), false);
-  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && vars.X == 'on' || always()"), false);
-  assert.equal(mergeGroupOnly("(github.event_name == 'merge_group' || github.event_name == 'push')"), false);
+  assert.equal(
+    mergeGroupOnly(
+      "github.event_name == 'merge_group' || github.event_name == 'pull_request'",
+    ),
+    false,
+  );
+  assert.equal(
+    mergeGroupOnly(
+      "github.event_name == 'merge_group' && vars.X == 'on' || always()",
+    ),
+    false,
+  );
+  assert.equal(
+    mergeGroupOnly(
+      "(github.event_name == 'merge_group' || github.event_name == 'push')",
+    ),
+    false,
+  );
   assert.equal(mergeGroupOnly("github.event_name != 'pull_request'"), false);
   assert.equal(mergeGroupOnly(undefined), false);
 });
@@ -87,6 +132,9 @@ test("only a condition ANDed with merge_group counts as merge-group-only", () =>
 // cancels the ready_for_review run, which is always the newer one.
 //   BY_REF:  one group per pull request; any newer pull request run (the
 //            ready_for_review run included) cancels the one in progress.
+//   SUPERSEDE_BY_REF: as BY_REF, and in the merge queue (one group per queue
+//            ref) a first-attempt run cancels the run of the stale commit a
+//            rebuilt group replaced; a manual re-run (attempt 2+) never cancels.
 //   BY_PR:   one group per pull request on the first attempt; only a push
 //            cancels. The ready_for_review run waits for a draft's run, whose
 //            heavy jobs skipped, and then runs in full.
@@ -94,15 +142,16 @@ const BY_REF = {
   cancel: "${{ github.event_name == 'pull_request' }}",
   group: /github\.ref\b/,
 };
-// E2E CI also cancels a superseded run of a push to dev (one group, "dev-push").
-const E2E_BY_REF = {
-  cancel: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}",
+const SUPERSEDE_BY_REF = {
+  cancel:
+    "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
   group: BY_REF.group,
 };
 // A re-run (attempt 2 or later) of a pull request run never cancels. The
 // ready_for_review run is attempt 1, so it still cancels a draft's run.
 const FRONTEND_BY_REF = {
-  cancel: "${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}",
+  cancel:
+    "${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}",
   group: BY_REF.group,
 };
 const BY_PR = {
@@ -125,19 +174,38 @@ const BY_PR = {
 const WORKFLOWS = {
   "backend-ci.yml": {
     types: TYPES,
-    concurrency: BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: true,
     gate: ["backend-tests", "Backend Tests Pass"],
-    heavy: ["plan", "test", "saml-multiworker", "migrated-database", "agentic-eval", "extended-overlay"],
+    heavy: [
+      "plan",
+      "test",
+      "saml-multiworker",
+      "migrated-database",
+      "agentic-eval",
+      "extended-overlay",
+    ],
     // shard-runner runs for opted-in merge groups only, never on a pull request.
-    light: ["policy-self-test", "changes", "update-safety", "slim-smoke", "code-executor-base-pin", "shard-runner"],
+    light: [
+      "policy-self-test",
+      "changes",
+      "update-safety",
+      "slim-smoke",
+      "code-executor-base-pin",
+      "shard-runner",
+    ],
     derived: {
       collection: ["test", "needs.test.result != 'skipped'"],
       "terminal-parity": ["test", "needs.test.result != 'skipped'"],
-      "candidate-receipt": ["backend-tests", "needs.backend-tests.result == 'success'"],
+      "candidate-receipt": [
+        "backend-tests",
+        "needs.backend-tests.result == 'success'",
+      ],
       // The GCE shard run exists for merge groups only; its results and reruns wait on it.
       "gce-result": ["gce", "needs.gce.result == 'success'"],
       "gce-rerun": ["gce", "needs.gce.result == 'success'"],
+      // Log only (BACKEND_IMPACT_MODE=log): it reads the shards' results.
+      "impact-log": ["test", "needs.test.result == 'success'"],
     },
     elsewhere: {
       timings: "github.event_name == 'push'",
@@ -148,12 +216,11 @@ const WORKFLOWS = {
   },
   "e2e-ci.yml": {
     types: TYPES,
-    concurrency: E2E_BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: true,
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
       "skill-packages",
-      "application-wheels",
       "lock-wheels",
       "e2e",
       "skills",
@@ -161,6 +228,7 @@ const WORKFLOWS = {
       "skills-journeys",
       "skills-receipts",
       "error-feed",
+      "error-feed-db-control",
       "report",
       "db-reuse",
     ],
@@ -168,23 +236,33 @@ const WORKFLOWS = {
     derived: {
       "candidate-receipt": ["e2e-tests", "needs.e2e-tests.result == 'success'"],
     },
-    // queue-pool only picks the merge queue's runner pool.
-    elsewhere: { "queue-pool": "github.event_name == 'merge_group'" },
+    // queue-pool only picks the merge queue's runner pool; queue-forks only
+    // answers whether a merge group may log in for the layer cache.
+    elsewhere: {
+      "queue-pool": "github.event_name == 'merge_group'",
+      "queue-forks": "github.event_name == 'merge_group'",
+      // A pull request's legs read the shared layer cache and build their own.
+      ...Object.fromEntries(
+        ["e2e-images", "e2e-images-frontend"].map((id) => [
+          id,
+          `contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)`,
+        ]),
+      ),
+    },
   },
   "frontend-develop.yml": {
     types: TYPES,
     concurrency: FRONTEND_BY_REF,
     notice: true,
     gate: ["frontend-develop-pass", "Frontend Develop Pass"],
-    heavy: ["quality-and-tests", "build-check"],
+    heavy: ["quality-and-tests", "vitest", "build-check"],
     light: ["changes", "develop-summary"],
-    derived: { "performance-tests": ["build-check", null] },
-    elsewhere: {
-      coverage: "github.event_name != 'pull_request'",
-      "profile-reference": "github.event_name == 'workflow_dispatch'",
-      "profile-shards": "github.event_name == 'workflow_dispatch'",
-      "verify-profile": "github.event_name == 'workflow_dispatch'",
+    derived: {
+      "performance-tests": ["build-check", null],
+      // Skipped with the shards: it runs only when they ran.
+      "vitest-count": ["vitest", "needs.vitest.result != 'skipped'"],
     },
+    elsewhere: {},
   },
   "standalone-ci.yml": {
     types: TYPES,
@@ -197,7 +275,15 @@ const WORKFLOWS = {
     elsewhere: {},
   },
   "update-ci.yml": {
-    types: ["opened", "synchronize", "reopened", "edited", "labeled", "ready_for_review"],
+    types: [
+      "opened",
+      "synchronize",
+      "reopened",
+      "edited",
+      "labeled",
+      "ready_for_review",
+    ],
+    // No merge_group trigger: Update CI is not a required check.
     concurrency: BY_REF,
     notice: true,
     gate: null,
@@ -219,7 +305,13 @@ const WORKFLOWS = {
     concurrency: BY_PR,
     notice: false,
     gate: null,
-    heavy: ["source-snapshot", "target-readiness", "failure-restore", "interruption-restore", "backup-integrity"],
+    heavy: [
+      "source-snapshot",
+      "target-readiness",
+      "failure-restore",
+      "interruption-restore",
+      "backup-integrity",
+    ],
     light: [],
     derived: {},
     elsewhere: {},
@@ -256,7 +348,7 @@ const WORKFLOWS = {
   },
   "model-serving-ci.yml": {
     types: TYPES,
-    concurrency: BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: false,
     gate: null,
     heavy: ["unit"],
@@ -288,7 +380,10 @@ const evaluate = (expression, github) =>
       .replace(/\s*\}\}$/, "")
       .replaceAll("always()", "true")
       .replaceAll("cancelled()", "false")
-      .replaceAll("github.event.pull_request.draft", "github.event.pull_request?.draft")};`,
+      .replaceAll(
+        "github.event.pull_request.draft",
+        "github.event.pull_request?.draft",
+      )};`,
   )(github);
 
 const EVENTS = [
@@ -314,7 +409,9 @@ test("a draft's run skips the heavy jobs, and its gate runs and fails", () => {
   for (const [file, spec] of Object.entries(WORKFLOWS)) {
     const { jobs } = load(file);
     const terms = spec.heavy.map((name) => {
-      const term = (conjuncts(jobs[name].if) ?? []).find((t) => t.includes("pull_request.draft"));
+      const term = (conjuncts(jobs[name].if) ?? []).find((t) =>
+        t.includes("pull_request.draft"),
+      );
       assert.ok(term, `${file} ${name}: no draft term in ${jobs[name].if}`);
       return [name, term];
     });
@@ -324,15 +421,26 @@ test("a draft's run skips the heavy jobs, and its gate runs and fails", () => {
       assert.ok(step, `${file}: no draft step`);
       assert.doesNotMatch(step.if, /base_ref|run_attempt/, file);
     }
-    for (const [event_name, draft, run_attempt, base_ref, heavy, fails] of EVENTS) {
+    for (const [
+      event_name,
+      draft,
+      run_attempt,
+      base_ref,
+      heavy,
+      fails,
+    ] of EVENTS) {
       const github = {
         event_name,
         run_attempt,
         base_ref,
-        event: event_name === "pull_request" ? { pull_request: { draft, base: { ref: base_ref } } } : {},
+        event:
+          event_name === "pull_request"
+            ? { pull_request: { draft, base: { ref: base_ref } } }
+            : {},
       };
       const label = `${file} ${event_name} draft=${draft} attempt=${run_attempt} base=${base_ref}`;
-      for (const [name, term] of terms) assert.equal(evaluate(term, github), heavy, `${name} ${label}`);
+      for (const [name, term] of terms)
+        assert.equal(evaluate(term, github), heavy, `${name} ${label}`);
       if (!gate) continue;
       // The gate is never skipped: a skipped required check would count as
       // passing for any other pull request on the same head commit.
@@ -343,11 +451,10 @@ test("a draft's run skips the heavy jobs, and its gate runs and fails", () => {
 });
 
 test("a heavy job's draft term must be a top-level && term", () => {
-  assert.deepEqual(conjuncts(`\${{ !cancelled() && a == 'x' && ${NOT_DRAFT} }}`), [
-    "!cancelled()",
-    "a == 'x'",
-    NOT_DRAFT,
-  ]);
+  assert.deepEqual(
+    conjuncts(`\${{ !cancelled() && a == 'x' && ${NOT_DRAFT} }}`),
+    ["!cancelled()", "a == 'x'", NOT_DRAFT],
+  );
   assert.deepEqual(conjuncts(`contains(x || '', '"a":true') && ${NOT_DRAFT}`), [
     "contains(x || '', '\"a\":true')",
     NOT_DRAFT,
@@ -361,7 +468,11 @@ test("a heavy job's draft term must be a top-level && term", () => {
 });
 
 test("the ready_for_review run replaces a draft's run or waits for it", () => {
-  const run = (action, run_attempt = "1") => ({ event_name: "pull_request", event: { action }, run_attempt });
+  const run = (action, run_attempt = "1") => ({
+    event_name: "pull_request",
+    event: { action },
+    run_attempt,
+  });
   // Each workflow's own cancel-in-progress, not this file's constants.
   for (const [file, spec] of Object.entries(WORKFLOWS)) {
     const cancel = load(file).concurrency["cancel-in-progress"];
@@ -384,7 +495,10 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
     const { jobs } = workflow;
 
     assert.deepEqual(workflow.on.pull_request.types, spec.types);
-    assert.equal(workflow.concurrency["cancel-in-progress"], spec.concurrency.cancel);
+    assert.equal(
+      workflow.concurrency["cancel-in-progress"],
+      spec.concurrency.cancel,
+    );
     assert.match(flat(workflow.concurrency.group), spec.concurrency.group);
 
     const classified = [
@@ -395,17 +509,30 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
       ...Object.keys(spec.elsewhere),
       ...(spec.gate ? [spec.gate[0]] : []),
     ];
-    assert.deepEqual([...classified].sort(), Object.keys(jobs).sort(), "every job is classified once");
+    assert.deepEqual(
+      [...classified].sort(),
+      Object.keys(jobs).sort(),
+      "every job is classified once",
+    );
     assert.equal(new Set(classified).size, classified.length);
 
     for (const name of spec.heavy) {
-      assert.ok(conjuncts(jobs[name].if)?.includes(NOT_DRAFT), `${name}: ${jobs[name].if}`);
+      assert.ok(
+        conjuncts(jobs[name].if)?.includes(NOT_DRAFT),
+        `${name}: ${jobs[name].if}`,
+      );
     }
     for (const name of spec.light) {
-      assert.ok(!flat(jobs[name].if).includes("pull_request.draft"), `${name} still runs on a draft`);
+      assert.ok(
+        !flat(jobs[name].if).includes("pull_request.draft"),
+        `${name} still runs on a draft`,
+      );
     }
     for (const [name, [dependency, check]] of Object.entries(spec.derived)) {
-      assert.ok([jobs[name].needs].flat().includes(dependency), `${name} needs ${dependency}`);
+      assert.ok(
+        [jobs[name].needs].flat().includes(dependency),
+        `${name} needs ${dependency}`,
+      );
       const condition = flat(jobs[name].if);
       if (check) assert.ok(condition.includes(check), `${name}: ${condition}`);
       // With no status function the implicit success() skips it with its dependency.
@@ -413,7 +540,10 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
     }
     for (const [name, check] of Object.entries(spec.decided ?? {})) {
       const condition = flat(jobs[name].if);
-      assert.ok(!condition.includes("pull_request.draft"), `${name}: draft goes through the decision only`);
+      assert.ok(
+        !condition.includes("pull_request.draft"),
+        `${name}: draft goes through the decision only`,
+      );
       assert.ok(condition.includes(check), `${name}: ${condition}`);
     }
     if (spec.decided) {
@@ -426,7 +556,10 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
       );
     }
     for (const [name, check] of Object.entries(spec.elsewhere)) {
-      assert.ok(flat(jobs[name].if).includes(check), `${name}: ${jobs[name].if}`);
+      assert.ok(
+        flat(jobs[name].if).includes(check),
+        `${name}: ${jobs[name].if}`,
+      );
     }
     if (spec.gate) {
       const [id, name] = spec.gate;
@@ -439,12 +572,20 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
       assert.equal(jobs[id].steps.at(-1), draft[0]);
       assert.equal(draft[0].if, DRAFT_STEP_IF);
       assert.equal(draft[0]["continue-on-error"], undefined);
-      const result = spawnSync("bash", ["-c", draft[0].run], { encoding: "utf8" });
+      const result = spawnSync("bash", ["-c", draft[0].run], {
+        encoding: "utf8",
+      });
       assert.equal(result.status, 1, result.stderr);
-      assert.match(result.stdout, /^::error title=Draft pull request::.*skipped while this pull request is a draft\. Mark it ready for review to run them\.\n$/);
+      assert.match(
+        result.stdout,
+        /^::error title=Draft pull request::.*skipped while this pull request is a draft\. Mark it ready for review to run them\.\n$/,
+      );
     } else {
       for (const job of Object.values(jobs)) {
-        assert.ok(!(job.steps ?? []).some((step) => step.name === DRAFT_STEP), file);
+        assert.ok(
+          !(job.steps ?? []).some((step) => step.name === DRAFT_STEP),
+          file,
+        );
       }
     }
 
@@ -452,17 +593,28 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
     if (!spec.notice) {
       // A changes job that runs for merge groups only never sees a draft.
       if (jobs.changes !== undefined)
-        assert.ok(mergeGroupOnly(jobs.changes.if), `${file} has a changes job: give it the notice step`);
+        assert.ok(
+          mergeGroupOnly(jobs.changes.if),
+          `${file} has a changes job: give it the notice step`,
+        );
       return;
     }
-    const notice = jobs.changes.steps.filter((step) => step.name === NOTICE_STEP);
+    const notice = jobs.changes.steps.filter(
+      (step) => step.name === NOTICE_STEP,
+    );
     assert.equal(notice.length, 1);
     assert.equal(notice[0].if, NOTICE_IF);
-    const result = spawnSync("bash", ["-c", notice[0].run], { encoding: "utf8" });
+    const result = spawnSync("bash", ["-c", notice[0].run], {
+      encoding: "utf8",
+    });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /^::notice title=Draft pull request::.*skipped while this pull request is a draft\. Mark it ready for review to start the full run\.\n$/);
+    assert.match(
+      result.stdout,
+      /^::notice title=Draft pull request::.*skipped while this pull request is a draft\. Mark it ready for review to start the full run\.\n$/,
+    );
     // Where there is a gate, the notice says it fails rather than skips.
-    if (spec.gate) assert.match(result.stdout, new RegExp(`::${spec.gate[1]} fails `));
+    if (spec.gate)
+      assert.match(result.stdout, new RegExp(`::${spec.gate[1]} fails `));
   });
 }
 
@@ -479,18 +631,30 @@ test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
   assert.deepEqual(Object.keys(workflow.jobs), ["gateway"]);
   const { gateway } = workflow.jobs;
   assert.ok(!flat(gateway.if).includes("pull_request.draft"), flat(gateway.if));
-  assert.ok(gateway.steps.some((step) => step.name === "Check generated gateway contracts"));
+  assert.ok(
+    gateway.steps.some(
+      (step) => step.name === "Check generated gateway contracts",
+    ),
+  );
   assert.ok(gateway.steps.some((step) => step.name === "Run gateway tests"));
-  assert.ok(!(gateway.steps ?? []).some((step) => flat(step.if).includes("pull_request.draft")));
+  assert.ok(
+    !(gateway.steps ?? []).some((step) =>
+      flat(step.if).includes("pull_request.draft"),
+    ),
+  );
 });
 
 // Besides the draft step, the verdict steps fail on a draft's run whenever
 // the plan selected suites, since the draft condition skipped them.
 test("Backend Tests Pass fails when the plan selected suites that were skipped", () => {
-  const gate = load("backend-ci.yml").jobs["backend-tests"].steps.find((step) => step.id === "verdict");
+  const gate = load("backend-ci.yml").jobs["backend-tests"].steps.find(
+    (step) => step.id === "verdict",
+  );
   // What a draft's run leaves: the light jobs ran as selected, and every
   // heavy job (and those waiting on the shards) skipped.
-  const ran = (selected) => ({ result: selected === "true" ? "success" : "skipped" });
+  const ran = (selected) => ({
+    result: selected === "true" ? "success" : "skipped",
+  });
   const needs = (backend) => ({
     changes: {
       result: "success",
@@ -501,7 +665,9 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
         executor_base: "false",
         internal: "false",
         // The shard plan: one planned shard when the backend suite is selected.
-        shards: JSON.stringify({ include: backend === "true" ? [{ suite: "pytest", group: 1 }] : [] }),
+        shards: JSON.stringify({
+          include: backend === "true" ? [{ suite: "pytest", group: 1 }] : [],
+        }),
       },
     },
     // The GCE shard run and its results exist for merge groups only.
@@ -513,9 +679,15 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
     "code-executor-base-pin": { result: "skipped" },
     "slim-smoke": ran(backend),
     ...Object.fromEntries(
-      ["plan", "test", "collection", "terminal-parity", "saml-multiworker", "migrated-database", "agentic-eval"].map(
-        (job) => [job, { result: "skipped" }],
-      ),
+      [
+        "plan",
+        "test",
+        "collection",
+        "terminal-parity",
+        "saml-multiworker",
+        "migrated-database",
+        "agentic-eval",
+      ].map((job) => [job, { result: "skipped" }]),
     ),
   });
   const run = (backend) =>
@@ -534,24 +706,94 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
 test("E2E Tests Pass fails when the plan selected suites that were skipped", () => {
   const [suite, skills, feed] = load("e2e-ci.yml").jobs["e2e-tests"].steps;
   const status = (step, env) =>
-    spawnSync("bash", ["-c", step.run], { encoding: "utf8", env: { ...process.env, ...env } }).status;
-  assert.equal(status(suite, { CHANGES: "success", E2E_NEEDED: "true", E2E: "skipped", REPORT: "skipped" }), 1);
+    spawnSync("bash", ["-c", step.run], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    }).status;
+  assert.equal(
+    status(suite, {
+      CHANGES: "success",
+      E2E_NEEDED: "true",
+      E2E: "skipped",
+      REPORT: "skipped",
+    }),
+    1,
+  );
   assert.equal(status(skills, { E2E_NEEDED: "true", SKILLS: "skipped" }), 1);
-  assert.equal(status(feed, { NEEDED: "true", ERROR_FEED: "skipped" }), 1);
+  const noRestore = { RESTORED: "false", CONTROL: "skipped" };
+  assert.equal(
+    status(feed, { NEEDED: "true", ERROR_FEED: "skipped", ...noRestore }),
+    1,
+  );
+  // Legs that restored the saved dump, with their database control skipped.
+  assert.equal(
+    status(feed, {
+      NEEDED: "true",
+      ERROR_FEED: "success",
+      RESTORED: "true",
+      CONTROL: "skipped",
+    }),
+    1,
+  );
   // Nothing selected: these steps pass as before (on a draft the draft step
   // still fails the gate).
-  assert.equal(status(suite, { CHANGES: "success", E2E_NEEDED: "false", E2E: "skipped", REPORT: "skipped" }), 0);
+  assert.equal(
+    status(suite, {
+      CHANGES: "success",
+      E2E_NEEDED: "false",
+      E2E: "skipped",
+      REPORT: "skipped",
+    }),
+    0,
+  );
   assert.equal(status(skills, { E2E_NEEDED: "false", SKILLS: "skipped" }), 0);
-  assert.equal(status(feed, { NEEDED: "false", ERROR_FEED: "skipped" }), 0);
+  assert.equal(
+    status(feed, { NEEDED: "false", ERROR_FEED: "skipped", ...noRestore }),
+    0,
+  );
 });
 
 test("Frontend Develop Pass fails when the plan selected checks that were skipped", () => {
-  const [verdict] = load("frontend-develop.yml").jobs["frontend-develop-pass"].steps;
+  const [verdict] = load("frontend-develop.yml").jobs["frontend-develop-pass"]
+    .steps;
   const status = (env) =>
-    spawnSync("bash", ["-c", verdict.run], { encoding: "utf8", env: { ...process.env, ...env } }).status;
-  assert.equal(status({ CHANGES: "success", FRONTEND: "true", QUALITY: "skipped", BUILD: "skipped" }), 1);
-  // Both checks ran and passed, or nothing was selected: this step passes as
+    spawnSync("bash", ["-c", verdict.run], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    }).status;
+  assert.equal(
+    status({
+      CHANGES: "success",
+      FRONTEND: "true",
+      QUALITY: "skipped",
+      VITEST: "skipped",
+      COUNT: "skipped",
+      BUILD: "skipped",
+    }),
+    1,
+  );
+  // Every check ran and passed, or nothing was selected: this step passes as
   // before (on a draft the draft step still fails the gate).
-  assert.equal(status({ CHANGES: "success", FRONTEND: "true", QUALITY: "success", BUILD: "success" }), 0);
-  assert.equal(status({ CHANGES: "success", FRONTEND: "false", QUALITY: "skipped", BUILD: "skipped" }), 0);
+  assert.equal(
+    status({
+      CHANGES: "success",
+      FRONTEND: "true",
+      QUALITY: "success",
+      VITEST: "success",
+      COUNT: "success",
+      BUILD: "success",
+    }),
+    0,
+  );
+  assert.equal(
+    status({
+      CHANGES: "success",
+      FRONTEND: "false",
+      QUALITY: "skipped",
+      VITEST: "skipped",
+      COUNT: "skipped",
+      BUILD: "skipped",
+    }),
+    0,
+  );
 });

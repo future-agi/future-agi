@@ -7,6 +7,14 @@ import { Stack } from "@mui/material";
 // 12px, toolbar → table 8px. Sibling tabs render the same wrapper so
 // switching tabs moves nothing.
 
+/**
+ * Other props go to the MUI Stack.
+ * @param {{
+ *   children?: import("react").ReactNode,
+ *   sx?: object,
+ *   [key: string]: any,
+ * }} props
+ */
 export default function ListToolbar({ children, sx, ...other }) {
   return (
     <Stack

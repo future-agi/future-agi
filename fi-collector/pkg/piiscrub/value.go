@@ -1,0 +1,628 @@
+package piiscrub
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"go.opentelemetry.io/collector/pdata/pcommon"
+)
+
+// valueMaxDepth counts enclosing containers across pdata, JSON and embedded
+// JSON strings. Python's recursion limit varies with the caller; we mask
+// conservatively at a fixed depth.
+const valueMaxDepth = 200
+
+// pdata has no key rename; rebuilding a map takes one linear search per Put.
+const valueMaxRenamedMapKeys = 4096
+
+var (
+	errValueNilCache    = errors.New("piiscrub: nil scan cache")
+	errValueTooDeep     = errors.New("piiscrub: value nested too deeply to scan")
+	errValueTooManyKeys = errors.New("piiscrub: too many map keys to rename")
+)
+
+type valueScanner interface {
+	ScanText(text string, strict bool) (string, error)
+}
+
+// ScrubValue scrubs one attribute value in place. Text (including UTF-8
+// Bytes) follows the media, JSON and strict text rules. Map keys and values,
+// slice elements and integer leaves that could hold personal data are also
+// scanned. A scan error or panic masks this value, not the request. The only
+// returned error is for a missing cache.
+func ScrubValue(v pcommon.Value, c *Cache) error {
+	if c == nil {
+		return errValueNilCache
+	}
+	valueScrubOne(v, c)
+	return nil
+}
+
+// ScrubContentAttributes scrubs the values of content attributes. Attribute
+// names are kept. It returns an error only for a nil cache.
+func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
+	if c == nil {
+		return errValueNilCache
+	}
+	valueScrubAttributes(m, c, IsContentKey)
+	return nil
+}
+
+// ScrubAllAttributes scrubs all attribute values, keeping the attribute
+// names. It is used for events. It returns an error only for a nil cache.
+func ScrubAllAttributes(m pcommon.Map, c *Cache) error {
+	if c == nil {
+		return errValueNilCache
+	}
+	valueScrubAttributes(m, c, nil)
+	return nil
+}
+
+func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) bool) int {
+	masked := 0
+	m.Range(func(k string, v pcommon.Value) bool {
+		if selected == nil || selected(k) {
+			masked += valueScrubSelected(v, s, k)
+		}
+		return true
+	})
+	return masked
+}
+
+// attributes counts, for ProjectDemand.Add, the values valueScrubAttributes
+// with the same selection would pass to a scan: text and bytes leaves
+// (leaf), the keys of nested maps, and the decimal digits of integers
+// scanned as numbers. The names in m itself are never scanned, and a
+// call-number string is replaced without a scan. An explicit stack bounds
+// the call depth for deeply nested values.
+func (d *ProjectDemand) attributes(m pcommon.Map, selected func(string) bool) int {
+	n := 0
+	var stack []pcommon.Value
+	m.Range(func(k string, v pcommon.Value) bool {
+		if selected != nil && !selected(k) {
+			return true
+		}
+		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
+			return true
+		}
+		stack = append(stack, v)
+		return true
+	})
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch v.Type() {
+		case pcommon.ValueTypeStr:
+			n += d.leaf(v.Str())
+		case pcommon.ValueTypeBytes:
+			// The walk scans a bytes leaf as the same text. Invalid UTF-8 is
+			// masked unscanned, so it is not converted.
+			if raw := v.Bytes().AsRaw(); utf8.Valid(raw) {
+				n += d.leaf(string(raw))
+			}
+		case pcommon.ValueTypeInt:
+			if num := v.Int(); num >= 0 && valueMayBePIINumber(uint64(num)) {
+				n += d.plain(strconv.FormatInt(num, 10))
+			}
+		case pcommon.ValueTypeMap:
+			v.Map().Range(func(k string, child pcommon.Value) bool {
+				// Keys are scanned as plain text, without the media rule.
+				n += d.plain(k)
+				stack = append(stack, child)
+				return true
+			})
+		case pcommon.ValueTypeSlice:
+			s := v.Slice()
+			for i := 0; i < s.Len(); i++ {
+				stack = append(stack, s.At(i))
+			}
+		}
+	}
+	return n
+}
+
+// leaf counts a text leaf as openString handles it: nothing for invalid
+// UTF-8, which is masked unscanned; the header of a media data URI as plain
+// text; a possible JSON array or object in full, once per project, even over
+// ScanTextMaxRunes; otherwise the text as plain text. A JSON document is an
+// overcount: the walk scans only its keys and leaves, and masks a refused
+// document without a scan.
+func (d *ProjectDemand) leaf(text string) int {
+	if !utf8.ValidString(text) {
+		return 0
+	}
+	if header, _, ok := valueSplitMediaDataURI(text); ok {
+		return d.plain(header)
+	}
+	// pyLoads skips the same four whitespace characters.
+	if body := strings.TrimLeft(text, " \t\n\r"); body != "" && (body[0] == '{' || body[0] == '[') {
+		if !d.first(&d.docs, text) {
+			return 0
+		}
+		return len(text)
+	}
+	return d.plain(text)
+}
+
+// plain counts text that the walk passes to ScanText as it is: a plain text
+// leaf, a nested map key, a media header or the digits of an integer. Empty
+// text, invalid UTF-8 (masked unscanned), text over ScanTextMaxRunes (masked
+// without a candidate search) and a repeat that the project's cache would
+// answer count nothing.
+func (d *ProjectDemand) plain(text string) int {
+	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(&d.texts, text) {
+		return 0
+	}
+	return len(text)
+}
+
+// first reports whether text should be counted: it is not yet in set, or
+// the estimate has reached the request cache limits, past which the cache
+// scans a repeat again. Only counted texts below the limits are recorded.
+func (d *ProjectDemand) first(set *map[string]struct{}, text string) bool {
+	if _, ok := (*set)[text]; ok {
+		return false
+	}
+	if d.entries >= maxCacheEntries || len(text) > maxCacheKeyBytes-d.keyBytes {
+		return true
+	}
+	if *set == nil {
+		*set = make(map[string]struct{})
+	}
+	(*set)[text] = struct{}{}
+	d.entries++
+	d.keyBytes += len(text)
+	return true
+}
+
+func valueScrubOne(v pcommon.Value, s valueScanner) int {
+	return valueScrubSelected(v, s, "")
+}
+
+// Work limits apply to scanned leaves, not to a container, type or key
+// shortcut. If the traversal itself fails, count the one surviving marker,
+// not the markers in the discarded subtree.
+func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int) {
+	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
+	c, _ := s.(*Cache)
+	var beforeBudget, beforeCap int
+	if c != nil {
+		beforeBudget, beforeCap = c.byBudget, c.byCap
+	}
+	failed := false
+	defer func() {
+		if recover() == nil && !failed {
+			return
+		}
+		v.SetStr(UnscannableValue)
+		if !wasMasked {
+			masked = 1
+		}
+		if c != nil {
+			// Preserve visibility of a work refusal if it preceded the
+			// traversal error. Never count one root twice across reasons.
+			budget, cap := c.byBudget > beforeBudget, c.byCap > beforeCap
+			c.byBudget, c.byCap = beforeBudget, beforeCap
+			if budget {
+				c.byBudget += masked
+			} else if cap {
+				c.byCap += masked
+			}
+		}
+	}()
+	if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(key) {
+		v.SetStr("<PHONE_NUMBER>")
+		return 0
+	}
+	w := valueWalk{scanner: s}
+	failed = w.scrub(v) != nil
+	return w.masked
+}
+
+type valueWalk struct {
+	scanner valueScanner
+	masked  int
+}
+
+// scan is called on text leaves (including object keys and media headers),
+// never on a raw JSON document simply because the document is long.
+func (w *valueWalk) scan(text string) (string, error) {
+	if !utf8.ValidString(text) {
+		w.masked++
+		return UnscannableValue, nil
+	}
+	out, err := w.scanner.ScanText(text, true)
+	if err == nil && out == UnscannableValue && text != out {
+		w.masked++
+	}
+	return out, err
+}
+
+func (w *valueWalk) scrub(root pcommon.Value) error {
+	type frame struct {
+		v, dst   pcommon.Value
+		copying  bool            // writing into a rebuilt map or its descendants
+		children []pcommon.Value // map values in wire order; slices support At
+		names    []string        // only non-nil when this map needs rebuilding
+		next     int
+	}
+	stack := []frame{{v: root, dst: root, next: -1}}
+	for len(stack) != 0 {
+		depth := len(stack) - 1
+		f := &stack[depth]
+		v := f.v
+		switch v.Type() {
+		case pcommon.ValueTypeStr, pcommon.ValueTypeBytes:
+			var text string
+			if v.Type() == pcommon.ValueTypeBytes {
+				text = string(v.Bytes().AsRaw())
+			} else {
+				text = v.Str()
+			}
+			out, err := w.scrubString(text, depth)
+			if err != nil {
+				return err
+			}
+			if f.copying || v.Type() == pcommon.ValueTypeBytes || text != out {
+				f.dst.SetStr(out)
+			}
+		case pcommon.ValueTypeInt:
+			n := v.Int()
+			if f.copying {
+				f.dst.SetInt(n)
+			}
+			if n >= 0 && valueMayBePIINumber(uint64(n)) {
+				digits := strconv.FormatInt(n, 10)
+				out, err := w.scan(digits)
+				if err != nil {
+					return err
+				}
+				if out != digits {
+					f.dst.SetStr(out)
+				}
+			}
+		case pcommon.ValueTypeMap:
+			if depth >= valueMaxDepth {
+				return errValueTooDeep
+			}
+			if f.next < 0 {
+				m := v.Map()
+				keys := make([]string, 0, m.Len())
+				f.children = make([]pcommon.Value, 0, m.Len())
+				m.Range(func(k string, child pcommon.Value) bool {
+					keys = append(keys, k)
+					f.children = append(f.children, child)
+					return true
+				})
+				names, err := w.scanKeys(keys)
+				if err != nil {
+					return err
+				}
+				if names != nil || f.copying {
+					if len(keys) > valueMaxRenamedMapKeys {
+						return errValueTooManyKeys
+					}
+					if names == nil {
+						names = keys
+					}
+					// The child handles keep the source entries alive. Write
+					// to a fresh map; don't deep-copy an unchecked subtree.
+					f.dst.SetStr("")
+					f.dst.SetEmptyMap().EnsureCapacity(len(keys))
+				}
+				f.names, f.next = names, 0
+			}
+			if i := f.next; i < len(f.children) {
+				child := f.children[i]
+				next := frame{v: child, dst: child, next: -1}
+				if f.names != nil {
+					next.copying = true
+					next.dst = f.dst.Map().PutEmpty(f.names[i])
+				}
+				f.next++
+				stack = append(stack, next)
+				continue
+			}
+		case pcommon.ValueTypeSlice:
+			if depth >= valueMaxDepth {
+				return errValueTooDeep
+			}
+			if f.next < 0 {
+				if f.copying {
+					f.dst.SetEmptySlice().EnsureCapacity(v.Slice().Len())
+				}
+				f.next = 0
+			}
+			if f.next < v.Slice().Len() {
+				child := v.Slice().At(f.next)
+				next := frame{v: child, dst: child, next: -1}
+				if f.copying {
+					next.copying = true
+					next.dst = f.dst.Slice().AppendEmpty()
+				}
+				f.next++
+				stack = append(stack, next)
+				continue
+			}
+		default:
+			if f.copying {
+				v.CopyTo(f.dst) // scalar only
+			}
+		}
+		stack[depth] = frame{}
+		stack = stack[:depth]
+	}
+	return nil
+}
+
+// scanKeys allocates a new name vector only if a key changed. All original
+// names are reserved before suffixes are assigned, even later originals.
+func (w *valueWalk) scanKeys(keys []string) ([]string, error) {
+	var scanned []string
+	for i, key := range keys {
+		out, err := w.scan(key)
+		if err != nil {
+			return nil, err
+		}
+		if out != key {
+			if scanned == nil {
+				scanned = append([]string(nil), keys...)
+			}
+			scanned[i] = out
+		}
+	}
+	if scanned == nil {
+		return nil, nil
+	}
+	return valueRenameKeys(keys, scanned), nil
+}
+
+func valueRenameKeys(keys, scanned []string) []string {
+	changed := false
+	for i := range keys {
+		if scanned[i] != keys[i] {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return nil
+	}
+	reserved := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		reserved[key] = true
+	}
+	next := make(map[string]int)
+	names := make([]string, len(keys))
+	for i, key := range keys {
+		base := scanned[i]
+		name := base
+		if base != key {
+			suffix := max(2, next[base])
+			for reserved[name] {
+				name = base + "_" + strconv.Itoa(suffix)
+				suffix++
+			}
+			next[base] = suffix
+			reserved[name] = true
+		}
+		names[i] = name
+	}
+	return names
+}
+
+// openString either yields a container to visit or the finished text. A
+// refused document can't safely be scanned as raw text: its leaves may use
+// JSON escapes. Scalars and syntactically invalid JSON are plain text.
+func (w *valueWalk) openString(text string, depth int) (doc *pyValue, repeated bool, out string, err error) {
+	if !utf8.ValidString(text) {
+		w.masked++
+		return nil, false, UnscannableValue, nil
+	}
+	if header, payload, ok := valueSplitMediaDataURI(text); ok {
+		scanned, err := w.scan(header)
+		if err != nil || scanned == UnscannableValue {
+			return nil, false, scanned, err
+		}
+		if scanned == header {
+			return nil, false, text, nil
+		}
+		return nil, false, scanned + "," + payload, nil
+	}
+	v, repeated, err := pyLoads(text, valueMaxDepth-depth)
+	switch {
+	case err == nil && (v.kind == pyList || v.kind == pyObject):
+		return &v, repeated, "", nil
+	case errors.Is(err, errPyRefused):
+		w.masked++
+		return nil, false, UnscannableValue, nil
+	}
+	out, err = w.scan(text)
+	return nil, false, out, err
+}
+
+// Visit parsed containers and strings containing further documents on one
+// explicit stack. A string frame remembers the revision at which its JSON
+// was opened, so only changed documents are encoded on the way back out.
+func (w *valueWalk) scrubString(text string, depth int) (string, error) {
+	root, repeated, out, err := w.openString(text, depth)
+	if root == nil || err != nil {
+		return out, err
+	}
+	type frame struct {
+		v        *pyValue
+		depth    int
+		next     int
+		doc      *pyValue // embedded JSON awaiting its final encoding
+		revision int
+	}
+	changes := 0
+	stack := []frame{{v: root, depth: depth}}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		f := &stack[last]
+		v := f.v
+		switch v.kind {
+		case pyStr:
+			if f.doc != nil {
+				if changes != f.revision {
+					v.s = pyDumps(*f.doc)
+				}
+				break
+			}
+			doc, duplicates, scanned, err := w.openString(v.s, f.depth)
+			if err != nil {
+				return "", err
+			}
+			if doc != nil {
+				f.doc, f.revision = doc, changes
+				if duplicates {
+					changes++
+				}
+				stack = append(stack, frame{v: doc, depth: f.depth})
+				continue
+			}
+			if v.s != scanned {
+				v.s = scanned
+				changes++
+			}
+		case pyInt:
+			if valueMayBePIILiteral(v.num) {
+				scanned, err := w.scan(v.num)
+				if err != nil {
+					return "", err
+				}
+				if v.num != scanned {
+					*v = pyValue{kind: pyStr, s: scanned}
+					changes++
+				}
+			}
+		case pyObject:
+			if f.next == 0 {
+				keys := make([]string, len(v.members))
+				for i := range v.members {
+					keys[i] = v.members[i].key
+				}
+				names, err := w.scanKeys(keys)
+				if err != nil {
+					return "", err
+				}
+				if names != nil {
+					for i, name := range names {
+						v.members[i].key = name
+					}
+					changes++
+				}
+			}
+			if f.next < len(v.members) {
+				child := &v.members[f.next].val
+				f.next++
+				stack = append(stack, frame{v: child, depth: f.depth + 1})
+				continue
+			}
+		case pyList:
+			if f.next < len(v.items) {
+				child := &v.items[f.next]
+				f.next++
+				stack = append(stack, frame{v: child, depth: f.depth + 1})
+				continue
+			}
+		}
+		stack[last] = frame{}
+		stack = stack[:last]
+	}
+	if changes == 0 && !repeated {
+		return text, nil
+	}
+	return pyDumps(*root), nil
+}
+
+// Scan 11–19 digit non-negative integers as decimal text, excluding likely
+// timestamps in seconds, milliseconds, microseconds or nanoseconds.
+const (
+	valueScannedNumberMin   = 10_000_000_000
+	valueScannedNumberLimit = 10_000_000_000_000_000_000
+	valueEpochStart         = 946_684_800
+	valueEpochEnd           = 1 << 31
+)
+
+var valueEpochScales = [...]uint64{1, 1_000, 1_000_000, 1_000_000_000}
+
+func valueMayBePIINumber(n uint64) bool {
+	if n < valueScannedNumberMin || n >= valueScannedNumberLimit {
+		return false
+	}
+	for _, scale := range valueEpochScales {
+		if n >= valueEpochStart*scale && n < valueEpochEnd*scale {
+			return false
+		}
+	}
+	return true
+}
+
+func valueMayBePIILiteral(lit string) bool {
+	if lit == "" || lit[0] == '-' || len(lit) < 11 || len(lit) > 19 {
+		return false
+	}
+	n, err := strconv.ParseUint(lit, 10, 64)
+	return err == nil && valueMayBePIINumber(n)
+}
+
+var valueMediaTypePrefixes = []string{"image/", "audio/", "video/"}
+
+// Only a whole base64 data URI of media keeps its payload. Anything else,
+// for example text after the payload, is scanned like any other text.
+func valueSplitMediaDataURI(text string) (header, payload string, ok bool) {
+	params, found := strings.CutPrefix(text, "data:")
+	if !found {
+		return "", "", false
+	}
+	params, payload, found = strings.Cut(params, ",")
+	if !found {
+		return "", "", false
+	}
+	mediaType, _, _ := strings.Cut(params, ";")
+	if !valueIsMediaType(mediaType) {
+		return "", "", false
+	}
+	const marker = ";base64"
+	if len(params) < len(marker) || !strings.EqualFold(params[len(params)-len(marker):], marker) {
+		return "", "", false
+	}
+	if !valueIsBase64(payload) {
+		return "", "", false
+	}
+	return text[:len("data:")+len(params)], payload, true
+}
+
+func valueIsMediaType(mediaType string) bool {
+	if mediaType == "application/octet-stream" {
+		return true
+	}
+	for _, prefix := range valueMediaTypePrefixes {
+		if len(mediaType) > len(prefix) && strings.HasPrefix(mediaType, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// valueIsBase64 reports whether p holds only standard base64 characters,
+// with at most two "=" of padding at its end.
+func valueIsBase64(p string) bool {
+	n := len(p)
+	for pad := 0; pad < 2 && n > 0 && p[n-1] == '='; pad++ {
+		n--
+	}
+	for i := 0; i < n; i++ {
+		c := p[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '+', c == '/':
+		default:
+			return false
+		}
+	}
+	return true
+}

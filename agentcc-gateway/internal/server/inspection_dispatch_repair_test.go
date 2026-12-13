@@ -53,9 +53,9 @@ func TestInspectionR3DispatchRefusalTelemetryAndAccounting(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, wire, audit := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy(tc.mode, "block", "r2-post", nil))})
 			defer srv.asyncWorker.Stop()
-			keyID := "key_1"
+			keyID := "cfg_1"
 			if tc.key == "b" {
-				keyID = "key_2"
+				keyID = "cfg_2"
 			}
 			key := srv.keyStore.Get(keyID)
 			key.KeyType = "managed"

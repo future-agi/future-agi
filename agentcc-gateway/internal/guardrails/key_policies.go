@@ -105,8 +105,8 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if stage == StagePost && rc.Response != nil {
 				rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 			}
-			if outcomes[blockIdx].Err != nil {
-				return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+			if err := outcomes[blockIdx].Err; err != nil {
+				return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
 		}
@@ -300,7 +300,7 @@ func (p *GuardrailPlugin) getKeyPolicyGuardrail(orgID, name, cacheKey string, ch
 		}
 	}
 	// The factory was already attempted with the policy's own config. Do not
-	// retry it through getGuardrailScoped: a failed resolution is one unavailable
+	// retry it through the org-check resolution: a failed resolution is one unavailable
 	// check, while a legitimately configured static/custom implementation remains
 	// a valid fallback.
 	return validateSelectedKeyPolicyCheck(name, p.registry[name], check)

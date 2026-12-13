@@ -618,6 +618,47 @@ class TestProjectCreateAPI:
         assert project.name == "New Project"
         assert project.trace_type == "experiment"
 
+    def test_create_experiment_project_publishes_invalidation(
+        self, auth_client, django_capture_on_commit_callbacks, mocker
+    ):
+        """Creating an Experiment project publishes exactly one invalidation."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "Experiment Invalidation Project",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "experiment",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        project_id = get_result(response)["project_id"]
+        publish.assert_called_once_with([project_id])
+
+    def test_create_observe_project_publishes_no_invalidation(
+        self, auth_client, django_capture_on_commit_callbacks, mocker
+    ):
+        """Creating a non-Experiment project publishes nothing."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "Observe No Invalidation Project",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "observe",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        publish.assert_not_called()
+
     def test_create_project_with_metadata(self, auth_client, workspace, organization):
         """Create project with metadata."""
         response = auth_client.post(
@@ -1250,6 +1291,24 @@ class TestProjectSDKCodeAPI:
         assert (
             'process.env.FI_TRACES_URL = "http://localhost:4318";' in keys["TypeScript"]
         )
+
+    def test_self_hosted_sdk_code_returns_the_urls_as_fields(
+        self, auth_client, settings
+    ):
+        """Hints built in the frontend read the same URLs as plain fields."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "https://fi.acme.test/"
+        settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test"
+
+        response = auth_client.get(
+            "/tracer/project/project_sdk_code/", {"project_type": "observe"}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["sdk_urls"] == {
+            "api_url": "https://fi.acme.test",
+            "traces_url": "https://otlp.acme.test",
+        }
 
     def test_get_sdk_code_observe(self, auth_client):
         """Get SDK code for observe project type."""

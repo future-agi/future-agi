@@ -77,14 +77,14 @@ IMAGES = {
         "user": "nonroot:nonroot",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        "floating": {"GO_IMAGE"},
+        "floating": set(),
     },
     "agentcc-gateway/Dockerfile": {
         "licenses": APACHE,
         "user": "65532:65532",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        "floating": {"GO_IMAGE"},
+        "floating": set(),
     },
     # Root is a documented exception
     # (https://docs.futureagi.com/docs/self-hosting/images#users); Helm runs it as 1000.
@@ -214,9 +214,16 @@ class DockerfileConventions(unittest.TestCase):
             with self.subTest(dockerfile=name):
                 steps = instructions(ROOT / name)
                 stages = set()
+                declared_defaults = {}
                 for keyword, rest in steps:
                     if keyword == "ARG":
                         arg, _, default = rest.partition("=")
+                        # ARG B=${A}: B is pinned exactly as A is.
+                        alias = re.fullmatch(r"\$\{([A-Z_]+)\}", default)
+                        if alias:
+                            self.assertIn(alias[1], declared_defaults, arg)
+                            default = declared_defaults[alias[1]]
+                        declared_defaults[arg] = default
                         if (
                             arg.endswith("_IMAGE") or arg.endswith("_BASE")
                         ) and default:
@@ -299,6 +306,16 @@ class DockerfileConventions(unittest.TestCase):
             set(re.findall(r"^\s*-\s*(\S+)", text, re.M)), {"DL3008", "DL3018"}
         )
 
+    def test_frontend_yarn_install_cleans_cache_in_the_same_layer(self):
+        runs = [
+            rest
+            for keyword, rest in instructions(ROOT / "frontend/Dockerfile")
+            if keyword == "RUN" and "yarn install" in rest
+        ]
+        self.assertGreaterEqual(len(runs), 1)
+        for command in runs:
+            self.assertIn("yarn cache clean", command)
+
 
 def yaml_jobs(workflow: Path) -> dict:
     import yaml
@@ -321,6 +338,128 @@ def probe_source(dockerfile: Path) -> str:
                 ["sh", "-c", command], capture_output=True, text=True, check=True
             ).stdout
     raise AssertionError(f"{dockerfile}: no healthcheck probe source")
+
+
+# ---------------------------------------------------------------------------
+# Go services: one digest-pinned Go image for every Go stage, both
+# Dockerfile.base files and go.mod, and the runtime CA bundle from it
+# ---------------------------------------------------------------------------
+
+# Service directory -> the ARG naming the image its commands compile in.
+GO_SERVICES = {"agentcc-gateway": "BUILDER_IMAGE", "fi-collector": "BUILD_IMAGE"}
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+
+
+def named_stages(path: Path) -> dict[str, tuple[str, list[tuple[str, str]]]]:
+    """Stage name -> (the image it is built FROM, its instructions)."""
+    found, steps = {}, []
+    for keyword, rest in instructions(path):
+        if keyword != "FROM":
+            steps.append((keyword, rest))
+            continue
+        words = [w for w in rest.split() if not w.startswith("--platform=")]
+        steps = []
+        if len(words) == 3 and words[1].upper() == "AS":
+            found[words[2]] = (words[0], steps)
+    return found
+
+
+def single_base(path: Path) -> str:
+    """The image a single-stage Dockerfile is built FROM."""
+    ((image,),) = [
+        [w for w in rest.split() if not w.startswith("--platform=")][:1]
+        for keyword, rest in instructions(path)
+        if keyword == "FROM"
+    ]
+    return image
+
+
+class GoServiceToolchain(unittest.TestCase):
+    def test_every_go_stage_and_base_uses_one_pinned_image(self):
+        pins = set()
+        for service, builder in GO_SERVICES.items():
+            with self.subTest(service=service):
+                dockerfile = ROOT / service / "Dockerfile"
+                go_image = arg_default(dockerfile, "GO_IMAGE")
+                self.assertRegex(
+                    go_image, r"^golang:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$"
+                )
+                # The default builder is the pinned image itself; a published
+                # dependency base is named by an explicit build argument.
+                self.assertEqual(arg_default(dockerfile, builder), "${GO_IMAGE}")
+                self.assertEqual(
+                    {image for image, _ in named_stages(dockerfile).values()},
+                    {"${GO_IMAGE}", f"${{{builder}}}"},
+                )
+                base = single_base(ROOT / service / "Dockerfile.base")
+                self.assertEqual(base, go_image)
+                pins.update({go_image, base})
+        self.assertEqual(len(pins), 1, pins)
+
+    def test_go_mod_names_the_release_of_the_pinned_image(self):
+        # Under GOTOOLCHAIN=local the `go` line is a floor: a builder image
+        # with an older Go stops there instead of compiling with it, and CI's
+        # setup-go (go-version-file) tests with the release the images ship.
+        for service in GO_SERVICES:
+            with self.subTest(service=service):
+                go_image = arg_default(ROOT / service / "Dockerfile", "GO_IMAGE")
+                match = re.match(r"golang:(\d+\.\d+\.\d+)-", go_image)
+                self.assertIsNotNone(match, go_image)
+                module = (ROOT / service / "go.mod").read_text(encoding="utf-8")
+                self.assertEqual(
+                    re.findall(r"(?m)^go (\S+)$", module), [match.group(1)]
+                )
+                self.assertEqual(re.findall(r"(?m)^toolchain\b.*$", module), [])
+
+    def test_collector_e2e_prerequisites_match_go_mod(self):
+        module = (ROOT / "fi-collector/go.mod").read_text(encoding="utf-8")
+        (minimum,) = re.findall(r"(?m)^go (\S+)$", module)
+        guide = ROOT / "futureagi/docs/E2E_TESTS.md"
+        runner = ROOT / "futureagi/scripts/run-e2e.sh"
+        for source, text in (
+            (guide, guide.read_text(encoding="utf-8")),
+            (runner, subprocess.check_output(["bash", runner, "--help"], text=True)),
+        ):
+            with self.subTest(source=source):
+                versions = re.findall(r"(?m)^(?:# *)?- Go (\d\S*)", text)
+                self.assertEqual(versions, [f"{minimum}+"])
+
+    def test_the_go_stages_keep_the_pinned_toolchain(self):
+        for service, builder in GO_SERVICES.items():
+            with self.subTest(service=service):
+                stages = named_stages(ROOT / service / "Dockerfile")
+                (compile_steps,) = [
+                    steps
+                    for image, steps in stages.values()
+                    if image == f"${{{builder}}}"
+                ]
+                base = instructions(ROOT / service / "Dockerfile.base")
+                for steps in (compile_steps, base):
+                    env = ("ENV", "GOTOOLCHAIN=local")
+                    self.assertIn(env, steps)
+                    runs = [
+                        i for i, (keyword, _) in enumerate(steps) if keyword == "RUN"
+                    ]
+                    self.assertTrue(runs)
+                    self.assertLess(steps.index(env), min(runs))
+
+    def test_the_runtime_ca_bundle_comes_from_the_pinned_go_image(self):
+        # Both services ship the CA bundle of GO_IMAGE, whatever builder image
+        # a build names.
+        for service in GO_SERVICES:
+            with self.subTest(service=service):
+                dockerfile = ROOT / service / "Dockerfile"
+                copies = [
+                    rest.split()
+                    for keyword, rest in final_stage(dockerfile)
+                    if keyword == "COPY" and CA_BUNDLE in rest
+                ]
+                self.assertEqual(len(copies), 1, copies)
+                source, *paths = copies[0]
+                self.assertEqual(paths, [CA_BUNDLE, CA_BUNDLE])
+                self.assertTrue(source.startswith("--from="), source)
+                stage = source.removeprefix("--from=")
+                self.assertEqual(named_stages(dockerfile)[stage][0], "${GO_IMAGE}")
 
 
 # ---------------------------------------------------------------------------
@@ -2148,6 +2287,72 @@ class FrontendEntrypoint(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
 
+    def test_config_js_writes_and_escapes_ui_feature_flags(self):
+        def generate(**settings):
+            with tempfile.TemporaryDirectory() as directory:
+                config_path = Path(directory) / "config.js"
+                env = {
+                    key: value
+                    for key, value in os.environ.items()
+                    if not key.startswith(("FRONTEND_", "VITE_"))
+                }
+                env["CONFIG_PATH"] = str(config_path)
+                env["FRONTEND_CONFIG_ONLY"] = "true"
+                env.update(settings)
+                result = subprocess.run(
+                    ["sh", str(ROOT / "frontend/docker-entrypoint.sh"), "true"],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return config_path.read_text(encoding="utf-8")
+
+        default_config = generate()
+        self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
+
+        enabled_config = generate(
+            VITE_INSIGHTS_HUB="on",
+            VITE_SKILL_TRACES="true",
+        )
+        self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
+
+        tricky_hub = 'on";window.__pwned=1;//\\tail'
+        tricky_skills = 'true\\"\\\\end'
+        escaped_config = generate(
+            VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_SKILL_TRACES=tricky_skills,
+        )
+        self.assertIn(
+            '  VITE_INSIGHTS_HUB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        if shutil.which("node"):
+            node_script = (
+                "const vm = require('node:vm'); "
+                "const fs = require('node:fs'); "
+                "const sandbox = { window: {} }; "
+                "vm.runInNewContext(fs.readFileSync(0, 'utf8'), sandbox); "
+                "process.stdout.write(JSON.stringify(sandbox.window.__FUTURE_AGI_CONFIG__));"
+            )
+            parsed = subprocess.run(
+                ["node", "-e", node_script],
+                input=escaped_config,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            values = json.loads(parsed.stdout)
+            self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
+            self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
             FRONTEND_HTTP_ENABLED="false", FRONTEND_TLS_ENABLED="false"
@@ -2431,6 +2636,34 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "Permissions-Policy",
             ],
         )
+
+
+class NginxAccessLog(unittest.TestCase):
+    """The frontend image logs request paths without their query string."""
+
+    def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
+        text = nginx_config("frontend/nginx.conf")
+        formats = dict(
+            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
+        )
+        servers = nginx_blocks(text, "server")
+        self.assertEqual(len(servers), 1)
+        used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
+        self.assertTrue(used, "the server block names its access log format")
+        forbidden = re.compile(
+            r"\$(?:request|request_uri|args|query_string|http_referer|arg_\w+)\b"
+        )
+        for name in used:
+            self.assertIn(name, formats)
+            self.assertIsNone(forbidden.search(formats[name]), formats[name])
+            self.assertIn("$futureagi_log_uri", formats[name])
+        mapping = nginx_blocks(text, "map")
+        self.assertEqual(len(mapping), 1)
+        for page in ("verify", "invitation/accept", "invitation/set-password"):
+            self.assertIn(page, mapping[0])
+        self.assertIn("/shared/", mapping[0])
+        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertIn("default $uri;", mapping[0])
 
 
 class NginxCaching(unittest.TestCase):

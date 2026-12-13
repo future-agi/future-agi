@@ -9,7 +9,7 @@ import {
   fireEvent,
 } from "src/utils/test-utils";
 
-import { DiffArrow } from "../compareCells";
+import { DiffArrow, RunBadge } from "../compareCells";
 
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
@@ -944,6 +944,67 @@ describe("RunCompare", () => {
       screen.getByText("Pick at least 2 finished runs to compare"),
     ).toBeInTheDocument();
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("names check runs by their check label while normal runs keep Run N", async () => {
+    const response = compareRunsResponse();
+    response.runs[1].execution.ordinal = null;
+    response.runs[1].execution.fix_run = { id: "fix-1", label: "c2-target" };
+    response.runs[2].execution.ordinal = null;
+    response.runs[2].execution.fix_run = { id: "fix-1", label: "" };
+    renderCompare({ response });
+    const pills = await loaded();
+
+    expect(pills[0]).toHaveTextContent(
+      "Run 1 · agent v2 × environment v3 · 33% 1/3",
+    );
+    expect(pills[1]).toHaveTextContent(
+      "Check run c2-target · agent v3 × environment v3",
+    );
+    expect(pills[2]).toHaveTextContent(
+      "Check run check · agent v3 × environment v4",
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Make check run c2-target the baseline",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Remove check run c2-target" }),
+    ).toBeInTheDocument();
+
+    const heads = screen
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent);
+    expect(heads).toContain("Run 1");
+    expect(heads).toContain("Check run c2-target");
+    expect(heads).toContain("Check run check");
+
+    const { series } = bars.mock.calls.at(-1)[0];
+    expect(series[0].label).toMatch(/^1 · /);
+    expect(series[1].label).toMatch(/^Check run c2-target · /);
+    expect(series[2].label).toMatch(/^Check run check · /);
+  });
+
+  it("supports a check run as the baseline and shows C on RunBadge when ordinal is null", async () => {
+    const response = compareRunsResponse();
+    response.runs = response.runs.slice(0, 2);
+    response.runs[0].execution.ordinal = null;
+    response.runs[0].execution.fix_run = { id: "fix-1", label: "c2-target" };
+    renderCompare({
+      response,
+      route: `${ROUTE.split("?")[0]}?runs=${RUN.a},${RUN.b}`,
+    });
+    const pills = await loaded();
+
+    expect(pills[0]).toHaveTextContent("Check run c2-target");
+    expect(within(pills[0]).getByText("baseline")).toBeInTheDocument();
+    expect(
+      screen.getByText(/3 changed vs Check run c2-target/),
+    ).toBeInTheDocument();
+
+    renderWithRouter(<RunBadge ordinal={null} colorIndex={0} />);
+    expect(screen.getByText("C")).toBeInTheDocument();
   });
 });
 

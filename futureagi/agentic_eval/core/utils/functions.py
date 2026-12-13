@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 import filetype
 import requests
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
@@ -193,6 +194,8 @@ def calculate_score(client, judgment, criteria=None, prompt=None, only_score=Fal
     except KeyError as e:
         logger.error(f"Missing 'summary' key in response: {e}")
         score = 0
+    except EmptyCompletionError:
+        raise
     except Exception as e:
         logger.exception(f"Unexpected error in calculate_score: {e}")
         score = 0

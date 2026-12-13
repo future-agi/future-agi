@@ -210,6 +210,7 @@ class TestUserEvaluationE2EFlow:
         # Setup user eval metric
         mock_eval_metric = MagicMock()
         mock_eval_metric.id = "eval-123"
+        mock_eval_metric.pinned_version_id = None
         mock_eval_metric.dataset.id = "dataset-456"
         mock_eval_metric.template.name = "Test Template"
         mock_eval_metric.organization.id = "org-789"
@@ -240,8 +241,10 @@ class TestUserEvaluationE2EFlow:
     @patch("model_hub.tasks.user_evaluation.get_mixpanel_properties")
     @patch("model_hub.tasks.user_evaluation.RunPrompter")
     @patch("model_hub.tasks.user_evaluation.Column")
+    @patch("model_hub.tasks.user_evaluation.UserEvalMetric")
     def test_evaluation_with_running_dependency_skips(
         self,
+        mock_metric_model,
         mock_column,
         mock_prompter,
         mock_get_mixpanel,
@@ -256,6 +259,7 @@ class TestUserEvaluationE2EFlow:
 
         mock_eval_metric = MagicMock()
         mock_eval_metric.id = "eval-123"
+        mock_eval_metric.pinned_version_id = None
         mock_eval_metric.dataset.id = "dataset-456"
 
         mock_tracker.is_running.return_value = False
@@ -281,7 +285,9 @@ class TestUserEvaluationE2EFlow:
         # Should skip and set status back to NOT_STARTED
         mock_runner.run_prompt.assert_not_called()
         assert mock_eval_metric.status == StatusType.NOT_STARTED.value
-        mock_eval_metric.save.assert_called()
+        mock_metric_model.objects.filter.assert_called_once_with(id="eval-123")
+        update = mock_metric_model.objects.filter.return_value.update
+        assert update.call_args.kwargs["status"] == StatusType.NOT_STARTED.value
 
     @patch("model_hub.tasks.user_evaluation.evaluation_tracker")
     @patch("model_hub.tasks.user_evaluation.EvaluationRunner")
@@ -303,6 +309,7 @@ class TestUserEvaluationE2EFlow:
 
         mock_eval_metric = MagicMock()
         mock_eval_metric.id = "eval-123"
+        mock_eval_metric.pinned_version_id = None
         mock_eval_metric.dataset.id = "dataset-456"
 
         # Evaluation is already running

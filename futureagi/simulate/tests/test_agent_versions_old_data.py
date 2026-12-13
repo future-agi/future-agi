@@ -697,35 +697,66 @@ class TestGitHubRateLimit:
         assert 590 <= refused.details["retry_after"] <= 600
         assert "10 minutes" in refused.message
 
-    def _token_refused(self, answer):
+    def _token_refused(self, answer, *, suspended=False, unreadable=False):
+        read = (
+            {
+                "side_effect": GitHubAppError(
+                    "github_installation_unreadable", "GitHub did not answer"
+                )
+            }
+            if unreadable
+            else {"return_value": ("acme", suspended)}
+        )
         with (
             patch(CONNECTED, return_value=True),
             patch("integrations.services.github_app._app_jwt", return_value="jwt"),
             patch("integrations.services.github_app._send", return_value=answer),
+            patch(
+                "integrations.services.github_app._installation_account", **read
+            ) as state,
             pytest.raises(HostedHarnessError) as raised,
         ):
             branch_head_of("org", "workspace", PRIVATE)
+        self.state_reads = state.call_args_list
         return raised.value
 
-    @pytest.mark.parametrize(
-        "answer",
-        [
-            _answer(404, text='{"message": "Not Found"}'),
-            _answer(403, text='{"message": "This installation has been suspended"}'),
-        ],
-        ids=["removed", "suspended"],
-    )
-    def test_a_removed_or_suspended_installation_reads_as_revoked(self, answer):
-        refused = self._token_refused(answer)
+    def test_a_removed_installation_reads_as_revoked(self):
+        refused = self._token_refused(_answer(404, text='{"message": "Not Found"}'))
 
         assert refused.code == "github_installation_revoked"
         assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert self.state_reads == []
 
-    def test_a_non_suspension_forbidden_token_request_stays_an_error(self):
+    def test_a_forbidden_token_request_on_a_suspended_installation_reads_as_revoked(
+        self,
+    ):
         refused = self._token_refused(
-            _answer(403, text='{"message": "Resource not accessible by integration"}')
+            _answer(403, text='{"message": "Resource not accessible by integration"}'),
+            suspended=True,
         )
 
+        assert refused.code == "github_installation_revoked"
+        assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert [call.args for call in self.state_reads] == [("42",)]
+
+    def test_a_forbidden_token_request_on_an_unreadable_installation_stays_an_error(
+        self,
+    ):
+        refused = self._token_refused(
+            _answer(403, text='{"message": "Resource not accessible by integration"}'),
+            unreadable=True,
+        )
+
+        assert [call.args for call in self.state_reads] == [("42",)]
+        assert refused.code == "source_unreachable"
+        assert refused.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+    def test_a_forbidden_token_request_on_a_live_installation_stays_an_error(self):
+        refused = self._token_refused(
+            _answer(403, text='{"message": "This installation has been suspended"}')
+        )
+
+        assert [call.args for call in self.state_reads] == [("42",)]
         assert refused.code == "source_unreachable"
         assert refused.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert refused.retryable is False

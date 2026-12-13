@@ -10,7 +10,7 @@ import ChatTranscriptPane from "../detail/ChatTranscriptPane";
 import { NavArrow } from "../detail/ChatCallDrawer";
 import TrialPicker from "../detail/TrialPicker";
 import { COMPARE_COPY } from "../../workspace.constants";
-import { RunBadge } from "./compareCells";
+import { RunBadge, compareRunName } from "./compareCells";
 import { TranscriptSkeleton } from "./CompareColumnSkeleton";
 import CompareVoiceColumn from "./CompareVoiceColumn";
 import { isVoiceCall } from "../detail/callRouting";
@@ -30,7 +30,6 @@ function CallTranscript({ callId }) {
   );
 }
 CallTranscript.propTypes = { callId: PropTypes.string.isRequired };
-
 
 function CallColumn({
   run,
@@ -71,7 +70,8 @@ function CallColumn({
             minWidth: 0,
           }}
         >
-          {run.ordinal != null && `${COMPARE_COPY.run(run.ordinal)} · `}
+          {(run.ordinal != null || run.checkLabel) &&
+            `${compareRunName(run)} · `}
           {COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}
         </Typography>
         {sideNote && (
@@ -377,7 +377,7 @@ export default function CompareRowDrawer({
                     id: String(one.trialIndex),
                     trialIndex: one.trialIndex,
                     status: baseCall?.status,
-                    whose: COMPARE_COPY.run(baseline?.ordinal),
+                    whose: compareRunName(baseline),
                   };
                 })}
                 currentId={String(trial.trialIndex)}

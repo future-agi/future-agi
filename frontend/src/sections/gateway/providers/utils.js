@@ -4,6 +4,8 @@ export const DEFAULT_API_PATH_PREFIX = "/v1";
 // endpoint). The gateway also accepts "typesafe" for it.
 export const SYSTEMONE_API_FORMAT = "systemone";
 
+export const DEEPGRAM_API_FORMAT = "deepgram";
+
 export function normalizeApiFormat(apiFormat) {
   return apiFormat === "typesafe" ? SYSTEMONE_API_FORMAT : apiFormat;
 }

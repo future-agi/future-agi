@@ -333,6 +333,17 @@ class TestStart:
 
         assert assembly.certify_scenario_count(job) == 3
 
+    def test_job_without_suite_certifies_with_its_own_count(
+        self, user, workspace, storage
+    ):
+        # An uploaded bundle on a new environment has no pinned suite yet.
+        environment = _pending(user, workspace, storage, "pv-no-suite")
+        job = _start(environment).job
+        job.suite_version_id = None
+        job.scenario_count = 4
+
+        assert assembly.certify_scenario_count(job) == 4
+
 
 class TestDispatch:
     def test_the_workflow_starts_on_commit(
@@ -2381,6 +2392,26 @@ class TestFailureRecord:
         assert row.error["excerpt"] == (
             "Reported by the sandbox's failure record: spawn/spawn_failed (agent): exited 1"
         )
+
+    def test_unsupported_chat_ingress_settles_pairing_as_failed_not_unavailable(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness_gateway import FailureCause
+
+        environment = _pending(user, workspace, storage, "pv-chat-ingress-unsupported")
+        job = _start(environment).job
+        failure = _failure(
+            "runtime validation: environment: unsupported_chat_ingress: "
+            "interactive console REPL detected"
+        )
+        failure["cause"] = FailureCause.CHAT_INGRESS_UNSUPPORTED
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state="failed", failure=failure
+        )
+
+        assert validation.platform_failure(failure) is None
+        assert validation.finish_validation(job.id) == "failed"
+        assert _row(environment).state == "failed"
 
 
 class TestToolRoutingKept:

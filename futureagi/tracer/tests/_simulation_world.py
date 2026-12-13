@@ -174,6 +174,12 @@ def world(auth_client, user, organization, workspace, monkeypatch):
     monkeypatch.setattr(
         "tracer.views.observation_span.V2AnalyticsQueryService", lambda: analytics
     )
+    # The physical span read also reads its trace's spans for their
+    # simulation call links; no span here links one.
+    monkeypatch.setattr(
+        "tracer.views.observation_span.trace_spans_for_run",
+        lambda *_args, **_kwargs: [],
+    )
     monkeypatch.setattr(
         "tracer.views.trace.ObservabilityService.process_raw_logs",
         lambda *_args, **_kwargs: {},

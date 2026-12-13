@@ -80,6 +80,7 @@ export const modalityLabel = ({ modality, direction }) => {
 
 // The icon the old Agent Definition list showed for the same modality.
 const MODALITY_ICON_KEYS = { voice: "voice", text: "chat", chat: "chat" };
+/** @param {{ modality?: string | null, direction?: string | null }} agent */
 export const modalityIcon = ({ modality, direction }) => {
   const key = MODALITY_ICON_KEYS[modality];
   if (!key) return null;

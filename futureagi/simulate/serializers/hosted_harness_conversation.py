@@ -48,7 +48,7 @@ class HarnessConversationMessageCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"payload": "These keys are set by the server only."}
             )
-        if attrs["client_request_id"].startswith("nudge-"):
+        if attrs["client_request_id"].startswith(("nudge-", "build-")):
             raise serializers.ValidationError(
                 {"client_request_id": "This prefix is reserved."}
             )

@@ -18,7 +18,10 @@ const moduleId = (pkg: string, file = "index.js") =>
 describe("vite config vendor chunks", () => {
   it("is the manualChunks function of the build", async () => {
     const { default: config, vendorChunkFor } = await loadConfig();
-    expect(config.build.rollupOptions.output.manualChunks).toBe(vendorChunkFor);
+    const output = config.build?.rollupOptions?.output;
+    expect(Array.isArray(output) ? undefined : output?.manualChunks).toBe(
+      vendorChunkFor,
+    );
   });
 
   it.each([

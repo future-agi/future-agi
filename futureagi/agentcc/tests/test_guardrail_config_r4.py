@@ -230,7 +230,10 @@ def test_active_collisions_rejected_in_either_order_and_inactive_keeps_raw(
     assert not serializer.is_valid()
     assert "Duplicate canonical" in str(serializer.errors)
     assert _serializer(checks, data={"is_active": False, "checks": checks}).is_valid()
-    assert _serializer(checks, scope="global").is_valid()
+    # A global policy may hold one entry per check, whatever the spelling.
+    global_policy = _serializer(checks, scope="global")
+    assert not global_policy.is_valid()
+    assert "names one check twice" in str(global_policy.errors)
 
 
 @pytest.mark.parametrize("names", PAIRS[:4])

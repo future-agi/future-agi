@@ -37,7 +37,7 @@ from simulate.services.evidence_import import (
     create_transcript_import,
     discard_evidence_import,
 )
-from simulate.services.harness_versioning import archives, drafts
+from simulate.services.harness_versioning import archives, drafts, review
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_conversation import (
     enqueue_message,
@@ -1267,3 +1267,64 @@ def test_a_case_whose_suite_change_was_discarded_is_imported_again_as_new(
     after = again("after the change is discarded")
 
     assert (after.status, after.duplicate_of_id) == ("pending", None)
+
+
+def test_evidence_draft_with_human_name_passes_draft_review_and_check_review(
+    environment, storage, user
+):
+    """An evidence draft whose display name differs from its evidence-<hex> scenario_key
+    must review as one scenario change without triggering scenario_index_mismatch."""
+    chat = "User: Refund my cancelled booking twice\nAgent: Issued two refunds."
+    made = create_transcript_import(
+        environment=environment,
+        transcripts=[TranscriptInput("double refund", "text", chat)],
+        production=True,
+        user=user,
+    )
+    [case] = made.cases.all()
+    scenario_key = evidence_drafts.scenario_key_for(case)
+    display_name = "Double refund on cancelled booking"
+    suite = archives.split_authoring(
+        archives.read_archive(_authoring([*NAMES[:2], scenario_key]))
+    ).suite
+    raw_doc = json.loads(suite[f"scenarios/{scenario_key}/scenario.json"])
+    raw_doc["name"] = display_name
+    suite[f"scenarios/{scenario_key}/scenario.json"] = json.dumps(raw_doc).encode()
+    proposal = evidence_drafts._proposal(suite, raw_doc, scenario_key)
+    assert proposal is not None
+    object_key = archives.suite_key(
+        environment.organization_id, environment.id, proposal
+    )
+    archives.put_archive(object_key, proposal)
+    EvidenceImportCase.objects.filter(id=case.id).update(
+        status="drafted",
+        scenario_key=scenario_key,
+        scenario_name=display_name,
+        proposal_object_key=object_key,
+        environment_hash=environment.environment_version.hash,
+    )
+    seen = _other_edit(environment, user)
+    assert (
+        add_to_suite(
+            made, [str(case.id)], expected=seen, idempotency_key="add-human", user=user
+        )
+        is False
+    )
+
+    reviewed = review.draft_review(environment)
+    added = [
+        one for one in reviewed["changes"] if one["id"] == f"scenario:{scenario_key}"
+    ]
+    assert len(added) == 1
+    assert added[0]["action"] == "added"
+    assert not any(
+        one["id"] == f"scenario:{display_name}" for one in reviewed["changes"]
+    )
+
+    decisions = [{**one, "decision": "accepted"} for one in reviewed["changes"]]
+    review.check_review(
+        {"changes": decisions, "review_digest": reviewed["review_digest"]},
+        reviewed["review_digest"],
+        digest_required=True,
+        environment=environment,
+    )

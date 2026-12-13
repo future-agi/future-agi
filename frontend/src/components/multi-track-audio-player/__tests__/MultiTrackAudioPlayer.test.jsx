@@ -65,6 +65,24 @@ vi.mock("src/sections/test-detail/AudioDownloadButton", () => ({
   default: () => <span data-testid="download" />,
 }));
 
+// The voice drawer's audio bridge reaches this player through
+// AudioPlayerCustom. Of that module's imports only the call-status helper is
+// used on the way, and the single-track bar is never rendered here.
+vi.mock("src/sections/test-detail/common", () => ({
+  getLoadingStateWithRespectiveStatus: () => ({
+    isCallInProgress: false,
+    message: null,
+  }),
+}));
+
+vi.mock("src/components/custom-audio/CustomAudioPlayer", () => ({
+  default: () => null,
+}));
+
+import VoiceAudioBridge from "src/components/VoiceDetailDrawerV2/VoiceAudioBridge";
+import useVoiceAudioStore, {
+  VoiceAudioScope,
+} from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
 import MultiTrackAudioPlayer from "../MultiTrackAudioPlayer";
 
 // MediaError codes: 2 NETWORK, 3 DECODE, 4 SRC_NOT_SUPPORTED.
@@ -256,6 +274,148 @@ describe("MultiTrackAudioPlayer — audio failed to load", () => {
 });
 
 describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
+  const playButton = () => screen.getByRole("button", { name: /play-pause/i });
+
+  it("reports the replacement only after its own tracks are ready", () => {
+    const onInstance = vi.fn();
+    const { rerender } = renderPlayer({ onInstance });
+    const original = latest();
+    act(() => original.arrive());
+    act(() => original.wavesurfers[0].emit("ready"));
+
+    // One of two tracks is ready, and the new list has exactly one track.
+    rerender(
+      <MultiTrackAudioPlayer
+        trackUrls={[TRACKS[1]]}
+        id="call-1"
+        onInstance={onInstance}
+      />,
+    );
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    expect(onInstance).not.toHaveBeenCalled();
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
+    expect(playButton()).toBeDisabled();
+
+    act(() => original.wavesurfers[1].emit("ready"));
+    act(() => replacement.arrive());
+    expect(onInstance).not.toHaveBeenCalled();
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
+    expect(playButton()).toBeDisabled();
+
+    act(() => replacement.wavesurfers[0].emit("ready"));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    const [{ multitrack, wavesurfers }] = onInstance.mock.calls[0];
+    expect(multitrack).toBe(replacement);
+    expect(wavesurfers).toHaveLength(1);
+    expect(wavesurfers[0]).toBe(replacement.wavesurfers[0]);
+    expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument();
+    expect(playButton()).toBeEnabled();
+  });
+
+  it("reports the current player when readiness and height change together", () => {
+    const onInstance = vi.fn();
+    const { rerender } = renderPlayer({ onInstance });
+    const original = latest();
+    act(() => original.arrive());
+    act(() => original.wavesurfers[0].emit("ready"));
+
+    // The last track's ready and a new height land in the same update.
+    act(() => {
+      original.wavesurfers[1].emit("ready");
+      rerender(
+        <MultiTrackAudioPlayer
+          trackUrls={TRACKS}
+          id="call-1"
+          height={80}
+          onInstance={onInstance}
+        />,
+      );
+    });
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    expect(onInstance).not.toHaveBeenCalled();
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
+
+    act(() => replacement.succeed());
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    const [{ multitrack, wavesurfers }] = onInstance.mock.calls[0];
+    expect(multitrack).toBe(replacement);
+    expect(wavesurfers).toHaveLength(TRACKS.length);
+    wavesurfers.forEach((wave, index) => {
+      expect(wave).toBe(replacement.wavesurfers[index]);
+    });
+  });
+
+  it("plays on the first click after replacing a playing track", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderPlayer();
+    const original = latest();
+    const playOriginal = vi.spyOn(original, "play");
+    act(() => original.succeed());
+    await user.click(playButton());
+    expect(playOriginal).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MultiTrackAudioPlayer trackUrls={TRACKS} id="call-1" height={80} />,
+    );
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    const play = vi.spyOn(replacement, "play");
+    const pause = vi.spyOn(replacement, "pause");
+    act(() => replacement.succeed());
+
+    await user.click(playButton());
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+  });
+
+  it("lets the subscriber release each reported player before it is destroyed", () => {
+    const steps = [];
+    const nameOf = (multitrack) => `player ${instances.indexOf(multitrack)}`;
+    // Each report hands back a release function.
+    const onInstance = vi.fn(({ multitrack }) => () => {
+      steps.push(`release ${nameOf(multitrack)}`);
+    });
+    const recordDestroy = (multitrack) =>
+      vi.spyOn(multitrack, "destroy").mockImplementation(() => {
+        steps.push(`destroy ${nameOf(multitrack)}`);
+      });
+
+    const { rerender, unmount } = renderPlayer({ onInstance });
+    const original = latest();
+    recordDestroy(original);
+    act(() => original.succeed());
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    expect(steps).toEqual([]);
+
+    // The same recordings in a new list, as a theme change hands over.
+    rerender(
+      <MultiTrackAudioPlayer
+        trackUrls={TRACKS.map((track) => ({ ...track }))}
+        id="call-1"
+        onInstance={onInstance}
+      />,
+    );
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    recordDestroy(replacement);
+    expect(steps).toEqual(["release player 0", "destroy player 0"]);
+    expect(onInstance).toHaveBeenCalledTimes(1);
+
+    act(() => replacement.succeed());
+    expect(onInstance).toHaveBeenCalledTimes(2);
+    expect(onInstance.mock.calls[1][0].multitrack).toBe(replacement);
+
+    unmount();
+    expect(steps).toEqual([
+      "release player 0",
+      "destroy player 0",
+      "release player 1",
+      "destroy player 1",
+    ]);
+  });
+
   it("ignores a stale instance that finishes loading after a rebuild", async () => {
     const { rerender } = renderPlayer({ height: 50 });
     const stale = latest();
@@ -314,6 +474,28 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
 });
 
 describe("MultiTrackAudioPlayer — wavesurfer readiness", () => {
+  it("reports once after every distinct track is ready", () => {
+    const onInstance = vi.fn();
+    renderPlayer({ onInstance });
+    const current = latest();
+    act(() => current.arrive());
+
+    // The same track twice is still one of two.
+    act(() => {
+      current.wavesurfers[0].emit("ready");
+      current.wavesurfers[0].emit("ready");
+    });
+    expect(onInstance).not.toHaveBeenCalled();
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
+
+    act(() => current.wavesurfers[1].emit("ready"));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument();
+
+    act(() => current.wavesurfers[1].emit("ready"));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+  });
+
   it("still shows the waveform when one track readies and none error", async () => {
     renderPlayer();
 
@@ -341,13 +523,18 @@ describe("MultiTrackAudioPlayer failure behaviour", () => {
   });
 
   it("fails when one track errors even though the other is fine", async () => {
-    renderPlayer();
+    const onInstance = vi.fn();
+    renderPlayer({ onInstance });
 
     act(() => latest().arrive());
     act(() => latest().wavesurfers[0].emit("ready"));
     failMedia(1, SRC_NOT_SUPPORTED);
+    // The failed track's waveform can still finish; the player stays failed
+    // and is never handed up.
+    act(() => latest().wavesurfers[1].emit("ready"));
 
     expect(await screen.findByText(UNAVAILABLE_COPY)).toBeInTheDocument();
+    expect(onInstance).not.toHaveBeenCalled();
   });
 
   it("ignores a media error that arrives after teardown", async () => {
@@ -494,5 +681,289 @@ describe("MultiTrackAudioPlayer — end of playback", () => {
     await user.click(button);
     await user.click(button);
     expect(setTime).not.toHaveBeenCalled();
+  });
+});
+
+describe("VoiceAudioBridge — transcript seeks", () => {
+  const ROW_TIME = 12;
+  const CALL_A = { id: "call-a", url: "https://example.test/call-a.wav" };
+  const CALL_B = { id: "call-b", url: "https://example.test/call-b.wav" };
+  const CALL_C = { id: "call-c", url: "https://example.test/call-c.wav" };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // A transcript row that seeks the recording, as the transcript view does.
+  const TranscriptRow = () => {
+    const seekTo = useVoiceAudioStore((s) => s.seekTo);
+    return (
+      <button type="button" onClick={() => seekTo(ROW_TIME)}>
+        Transcript row
+      </button>
+    );
+  };
+
+  // A call's recording and its transcript, sharing one store. With
+  // `recording: false` the row stays and the recording is not mounted, as
+  // while another tab is open.
+  const drawer = (call, { recording = true } = {}) => (
+    <VoiceAudioScope>
+      {recording && (
+        <VoiceAudioBridge
+          data={{
+            id: call.id,
+            status: "completed",
+            recordings: { customer: call.url },
+          }}
+        />
+      )}
+      <TranscriptRow />
+    </VoiceAudioScope>
+  );
+
+  const clickRow = (user) =>
+    user.click(screen.getByRole("button", { name: /transcript row/i }));
+
+  it("applies a seek made during replacement once the new player is ready", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(drawer(CALL_A));
+    const original = latest();
+    act(() => original.succeed());
+    const originalSeek = vi.spyOn(original, "setTime");
+
+    // The same call with a new recording, so the player is rebuilt.
+    rerender(drawer({ ...CALL_A, url: "https://example.test/call-a-2.wav" }));
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    const replacementSeek = vi.spyOn(replacement, "setTime");
+
+    await clickRow(user);
+    expect(originalSeek).not.toHaveBeenCalled();
+    expect(replacementSeek).not.toHaveBeenCalled();
+
+    act(() => replacement.succeed());
+    expect(replacementSeek).toHaveBeenCalledTimes(1);
+    expect(replacementSeek).toHaveBeenCalledWith(ROW_TIME);
+    expect(originalSeek).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["fails", () => failMedia(medias.length - 1, NETWORK)],
+    ["is still loading", () => {}],
+  ])(
+    "does not apply a seek queued while a call's recording %s to the next call",
+    async (_, stall) => {
+      const user = userEvent.setup();
+      const { rerender } = render(drawer(CALL_A));
+      const callA = latest();
+      act(() => callA.succeed());
+      const callASeek = vi.spyOn(callA, "setTime");
+
+      // The drawer moves on to the next call in place.
+      rerender(drawer(CALL_B));
+      const callB = latest();
+      const callBSeek = vi.spyOn(callB, "setTime");
+      stall();
+      await clickRow(user);
+
+      rerender(drawer(CALL_C));
+      const callC = latest();
+      expect(callC).not.toBe(callB);
+      const callCSeek = vi.spyOn(callC, "setTime");
+      act(() => callC.succeed());
+
+      expect(
+        screen.getByRole("button", { name: /play-pause/i }),
+      ).toBeEnabled();
+      expect(callCSeek).not.toHaveBeenCalled();
+      expect(callBSeek).not.toHaveBeenCalled();
+      expect(callASeek).not.toHaveBeenCalled();
+    },
+  );
+
+  it("applies a seek made while the recording is not mounted once its player is ready", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(drawer(CALL_A));
+    const first = latest();
+    act(() => first.succeed());
+    const firstSeek = vi.spyOn(first, "setTime");
+
+    // On another tab the recording unmounts and the row seeks.
+    rerender(drawer(CALL_A, { recording: false }));
+    await clickRow(user);
+    expect(firstSeek).not.toHaveBeenCalled();
+
+    rerender(drawer(CALL_A));
+    const remounted = latest();
+    expect(remounted).not.toBe(first);
+    const remountedSeek = vi.spyOn(remounted, "setTime");
+    act(() => remounted.succeed());
+
+    expect(remountedSeek).toHaveBeenCalledTimes(1);
+    expect(remountedSeek).toHaveBeenCalledWith(ROW_TIME);
+    expect(firstSeek).not.toHaveBeenCalled();
+  });
+
+  it("keeps a seek queued while a call loads for that call when its recording remounts", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(drawer(CALL_B));
+    const loading = latest();
+    const loadingSeek = vi.spyOn(loading, "setTime");
+    await clickRow(user);
+
+    rerender(drawer(CALL_B, { recording: false }));
+    rerender(drawer(CALL_B));
+    const remounted = latest();
+    expect(remounted).not.toBe(loading);
+    const remountedSeek = vi.spyOn(remounted, "setTime");
+    act(() => remounted.succeed());
+
+    expect(remountedSeek).toHaveBeenCalledTimes(1);
+    expect(remountedSeek).toHaveBeenCalledWith(ROW_TIME);
+    expect(loadingSeek).not.toHaveBeenCalled();
+  });
+
+  it("does not apply a seek queued while one call loads after the recording remounts on another call", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(drawer(CALL_B));
+    const loading = latest();
+    const loadingSeek = vi.spyOn(loading, "setTime");
+    await clickRow(user);
+
+    // The drawer unmounts the recording while the next call's detail loads.
+    rerender(drawer(CALL_B, { recording: false }));
+    rerender(drawer(CALL_C));
+    const callC = latest();
+    expect(callC).not.toBe(loading);
+    const callCSeek = vi.spyOn(callC, "setTime");
+    act(() => callC.succeed());
+
+    expect(callCSeek).not.toHaveBeenCalled();
+    expect(loadingSeek).not.toHaveBeenCalled();
+  });
+
+  it("runs a queued seek with the recording's duration known", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(drawer(CALL_A, { recording: false }));
+    await clickRow(user);
+
+    rerender(drawer(CALL_A));
+    const player = latest();
+    // A player that can only seek by progress, which needs the duration.
+    player.setTime = undefined;
+    player.seekTo = vi.fn();
+    act(() => player.arrive());
+    player.wavesurfers[0].getDuration = () => 48;
+    act(() => player.wavesurfers[0].emit("ready"));
+
+    expect(player.seekTo).toHaveBeenCalledTimes(1);
+    expect(player.seekTo).toHaveBeenCalledWith(ROW_TIME / 48);
+  });
+
+  it("does not apply a seek made before the recording mounts to the next call when the first never loads", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(drawer(CALL_A, { recording: false }));
+    await clickRow(user);
+
+    // The recording mounts on one call and is still painting when the drawer
+    // moves on to the next call in place.
+    rerender(drawer(CALL_A));
+    const callA = latest();
+    const callASeek = vi.spyOn(callA, "setTime");
+    rerender(drawer(CALL_B));
+    const callB = latest();
+    expect(callB).not.toBe(callA);
+    const callBSeek = vi.spyOn(callB, "setTime");
+    act(() => callB.succeed());
+
+    expect(callBSeek).not.toHaveBeenCalled();
+    expect(callASeek).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "rebuilt",
+      ({ rerender }) =>
+        rerender(
+          drawer({ ...CALL_A, url: "https://example.test/call-a-2.wav" }),
+        ),
+    ],
+    ["unmounted", ({ unmount }) => unmount()],
+  ])(
+    "stops polling and disconnects the resize observer when the player is %s",
+    (_, tearDown) => {
+      const cancelFrame = vi.fn();
+      const disconnect = vi.fn();
+      // Every frame gets id 0, which is a valid id.
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+      vi.stubGlobal("cancelAnimationFrame", cancelFrame);
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+
+          disconnect() {
+            disconnect();
+          }
+        },
+      );
+      const view = render(drawer(CALL_A));
+      act(() => latest().succeed());
+      expect(cancelFrame).not.toHaveBeenCalled();
+      expect(disconnect).not.toHaveBeenCalled();
+
+      tearDown(view);
+      expect(cancelFrame).toHaveBeenCalledWith(0);
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe("voiceAudioStore — player handoff", () => {
+  // Reads one scope's store the way a component does.
+  const openStore = () => {
+    const store = {};
+    const Reader = () => {
+      store.state = useVoiceAudioStore((s) => s);
+      return null;
+    };
+    render(
+      <VoiceAudioScope>
+        <Reader />
+      </VoiceAudioScope>,
+    );
+    return store;
+  };
+  const fakePlayer = () => ({ setTime: vi.fn() });
+
+  it("applies a queued seek once, to the player it stores", () => {
+    const store = openStore();
+    const first = fakePlayer();
+    const second = fakePlayer();
+
+    act(() => store.state.seekTo(7));
+    act(() => store.state.setInstance({ multitrack: first, wavesurfers: [] }));
+    expect(first.setTime).toHaveBeenCalledTimes(1);
+    expect(first.setTime).toHaveBeenCalledWith(7);
+    expect(store.state.pendingSeek).toBeNull();
+
+    act(() => store.state.clearInstance(first));
+    act(() => store.state.setInstance({ multitrack: second, wavesurfers: [] }));
+    expect(second.setTime).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stored player when an earlier one is released", () => {
+    const store = openStore();
+    const earlier = fakePlayer();
+    const current = fakePlayer();
+    act(() => store.state.setInstance({ multitrack: earlier, wavesurfers: [] }));
+    act(() => store.state.setInstance({ multitrack: current, wavesurfers: [] }));
+
+    act(() => store.state.clearInstance(earlier));
+    expect(store.state.multitrack).toBe(current);
+
+    act(() => store.state.clearInstance(current));
+    expect(store.state.multitrack).toBeNull();
   });
 });

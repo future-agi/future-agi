@@ -20,6 +20,12 @@ from simulate.serializers.harness_job import HarnessJobReadSerializer
 from simulate.serializers.harness_release import (
     HarnessAdaptationApprovedSerializer,
     HarnessAdaptationDesignSerializer,
+    HarnessCatalogueAddLinkRequestSerializer,
+    HarnessCatalogueAddLinkResponseSerializer,
+    HarnessCatalogueInterestRequestSerializer,
+    HarnessCatalogueInterestResponseSerializer,
+    HarnessCatalogueListResponseSerializer,
+    HarnessCatalogueQuerySerializer,
     HarnessDesignContinueRequestSerializer,
     HarnessDesignDocumentResponseSerializer,
     HarnessDesignRequestSerializer,
@@ -30,6 +36,11 @@ from simulate.serializers.harness_release import (
     HarnessReleaseFitRequestSerializer,
     HarnessReleaseFitResponseSerializer,
     HarnessReleaseListResponseSerializer,
+)
+from simulate.services.harness_catalogue import (
+    add_open_environment_link,
+    list_catalogue,
+    record_catalogue_interest,
 )
 from simulate.services.harness_fit import adaptation_design, release_fit
 from simulate.services.harness_provider import (
@@ -98,6 +109,96 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         return Response({"results": list_releases(organization)})
+
+    @validated_request(
+        query_serializer=HarnessCatalogueQuerySerializer,
+        responses={
+            200: HarnessCatalogueListResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"])
+    def catalogue(self, request):
+        """List the unified environment catalogue with 7 facets, search, and sort."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        params = request.validated_query_data
+        return Response(
+            list_catalogue(
+                organization,
+                request_workspace(request),
+                request.user,
+                q=params.get("q", ""),
+                agent_type=params.get("agent_type", ""),
+                task_type=params.get("task_type", ""),
+                category=params.get("category", ""),
+                support=params.get("support", ""),
+                split=params.get("split", ""),
+                source=params.get("source", ""),
+                release=params.get("release", ""),
+                sort=params.get("sort", "most_used"),
+            )
+        )
+
+    @viewer_denied("add an open environment")
+    @validated_request(
+        request_serializer=HarnessCatalogueAddLinkRequestSerializer,
+        responses={
+            200: HarnessCatalogueAddLinkResponseSerializer,
+            201: HarnessCatalogueAddLinkResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="catalogue/open-environments")
+    def open_environments(self, request):
+        """Add an OpenReward or GitHub environment link to this workspace's catalogue."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        try:
+            entry, created = add_open_environment_link(
+                organization,
+                request_workspace(request),
+                request.user,
+                request.validated_data["url"],
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(
+            {"entry": entry, "created": created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    @viewer_denied("request support for a catalogue environment")
+    @validated_request(
+        request_serializer=HarnessCatalogueInterestRequestSerializer,
+        responses={
+            200: HarnessCatalogueInterestResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="catalogue/interest")
+    def interest(self, request):
+        """Record demand for a catalogue environment."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        try:
+            result = record_catalogue_interest(
+                organization,
+                request_workspace(request),
+                request.user,
+                request.validated_data["entry_key"],
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(result, status=status.HTTP_200_OK)
 
     @viewer_denied("check how an agent fits an environment")
     @validated_request(

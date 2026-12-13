@@ -220,6 +220,39 @@ func TestSelectedPolicyRevokedMidflightStillCannotStore(t *testing.T) {
 	assertPolicyBypass(t, rc, exact, semantic)
 }
 
+// fixedSelection stands in for the guardrails' answer for every request.
+type fixedSelection bool
+
+func (s fixedSelection) SelectsKeyPolicies(*models.RequestContext) bool {
+	return bool(s)
+}
+
+// The org revision the guardrails serve a request can still select a key
+// the store no longer does, while its replacement builds. The request then
+// bypasses every cache layer, at lookup and at store, as a selected one.
+func TestServedRevisionSelectionBypassesTheCache(t *testing.T) {
+	p, exact, semantic := policySpyPlugin()
+	p.SetTenantStore(tenant.NewStore())
+	p.SetKeyPolicySelection(fixedSelection(true))
+	rc := keyRequest("key_a", "hello")
+	defer rc.Release()
+	exact.Backend.Set(BuildCacheKey(orgScope(rc), "default", rc.Request), makeResp("unscoped"), time.Minute)
+	p.ProcessRequest(context.Background(), rc)
+	assertPolicyBypass(t, rc, exact, semantic)
+	rc.Response = makeResp("provider")
+	p.ProcessResponse(context.Background(), rc)
+	assertPolicyBypass(t, rc, exact, semantic)
+
+	// Control: a request neither selects gets the unscoped entry.
+	p.SetKeyPolicySelection(fixedSelection(false))
+	next := keyRequest("key_b", "hello")
+	defer next.Release()
+	p.ProcessRequest(context.Background(), next)
+	if !next.Flags.CacheHit || next.Metadata["cache_status"] != "hit_exact" {
+		t.Fatalf("control: unselected request missed the unscoped entry: %v", next.Metadata)
+	}
+}
+
 func TestUnscopedRequestAssignedPolicyMidflightCannotStore(t *testing.T) {
 	p, exact, semantic := policySpyPlugin()
 	store := tenant.NewStore()

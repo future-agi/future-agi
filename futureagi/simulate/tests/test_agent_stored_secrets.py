@@ -1,9 +1,7 @@
-import io
 from unittest.mock import Mock, patch
 
 import jwt
 import pytest
-import urllib3
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from simulate.models import AgentDefinition, AgentVersion
@@ -14,6 +12,7 @@ from simulate.services.agent_definition import (
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from tfc.utils.ssrf_guard import SsrfResponse
 
 pytestmark = pytest.mark.django_db
 
@@ -119,32 +118,29 @@ def test_saving_the_masked_values_back_keeps_the_stored_ones(
     assert socket_agent.websocket_headers == {**HEADERS, "X-New": "new-value"}
 
 
-def _fake_livekit_post():
-    def answer(*args, **kwargs):
-        response = Mock(status_code=200)
-        response.raw = urllib3.HTTPResponse(
-            body=io.BytesIO(b"{}"), preload_content=False
-        )
-        return response
+def _fake_livekit_fetch() -> Mock:
+    """A LiveKit server behind the pinned fetch: every request answers 200 with
+    ``{}``, and the mock records each request's URL and headers."""
+
+    def answer(url: str, **kwargs: object) -> SsrfResponse:
+        return SsrfResponse(200, {}, b"{}", url)
 
     return Mock(side_effect=answer)
 
 
-def _first_request(livekit_post):
+def _first_request(livekit_fetch):
     """The URL and the API key of the first request sent to LiveKit."""
-    call = livekit_post.call_args_list[0]
+    call = livekit_fetch.call_args_list[0]
     token = call.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(token, options={"verify_signature": False})
     return call.args[0], claims["iss"]
 
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
-    post = _fake_livekit_post()
-    with (
-        patch("simulate.services.harness_credential_probes.requests.post", post),
-        # The .example hosts do not resolve; address checks are tested elsewhere.
-        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
-    ):
+    fetch = _fake_livekit_fetch()
+    # The view's own pinned fetch is the only way out; the .example hosts do
+    # not resolve, and address checks are tested elsewhere.
+    with patch("simulate.views.livekit_api.safe_fetch", fetch):
         response = _member_client(organization, workspace).post(
             VALIDATE,
             {
@@ -155,18 +151,18 @@ def _check_masked_credentials(organization, workspace, livekit_agent, url):
             },
             format="json",
         )
-    return response, post
+    return response, fetch
 
 
 def test_stored_livekit_credentials_go_only_to_the_stored_server(
     organization, workspace, livekit_agent
 ):
-    response, post = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, STORED_LIVEKIT_URL
     )
 
     assert response.status_code == 200, response.content
-    url, api_key = _first_request(post)
+    url, api_key = _first_request(fetch)
     stored_base = STORED_LIVEKIT_URL.replace("wss://", "https://")
     assert url.startswith(f"{stored_base}/twirp/")
     assert api_key == "APIstoredkey123"
@@ -175,13 +171,13 @@ def test_stored_livekit_credentials_go_only_to_the_stored_server(
 def test_a_check_against_a_new_server_needs_the_key_and_secret_again(
     organization, workspace, livekit_agent
 ):
-    response, post = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
     assert response.status_code == 400, response.content
     assert "API key and secret again" in str(response.data)
-    post.assert_not_called()
+    fetch.assert_not_called()
 
 
 def _edit(client, agent, **fields):
@@ -402,13 +398,13 @@ def test_another_organizations_agent_lends_no_credentials(
         organization=stranger_org
     )
 
-    _, post = _check_masked_credentials(
+    _, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
-    _url, api_key = _first_request(post)
+    _url, api_key = _first_request(fetch)
     assert api_key == MASKED_VALUE
-    token = post.call_args_list[0].kwargs["headers"]["Authorization"]
+    token = fetch.call_args_list[0].kwargs["headers"]["Authorization"]
     # The token is signed with the masked secret, not a stored one.
     jwt.decode(token.removeprefix("Bearer "), MASKED_VALUE, algorithms=["HS256"])
 
@@ -434,3 +430,104 @@ def test_a_new_version_on_a_new_server_needs_the_key_and_secret_again(
     assert AgentVersion.objects.filter(agent_definition=livekit_agent).count() == 1
     creds = livekit_agent.active_version.credentials
     assert creds.server_url == STORED_LIVEKIT_URL
+
+
+@pytest.mark.parametrize("alias", ["AWS_SHARED_CREDENTIALS_FILE", "LIVEKIT_API_KEY"])
+def test_non_google_credential_file_accepted_and_encrypted(
+    organization, workspace, settings, alias
+):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from simulate.models import HostedHarnessSecret
+    from simulate.services.harness_agent_versions import staged_credential_files
+
+    settings.HARNESS_PROVIDER = "hosted"
+    secret_content = b"private credential file\x00\xff"
+    response = _member_client(organization, workspace).post(
+        "/simulate/api/harness-jobs/secret-files/",
+        {
+            "environment_name": alias,
+            "file": SimpleUploadedFile("credentials", secret_content),
+        },
+        format="multipart",
+    )
+    assert response.status_code == 201
+    assert secret_content not in response.content
+    result = response.json()
+    assert result["environment_name"] == alias
+    row = HostedHarnessSecret.no_workspace_objects.get(name=result["secret_ref"]["key"])
+    assert "private credential file" not in row.encrypted_value
+    files = staged_credential_files(
+        organization, [result["secret_ref"]], workspace=workspace
+    )
+    assert len(files) == 1
+    assert files[0].alias == alias
+    assert files[0].content == secret_content
+
+    from simulate.services.harness_agent_versions import _resolve_refs
+
+    secret_set, provider_secrets = _resolve_refs(
+        organization, {alias: result["secret_ref"]}, (), workspace=workspace
+    )
+    assert alias in secret_set.files
+    assert alias not in provider_secrets
+
+
+def test_generic_credential_file_mounts_with_private_permissions():
+    from simulate.services.harness_agent_versions import (
+        CredentialFile,
+        CredentialSet,
+        _flat_values,
+    )
+    from simulate.services.hosted_harness_gateway import mount_credential_files
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    secret_content = b"private credential file\x00\xff"
+    secret_values = _flat_values(
+        CredentialSet(
+            files={
+                "CUSTOM_CREDENTIALS": CredentialFile(
+                    alias="CUSTOM_CREDENTIALS", content=secret_content
+                )
+            }
+        ),
+        {},
+    )
+    sandbox = _Daytona().sandbox
+    paths = mount_credential_files(sandbox, secret_values)
+    assert (
+        secret_values["CUSTOM_CREDENTIALS"]
+        == "/run/futureagi/credential-CUSTOM_CREDENTIALS"
+    )
+    assert sandbox.fs.uploads[secret_values["CUSTOM_CREDENTIALS"]] == secret_content
+    assert paths == [secret_values["CUSTOM_CREDENTIALS"]]
+    assert any(
+        "chmod 0600 " + paths[0] in command for command in sandbox.process.exec_calls
+    )
+
+
+from simulate.tests.test_hosted_harness_gateway import provided_bundle_launch  # noqa: E402,F401
+
+
+def test_gateway_launch_mounts_generic_file_in_private_secret_map(request, monkeypatch):
+    import json
+
+    from simulate.services.harness_credentials import encode_credential_file
+
+    secret_content = b"private mounted credential"
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda self, job: {
+            "CUSTOM_CREDENTIALS": encode_credential_file(
+                "CUSTOM_CREDENTIALS", secret_content
+            )
+        },
+    )
+    command, uploads = request.getfixturevalue("provided_bundle_launch")
+    secret_values = json.loads(uploads["/run/futureagi/secrets.json"])
+    assert (
+        secret_values["CUSTOM_CREDENTIALS"]
+        == "/run/futureagi/credential-CUSTOM_CREDENTIALS"
+    )
+    assert uploads[secret_values["CUSTOM_CREDENTIALS"]] == secret_content
+    assert secret_content.decode() not in command.command

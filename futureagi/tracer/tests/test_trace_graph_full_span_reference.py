@@ -8,7 +8,7 @@ in the separately frozen QA artifacts.
 # Reusable pytest fixtures are injected by name.
 # ruff: noqa: F811
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -122,7 +122,7 @@ def _fixture_reference(run, project_id, attribute_key, start, end):
         numerator, count = states[bucket]
         data.append(
             {
-                "timestamp": bucket.isoformat(),
+                "timestamp": bucket.replace(tzinfo=UTC).isoformat(),
                 "value": round(float(Fraction(numerator, count)), 9) if count else 0,
                 "primary_traffic": count,
             }
@@ -212,7 +212,7 @@ def test_independent_full_span_graph(trace_engine, change):
     assert [point for point in expected["data"] if point["primary_traffic"]] == (
         [
             {
-                "timestamp": "2026-03-16T00:00:00",
+                "timestamp": "2026-03-16T00:00:00+00:00",
                 "value": round(numerator / count, 9),
                 "primary_traffic": count,
             }

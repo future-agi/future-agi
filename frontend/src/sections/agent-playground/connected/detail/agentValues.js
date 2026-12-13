@@ -202,12 +202,17 @@ export const stillRejected = (rejected, draft, name) =>
 export function requiredCount(rows, draft) {
   const required = rows.filter((row) => row.required);
   const hasFile = Object.keys(filesOf(draft)).length > 0;
-  const set = required.filter((row) => {
+  const isSet = (row) => {
     if (draft.remove.includes(row.name)) return false;
     if (row.file && hasFile) return true;
     return row.stored || !!draft.set[row.name];
-  });
-  return { set: set.length, total: required.length };
+  };
+  const missing = required.filter((row) => !isSet(row)).map((row) => row.name);
+  return {
+    set: required.length - missing.length,
+    total: required.length,
+    missing,
+  };
 }
 
 export function pasteValues(draft, parsed, madeByEnvironment = []) {
