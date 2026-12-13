@@ -206,13 +206,19 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		return pipeline.ResultShortCircuit(resp)
 	}
 
-	// L2: Check semantic cache, which agent traffic and caller-chosen keys
-	// never use.
-	if p.semanticStore != nil && fp == "" && fuzzyAllowed(rc, controls) {
+	// L2: Check semantic cache, which agent traffic, caller-chosen keys, and
+	// orgs that have not opted into the semantic tier never use.
+	if p.semanticStore != nil && fp == "" && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
 		text := extractLastUserMessage(rc.Request)
 		if text != "" {
 			vec := cache.Vectorize(text, p.semanticStore.Dims())
-			if result := p.semanticStore.Search(scope, vec, rc.Metadata["cache_semantic_partition"]); result != nil {
+			var result *cache.SearchResult
+			if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
+				result = textAware.SearchWithText(scope, text, vec, rc.Metadata["cache_semantic_partition"])
+			} else {
+				result = p.semanticStore.Search(scope, vec, rc.Metadata["cache_semantic_partition"])
+			}
+			if result != nil && meetsOrgSemanticThreshold(rc, result.Similarity) {
 				resp := restoreCarriage(rc, cacheResponse(rc, result.Response))
 				rc.Response = resp
 				rc.Flags.CacheHit = true
@@ -289,9 +295,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	resp := withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute)
 	p.store.Set(key, resp, ttl)
 
-	// Also store in semantic cache (L2), except for agent traffic and
-	// caller-chosen keys.
-	if p.semanticStore != nil && currentFP == "" && rc.Request != nil && fuzzyAllowed(rc, controls) {
+	// Also store in semantic cache (L2), except for agent traffic,
+	// caller-chosen keys, and orgs that have not opted into the semantic tier.
+	if p.semanticStore != nil && currentFP == "" && rc.Request != nil && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
 		text := extractLastUserMessage(rc.Request)
 		if text != "" {
 			vec := cache.Vectorize(text, p.semanticStore.Dims())
@@ -301,7 +307,11 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if partition == "" {
 				partition = semanticPartition(orgScope(rc), namespaceWithKeyPolicies(cacheNamespace(rc), currentFP), rc.Request)
 			}
-			p.semanticStore.Set(orgScope(rc), key, vec, partition, resp, ttl)
+			if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
+				textAware.SetWithText(orgScope(rc), key, text, vec, partition, resp, ttl)
+			} else {
+				p.semanticStore.Set(orgScope(rc), key, vec, partition, resp, ttl)
+			}
 		}
 	}
 
@@ -623,4 +633,32 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	}
 
 	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func orgSemanticEnabled(rc *models.RequestContext) bool {
+	if rc == nil {
+		return true
+	}
+	if strings.EqualFold(rc.Metadata["cache_exact_only"], "true") {
+		return false
+	}
+	if v, ok := rc.Metadata["org_cache_semantic_enabled"]; ok {
+		return v == "true"
+	}
+	return true
+}
+
+func meetsOrgSemanticThreshold(rc *models.RequestContext, similarity float64) bool {
+	if rc == nil {
+		return true
+	}
+	raw := rc.Metadata["org_cache_semantic_threshold"]
+	if raw == "" {
+		return true
+	}
+	thresh, err := strconv.ParseFloat(raw, 64)
+	if err != nil || thresh <= 0 {
+		return true
+	}
+	return similarity >= thresh
 }

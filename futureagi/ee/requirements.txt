@@ -306,7 +306,7 @@ django-structlog==10.0.0
     # via core-backend
 django-timezone-field==7.2.1
     # via django-celery-beat
-djangorestframework==3.16.1
+djangorestframework==3.18.3
     # via
     #   core-backend
     #   django-socio-grpc

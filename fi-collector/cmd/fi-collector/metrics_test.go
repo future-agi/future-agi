@@ -243,7 +243,7 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		`fi_collector_pii_masked_values_total{reason="budget"}`, `fi_collector_pii_masked_values_total{reason="value_cap"}`,
 		`fi_collector_pii_masked_values_total{reason="other"}`,
 		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
-		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total"}; !slices.Equal(order, want) {
+		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total", "fi_collector_busy_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {

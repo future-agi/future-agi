@@ -191,6 +191,10 @@ jobs:
         with:
           go-version-file: fi-collector/go.mod
           cache-dependency-path: fi-collector/go.sum
+      - name: Run govulncheck (0 called vulnerabilities)
+        working-directory: fi-collector
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
       - name: Collector unit and race tests
         working-directory: fi-collector
         run: go test -race ./...

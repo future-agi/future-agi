@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"path"
 	"regexp"
 	"slices"
@@ -1892,6 +1893,7 @@ func loadDefaults() *Config {
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
 			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:           defaultMaxInFlight(),
 			DefaultRequestTimeout: 60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -3798,4 +3800,20 @@ func videoCredentialValid(s string) bool {
 // ValidMetadataEnforcement accepts the omitted legacy mode as Off.
 func ValidMetadataEnforcement(mode string) bool {
 	return mode == "" || mode == "off" || mode == "log_only" || mode == "reject"
+}
+
+// defaultMaxInFlight derives a host-aware gateway-wide admission limit so
+// overload sheds cleanly with 503 + Retry-After before Redis/auth collapse.
+// On a 32-vCPU host this defaults to 2,048 concurrent requests.
+func defaultMaxInFlight() int {
+	if v := os.Getenv("AGENTCC_MAX_IN_FLIGHT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	limit := runtime.GOMAXPROCS(0) * 64
+	if limit < 512 {
+		limit = 512
+	}
+	return limit
 }

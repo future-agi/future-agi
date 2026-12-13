@@ -54,7 +54,7 @@ server {
     # read time; callers still face the application's own deadline and any
     # external edge limit. Never replay this paid POST onto another upstream.
     location ~ "^/tracer/insights/runs/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ask/$" {
-        client_max_body_size 0;
+        client_max_body_size 10m;
 
         proxy_pass http://dev_backend;
         proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
@@ -75,7 +75,7 @@ server {
     # credits. Only this exact UUID route gets the 960s read window; never
     # replay this paid POST onto another upstream.
     location ~ "^/simulate/api/agent-fix-engine/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/v1/chat/completions$" {
-        client_max_body_size 0;
+        client_max_body_size 10m;
 
         proxy_pass http://dev_backend;
         proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
@@ -113,7 +113,7 @@ server {
     location / {
         # Preserve the backend's existing request-size behavior. The bounded
         # edge limit above applies only to OTLP/HTTP ingestion.
-        client_max_body_size 0;
+        client_max_body_size 10m;
 
         proxy_pass http://dev_backend;
         proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};

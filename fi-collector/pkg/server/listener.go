@@ -94,13 +94,18 @@ const (
 // closed. The guard keeps per-stream state for at most guardStreams streams,
 // forgetting the oldest (lowest id) first.
 const (
-	smallDataFrame   = 1 << 10
-	smallFrameCredit = 8
-	smallFrameEvery  = 16 << 10
-	guardStreams     = 4 * grpcMaxStreamsPerConn
+	smallDataFrame     = 1 << 10
+	smallFrameCredit   = 8
+	smallFrameEvery    = 16 << 10
+	guardStreams       = 4 * grpcMaxStreamsPerConn
+	maxConnSmallFrames = 1024 // per-connection small-DATA cap, never refunded on eviction
+	maxConnRSTFrames   = 256  // per-connection RST_STREAM cap (Rapid Reset guard)
 )
 
-var errSmallFrames = errors.New("otlp grpc: too many small DATA frames on a stream")
+var (
+	errSmallFrames = errors.New("otlp grpc: too many small DATA frames on a stream")
+	errRapidReset  = errors.New("otlp grpc: too many RST_STREAM frames on a connection")
+)
 
 // frameGuardConn reads the HTTP/2 frame headers a client sends, as grpc-go
 // reads them, and fails the read (which closes the connection) when a
@@ -114,8 +119,10 @@ type frameGuardConn struct {
 	payload int64 // bytes of the current frame's payload still to pass
 	// streams is the small-frame credit of each stream that sent DATA and
 	// has not ended.
-	streams map[uint32]int64
-	err     error
+	streams         map[uint32]int64
+	connSmallFrames int64
+	rstFrames       int64
+	err             error
 	closed  *atomic.Int64
 	conns   *sync.Map
 	once    sync.Once
@@ -195,7 +202,8 @@ func (c *frameGuardConn) frame() error {
 		credit += length / smallFrameEvery
 		if length < smallDataFrame || flags&http2FlagPadded != 0 {
 			credit--
-			if credit < 0 {
+			c.connSmallFrames++
+			if credit < 0 || c.connSmallFrames > maxConnSmallFrames {
 				return errSmallFrames
 			}
 		}
@@ -206,6 +214,10 @@ func (c *frameGuardConn) frame() error {
 		}
 	case http2FrameRST:
 		delete(c.streams, id)
+		c.rstFrames++
+		if c.rstFrames > maxConnRSTFrames {
+			return errRapidReset
+		}
 	}
 	return nil
 }

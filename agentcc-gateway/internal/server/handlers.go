@@ -872,6 +872,17 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	if cache.Backend != "" {
 		rc.Metadata["org_cache_backend"] = cache.Backend
 	}
+
+	// Semantic tier is a separate org opt-in (default off when only the org
+	// exact cache switch is on).
+	if cache.Semantic != nil && cache.Semantic.Enabled {
+		rc.Metadata["org_cache_semantic_enabled"] = "true"
+		if cache.Semantic.Threshold > 0 {
+			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
+		}
+	} else {
+		rc.Metadata["org_cache_semantic_enabled"] = "false"
+	}
 }
 
 // applyOrgRateLimitOverrides applies per-org rate limit config to the request context.

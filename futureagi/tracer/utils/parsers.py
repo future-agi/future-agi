@@ -6,7 +6,9 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
 from rest_framework.exceptions import ParseError
-from rest_framework.parsers import BaseParser, JSONParser
+from rest_framework.parsers import BaseParser
+
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 
 
 def deserialize_trace_payload(

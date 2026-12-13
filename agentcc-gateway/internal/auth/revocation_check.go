@@ -69,7 +69,10 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
 		}
-		if revoked || expired {
+		if expired {
+			return nil, nil, fmt.Errorf("%w: revocation check deadline exceeded", ErrAuthStoreUnavailable)
+		}
+		if revoked {
 			return nil, nil, nil
 		}
 	}
@@ -87,7 +90,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	defer ks.mu.RUnlock()
 	// Waiting for a local writer must not extend the authority's validity.
 	if !freshUntil.IsZero() && !time.Now().Before(freshUntil) {
-		return nil, nil, nil
+		return nil, nil, fmt.Errorf("%w: revocation check freshness window expired", ErrAuthStoreUnavailable)
 	}
 	// Re-check identity (ID + hash + active status), not pointer equality, so
 	// a concurrent periodic sync that replaces map entries does not reject an

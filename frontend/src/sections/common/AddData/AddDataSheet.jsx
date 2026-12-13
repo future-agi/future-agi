@@ -191,15 +191,12 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [traceIds, setTraceIds] = useState(
     kind0 === "traces" && !selectAll ? src0.trace_ids ?? [] : [],
   );
-  const [resolution, setResolution] = useState(selectAll ? "any" : "Fail");
+  const [resolution, setResolution] = useState(
+    src0.resolution ?? (src0.failures_only ? "Fail" : "any"),
+  );
   const [queueId, setQueueId] = useState(src0.queue_id ?? null);
   const [completedOnly, setCompletedOnly] = useState(true);
-  const [target, setTarget] = useState(() => {
-    const t = normaliseTarget(initial.target);
-    // The served route adds to an existing dataset only (a file upload
-    // still creates one).
-    return real && kind0 !== "file" && t?.new ? null : t;
-  });
+  const [target, setTarget] = useState(() => normaliseTarget(initial.target));
   const [shapeId, setShapeId] = useState(
     ["task", "conversation"].includes(initial.shape) ? initial.shape : null,
   );
@@ -960,9 +957,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       : `Add ${plural(addCount, "row")} to pending changes`;
 
   // ---------------------------------------------------------- render
-  // The served imports route fills existing datasets only; a file upload
-  // can still create one.
-  const realNoNew = real && sourceKind !== "file";
+  const realNoNew = false;
   const targetPicker = (
     <Stack spacing={1}>
       <TextField

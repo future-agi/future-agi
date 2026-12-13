@@ -119,6 +119,30 @@ type piiReporter interface {
 	PIIScrubMetrics() (server.PIIScrubStats, map[string]server.PIIScrubProjectStats)
 }
 
+type ingestAdmissionReporter interface {
+	Admission() server.IngestStats
+}
+
+func writeIngestAdmissionMetrics(w io.Writer, stats server.IngestStats) {
+	var busyTotal int64
+	for key, n := range stats.Rejected {
+		if strings.Contains(key, "/503") || strings.Contains(key, "busy") || strings.Contains(key, "unavailable") {
+			busyTotal += n
+		}
+	}
+	writeMetric(w, "fi_collector_busy_refusals_total", "counter",
+		"Ingest requests refused as busy (HTTP 503 / gRPC UNAVAILABLE) since the process started.",
+		strconv.FormatInt(busyTotal, 10))
+	if len(stats.Rejected) > 0 {
+		const name = "fi_collector_ingest_rejected_total"
+		_, _ = io.WriteString(w, "# HELP "+name+" Ingest requests rejected by protocol/reason/status since the process started.\n# TYPE "+name+" counter\n")
+		escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+		for _, key := range slices.Sorted(maps.Keys(stats.Rejected)) {
+			_, _ = io.WriteString(w, name+`{reason="`+escape.Replace(key)+`"} `+strconv.FormatInt(stats.Rejected[key], 10)+"\n")
+		}
+	}
+}
+
 func writePIIMetrics(w io.Writer, p server.PIIScrubStats) {
 	counter := func(name, help string, n int64) {
 		writeMetric(w, "fi_collector_pii_"+name+"_total", "counter", help, strconv.FormatInt(n, 10))
@@ -186,6 +210,11 @@ func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usage
 		}
 		writePIIMetrics(&body, totals)
 		writePIIProjectMetrics(&body, projects)
+		if ing, ok := pii.(ingestAdmissionReporter); ok && ing != nil {
+			writeIngestAdmissionMetrics(&body, ing.Admission())
+		} else {
+			writeIngestAdmissionMetrics(&body, server.IngestStats{})
+		}
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())

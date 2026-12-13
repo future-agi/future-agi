@@ -1,5 +1,4 @@
 import structlog
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -21,6 +20,7 @@ from sdk.utils.cicd_evaluations import (
     get_evaluation_runs_summaries,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
