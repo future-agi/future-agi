@@ -27,6 +27,7 @@ from minio.error import S3Error
 
 from simulate.models import (
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixRun,
     CallExecution,
     HarnessAgentVersionRuntime,
@@ -785,10 +786,11 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
             fix_run=fix_run, id=winner_id
         )
         base, final = graded_check_runs(fix_run, winner)
-        # A baseline an earlier winner claimed stays that winner's, in its read and its bill.
-        # It is queued and priced again only where a finished call lacks a verdict of a
-        # current eval: a grading that failed or never reached it, or an eval added since.
-        # The queue skips every sealed verdict, so that top-up grades only what is missing.
+        # A baseline an earlier winner claimed stays that winner's, in its read and in the
+        # bill of its own grading. It is queued and priced again only where a finished call
+        # lacks a verdict of a current eval: a grading that failed or never reached it, or
+        # an eval added since. The queue skips every sealed verdict, so that top-up grades
+        # only what is missing, and this fix pays for it (AgentFixEvalTopUp).
         claimed = [
             run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
         ]
@@ -800,7 +802,7 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         ]
         configs = _evals_within_budget(fix_run, configs, runs)
     else:
-        runs = []
+        runs, lacking = [], set()
     # Persist the exact count of queued evals (including 0) inside the report transaction so
     # committed_usd holds only what was actually queued — even if a run is still in CSAT
     # EVALUATING or another eval is added to the environment mid-grading.
@@ -821,7 +823,10 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
             # A fix's own check runs, regraded by a machine loop: never a
             # person's history, and this queue never replaces an answer.
             counts = queue_evals_for_finished_calls(
-                execution, configs, keep_replaced=False
+                execution,
+                configs,
+                keep_replaced=False,
+                bill_to=fix_run.id if run.id in lacking else None,
             )
         except ValueError:
             # A cancelled run is never graded; its evals read as not finished.
@@ -832,6 +837,10 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
                 exc_info=True,
             )
             continue
+        if run.id in lacking and any(one["queued"] for one in counts.values()):
+            AgentFixEvalTopUp.no_workspace_objects.get_or_create(
+                fix_run=fix_run, run=run
+            )
         # A run with nothing queued, and none graded before, is left for the next
         # winner. The dispatch runs once the report commits, so the claim comes after it.
         if any(one["queued"] or one["skipped_existing"] for one in counts.values()):
