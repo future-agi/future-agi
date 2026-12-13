@@ -92,8 +92,7 @@ _local_lock = threading.Lock()
 # job_id -> (org_id, expires_at)
 _local_leases: dict[str, tuple[str, float]] = {}
 _redis_lock = threading.Lock()
-_redis_client: Any | None = None
-_redis_retry_after: float = 0.0
+_redis_state: dict[str, Any] = {"client": None, "retry_after": 0.0}
 
 
 def global_slot_limit() -> int:
@@ -133,12 +132,11 @@ def _normalize_org(org_id: str | None) -> str:
 
 
 def _get_redis_client() -> Any | None:
-    global _redis_client, _redis_retry_after
     now = time.monotonic()
     with _redis_lock:
-        if _redis_client is not None:
-            return _redis_client
-        if now < _redis_retry_after:
+        if _redis_state["client"] is not None:
+            return _redis_state["client"]
+        if now < float(_redis_state["retry_after"]):
             return None
         try:
             import redis
@@ -163,24 +161,25 @@ def _get_redis_client() -> Any | None:
                     socket_timeout=1,
                 )
             client.ping()
-            _redis_client = client
-            return _redis_client
+            _redis_state["client"] = client
+            return client
         except Exception:  # noqa: BLE001 - fall back to in-process ledger when Redis is absent
-            _redis_retry_after = now + 5.0
+            _redis_state["retry_after"] = now + 5.0
             return None
 
 
 def _reset_redis_client() -> None:
-    global _redis_client, _redis_retry_after
     with _redis_lock:
-        client = _redis_client
-        _redis_client = None
-        _redis_retry_after = time.monotonic() + 5.0
+        client = _redis_state["client"]
+        _redis_state["client"] = None
+        _redis_state["retry_after"] = time.monotonic() + 5.0
     if client is not None:
         try:
             client.close()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug(
+                "hosted_runner_slots: failed to close Redis client", exc_info=True
+            )
 
 
 def _prune_local(now: float) -> None:

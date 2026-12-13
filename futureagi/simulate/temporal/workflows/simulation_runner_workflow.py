@@ -236,7 +236,9 @@ class SimulationRunnerWorkflow:
                         task_queue=QUEUE_RUNNER,
                     )
                 except Exception:  # noqa: BLE001
-                    pass
+                    workflow.logger.warning(
+                        "Failed to release hosted runner slot", exc_info=True
+                    )
                 admitted_job_id = None
             await workflow.execute_activity(
                 "finalize_hosted_execution",
@@ -263,7 +265,9 @@ class SimulationRunnerWorkflow:
                         task_queue=QUEUE_RUNNER,
                     )
                 except Exception:  # noqa: BLE001
-                    pass
+                    workflow.logger.warning(
+                        "Failed to release hosted runner slot", exc_info=True
+                    )
                 admitted_job_id = None
             # Cancelling a running activity is surfaced by Temporal as an
             # ActivityError whose cause is CancelledError, not always as a
