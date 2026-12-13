@@ -58788,7 +58788,8 @@
                             "skill.agent",
                             "skill.service",
                             "skill.requested_label",
-                            "skill.context_id"
+                            "skill.context_id",
+                            "skill.file"
                         ]
                     },
                     {
@@ -62813,7 +62814,8 @@
                             "skill",
                             "version",
                             "agent",
-                            "context"
+                            "context",
+                            "file"
                         ],
                         "default": "version"
                     },
@@ -142519,6 +142521,8 @@
                         "FEATURE_NOT_IN_GRACE",
                         "EE_CODE_UNAVAILABLE",
                         "RESOLVER_UNAVAILABLE",
+                        "PRODUCT_NOT_ADMITTED",
+                        "PRODUCT_PAUSED",
                         "QUOTA_EXCEEDED",
                         "SERVICE_UNAVAILABLE",
                         "NETWORK_REQUIRED",
@@ -292443,6 +292447,7 @@
                 "agent",
                 "agent_key",
                 "evidence",
+                "root_file",
                 "digest_status",
                 "loads",
                 "span_ids"
@@ -292493,6 +292498,10 @@
                 "evidence": {
                     "title": "Evidence",
                     "type": "string"
+                },
+                "root_file": {
+                    "title": "Root file",
+                    "type": "boolean"
                 },
                 "digest_status": {
                     "title": "Digest status",
