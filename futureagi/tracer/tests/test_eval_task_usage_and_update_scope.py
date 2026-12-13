@@ -489,3 +489,86 @@ def test_update_eval_task_does_not_preserve_soft_deleted_eval_or_project(
         )
     )
     assert stored_ids == {visible_b.id, other_ws_config.id}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+def test_update_sampling_task_drops_cross_project_link_so_next_edit_succeeds(
+    auth_client, organization, workspace, project, user, monkeypatch
+):
+    """A sampling task keeps only its own project's evaluators after an edit
+    that sends evaluators, so a later edit without evaluators still passes the
+    serializer's same-project check."""
+    monkeypatch.setattr(
+        "tracer.views.eval_task.start_eval_task_workflow_sync",
+        lambda task, **_kw: f"eval-task-{task.id}",
+    )
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    template = _make_template(
+        organization=organization,
+        workspace=workspace,
+        name="Sampling Link Template",
+    )
+    visible = _make_config(project=project, template=template, name="Sampling Eval")
+    sibling = Project.no_workspace_objects.create(
+        name="Sampling Sibling Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    sibling_config = _make_config(
+        project=sibling, template=template, name="Sampling Sibling Eval"
+    )
+    now = timezone.now()
+    task = EvalTask.objects.create(
+        project=project,
+        name="Sampling Link Task",
+        filters={},
+        sampling_rate=100.0,
+        run_type=RunType.HISTORICAL,
+        status=EvalTaskStatus.COMPLETED,
+        row_type=RowType.SPANS,
+        sampling_policy={
+            "version": 1,
+            "sampling_unit": "session",
+            "mode": "closed",
+            "window": {
+                "start": (now - timedelta(days=1)).isoformat(),
+                "end": (now - timedelta(seconds=1)).isoformat(),
+            },
+            "default": {"target_n": 1},
+        },
+    )
+    # Legacy data: a same-organization link to another project.
+    task.evals.add(visible, sibling_config)
+
+    with_evals = auth_client.patch(
+        UPDATE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "name": "Sampling Link Task Renamed",
+            "evals": [str(visible.id)],
+            "edit_type": "edit_rerun",
+        },
+        format="json",
+    )
+    assert with_evals.status_code == status.HTTP_200_OK, with_evals.content
+    assert set(task.evals.values_list("id", flat=True)) == {visible.id}
+
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.COMPLETED)
+    without_evals = auth_client.patch(
+        UPDATE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "name": "Sampling Link Task Renamed Again",
+            "edit_type": "edit_rerun",
+        },
+        format="json",
+    )
+    assert without_evals.status_code == status.HTTP_200_OK, without_evals.content
+    task.refresh_from_db()
+    assert task.name == "Sampling Link Task Renamed Again"
+    assert set(task.evals.values_list("id", flat=True)) == {visible.id}

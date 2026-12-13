@@ -3302,6 +3302,18 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
                 if requested_evals is not None:
+                    if preserved_hidden_evals and eval_task.sampling_policy:
+                        # A sampling task may link only its own project's
+                        # evaluators; keeping a legacy cross-project link
+                        # would fail the serializer check on the next edit.
+                        preserved_hidden_evals = set(
+                            CustomEvalConfig.objects.using("default")
+                            .filter(
+                                id__in=preserved_hidden_evals,
+                                project_id=eval_task.project_id,
+                            )
+                            .values_list("id", flat=True)
+                        )
                     if preserved_hidden_evals:
                         eval_task.evals.add(*preserved_hidden_evals)
                     kept_eval_ids = new_evals | preserved_hidden_evals
