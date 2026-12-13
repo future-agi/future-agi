@@ -1684,11 +1684,14 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		if primaryErr == nil {
 			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
-		// falls back at resolution time; local availability/permission denials
-		// (unavailableModelError, SSRF/config blocks) must reject the request.
+		// A 5xx org-provider setup failure (e.g. unresolvable base_url) or an
+		// explicit OpenRouter-style models[]/fallbacks[] fallback error (e.g.
+		// 404 model_not_found) falls back at resolution time; other local
+		// availability/permission denials (SSRF/config blocks) reject.
 		var orgAPIErr *models.APIError
-		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
+		allowOrgFallback := (orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError)) ||
+			requestFallbackErr(rc, orgCfg, primaryErr)
+		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
 			// The request was routed to the org's own provider, which could not
 			// be built, so it is billed on the org's own key: its fallback plan

@@ -335,4 +335,48 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 			t.Fatalf("scoped key bypassed AllowedModels via models[] and received 200")
 		}
 	})
+
+	t.Run("models[] falls through on 404 model_not_found and provider 404 no endpoints", func(t *testing.T) {
+		notFoundProv := &scriptedChatProvider{
+			id:      "prov-404-model",
+			failErr: models.ErrNotFound("model_not_found", "model not found"),
+		}
+		noEndpointsProv := &scriptedChatProvider{
+			id:      "prov-404-no-endpoints",
+			failErr: models.ErrNotFound("provider_error", "No endpoints found for requested model"),
+		}
+		reg.RegisterProvider(notFoundProv.ID(), notFoundProv, []string{"no-such/upstream-model"})
+		reg.RegisterProvider(noEndpointsProv.ID(), noEndpointsProv, []string{"no-endpoints/model"})
+
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{
+				name: "unresolved missing model",
+				body: `{"models":["no-such/model","openai/gpt-4o-mini"],"messages":[{"role":"user","content":"hi"}]}`,
+			},
+			{
+				name: "upstream 404 model_not_found",
+				body: `{"model":"no-such/upstream-model","models":["no-such/upstream-model","openai/gpt-4o-mini"],"messages":[{"role":"user","content":"hi"}]}`,
+			},
+			{
+				name: "upstream 404 no endpoints",
+				body: `{"model":"no-endpoints/model","models":["no-endpoints/model","openai/gpt-4o-mini"],"messages":[{"role":"user","content":"hi"}]}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(tc.body))
+				req.Header.Set("Authorization", "Bearer "+rawKey)
+				rec := httptest.NewRecorder()
+				h.ChatCompletion(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: status = %d, want 200; body=%s", tc.name, rec.Code, rec.Body.String())
+				}
+				if rec.Header().Get("x-agentcc-model-used") != "openai/gpt-4o-mini" {
+					t.Errorf("%s: model-used = %q, want openai/gpt-4o-mini", tc.name, rec.Header().Get("x-agentcc-model-used"))
+				}
+			})
+		}
+	})
 }
