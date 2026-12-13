@@ -3,11 +3,15 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +21,7 @@ import (
 	agentcca2a "github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -445,6 +450,280 @@ func createTestServer(t *testing.T, mockURL string) *Server {
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
 	srv.ready.Store(true) // Mark ready for tests (normally set by Start).
 	return srv
+}
+
+func testAdminBearerCheck(token string) adminBearerCheck {
+	s := &Server{cfg: &config.Config{Admin: config.AdminConfig{Token: token}}}
+	return s.matchAdminBearer
+}
+
+func TestAdminBearerComparesBothCandidates(t *testing.T) {
+	for _, tc := range []struct {
+		name, current, previous, header string
+		allowed                         bool
+	}{
+		{"current match", "new", "old", "Bearer new", true},
+		{"previous match", "new", "old", "Bearer old", true},
+		{"no match", "new", "old", "Bearer other", false},
+		{"empty configuration", "", "", "Bearer ", false},
+		{"empty previous slot never matches", "new", "", "Bearer ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var candidates []string
+			compare := func(bearer, candidate []byte) int {
+				if string(bearer) != tc.header {
+					t.Error("comparison must use the request header")
+				}
+				candidates = append(candidates, string(candidate))
+				return subtle.ConstantTimeCompare(bearer, candidate)
+			}
+			admin := config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			configured, allowed := compareAdminBearer(tc.header, admin, compare)
+			if configured != (tc.current != "") || allowed != tc.allowed {
+				t.Error("unexpected authorization decision")
+			}
+			if !slices.Equal(candidates, []string{"Bearer " + tc.current, "Bearer " + tc.previous}) {
+				t.Error("expected one comparison with each configured slot")
+			}
+		})
+	}
+}
+
+// sourceFuncBody returns the text of the named function in a package source
+// file, from its declaration to the next top-level declaration.
+func sourceFuncBody(t *testing.T, file, decl string) string {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("reading %s: %v", file, err)
+	}
+	src := string(raw)
+	start := strings.Index(src, decl)
+	if start < 0 {
+		t.Fatalf("%s: declaration %q not found", file, decl)
+	}
+	body := src[start+len(decl):]
+	if end := strings.Index(body, "\nfunc "); end >= 0 {
+		body = body[:end]
+	}
+	return body
+}
+
+func TestAdminConfigReadsUseLockedGetter(t *testing.T) {
+	for _, tc := range []struct{ file, decl string }{
+		{"server.go", "func (s *Server) configHandler("},
+		{"server.go", "func (s *Server) matchAdminBearer("},
+		{"admin_video.go", "func (s *Server) emitVideoAudit("},
+	} {
+		body := sourceFuncBody(t, tc.file, tc.decl)
+		if strings.Contains(body, "s.cfg") {
+			t.Errorf("%s reads s.cfg directly; use currentConfig()", tc.decl)
+		}
+		if !strings.Contains(body, "s.currentConfig()") {
+			t.Errorf("%s must read the config through currentConfig()", tc.decl)
+		}
+	}
+}
+
+func TestAdminRoutesDuringTokenRotation(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	cfg := routingFixtureConfig()
+	cfg.Cluster.Enabled = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		APIFormat: "openai",
+		BaseURL:   mock.URL,
+		Rotation:  config.RotationConfig{Enabled: true},
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	s := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
+	defer s.Shutdown(context.Background())
+
+	for _, tc := range []struct {
+		name, current, previous, header string
+		allowed                         bool
+	}{
+		{"current during overlap", "new", "old", "Bearer new", true},
+		{"previous during overlap", "new", "old", "Bearer old", true},
+		{"wrong bearer", "new", "old", "Bearer other", false},
+		{"no bearer prefix", "new", "old", "old", false},
+		{"current after rotation", "new", "", "Bearer new", true},
+		{"previous after rotation", "new", "", "Bearer old", false},
+		{"empty bearer", "new", "", "Bearer ", false},
+		{"missing header", "new", "", "", false},
+		{"only previous configured", "", "old", "Bearer old", false},
+		{"empty current and bearer", "", "old", "Bearer ", false},
+		{"no tokens or header", "", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := *cfg
+			next.Admin = config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			if err := s.applyReload(s.cfg, &next); err != nil {
+				t.Fatalf("applying token configuration: %v", err)
+			}
+			for _, route := range []struct {
+				path    string
+				noToken int
+			}{
+				{"/-/config", http.StatusUnauthorized},
+				{"/-/metrics", http.StatusUnauthorized},
+				{"/-/keys", http.StatusForbidden},
+				{"/-/orgs/configs", http.StatusForbidden},
+				{"/-/admin/providers/openai/rotation", http.StatusForbidden},
+				{"/-/cluster/nodes", http.StatusForbidden},
+			} {
+				req := httptest.NewRequest(http.MethodGet, route.path, nil)
+				if tc.header != "" {
+					req.Header.Set("Authorization", tc.header)
+				}
+				w := httptest.NewRecorder()
+				s.httpServer.Handler.ServeHTTP(w, req)
+				want := http.StatusUnauthorized
+				if tc.allowed {
+					want = http.StatusOK
+				} else if tc.current == "" {
+					want = route.noToken
+				}
+				if w.Code != want {
+					t.Errorf("%s status = %d, want %d", route.path, w.Code, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAdminRouteHonorsRetirementAcrossOverlappingReloads(t *testing.T) {
+	for _, key := range []string{"AGENTCC_ADMIN_TOKEN", "AGENTCC_ADMIN_TOKEN_PREVIOUS"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "gateway.yaml")
+	const currentOnly = "auth:\n  enabled: false\nadmin:\n  token: current\n"
+	if err := os.WriteFile(path, []byte(currentOnly+"  previous_token: retiring\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	defer s.Shutdown(context.Background())
+	request := func(method, route, token string) *http.Request {
+		r := httptest.NewRequest(method, route, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		return r
+	}
+	serve := func(r *http.Request) int {
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	checkKeys := func(token string, want int) {
+		t.Helper()
+		if got := serve(request(http.MethodGet, "/-/keys", token)); got != want {
+			t.Fatalf("keys status = %d, want %d", got, want)
+		}
+	}
+	checkKeys("retiring", http.StatusOK)
+
+	older := httptest.NewRecorder()
+	s.reloadConfig(older, request(http.MethodPost, "/-/reload", "current"), func(path string) (*config.Config, error) {
+		overlap, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(path, []byte(currentOnly), 0o600); err != nil {
+			return nil, err
+		}
+		// Finish retirement while the older reload still holds its file snapshot.
+		retired := make(chan int, 1)
+		go func() { retired <- serve(request(http.MethodPost, "/-/reload", "current")) }()
+		select {
+		case got := <-retired:
+			if got != http.StatusOK {
+				t.Fatalf("retirement status = %d, want 200", got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for retirement")
+		}
+		checkKeys("retiring", http.StatusUnauthorized)
+		return overlap, nil
+	})
+	if older.Code != http.StatusConflict {
+		t.Errorf("superseded reload status = %d, want 409", older.Code)
+	}
+	checkKeys("retiring", http.StatusUnauthorized)
+	checkKeys("current", http.StatusOK)
+}
+
+func TestReloadRequiresRestartWhenSyncTokenChanges(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "")
+	if err := os.Unsetenv("AGENTCC_ADMIN_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
+	t.Setenv("AGENTCC_CONTROL_PLANE_URL", "http://backend.example.test")
+
+	for _, tc := range []struct {
+		name, syncToken string
+		wantStatus      int
+	}{
+		{"inherited token", "", http.StatusBadRequest},
+		{"separate token", "sync-test-token", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", tc.syncToken)
+			path := filepath.Join(t.TempDir(), "gateway.yaml")
+			if err := os.WriteFile(path, []byte("admin:\n  token: first-test-token\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			defer s.Shutdown(context.Background())
+
+			const next = "admin:\n  token: next-test-token\nrouting:\n  model_timeouts:\n    test-model: 3s\n"
+			if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/-/reload", nil)
+			req.Header.Set("Authorization", "Bearer first-test-token")
+			w := httptest.NewRecorder()
+			s.reloadHandler(w, req)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("reload status = %d, want %d", w.Code, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusBadRequest && !strings.Contains(w.Body.String(), "restart") {
+				t.Error("reload response must tell the operator to restart")
+			}
+			wantApplied := tc.wantStatus == http.StatusOK
+			_, acceptsFirst := s.matchAdminBearer("Bearer first-test-token")
+			_, acceptsNext := s.matchAdminBearer("Bearer next-test-token")
+			if acceptsFirst != !wantApplied || acceptsNext != wantApplied {
+				t.Error("only a successful reload may replace the inbound token")
+			}
+			timeouts := s.handlers.modelTimeouts.Load()
+			hasNewTimeout := timeouts != nil && (*timeouts)["test-model"] == 3*time.Second
+			if hasNewTimeout != wantApplied {
+				t.Error("only a successful reload may apply the new model timeout")
+			}
+		})
+	}
 }
 
 func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
@@ -2238,6 +2517,125 @@ func TestCreateResponse_AllowsOrgScopedModel(t *testing.T) {
 	}
 }
 
+func TestResponsesUpstreamErrorMapping(t *testing.T) {
+	const marker = responsesDiagnosticMarker
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		stream      bool
+		wantStatus  int
+		wantType    string
+		wantCode    string
+		wantMessage string
+	}{
+		{"HTTP rejection", 503, `{"error":{"type":"rate_limit_error","message":"` + marker + `"}}`, false,
+			503, models.ErrTypeUpstream, "provider_503", "The provider could not complete the request."},
+		{"failed response", 200, `{"id":"resp_failure","status":"failed","error":{"code":"rate_limit_exceeded","message":"` + marker + `"}}`, false,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"failed without detail", 200, `{"id":"resp_failure","status":"failed","message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"error envelope", 200, `{"id":"resp_failure","error":{"code":403,"message":"` + marker + `"}}`, false,
+			403, models.ErrTypePermission, "provider_403", "The provider refused permission for this request."},
+		{"repeated error field", 200, `{"id":"resp_failure","object":"response","error":{"message":"` + marker + `"},"error":null}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"repeated object tag", 200, `{"id":"resp_failure","object":"` + marker + `","object":"response"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"repeated output array", 200, `{"id":"resp_failure","output":"` + marker + `","output":[]}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"conflicting error classes", 200, `{"type":"permission_error","code":"rate_limit_exceeded","message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"flat rate limit", 200, responsesRateLimitDiagnostic, false,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"stream JSON flat rate limit", 200, responsesRateLimitDiagnostic, true,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"failed envelope", 200, responsesFailedEnvelope, false,
+			403, models.ErrTypePermission, "provider_403", "The provider refused permission for this request."},
+		{"stream JSON failed envelope", 200, responsesFailedEnvelope, true,
+			403, models.ErrTypePermission, "provider_403", "The provider refused permission for this request."},
+		{"error object with output", 200, responsesTaggedDiagnostic, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"non-response object with output", 200, `{"object":"other","output":[],"message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"diagnostic with a response object tag", 200, `{"id":"resp_failure","object":"response","code":429,"message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"diagnostic with a response output array", 200, `{"id":"resp_failure","output":[],"code":429,"message":"` + marker + `"}`, false,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"stream startup", 401, marker, true,
+			401, models.ErrTypeAuthentication, "provider_401", "The provider did not accept the credentials configured for it."},
+		{"stream JSON error", 200, "\r\n " + `{"error":{"code":"rate_limit_exceeded","message":"` + marker + `"}}`, true,
+			429, models.ErrTypeRateLimit, "provider_429", "The provider is rate limiting requests. Retry after a short wait."},
+		{"stream JSON without failure fields", 200, `{"code":429,"message":"` + marker + `"}`, true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"stream text", 200, marker, true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"standalone diagnostic field", 200, "provider: " + marker + "\r\n\r\n", true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+		{"stream oversized JSON", 200, `{"error":{"code":429,"message":"` + marker + `"}}` + strings.Repeat(" ", maxResponsesStartupBody), true,
+			502, models.ErrTypeUpstream, "provider_502", "The provider could not complete the request."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/responses" {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				if json.Valid([]byte(tc.body)) {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(mock.Close)
+			capture := &capturePlugin{}
+			srv := createAuthRequiredTestServerWithPlugins(t, mock.URL, capture)
+			shutdownOnCleanup(t, srv)
+			body := fmt.Sprintf(`{"model":"gpt-4o","input":"hi","stream":%t}`, tc.stream)
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer sk-test-key-001")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			var got models.ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decoding error: %v", err)
+			}
+			if w.Code != tc.wantStatus || got.Error.Type != tc.wantType || got.Error.Code != tc.wantCode || got.Error.Message != tc.wantMessage {
+				t.Errorf("got %d %+v, want %d %s %s %q", w.Code, got.Error, tc.wantStatus, tc.wantType, tc.wantCode, tc.wantMessage)
+			}
+			if got := w.Header().Get("x-agentcc-upstream-status"); got != fmt.Sprint(tc.status) {
+				t.Errorf("upstream status = %q, want %d", got, tc.status)
+			}
+			if strings.Contains(w.Body.String(), marker) {
+				t.Error("client body contains the provider diagnostic")
+			}
+			if capture.runs.Load() != 1 || int(capture.status.Load()) != tc.wantStatus {
+				t.Errorf("post-plugins ran %d times with status %d, want once with %d", capture.runs.Load(), capture.status.Load(), tc.wantStatus)
+			}
+			if tc.body == responsesFailedEnvelope {
+				if usage := capture.usage.Load(); usage == nil || usage.PromptTokens != 11 || usage.CompletionTokens != 7 || usage.TotalTokens != 18 {
+					t.Errorf("recorded usage = %+v, want 11 input, 7 output and 18 total tokens", usage)
+				}
+			}
+			if srv.handlers.responsesStore.Get("resp_failure", "") != nil {
+				t.Error("found a failed response in the response store")
+			}
+		})
+	}
+}
+
+func TestResponsesOutputItemFieldsStayOpaque(t *testing.T) {
+	const output = `[{"object":"one","object":"two","output":null,"output":[]}]`
+	var payload responsesPayload
+	if err := json.Unmarshal([]byte(`{"output":`+output+`}`), &payload); err != nil {
+		t.Fatalf("decoding response with provider output: %v", err)
+	}
+	if string(payload.Output.value) != output {
+		t.Errorf("output = %s, want %s", payload.Output.value, output)
+	}
+}
+
 func TestCreateResponse_PreservesResolvedModelWhenProviderOmitsModel(t *testing.T) {
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" || r.Method != http.MethodPost {
@@ -2286,6 +2684,53 @@ func TestCreateResponse_PreservesResolvedModelWhenProviderOmitsModel(t *testing.
 	}
 	if got := w.Header().Get("x-agentcc-model-used"); got != "gpt-4o" {
 		t.Fatalf("x-agentcc-model-used = %q, want gpt-4o", got)
+	}
+}
+
+func TestCreateResponse_NonStreamObjectTag(t *testing.T) {
+	const marker = "synthetic provider text"
+	output := `"output":[{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"` + marker + `"}]}]`
+	rejected := models.UpstreamRejection(http.StatusOK)
+	for _, tc := range []struct {
+		name     string
+		upstream string
+		accepted bool
+	}{
+		{"tag absent with output array", `{"id":"resp_1","status":"completed",` + output + `}`, true},
+		{"response tag with output array", `{"id":"resp_1","object":"response","status":"completed",` + output + `}`, true},
+		{"different tag with output array", `{"id":"resp_1","object":"chat.completion","status":"completed",` + output + `}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, tc.upstream)
+			}))
+			defer mock.Close()
+
+			srv := createAuthRequiredTestServer(t, mock.URL)
+			req := httptest.NewRequest("POST", "/v1/responses", bytes.NewBufferString(`{"model":"gpt-4o","input":"hi"}`))
+			req.Header.Set("Authorization", "Bearer sk-test-key-001")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if tc.accepted {
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), marker) {
+					t.Fatalf("want the provider result relayed with 200, got %d %q", w.Code, w.Body.String())
+				}
+				return
+			}
+			var got models.ErrorResponse
+			if w.Code != rejected.Status || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+				t.Fatalf("want HTTP %d with a JSON error, got %d %q", rejected.Status, w.Code, w.Body.String())
+			}
+			if got.Error.Code != rejected.Code || got.Error.Message != rejected.Message {
+				t.Errorf("error = %s %q, want %s %q", got.Error.Code, got.Error.Message, rejected.Code, rejected.Message)
+			}
+			if strings.Contains(w.Body.String(), marker) {
+				t.Errorf("client body carries provider text: %q", w.Body.String())
+			}
+		})
 	}
 }
 

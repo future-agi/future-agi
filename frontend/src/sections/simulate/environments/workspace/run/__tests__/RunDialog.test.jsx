@@ -1089,7 +1089,7 @@ describe("RunDialog", () => {
     state.plans["{}"] = { calls: 220, max_executions: 200, trials: 20 };
     renderDialog({ scenarioIds: undefined, trials: 20 });
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
-      "Up to 200 runs at once: 11 × 20 is 220",
+      "A run allows up to 200 calls; 11 × 20 is 220. Select fewer scenarios or lower the repeats.",
     );
     expect(runButton()).toBeDisabled();
   });
@@ -1099,7 +1099,7 @@ describe("RunDialog", () => {
     state.members.s3 = members(...keys);
     renderDialog({ scenarioIds: keys, trials: 20 });
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
-      "Up to 1000 runs at once: 51 × 20 is 1020",
+      "A run allows up to 1,000 calls; 51 × 20 is 1,020. Select fewer scenarios or lower the repeats.",
     );
     expect(runButton()).toBeDisabled();
   });
@@ -1145,7 +1145,7 @@ describe("RunDialog", () => {
     state.members.s3 = members(...keys);
     renderDialog({ scenarioIds: keys, trials: 20 });
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
-      "Up to 100 runs at once: 6 × 20 is 120",
+      "A run allows up to 100 calls; 6 × 20 is 120. Select fewer scenarios or lower the repeats.",
     );
   });
 

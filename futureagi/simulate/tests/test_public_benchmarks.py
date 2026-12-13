@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.conf import settings as django_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -894,6 +895,12 @@ class TestE2BThinControlPlaneBenchmarkFlow:
             idempotency_key=f"bench-run-{uuid.uuid4()}",
         )
         assert run_job.environment_id == env_job.id
+        # A locked benchmark run asks for parallel worlds; admission still clamps them.
+        assert env_job.payload["runtime"]["parallelism"] == 1
+        assert (
+            run_job.payload["runtime"]["parallelism"]
+            == django_settings.HARNESS_MAX_WORLD_SLOTS
+        )
 
         # Repeats override on locked release refused (400)
         with pytest.raises(HostedHarnessError) as exc_info:

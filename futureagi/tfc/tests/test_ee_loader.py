@@ -12,6 +12,16 @@ def test_the_cloud_regions_are_cloud(deployment):
     assert ee_loader.is_cloud_env(deployment)
 
 
+@pytest.mark.parametrize("deployment", ["US", "EU", "us", " eu\n"])
+def test_only_prod_cloud_regions_are_prod_cloud(deployment):
+    assert ee_loader.is_prod_cloud_env(deployment)
+
+
+@pytest.mark.parametrize("deployment", ["DEV", "dev", "", "false", "self-hosted"])
+def test_dev_and_self_hosted_are_not_prod_cloud(deployment):
+    assert not ee_loader.is_prod_cloud_env(deployment)
+
+
 @pytest.mark.parametrize("deployment", ["", " ", "false", "0", "self-hosted", "USA"])
 def test_any_other_value_is_self_hosted(deployment):
     assert not ee_loader.is_cloud_env(deployment)

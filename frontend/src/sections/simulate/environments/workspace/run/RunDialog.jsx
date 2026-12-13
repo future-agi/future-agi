@@ -87,6 +87,7 @@ export default function RunDialog({
   onTrialsChange,
   onScenarioIdsChange,
   evaluations,
+  suggestedEvaluations,
   onViewWorkers,
   initialPicks,
   initialSeed = null,
@@ -803,6 +804,7 @@ export default function RunDialog({
           <PlanFactRows
             env={env}
             evaluations={evaluations}
+            suggestedEvaluations={suggestedEvaluations}
             onViewWorkers={onViewWorkers}
             seed={{
               seed,
@@ -1139,6 +1141,10 @@ RunDialog.propTypes = {
   onViewWorkers: PropTypes.func,
   // The environment's selected evaluations, shown as tags; more can be added.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
+  // The environment's suggested evaluations not added yet, offered as dashed tags to add.
+  suggestedEvaluations: PropTypes.arrayOf(
+    PropTypes.shape({ name: PropTypes.string }),
+  ),
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,

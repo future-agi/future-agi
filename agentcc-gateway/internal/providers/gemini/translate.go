@@ -482,24 +482,28 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	gr.GenerationConfig = gc
 
-	// The provider validates the restriction before translation.
-	allowed, _ := models.ParseAllowedToolsChoice(req.ToolChoice)
+	// Preflight has already selected and checked the callable declarations.
 	tools := req.Tools
-	if allowed != nil {
-		tools, _ = allowed.Filter(tools)
-	}
 
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
+	var decls []geminiFuncDecl
+	strictDecls := 0
 	if len(tools) > 0 {
-		var decls []geminiFuncDecl
 		var serverTools []geminiToolDeclarations
 		for _, t := range tools {
 			if t.IsFunction() {
+				params := t.Function.Parameters
+				if t.Function.Strict != nil && *t.Function.Strict {
+					// Omitted parameters is Gemini's zero-argument declaration.
+					strictDecls++
+				} else {
+					params = normalizeToolSchema(params)
+				}
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,
 					Description:          t.Function.Description,
-					ParametersJSONSchema: normalizeToolSchema(t.Function.Parameters),
+					ParametersJSONSchema: params,
 				})
 				continue
 			}
@@ -520,15 +524,20 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	}
 
 	// Translate tool_choice → toolConfig.functionCallingConfig.
-	if allowed != nil {
-		mode := "AUTO"
-		if allowed.Mode == "required" {
-			mode = "ANY"
-		}
-		gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: mode}}
-	} else if len(req.ToolChoice) > 0 {
+	if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
+		}
+	}
+
+	// Gemini has no per-function strict flag; VALIDATED enforces the schemas
+	// of every function, so it is used only when all of them ask for strict.
+	// A mixed set is forwarded as before, without schema enforcement.
+	if len(decls) > 0 && strictDecls == len(decls) {
+		if len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" {
+			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
+		} else if gr.ToolConfig != nil && gr.ToolConfig.FunctionCallingConfig.Mode == "AUTO" {
+			gr.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"
 		}
 	}
 
@@ -1093,7 +1102,7 @@ var errUnsupportedToolChoice = errors.New("unsupported tool_choice")
 
 // translateToolChoice maps tool_choice to Gemini functionCallingConfig, or nil
 // when there is none to send. The request has already been checked by
-// parseToolChoice (validateToolPolicy), so an unrecognised value only gives nil here.
+// parseToolChoice (prepareToolRequest), so an unrecognised value only gives nil here.
 func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
 	tc, _ := parseToolChoice(raw)
 	return tc

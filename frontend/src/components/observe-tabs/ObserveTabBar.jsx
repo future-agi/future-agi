@@ -24,6 +24,7 @@ import {
 } from "src/api/project/saved-views";
 import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import FixedTab from "./FixedTab";
@@ -157,6 +158,9 @@ const ObserveTabBar = ({
   const hubLinkLocked =
     hubLinkTab === HUB_TABS.REPORTS ? insightsDenied : instantEvalDenied;
   const { user } = useAuthContext();
+  const { canEdit } = useObserveProjectPermissions();
+  const showCreateView =
+    canEdit && canSaveView && !["insights", "query"].includes(activeTab);
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
     (v) => v.tab_type !== "imagine",
@@ -541,7 +545,7 @@ const ObserveTabBar = ({
         {/* Create view button — pinned after scrollable area. Insights, Query and
             pages without a list (canSaveView false) have no list config to
             save as a view. */}
-        {canSaveView && !["insights", "query"].includes(activeTab) && (
+        {showCreateView && (
           <CustomTooltip
             show
             title="Create new view"
@@ -607,7 +611,7 @@ const ObserveTabBar = ({
       {/* Save View Popover — inline, anchored to "+" button */}
       <SaveViewPopover
         anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
+        open={showCreateView && Boolean(saveViewAnchor)}
         onClose={() => setSaveViewAnchor(null)}
         onSave={handleSaveViewConfirm}
         isLoading={isSavingView}

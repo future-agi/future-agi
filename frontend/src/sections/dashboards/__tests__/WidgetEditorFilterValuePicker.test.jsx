@@ -9,8 +9,27 @@ import {
   within,
 } from "src/utils/test-utils";
 import { getFilterValueReadState } from "src/utils/queryReadState";
+import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
+import apiClient from "src/utils/axios";
+import SkillValuePicker from "../DashboardSkillValuePicker";
 
 const useResolvedFilterOptionsMock = vi.fn();
+// The skill value lookup runs for a signed-in user in a ready organization
+// and workspace. Tests switch workspaces through this object.
+const activeWorkspace = vi.hoisted(() => ({ id: "workspace-a" }));
+
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ authenticated: true, user: { id: "user-1" } }),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ currentOrganizationId: "org-1", isReady: true }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceId: activeWorkspace.id,
+    isReady: true,
+  }),
+}));
 
 vi.mock("src/components/filter-value-label", () => ({
   default: () => null,
@@ -673,6 +692,407 @@ describe("WidgetEditor property-catalog loading state", () => {
         propertyCatalogNotReady: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe("DashboardSkillValuePicker lookup", () => {
+  const FILTER_VALUES_PATH = "/model-hub/skills/filter-values/";
+  const PROJECT_A = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+  const PROJECT_B = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb";
+  const EMPTY = "No values found";
+  const LOADING = "Loading skill values…";
+  const UNAVAILABLE = "Skill values are unavailable.";
+  const DENIED = "You cannot view skill values for this project.";
+  const NEEDS_PROJECT =
+    "Select one observability project to see skill values.";
+
+  // One answer of the filter-values read, as src/utils/axios resolves it.
+  const valuesPage = (values = [], nextCursor = null) => ({
+    data: { result: { values, next_cursor: nextCursor, truncated: false } },
+  });
+  const spyOnLookup = () => vi.spyOn(apiClient, "get");
+  const sentParams = (call) => call[1].params;
+  const sentCursors = (spy) =>
+    spy.mock.calls.map((call) => sentParams(call).cursor);
+
+  const button = (name) => screen.getByRole("button", { name });
+  const press = (name) => fireEvent.click(button(name));
+  const pressWhenShown = async (name) =>
+    fireEvent.click(await screen.findByRole("button", { name }));
+  const findValue = (name) => screen.findByRole("checkbox", { name });
+  const typeSearch = (text) =>
+    fireEvent.change(screen.getByLabelText("Search skill values"), {
+      target: { value: text },
+    });
+
+  function renderPicker(overrides = {}) {
+    // A page that leaves the screen is dropped from the cache at once, so
+    // going back to it reads it again.
+    const client = new QueryClient({
+      defaultOptions: { queries: { gcTime: 0 } },
+    });
+    const props = {
+      filter: { id: "skill_version", type: "skill", value: [] },
+      enabled: true,
+      projectId: PROJECT_A,
+      timePreset: "7D",
+      open: true,
+      onApply: vi.fn(),
+      onClick: vi.fn(),
+      onClose: vi.fn(),
+      innerRef: vi.fn(),
+      ...overrides,
+    };
+    const tree = (changes) => (
+      <QueryClientProvider client={client}>
+        <SkillValuePicker {...props} {...changes} />
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    return { ...props, rerender: (changes) => view.rerender(tree(changes)) };
+  }
+
+  // Each test starts on the first workspace, on real timers and with the
+  // real axios client.
+  const resetLookup = () => {
+    activeWorkspace.id = "workspace-a";
+    vi.useRealTimers().restoreAllMocks();
+  };
+  afterEach(resetLookup);
+
+  const heldWindows = [
+    { preset: "today", range: null, from: "2026-02-03T00:00:00.000Z" },
+    {
+      preset: "custom",
+      range: ["2026-02-03T00:00:00.000123Z", "2026-02-03T00:00:10Z"],
+      from: "2026-02-03T00:00:00.000123Z",
+    },
+  ];
+  it.each(heldWindows)(
+    "reads a $preset window once its clock-skew hold ends, then pages within it",
+    async ({ preset, range, from }) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.parse("2026-02-03T00:00:10Z"));
+      const lookup = spyOnLookup()
+        .mockResolvedValueOnce(
+          valuesPage([{ value: "first", label: "First" }], "cursor-2"),
+        )
+        .mockResolvedValueOnce(valuesPage());
+      renderPicker({ timePreset: preset, customDateRange: range });
+      const tick = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+      // Ten seconds after midnight, a window that ends a minute before now
+      // is still empty. It opens at 00:01:00.001.
+      expect(
+        screen.getByText("Skill values for this time range will appear shortly."),
+      ).toBeInTheDocument();
+      await tick(50_000);
+      expect(lookup).not.toHaveBeenCalled();
+      await tick(1);
+      expect(lookup).toHaveBeenCalledOnce();
+      const bounds = sentParams(lookup.mock.calls[0]);
+      expect(bounds).toMatchObject({ from, to: "2026-02-03T00:00:00.001Z" });
+
+      // A later page is read over the first page's window, not a newer one.
+      await tick(60_000);
+      press("Next page");
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(sentParams(lookup.mock.lastCall)).toEqual({
+        ...bounds,
+        cursor: "cursor-2",
+      });
+    },
+  );
+
+  it("sends the search to the server and keeps its window across pages", async () => {
+    // Version rows come back enriched, but `value` stays the version id.
+    const versionRow = (id, version) => ({
+      value: id,
+      label: `Refund v${version}`,
+      version_id: id,
+      version,
+      skill_name: "Refund",
+      labels_now: ["production"],
+    });
+    const lookup = spyOnLookup()
+      .mockResolvedValueOnce(valuesPage())
+      .mockResolvedValueOnce(
+        valuesPage([versionRow("version-1", 1)], "after-version-1"),
+      )
+      .mockResolvedValueOnce(valuesPage([versionRow("version-2", 2)]));
+    const { onApply } = renderPicker();
+    await screen.findByText(EMPTY);
+
+    typeSearch("production");
+    fireEvent.click(await findValue("Refund v1"));
+    // Only values the server returned can be picked; nothing is typed in.
+    expect(screen.queryByText(/Specify:/)).not.toBeInTheDocument();
+    press("Next page");
+    fireEvent.click(await findValue("Refund v2"));
+    press("Add");
+    expect(onApply).toHaveBeenCalledWith(["version-1", "version-2"]);
+
+    const bounds = sentParams(lookup.mock.calls[0]);
+    const sevenDaysLessSkew = 7 * 86_400_000 - 60_000;
+    expect(Date.parse(bounds.to) - Date.parse(bounds.from)).toBe(
+      sevenDaysLessSkew,
+    );
+    expect(
+      lookup.mock.calls.map(([path, config]) => [path, config.params]),
+    ).toEqual([
+      [FILTER_VALUES_PATH, bounds],
+      [FILTER_VALUES_PATH, { ...bounds, q: "production" }],
+      [
+        FILTER_VALUES_PATH,
+        { ...bounds, q: "production", cursor: "after-version-1" },
+      ],
+    ]);
+  });
+
+  it("offers to restart at the first page once a cursor has expired", async () => {
+    const lookup = spyOnLookup()
+      .mockResolvedValueOnce(
+        valuesPage([{ value: "first", label: "First" }], "stale-cursor"),
+      )
+      .mockRejectedValueOnce({
+        response: { status: 400, data: { code: "invalid_runtime_query" } },
+      })
+      .mockResolvedValueOnce(
+        valuesPage([{ value: "second", label: "Fresh page" }]),
+      );
+    renderPicker();
+    await pressWhenShown("Next page");
+    await screen.findByText("This page has expired.");
+    press("Restart at first page");
+    await findValue("Fresh page");
+    expect(sentCursors(lookup)).toEqual([undefined, "stale-cursor", undefined]);
+    expect(sentParams(lookup.mock.calls[2])).toEqual(
+      sentParams(lookup.mock.calls[0]),
+    );
+  });
+
+  it("pages back over the same window and keeps what was ticked", async () => {
+    const firstPage = valuesPage([{ value: "a", label: "Alpha" }], "page-2");
+    const lookup = spyOnLookup()
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce(valuesPage([{ value: "b", label: "Beta" }]))
+      .mockResolvedValueOnce(firstPage);
+    const { onApply } = renderPicker();
+
+    fireEvent.click(await findValue("Alpha"));
+    expect(button("Previous page")).toBeDisabled();
+    press("Next page");
+    await findValue("Beta");
+    expect(button("Next page")).toBeDisabled();
+    press("Previous page");
+    expect(await findValue("Alpha")).toBeChecked();
+
+    expect(sentCursors(lookup)).toEqual([undefined, "page-2", undefined]);
+    const { cursor, ...pageTwoBounds } = sentParams(lookup.mock.calls[1]);
+    expect(cursor).toBe("page-2");
+    expect(pageTwoBounds).toEqual(sentParams(lookup.mock.calls[0]));
+    press("Add");
+    expect(onApply).toHaveBeenCalledWith(["a"]);
+  });
+
+  it("explains a read that ran out of time and keeps Add off", async () => {
+    spyOnLookup().mockRejectedValue({
+      response: { status: 503, data: { code: "runtime_read_budget_exceeded" } },
+    });
+    renderPicker();
+    await screen.findByText("This took too long. Try a shorter time range.");
+    expect(button("Retry")).toBeEnabled();
+    expect(button("Add")).toBeDisabled();
+  });
+
+  it("closes on Escape from the search box and puts focus back on the chip", async () => {
+    spyOnLookup().mockResolvedValue(valuesPage());
+    const { onClose } = renderPicker();
+    await screen.findByText(EMPTY);
+    fireEvent.keyDown(screen.getByLabelText("Search skill values"), {
+      key: "Escape",
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(button("Select value...")).toHaveFocus();
+  });
+
+  const messageOnlyScopes = [
+    { change: { projectId: null }, message: NEEDS_PROJECT },
+    { change: { enabled: false }, message: UNAVAILABLE },
+  ];
+  it.each(messageOnlyScopes)(
+    "closes the message-only popup ($message) on Escape from the keyboard",
+    async ({ change, message }) => {
+      // Nothing in this popup can take focus, so the popup takes it. Escape
+      // is pressed wherever focus really is, as a keyboard user would.
+      const { onClose, rerender } = renderPicker({ ...change, open: false });
+      const chip = button("Select value...");
+      act(() => chip.focus());
+      expect(chip).toHaveFocus();
+      rerender({ open: true });
+      const shown = await screen.findByText(message);
+      await waitFor(() =>
+        expect(document.activeElement).toContainElement(shown),
+      );
+      fireEvent.keyDown(document.activeElement, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(chip).toHaveFocus();
+    },
+  );
+
+  it("ignores an answer that arrives after its search was replaced", async () => {
+    const stale = deferred();
+    const lookup = spyOnLookup()
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(valuesPage());
+    renderPicker();
+    await waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    const typed = "x".repeat(250);
+    typeSearch(typed);
+    await screen.findByText(EMPTY);
+    // The search box keeps at most 200 characters, and that is what is sent.
+    expect(sentParams(lookup.mock.lastCall).q).toBe(typed.slice(0, 200));
+    await act(async () =>
+      stale.resolve(valuesPage([{ value: "old", label: "Old result" }])),
+    );
+    expect(screen.queryByText("Old result")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Specify:/)).not.toBeInTheDocument();
+  });
+
+  // A denial as src/utils/axios rejects it, and as a raw Axios error.
+  const denials = [
+    { code: "permission_denied", statusCode: 403, detail: "private detail" },
+    { response: { data: { detail: "private detail" }, status: 403 } },
+  ];
+  it.each(denials)(
+    "shows only the denial for a saved agent filter: %j",
+    async (failure) => {
+      const lookup = spyOnLookup().mockRejectedValue(failure);
+      renderPicker({
+        filter: { id: "skill_agent", type: "skill", value: ["private agent"] },
+      });
+      await screen.findByText(DENIED);
+      expect(button("1 selected")).toBeInTheDocument();
+      expect(
+        screen.queryByText(/private (agent|detail)|Specify:|No values found/),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTitle(/private agent/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Retry" }),
+      ).not.toBeInTheDocument();
+      expect(lookup).toHaveBeenCalledOnce();
+      expect(lookup.mock.calls[0][0]).toBe(FILTER_VALUES_PATH);
+    },
+  );
+
+  it("allows a 64th value but never a 65th, counting values kept from other pages", async () => {
+    const kept = Array.from({ length: 63 }, (_, index) => `kept-${index}`);
+    spyOnLookup()
+      .mockResolvedValueOnce(
+        valuesPage([{ value: "a", label: "Version A" }], "page-2"),
+      )
+      .mockResolvedValueOnce(
+        valuesPage([
+          { value: "a", label: "Version A" },
+          { value: "b", label: "Version B" },
+        ]),
+      );
+    const { onApply } = renderPicker({
+      filter: { id: "skill_version", value: kept },
+    });
+
+    fireEvent.click(await findValue("Version A"));
+    press("Next page");
+    expect(await findValue("Version B")).toBeDisabled();
+    expect(
+      screen.getByText("Select up to 64 values per filter."),
+    ).toBeInTheDocument();
+    // Clearing a value on this page frees the slot for another.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Version A" }));
+    const versionB = screen.getByRole("checkbox", { name: "Version B" });
+    expect(versionB).toBeEnabled();
+    fireEvent.click(versionB);
+    press("Add");
+    expect(onApply).toHaveBeenCalledWith([...kept, "b"]);
+  });
+
+  it("measures agent values in UTF-8 bytes and applies them untruncated", async () => {
+    // 2,048 two-byte characters: exactly 4,096 UTF-8 bytes.
+    const atLimit = "é".repeat(2048);
+    spyOnLookup().mockResolvedValue(
+      valuesPage([
+        { value: atLimit, label: "At the limit" },
+        { value: `${atLimit}!`, label: "Over the limit" },
+      ]),
+    );
+    const { onApply } = renderPicker({
+      filter: { id: "skill_agent", value: [] },
+    });
+    expect(await findValue("Over the limit")).toBeDisabled();
+    expect(screen.getByText(/longer than 4,096 UTF-8 bytes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "At the limit" }));
+    press("Add");
+    expect(onApply).toHaveBeenCalledWith([atLimit]);
+  });
+
+  it("retries an unavailable read and shows loading, not an empty list, meanwhile", async () => {
+    const retried = deferred();
+    const lookup = spyOnLookup()
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockReturnValueOnce(retried.promise);
+    renderPicker();
+    await screen.findByText(UNAVAILABLE);
+    press("Retry");
+    await screen.findByText(LOADING);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+    await act(async () => retried.resolve(valuesPage()));
+    await screen.findByText(EMPTY);
+    expect(sentParams(lookup.mock.calls[1])).toEqual(
+      sentParams(lookup.mock.calls[0]),
+    );
+  });
+
+  const unreadableScopes = [
+    [{ enabled: false }, UNAVAILABLE],
+    [{ projectId: null }, NEEDS_PROJECT],
+    [
+      { timePreset: "custom", customDateRange: [null, null] },
+      "Select a valid time range of up to 30 days to see skill values.",
+    ],
+  ];
+  it.each(unreadableScopes)(
+    "does not read values for an incomplete or disabled scope: %j",
+    (change, message) => {
+      const lookup = spyOnLookup().mockRejectedValue(
+        new Error("No read was expected"),
+      );
+      renderPicker(change);
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(lookup).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drops a pending answer once the project and workspace change", async () => {
+    const earlier = deferred();
+    const lookup = spyOnLookup()
+      .mockReturnValueOnce(earlier.promise)
+      .mockResolvedValueOnce(valuesPage());
+    const { rerender } = renderPicker();
+    await screen.findByText(LOADING);
+    await waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+
+    activeWorkspace.id = "workspace-b";
+    rerender({ projectId: PROJECT_B });
+    await screen.findByText(EMPTY);
+    await act(async () =>
+      earlier.resolve(valuesPage([{ value: "old-id", label: "Old tenant" }])),
+    );
+    expect(screen.queryByText("Old tenant")).not.toBeInTheDocument();
+    const [[, firstRead], [, secondRead]] = lookup.mock.calls;
+    expect(firstRead.signal.aborted).toBe(true);
+    expect(secondRead.headers["X-Workspace-Id"]).toBe("workspace-b");
+    expect(secondRead.params.project_id).toBe(PROJECT_B);
   });
 });
 

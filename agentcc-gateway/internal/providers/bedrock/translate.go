@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
@@ -98,10 +99,13 @@ type imageSource struct {
 	URL       string `json:"url,omitempty"`
 }
 
+// bedrockTool is Anthropic's tool shape, so it carries the same per-tool
+// strict flag the Anthropic translator forwards. Unset stays off the wire.
 type bedrockTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	Strict      *bool           `json:"strict,omitempty"`
 }
 
 type bedrockToolChoice struct {
@@ -120,10 +124,7 @@ type bedrockResponse struct {
 	Usage      bedrockUsage          `json:"usage"`
 }
 
-type bedrockUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
-}
+type bedrockUsage = anthropicfmt.Usage
 
 // --- Translation functions ---
 
@@ -232,6 +233,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
 				InputSchema: t.Function.Parameters,
+				Strict:      t.Function.Strict,
 			})
 		}
 	}
@@ -738,11 +740,7 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-		},
+		Usage: resp.Usage.Canonical(),
 	}
 }
 

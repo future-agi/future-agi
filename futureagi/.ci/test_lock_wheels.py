@@ -6,13 +6,17 @@ import hashlib
 import importlib.util
 import io
 import itertools
+import json
+import os
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 import urllib.error
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "futureagi/.ci/lock_wheels.py"
@@ -348,6 +352,42 @@ class WorkflowWiringTest(unittest.TestCase):
             self.environment.index("setup.sh"), self.environment.index(self.ACTION)
         )
 
+    def test_every_sync_of_the_ml_extra_takes_the_run_built_wheel(self):
+        skip = " ".join(f"--no-install-package {name}" for name in lock_wheels.BUILT)
+        takes = self.ACTION + '        with:\n          built: "true"\n'
+        selecting = []
+        for name, job in self.jobs.items():
+            for command in syncs(job):
+                if "--all-extras" not in command and "--extra ml" not in command:
+                    continue
+                selecting.append(name)
+                with self.subTest(job=name, command=command):
+                    self.assertIn(skip, command)
+                    self.assertIn(takes, job)
+                    self.assertLess(job.index(command), job.index(takes))
+        self.assertEqual(selecting, ["saml-multiworker"])
+        # agentic-eval syncs without the ml extra: its install skips the wheel.
+        self.assertNotIn('built: "true"', self.jobs["agentic-eval"])
+        (command,) = syncs(self.setup)
+        self.assertIn(skip, command)
+        self.assertIn("lock-wheels\n      with:\n        # ", self.environment)
+        self.assertIn('        built: "true"\n', self.environment)
+        # Only the plan job builds, and only it keys its cache with --build.
+        plan = self.jobs["plan"]
+        self.assertIn("lock_wheels.py key --build futureagi/uv.lock", plan)
+        self.assertIn("lock_wheels.py fetch --build futureagi/uv.lock", plan)
+        for name, job in self.jobs.items():
+            if name != "plan":
+                self.assertNotIn("--build", job)
+        self.assertIn(
+            "SKIP_BUILT: ${{ inputs.built != 'true' && '--skip-built' || '' }}",
+            self.install,
+        )
+        self.assertIn(
+            "REQUIRE_BUILT: ${{ inputs.built == 'true' && '--require-built' || '' }}",
+            self.install,
+        )
+
     def test_a_failed_lock_check_regenerates_the_files_as_a_pr_artifact(self):
         job = self.jobs["slim-smoke"]
         steps = job.split("\n      - ")
@@ -411,8 +451,8 @@ class WorkflowWiringTest(unittest.TestCase):
 
     def test_the_install_is_offline_hash_checked_and_never_resyncs(self):
         self.assertIn("--offline --no-deps --require-hashes", self.install)
-        self.assertIn("lock_wheels.py requirements uv.lock", self.install)
-        self.assertIn("lock_wheels.py check uv.lock", self.install)
+        self.assertIn("lock_wheels.py requirements $SKIP_BUILT uv.lock", self.install)
+        self.assertIn("lock_wheels.py check $REQUIRE_BUILT uv.lock", self.install)
         self.assertIn('echo "UV_NO_SYNC=true" >> "$GITHUB_ENV"', self.install)
         self.assertNotIn("lock_wheels.py fetch", self.install)
         self.assertNotIn("github.com", self.install.split("runs:", 1)[1])
@@ -466,7 +506,12 @@ class ImageWiringTest(unittest.TestCase):
         self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
         # queue-forks: the cache login's fork answer, not the wheels' path.
-        self.assertIn("\n    needs: [changes, lock-wheels, queue-forks]\n", shard)
+        # e2e-images: built with the same wheels (its backend entry places them);
+        # e2e-images-frontend: the single shared frontend this leg runs.
+        self.assertIn(
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
+            " ".join(shard.split()).replace("[ ", "[").replace(", ]", "]"),
+        )
         # Required only when the plan has a Distributed stack.
         self.assertIn("needs.lock-wheels.result == 'success'", shard)
         self.assertIn(
@@ -505,6 +550,666 @@ class ImageWiringTest(unittest.TestCase):
         self.assertEqual(len(refs), 4)
         for ref in refs:
             self.assertRegex(ref, r"^[0-9a-f]{40}$")
+
+
+BUILT_NAME = "hdbscan"
+SDIST = b"synthetic sdist bytes\n"
+SDIST_DIGEST = hashlib.sha256(SDIST).hexdigest()
+SDIST_URL = "https://files.pythonhosted.org/packages/0c/22/hdbscan-0.8.41.tar.gz"
+
+
+def built_lock_text(*, url=SDIST_URL, digest="sha256:" + SDIST_DIGEST, source=REGISTRY):
+    sdist = f'{{ url = "{url}", hash = "{digest}" }}'
+    entry = package(BUILT_NAME, "0.8.41", source) + f"sdist = {sdist}\n"
+    return lock_text() + entry
+
+
+def wheel_bytes(name=BUILT_NAME, version="0.8.41"):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as wheel:
+        metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\nbody\n"
+        wheel.writestr("hdbscan-0.8.41.dist-info/METADATA", metadata)
+    return stream.getvalue()
+
+
+class Builder:
+    """Stands in for pip: writes `body` under `name` and records each call."""
+
+    def __init__(self, body=None, name=None, error=None):
+        self.body, self.name, self.error, self.calls = body, name, error, []
+
+    def __call__(self, sdist, out):
+        self.calls.append(sdist.read_bytes())
+        if self.error:
+            raise self.error
+        out.mkdir(parents=True)
+        name = self.name or f"hdbscan-0.8.41-{lock_wheels.wheel_tag()}.whl"
+        (out / name).write_bytes(self.body if self.body is not None else wheel_bytes())
+
+
+class BuiltTest(unittest.TestCase):
+    """hdbscan has no wheel for the runners: the plan job builds it once."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name)
+        self.cache, self.out = self.dir / "cache", self.dir / "out"
+        self.items = [lock_wheels.built(built_lock_text(), BUILT_NAME)]
+        self.wheel = f"hdbscan-0.8.41-{lock_wheels.wheel_tag()}.whl"
+
+    def build(self, builder, opener=None):
+        lock_wheels.build(
+            self.items,
+            self.cache,
+            self.out,
+            builder=builder,
+            opener=opener or Opener(SDIST),
+            sleep=lambda _: None,
+            clock=lambda: 0.0,
+        )
+
+    def test_the_lock_pins_a_pypi_sdist_by_hash(self):
+        (item,) = self.items
+        self.assertEqual((item.url, item.sha256), (SDIST_URL, SDIST_DIGEST))
+        self.assertEqual(item.filename, "hdbscan-0.8.41.tar.gz")
+        for label, text in {
+            "no sdist hash": built_lock_text(digest="md5:" + SDIST_DIGEST[:32]),
+            "another host": built_lock_text(url=SDIST_URL.replace("files.", "evil.")),
+            "another file": built_lock_text(url=SDIST_URL.replace("0.8.41", "0.8.40")),
+            "a URL source": built_lock_text(source=f'{{ url = "{SDIST_URL}" }}'),
+            "absent": lock_text(),
+        }.items():
+            with self.subTest(label), self.assertRaises(lock_wheels.LockError):
+                lock_wheels.built(text, BUILT_NAME)
+
+    def test_the_built_key_is_its_own_and_moves_with_the_sdist_and_interpreter(self):
+        urls = [lock_wheels.locked(lock_text(), NAME)]
+        plain = lock_wheels.key(urls)
+        first = lock_wheels.key(urls, self.items)
+        other = lock_wheels.built(
+            built_lock_text(digest="sha256:" + "0" * 64), BUILT_NAME
+        )
+        self.assertRegex(first, r"^backend-lock-wheels-built-v1-[0-9a-f]{64}$")
+        self.assertNotEqual(first, plain)
+        self.assertNotEqual(first, lock_wheels.key(urls, [other]))
+        real = lock_wheels.wheel_tag
+        self.addCleanup(setattr, lock_wheels, "wheel_tag", real)
+        lock_wheels.wheel_tag = lambda: "cp313-cp313-linux_aarch64"
+        self.assertNotEqual(first, lock_wheels.key(urls, self.items))
+
+    def test_a_cold_build_checks_the_sdist_then_stages_one_wheel(self):
+        builder = Builder()
+        opener = Opener(SDIST)
+        self.build(builder, opener)
+        self.assertEqual(opener.calls, [(SDIST_URL, lock_wheels.READ_TIMEOUT_SECONDS)])
+        self.assertEqual(builder.calls, [SDIST])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [self.wheel])
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), [self.wheel])
+
+    def test_a_warm_cache_is_used_without_network_or_build(self):
+        self.cache.mkdir()
+        (self.cache / self.wheel).write_bytes(wheel_bytes())
+        builder, opener = Builder(), Opener(SDIST)
+        self.build(builder, opener)
+        self.assertEqual((opener.calls, builder.calls), ([], []))
+        self.assertEqual((self.out / self.wheel).read_bytes(), wheel_bytes())
+
+    def test_a_cache_copy_of_another_version_is_rebuilt(self):
+        self.cache.mkdir()
+        for body in (b"not a zip", wheel_bytes(version="0.8.40")):
+            with self.subTest(body=body[:9]):
+                (self.cache / self.wheel).write_bytes(body)
+                builder = Builder()
+                self.build(builder)
+                self.assertEqual(len(builder.calls), 1)
+                self.assertEqual((self.cache / self.wheel).read_bytes(), wheel_bytes())
+                for path in self.out.iterdir():
+                    path.unlink()
+
+    def test_an_sdist_that_differs_from_the_lock_is_never_built(self):
+        builder = Builder()
+        with self.assertRaises(lock_wheels.WheelError):
+            self.build(builder, Opener(b"tampered sdist"))
+        self.assertEqual(builder.calls, [])
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_a_failed_or_unexpected_build_stages_nothing(self):
+        for builder in (
+            Builder(error=subprocess.CalledProcessError(1, "pip")),
+            Builder(name="hdbscan-0.8.41-cp39-cp39-win_amd64.whl"),
+            Builder(body=wheel_bytes(name="other")),
+        ):
+            with self.subTest(builder=builder.name or builder.error):
+                with self.assertRaises(lock_wheels.WheelError):
+                    self.build(builder)
+                self.assertEqual(list(self.cache.iterdir()), [])
+                self.assertFalse(self.out.exists() and any(self.out.iterdir()))
+
+    def test_consumers_pin_the_staged_bytes_or_find_none(self):
+        urls = [lock_wheels.locked(lock_text(), NAME)]
+        (self.dir / urls[0].filename).write_bytes(WHEEL)
+        # A run whose plan did not build: only the URL wheel.
+        text = lock_wheels.requirements(urls, self.dir, self.items)
+        self.assertNotIn(BUILT_NAME, text)
+        body = wheel_bytes()
+        (self.dir / self.wheel).write_bytes(body)
+        text = lock_wheels.requirements(urls, self.dir, self.items)
+        digest = hashlib.sha256(body).hexdigest()
+        uri = (self.dir / self.wheel).resolve().as_uri()
+        self.assertIn(f"{BUILT_NAME} @ {uri} --hash=sha256:{digest}\n", text)
+        self.assertNotIn(BUILT_NAME, lock_wheels.requirements(urls, self.dir, ()))
+
+    def test_a_staged_wheel_for_another_interpreter_or_version_fails(self):
+        urls = [lock_wheels.locked(lock_text(), NAME)]
+        (self.dir / urls[0].filename).write_bytes(WHEEL)
+        for name, body in (
+            ("hdbscan-0.8.41-cp39-cp39-win_amd64.whl", wheel_bytes()),
+            (self.wheel, wheel_bytes(version="0.8.40")),
+        ):
+            with self.subTest(name=name):
+                for path in self.dir.glob("hdbscan-*"):
+                    path.unlink()
+                (self.dir / name).write_bytes(body)
+                with self.assertRaises(lock_wheels.WheelError):
+                    lock_wheels.requirements(urls, self.dir, self.items)
+
+    def test_the_installed_package_must_import_at_the_locked_version(self):
+        python = self.dir / "python"
+        cases = (
+            ("echo 0.8.41", False, None),
+            ("echo 0.8.41", True, None),
+            ("exit 0", False, None),  # not part of this job's sync
+            ("exit 0", True, lock_wheels.WheelError),  # skipped, never installed
+            ("echo 0.8.40", False, lock_wheels.WheelError),
+            ("echo ImportError >&2; exit 1", False, lock_wheels.WheelError),
+        )
+        for body, required, error in cases:
+            with self.subTest(body=body, required=required):
+                python.write_text(f"#!/bin/sh\n{body}\n")
+                python.chmod(0o755)
+                if error is None:
+                    lock_wheels.check_built(self.items, str(python), required=required)
+                else:
+                    with self.assertRaises(error):
+                        lock_wheels.check_built(
+                            self.items, str(python), required=required
+                        )
+
+    def test_a_package_setup_sh_skipped_is_required_without_the_flag(self):
+        # The GCE shard workflow calls `check` with no flag after setup.sh.
+        python = self.dir / "venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.write_text("#!/bin/sh\nexit 0\n")  # hdbscan absent
+        python.chmod(0o755)
+        lock_wheels.check_built(self.items, str(python), required=False)
+        (self.dir / "venv" / lock_wheels.SKIPPED_MARKER).write_text("hdbscan\n")
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.check_built(self.items, str(python), required=False)
+
+    def test_a_built_package_gone_from_the_lock_is_no_longer_checked(self):
+        lock = self.dir / "uv.lock"
+        lock.write_text(lock_text())
+        self.assertEqual(lock_wheels.built_all(lock), [])
+        lock.write_text(built_lock_text())
+        self.assertEqual([i.name for i in lock_wheels.built_all(lock)], [BUILT_NAME])
+
+    def test_the_gce_shard_calls_install_the_built_wheel_unchanged(self):
+        # ci-runner-workflows backend-shards.yml inlines these exact calls
+        # after the candidate's setup.sh, which skips hdbscan.
+        lock = self.dir / "uv.lock"
+        lock.write_text(built_lock_text())
+        urls = lock_wheels.locked_all(lock)
+        staged = self.dir / "lock-wheels"
+        staged.mkdir()
+        (staged / urls[0].filename).write_bytes(WHEEL)
+        (staged / self.wheel).write_bytes(wheel_bytes())
+        req = self.dir / "lock-wheels.txt"
+        self.assertEqual(
+            lock_wheels.main(["requirements", str(lock), str(staged), str(req)]), 0
+        )
+        lines = req.read_text().splitlines()
+        self.assertEqual([line.split(" @ ")[0] for line in lines], [NAME, BUILT_NAME])
+        python = self.dir / "python"
+        python.write_text(
+            '#!/bin/sh\ncase "$4" in hdbscan) echo 0.8.41 ;; *) echo 3.8.0 ;; esac\n'
+        )
+        python.chmod(0o755)
+        self.assertEqual(lock_wheels.main(["check", str(lock), str(python)]), 0)
+
+    def test_the_real_lock_has_no_runner_wheel_for_a_built_package(self):
+        # Fails once hdbscan ships a manylinux wheel: then drop it from BUILT,
+        # and from the --no-install-package lists.
+        text = (ROOT / "futureagi/uv.lock").read_text()
+        lock = tomllib.loads(text)
+        for name in lock_wheels.BUILT:
+            with self.subTest(name):
+                item = lock_wheels.built(text, name)
+                (entry,) = [p for p in lock["package"] if p["name"] == name]
+                tags = [w["url"].rsplit("/", 1)[1] for w in entry.get("wheels", [])]
+                linux = [t for t in tags if "linux" in t and "x86_64" in t]
+                self.assertEqual(linux, [], f"{item.name} now has a Linux wheel")
+
+
+class SavedArtifactFallbackTest(unittest.TestCase):
+    REPO = "future-agi/future-agi"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name)
+        self.lock = self.dir / "uv.lock"
+        self.lock.write_text(built_lock_text())
+        self.items = lock_wheels.locked_all(self.lock)
+        self.built_items = lock_wheels.built_all(self.lock)
+        self.key = lock_wheels.key(self.items, self.built_items)
+        self.built_wheel = lock_wheels.wheel_name(self.built_items[0])
+
+    def _zip_bytes(self, files: dict[str, bytes]) -> tuple[bytes, str]:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        raw = buf.getvalue()
+        return raw, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def _trusted_payloads(
+        self,
+        raw: bytes,
+        digest: str,
+        *,
+        run_overrides=None,
+        job_overrides=None,
+        artifact_overrides=None,
+    ):
+        artifact = {
+            "id": 77,
+            "name": self.key,
+            "expired": False,
+            "size_in_bytes": len(raw),
+            "digest": digest,
+            "created_at": "2026-12-09T10:02:00Z",
+            "workflow_run": {
+                "id": 9001,
+                "repository_id": 123,
+                "head_repository_id": 123,
+                "head_branch": "dev",
+            },
+            **(artifact_overrides or {}),
+        }
+        run = {
+            "id": 9001,
+            "event": "push",
+            "head_branch": "dev",
+            "path": lock_wheels.WORKFLOW,
+            "repository": {"full_name": self.REPO},
+            "head_repository": {"full_name": self.REPO},
+            **(run_overrides or {}),
+        }
+        job = {
+            "id": 501,
+            "run_id": 9001,
+            "name": lock_wheels.PRODUCER_JOB,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": "2026-12-09T10:00:00Z",
+            "completed_at": "2026-12-09T10:03:00Z",
+            **(job_overrides or {}),
+        }
+        return artifact, run, job
+
+    def test_restores_verified_dev_push_artifact_on_cache_miss(self):
+        raw, digest = self._zip_bytes(
+            {
+                self.items[0].filename: WHEEL,
+                self.built_wheel: wheel_bytes(),
+            }
+        )
+        artifact, run, job = self._trusted_payloads(raw, digest)
+        root = f"repos/{self.REPO}/actions"
+        routes = {
+            f"{root}/artifacts?name={self.key}&per_page=100": json.dumps(
+                {"artifacts": [artifact]}
+            ).encode(),
+            f"{root}/runs/9001": json.dumps(run).encode(),
+            f"{root}/runs/9001/jobs?filter=latest&per_page=100&page=1": json.dumps(
+                {"total_count": 1, "jobs": [job]}
+            ).encode(),
+            f"{root}/artifacts/77/zip": raw,
+        }
+        cache = self.dir / "cache"
+        calls: list[str] = []
+
+        def fake_api(endpoint: str) -> bytes:
+            calls.append(endpoint)
+            return routes[endpoint]
+
+        restored = lock_wheels.restore_saved_artifact(
+            self.key,
+            self.items,
+            self.built_items,
+            cache,
+            api=fake_api,
+            environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+        )
+        self.assertEqual(
+            sorted(restored), sorted([self.items[0].filename, self.built_wheel])
+        )
+        self.assertEqual((cache / self.items[0].filename).read_bytes(), WHEEL)
+        self.assertTrue(
+            lock_wheels.built_ok(cache / self.built_wheel, self.built_items[0])
+        )
+        self.assertEqual(len(calls), 4)
+
+        # Second call sees complete cache and makes ZERO API calls.
+        calls.clear()
+        self.assertEqual(
+            lock_wheels.restore_saved_artifact(
+                self.key,
+                self.items,
+                self.built_items,
+                cache,
+                api=fake_api,
+                environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+            ),
+            [],
+        )
+        self.assertEqual(calls, [])
+
+    def test_rejects_untrusted_runs_and_tampered_archives(self):
+        raw, digest = self._zip_bytes(
+            {
+                self.items[0].filename: WHEEL,
+                self.built_wheel: wheel_bytes(),
+            }
+        )
+        base_art, base_run, base_job = self._trusted_payloads(raw, digest)
+        self.assertTrue(
+            lock_wheels.trusted_artifact_run(base_run, self.REPO, [base_job], base_art)
+        )
+        untrusted = [
+            ("pull_request event", {"event": "pull_request"}, {}, {}),
+            ("non-dev branch", {"head_branch": "feature"}, {}, {}),
+            ("wrong workflow", {"path": ".github/workflows/other.yml"}, {}, {}),
+            (
+                "fork head_repository",
+                {"head_repository": {"full_name": "fork/future-agi"}},
+                {},
+                {},
+            ),
+            ("failed plan job", {}, {"conclusion": "failure"}, {}),
+            (
+                "created before job start",
+                {},
+                {},
+                {"created_at": "2026-12-09T09:59:59Z"},
+            ),
+            ("created after job end", {}, {}, {"created_at": "2026-12-09T10:03:01Z"}),
+        ]
+        for label, r_over, j_over, a_over in untrusted:
+            with self.subTest(case=label):
+                art, run, job = self._trusted_payloads(
+                    raw,
+                    digest,
+                    run_overrides=r_over,
+                    job_overrides=j_over,
+                    artifact_overrides=a_over,
+                )
+                self.assertFalse(
+                    lock_wheels.trusted_artifact_run(run, self.REPO, [job], art)
+                )
+
+        # Tampered zip digest, wrong wheel hash, traversal name, or wrong built wheel all raise.
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                raw, "sha256:" + "0" * 64, self.items, self.built_items, self.dir / "c1"
+            )
+        bad_wheel_raw, bad_wheel_digest = self._zip_bytes(
+            {self.items[0].filename: b"tampered", self.built_wheel: wheel_bytes()}
+        )
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                bad_wheel_raw,
+                bad_wheel_digest,
+                self.items,
+                self.built_items,
+                self.dir / "c2",
+            )
+        traversal_raw, traversal_digest = self._zip_bytes(
+            {"../evil.whl": WHEEL, self.built_wheel: wheel_bytes()}
+        )
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.unpack_saved_artifact(
+                traversal_raw,
+                traversal_digest,
+                self.items,
+                self.built_items,
+                self.dir / "c3",
+            )
+
+    def test_api_errors_fail_open_without_failing_plan(self):
+        cache = self.dir / "cache"
+
+        def boom(_endpoint: str) -> bytes:
+            raise subprocess.CalledProcessError(1, "gh api")
+
+        self.assertEqual(
+            lock_wheels.restore_saved_artifact(
+                self.key,
+                self.items,
+                self.built_items,
+                cache,
+                api=boom,
+                environ={"GITHUB_REPOSITORY": self.REPO, "GH_TOKEN": "tok"},
+            ),
+            [],
+        )
+
+    def test_plan_workflow_uses_readonly_merge_group_cache_and_dev_push_upload(self):
+        plan = jobs((ROOT / ".github/workflows/backend-ci.yml").read_text())["plan"]
+        self.assertIn("actions/cache/restore@", plan)
+        self.assertIn("github.event_name == 'merge_group'", plan)
+        self.assertIn("name: ${{ steps.lock-wheels.outputs.key }}", plan)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", plan)
+
+
+class TorchCudaSkipTest(unittest.TestCase):
+    """Non-agentic_eval backend jobs skip the ~2.6 GiB Torch/CUDA wheel stack
+    and preserve an unpruned no-torch uv wheel cache."""
+
+    def test_synthetic_lock_filter_selects_only_torch_and_cuda_packages(self):
+        synthetic = (
+            "version = 1\n"
+            + package("django", "5.1.0", REGISTRY)
+            + package("torch", "2.11.0", REGISTRY)
+            + package("torchvision", "0.26.0", REGISTRY)
+            + package("torchmetrics", "1.9.0", REGISTRY)
+            + package("torch-fidelity", "0.4.0", REGISTRY)
+            + package("triton", "3.6.0", REGISTRY)
+            + package("nvidia-cublas", "13.0.0", REGISTRY)
+            + package("nvidia-cudnn-cu13", "9.0.0", REGISTRY)
+            + package("cuda-bindings", "13.0.0", REGISTRY)
+            + package("cuda-toolkit", "13.0.0", REGISTRY)
+            + package("scipy", "1.14.0", REGISTRY)
+            + package("pytorch-unrelated", "1.0.0", REGISTRY)
+        )
+        self.assertEqual(
+            lock_wheels.torch_cuda_packages(synthetic),
+            [
+                "cuda-bindings",
+                "cuda-toolkit",
+                "nvidia-cublas",
+                "nvidia-cudnn-cu13",
+                "torch",
+                "torch-fidelity",
+                "torchmetrics",
+                "torchvision",
+                "triton",
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = pathlib.Path(tmp) / "uv.lock"
+            lock_path.write_text(synthetic)
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "skip-torch-cuda", str(lock_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout.splitlines(),
+                lock_wheels.torch_cuda_packages(synthetic),
+            )
+            lock_path.write_text("[[package]\n")
+            self.assertEqual(lock_wheels.main(["skip-torch-cuda", str(lock_path)]), 1)
+
+    def test_real_lock_torch_cuda_skip_set_has_no_external_non_ml_reverse_deps(self):
+        lock_path = ROOT / "futureagi/uv.lock"
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        skipped = lock_wheels.torch_cuda_all(lock_path)
+        skipped_set = set(skipped)
+        self.assertTrue(lock_wheels.TORCH_CUDA_EXACT <= skipped_set)
+        self.assertTrue(any(name.startswith("nvidia-") for name in skipped))
+        self.assertTrue(any(name.startswith("cuda-") for name in skipped))
+        for name in skipped:
+            self.assertTrue(
+                name in lock_wheels.TORCH_CUDA_EXACT
+                or name.startswith(lock_wheels.TORCH_CUDA_PREFIXES),
+                f"unexpected package in skip set: {name}",
+            )
+        all_names = {pkg["name"] for pkg in lock["package"]}
+        for name in all_names - skipped_set:
+            self.assertNotIn(name, lock_wheels.TORCH_CUDA_EXACT)
+            self.assertFalse(
+                name.startswith(lock_wheels.TORCH_CUDA_PREFIXES),
+                f"missed Torch/CUDA package: {name}",
+            )
+        # Fail if any package outside the skip set depends on a skipped package,
+        # except core-backend's own optional `ml` extra.
+        unexpected_rdeps = []
+        for pkg in lock["package"]:
+            pname = pkg["name"]
+            if pname in skipped_set:
+                continue
+            for dep in pkg.get("dependencies", []):
+                if dep["name"] in skipped_set:
+                    unexpected_rdeps.append((pname, "dependencies", dep["name"]))
+            for group, deps in (pkg.get("optional-dependencies") or {}).items():
+                if pname == "core-backend" and group == "ml":
+                    continue
+                for dep in deps:
+                    if dep["name"] in skipped_set:
+                        unexpected_rdeps.append(
+                            (pname, f"optional[{group}]", dep["name"])
+                        )
+            for group, deps in (pkg.get("dev-dependencies") or {}).items():
+                for dep in deps:
+                    if dep["name"] in skipped_set:
+                        unexpected_rdeps.append((pname, f"dev[{group}]", dep["name"]))
+        self.assertEqual(unexpected_rdeps, [])
+
+    def test_setup_sh_skips_torch_cuda_unless_include_torch_is_true(self):
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        synthetic = (
+            "version = 1\n"
+            + package("django", "5.1.0", REGISTRY)
+            + package("torch", "2.11.0", REGISTRY)
+            + package("nvidia-cublas", "13.0.0", REGISTRY)
+            + package("cuda-toolkit", "13.0.0", REGISTRY)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name, body in {
+                "uv": 'echo "$*" >> "$RUNNER_TEMP/syncs"; mkdir -p .venv',
+                "docker": "exit 0",
+            }.items():
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + body + "\n")
+                tool.chmod(0o755)
+            work = root / "futureagi"
+            work.mkdir()
+            (work / "uv.lock").write_text(synthetic)
+            base_env = {
+                "PATH": f"{root}:{os.environ['PATH']}",
+                "RUNNER_TEMP": str(root),
+                "PROFILE": "tuned",
+            }
+            for include_torch, expected_tail in (
+                (
+                    None,
+                    " --no-install-package cuda-toolkit"
+                    " --no-install-package nvidia-cublas"
+                    " --no-install-package torch",
+                ),
+                (
+                    "false",
+                    " --no-install-package cuda-toolkit"
+                    " --no-install-package nvidia-cublas"
+                    " --no-install-package torch",
+                ),
+                ("true", ""),
+            ):
+                with self.subTest(include_torch=include_torch):
+                    (root / "syncs").unlink(missing_ok=True)
+                    env = dict(base_env)
+                    if include_torch is not None:
+                        env["INCLUDE_TORCH"] = include_torch
+                    subprocess.run(
+                        ["bash", str(script)],
+                        env=env,
+                        cwd=work,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    (sync,) = (root / "syncs").read_text().splitlines()
+                    self.assertEqual(
+                        sync,
+                        "sync --frozen --all-extras"
+                        " --no-install-package en-core-web-sm"
+                        " --no-install-package hdbscan"
+                        " --no-compile-bytecode --link-mode hardlink" + expected_tail,
+                    )
+
+    def test_workflow_and_action_wire_include_torch_prune_cache_and_cache_suffix(self):
+        env_action = (
+            ROOT / ".github/actions/backend-test-packages/environment/action.yml"
+        ).read_text()
+        self.assertIn("include-torch:", env_action)
+        self.assertIn("prune-cache: ${{ inputs.include-torch == 'true' }}", env_action)
+        self.assertIn(
+            "cache-suffix: ${{ inputs.include-torch == 'true' && 'full-v2' || 'no-torch-v2' }}",
+            env_action,
+        )
+        self.assertIn("INCLUDE_TORCH: ${{ inputs.include-torch }}", env_action)
+        # Default for include-torch is "false".
+        include_block = env_action.split("\n  include-torch:\n", 1)[1]
+        self.assertIn('default: "false"', include_block)
+
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        all_jobs = jobs(workflow)
+        # Only the shard job passes include-torch, and only for agentic_eval.
+        self.assertIn(
+            "include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}",
+            all_jobs["test"],
+        )
+        for name, job in all_jobs.items():
+            if name != "test":
+                self.assertNotIn(
+                    "include-torch:", job, f"{name} must inherit default false"
+                )
+        db_action = (
+            ROOT / ".github/actions/backend-test-packages/database/action.yml"
+        ).read_text()
+        self.assertNotIn("include-torch:", db_action)
+
+        # saml-multiworker preserves the no-torch wheel cache and skips Torch/CUDA.
+        saml = all_jobs["saml-multiworker"]
+        self.assertIn("prune-cache: false", saml)
+        self.assertIn("cache-suffix: no-torch-v2", saml)
+        self.assertIn("lock_wheels.py skip-torch-cuda uv.lock", saml)
+        self.assertIn('--no-install-package "$pkg"', saml)
 
 
 if __name__ == "__main__":

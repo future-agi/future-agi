@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import UploadDropZone from "src/sections/agent-playground/connect/UploadDropZone";
 import { saveConnectDraft } from "src/sections/agent-playground/connect/connectDraft";
 import { UPLOAD_SOURCE } from "src/sections/agent-playground/connect/connectSources";
+import { scannedFolder } from "src/sections/agent-playground/connect/uploadKind";
 import { buildDraftKey } from "../buildDraft";
 
 /**
@@ -13,12 +14,12 @@ export default function DrawerUploadZone({ item, onPick, disabled = false }) {
   return (
     <UploadDropZone
       disabled={disabled}
-      onScanned={({ folder, scanId }) => {
+      onScanned={({ folder, scanId, kind }) => {
         // Opening the upload clears its drafts, so the found agents are
         // saved after it, for its form to open on.
         onPick(item);
         saveConnectDraft(
-          { stage: "agents", folder, scanId },
+          { stage: "agents", folder: scannedFolder({ folder, kind }), scanId },
           UPLOAD_SOURCE,
           buildDraftKey(item.id, "flow"),
         );

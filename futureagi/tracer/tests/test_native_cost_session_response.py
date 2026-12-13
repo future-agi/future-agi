@@ -20,6 +20,18 @@ def _ensure_test_score_tenant_column():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The trace list asks whether the request's organization has a simulation
+    call, which decides whether its traces are read for the recording gate.
+    The organization here has no database behind it, so the lookup answers as
+    for one with no call (and, as the lookup does, for an unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 @pytest.mark.parametrize("cost", [None, 0.0, 0.60])
 def test_session_detail_metadata_preserves_sql_cost(monkeypatch, cost):
     session = "11111111-1111-4111-8111-111111111111"

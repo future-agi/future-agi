@@ -156,6 +156,17 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 	}, true
 }
 
+// ConfiguredAPIFormat returns the api_format GetOrCreateWithTenantConfig would
+// use for providerID and tenantCfg, without validating base_url or running DNS.
+// Empty when there is no base config to build from.
+func (c *OrgProviderCache) ConfiguredAPIFormat(providerID string, tenantCfg *tenant.ProviderConfig) string {
+	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
+	if !ok {
+		return ""
+	}
+	return baseCfg.APIFormat
+}
+
 // APIFormat returns the api_format GetOrCreateWithTenantConfig would build the
 // org's provider with, without building it: no DNS lookup, no transport.
 // False when there is nothing to build it from, or when the build is refused
@@ -413,6 +424,10 @@ func inferAPIFormat(providerID string) string {
 		return "gemini"
 	case "cohere":
 		return "cohere"
+	case "deepgram":
+		return "deepgram"
+	case "cartesia":
+		return "cartesia"
 	case apiFormatTypeSafe:
 		return APIFormatSystemOne
 	default:

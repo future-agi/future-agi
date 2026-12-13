@@ -6,9 +6,10 @@ traces into the FutureAGI database.
 """
 
 from datetime import datetime
+from typing import cast
 
 import structlog
-from django.db import transaction
+from django.db import models, transaction
 
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
@@ -21,6 +22,14 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils import pii_scrubber
+from tracer.utils.create_otel_span import (
+    drops_end_user,
+    log_end_user_dropped,
+    log_span_id_collision,
+    redact_end_user_id,
+    redact_span_id,
+    rejected_id_groups,
+)
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
@@ -31,13 +40,35 @@ _PII_ENGINES_UNAVAILABLE = (
     "PII redaction is enabled, but its engines are unavailable. "
     "Rebuild the backend image with EXTRAS=pii."
 )
-# The trace and observation fields that carry content. Every span attribute the
-# upsert derives from them (input.value, raw.input, query, flattened messages,
-# metadata) is built after redaction, so it only ever holds redacted values.
-_PII_FIELDS = ("input", "output", "metadata")
+# The trace fields and the observation fields that carry content or free text.
+# Every column and span attribute the upsert derives from them (input.value,
+# raw.input, query, flattened messages, metadata, tag.tags, llm.model_name, the
+# provider guessed from the model, llm.invocation_parameters, the root span's
+# name) is built after redaction, so it only ever holds redacted values.
+_TRACE_PII_FIELDS = ("input", "output", "metadata", "name", "tags")
+_OBSERVATION_PII_FIELDS = (
+    "input",
+    "output",
+    "metadata",
+    "name",
+    "model",
+    "modelParameters",
+)
+# The columns each text field above is stored in. A token can be longer than the
+# value it replaces, so redacted text is cut to the shortest of them, before any
+# copy of it is made.
+_FIELD_COLUMNS: dict[str, tuple[tuple[type[models.Model], str], ...]] = {
+    "name": ((Trace, "name"), (ObservationSpan, "name")),
+    "model": ((ObservationSpan, "model"),),
+}
 # A score's free-text fields, stored on its eval log. ``value`` is listed for a
 # client that sends text there: a string is redacted, a number passes unchanged.
 _SCORE_PII_FIELDS = ("comment", "stringValue", "value")
+# Set by ``redact_langfuse_traces`` on a trace that keeps no end user
+# (``drops_end_user``). The trace keeps its redacted userId, which its spans'
+# user.id attribute is filled from, but ``upsert_langfuse_trace`` derives no end
+# user from it. A value sent under this key is removed.
+_END_USER_DROPPED = "_fi_end_user_dropped"
 
 
 def parse_langfuse_timestamp(ts):
@@ -85,39 +116,137 @@ def langfuse_pii_redaction_enabled(project) -> bool:
     return bool(settings.get(name, True))
 
 
-def _redacted_fields(body: dict, fields: tuple[str, ...] = _PII_FIELDS) -> dict:
-    """A copy of *body* with its *fields* scrubbed (strict)."""
+def _cut_to_columns(field: str, value: object, scrubbed: object) -> object:
+    """*scrubbed*, the redacted *value* of *field*, cut to the shortest column it
+    is stored in (``_FIELD_COLUMNS``) when redaction changed the text."""
+    if not isinstance(scrubbed, str) or scrubbed == value:
+        return scrubbed
+    limits: list[int] = []
+    for model, name in _FIELD_COLUMNS.get(field, ()):
+        # Each column named there is a concrete text field.
+        column = cast(models.Field, model._meta.get_field(name))
+        limit: int | None = column.max_length
+        if limit is not None:
+            limits.append(limit)
+    return scrubbed[: min(limits)] if limits else scrubbed
+
+
+def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
+    """A copy of *body* with its *fields* scrubbed (strict) and redacted text cut
+    to its columns (``_cut_to_columns``)."""
     redacted = dict(body)
     for field in fields:
-        if redacted.get(field) is not None:
-            redacted[field] = scrub_pii_in_value(redacted[field], strict=True)
+        value: object = redacted.get(field)
+        if value is not None:
+            scrubbed: object = scrub_pii_in_value(value, strict=True)
+            redacted[field] = _cut_to_columns(field, value, scrubbed)
     return redacted
 
 
-def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
+class LangfuseIdCollisionError(PIIScrubError):
+    """An observation id cannot be upserted or referenced unambiguously."""
+
+
+def _root_span_id(external_id: str) -> str:
+    # Keep the synthetic root stable and within the span PK's length limit.
+    return f"root-{external_id[:245]}"
+
+
+def _observation_refs(trace):
+    for collection, fields in (
+        ("observations", ("id", "parentObservationId")),
+        ("scores", ("observationId",)),
+    ):
+        for item in trace.get(collection) or []:
+            if isinstance(item, dict):
+                for field in fields:
+                    if item.get(field) is not None:
+                        yield item, field
+
+
+def _unmarked(trace: dict) -> dict:
+    """*trace*, or a copy of it without a value sent under ``_END_USER_DROPPED``."""
+    if _END_USER_DROPPED not in trace:
+        return trace
+    return {key: value for key, value in trace.items() if key != _END_USER_DROPPED}
+
+
+def redact_langfuse_traces(
+    assembled_traces: list[dict],
+    project_pk: object,
+    *,
+    redact: bool = True,
+    refused: set | None = None,
+) -> list[dict]:
     """Copies of *assembled_traces* with PII redacted, made before any is stored.
 
-    Each trace's and each observation's input, output and metadata, and each
-    score's comment, stringValue and a string value, go through the batch ingest
-    path's scrubber (strict). Raises ``PIIScrubError`` when the engines are
-    unavailable or a value cannot be scrubbed, so the caller stores nothing of
-    the request. The error never carries a value.
+    Each trace's input, output, metadata, name and tags, each observation's
+    input, output, metadata, name, model and modelParameters, and each score's
+    comment, stringValue and a string value, go through the batch ingest path's
+    scrubber (strict), whole; a redacted name or model is cut to its columns. The
+    provider is guessed from the redacted model. A trace's ``userId``, which the
+    end user and its id are derived from, gets the token the OTLP paths give an
+    end user id of project *project_pk* (``redact_end_user_id``). A trace whose
+    ``userId`` redaction changed without a signer keeps no end user
+    (``drops_end_user``): its copy is marked so the upsert derives none.
+
+    Without a signer, even the first observation is refused if redaction
+    changes its id or a reference. Literal tokens are reserved in either mode.
+    Check the request before any write; put affected trace ids in *refused*
+    or raise LangfuseIdCollisionError. Sync checks one trace at a time.
     """
-    if not pii_scrubber._ensure_engines():
+    if redact and not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
     try:
         redacted: list[dict] = []
+        groups = []
         for trace in assembled_traces:
-            scrubbed = _redacted_fields(trace)
+            if not redact:
+                groups.append(
+                    [(str(i[k]), str(i[k])) for i, k in _observation_refs(trace)]
+                )
+                redacted.append(_unmarked(trace))
+                continue
+            scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
+            scrubbed.pop(_END_USER_DROPPED, None)
+            user_id = scrubbed.get("userId")
+            if user_id is not None:
+                scrubbed["userId"] = redact_end_user_id(user_id, project_pk)
+                if drops_end_user([(user_id, scrubbed["userId"])]):
+                    scrubbed[_END_USER_DROPPED] = True
             scrubbed["observations"] = [
-                _redacted_fields(obs) if isinstance(obs, dict) else obs
+                (
+                    _redacted_fields(obs, _OBSERVATION_PII_FIELDS)
+                    if isinstance(obs, dict)
+                    else obs
+                )
                 for obs in trace.get("observations") or []
             ]
             scrubbed["scores"] = [
                 _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
                 for s in trace.get("scores") or []
             ]
+            span_ids = {}
+            for item, field in _observation_refs(scrubbed):
+                value = item[field]
+                if value not in span_ids:
+                    span_ids[value] = redact_span_id(value, project_pk)
+                item[field] = span_ids[value]
+            groups.append([(str(k), str(v)) for k, v in span_ids.items()])
             redacted.append(scrubbed)
+        # The synthetic root is also an observation PK built from supplied text.
+        for trace, pairs in zip(assembled_traces, groups, strict=True):
+            if isinstance(trace.get("id"), str):
+                root = _root_span_id(trace["id"])
+                pairs.append((root, root))
+        rejected = rejected_id_groups(groups)
+        for i in sorted(rejected):
+            log_span_id_collision(project_pk)
+            if refused is not None:
+                refused.add(assembled_traces[i]["id"])
+        if rejected and refused is None:
+            raise LangfuseIdCollisionError("Observation ids must remain distinct.")
+        return [t for i, t in enumerate(redacted) if i not in rejected]
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
@@ -125,7 +254,6 @@ def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
         raise PIIScrubError(
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
-    return redacted
 
 
 def _span_ids_in_other_projects(span_ids, project_id):
@@ -169,11 +297,7 @@ def upsert_langfuse_trace(
     """
     trace_data = transformer.transform_trace(assembled_trace, project_id)
 
-    # Synthetic root span id (the root span itself is written below).
-    # Use a deterministic ID so re-ingestion is idempotent.
-    # Truncate external_id to stay within CharField(max_length=255).
-    external_id = trace_data["external_id"]
-    root_span_id = f"root-{external_id[:245]}"
+    root_span_id = _root_span_id(trace_data["external_id"])
     # Same rule as transform_observations: observations without an id are
     # skipped.
     raw_obs_ids = [
@@ -251,11 +375,15 @@ def upsert_langfuse_trace(
         # ``user_id_type="custom"`` (and ``user_id_hash=""``) — that EXACT hardcode
         # must feed the deterministic id so a net-new Langfuse user matches the
         # historical remap (§11.1). The id is stamped onto every span below; the
-        # curated row goes to CH only.
+        # curated row goes to CH only. A trace that keeps no end user
+        # (``redact_langfuse_traces``) gets none, and its spans are unlinked.
         user_id_str = assembled_trace.get("userId")
+        end_user_dropped = bool(user_id_str) and bool(
+            assembled_trace.get(_END_USER_DROPPED)
+        )
         end_user_id = None
         ch_end_user = None
-        if user_id_str:
+        if user_id_str and not end_user_dropped:
             end_user_id = deterministic_end_user_id(
                 project_id, org_id, user_id_str, "custom"
             )
@@ -340,8 +468,10 @@ def upsert_langfuse_trace(
             obs_data.pop("trace_id", None)
             obs_data.pop("project_id", None)
 
-            if end_user_id is not None:
+            if end_user_id is not None or end_user_dropped:
                 obs_data["end_user_id"] = end_user_id
+            if end_user_dropped:
+                log_end_user_dropped(project_id)
 
             # The lookup is scoped to the project: if a row with this id
             # appears under another project after the check above, the
@@ -412,7 +542,7 @@ def upsert_langfuse_trace(
                 "metadata": trace_data.get("metadata", {}),
             },
         }
-        if end_user_id is not None:
+        if end_user_id is not None or end_user_dropped:
             root_defaults["end_user_id"] = end_user_id
 
         if write_root_span:
@@ -421,6 +551,8 @@ def upsert_langfuse_trace(
                 project_id=project_id,
                 defaults=root_defaults,
             )
+            if end_user_dropped:
+                log_end_user_dropped(project_id)
 
         # Scores
         score_dicts = transformer.transform_scores(assembled_trace, trace_id)

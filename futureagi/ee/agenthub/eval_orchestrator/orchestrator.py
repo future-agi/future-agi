@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 import structlog
 
+from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.turing.client import TuringClient
@@ -1366,6 +1367,13 @@ Respond with ONLY the JSON object, no markdown fences."""
         except Exception as e:
             logger.error("_tool_run_eval LLM call failed", model=model, error=str(e))
             return {"error": f"Eval LLM call failed: {e}"}
+        # No verdict: never let the choice fallback below turn it into a pass.
+        # A reply with a missing, null or blank "result" carries no verdict either.
+        parsed = {} if is_blank(response) else self._parse_json_response(response)
+        verdict = parsed.get("result") if isinstance(parsed, dict) else None
+        if verdict is None or (isinstance(verdict, str) and not verdict.strip()):
+            logger.error("_tool_run_eval empty judge response", model=model)
+            return {"error": "Eval LLM call failed: Empty response from model"}
 
         # Track eval call stats
         self._eval_calls += 1

@@ -1366,6 +1366,45 @@ class TestGraphBulkDelete:
         assert graph2.deleted is False
         assert graph3.deleted is True
 
+    def test_bulk_delete_select_all_respects_search(
+        self, authenticated_client, organization, workspace, user
+    ):
+        """Test that select_all only deletes graphs matching the list search."""
+        matching = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Alpha support agent",
+            created_by=user,
+        )
+        excluded = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Alpha sales agent",
+            created_by=user,
+        )
+        other = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Beta router",
+            created_by=user,
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = authenticated_client.post(
+            f"{url}?search=alpha",
+            data={"select_all": True, "exclude_ids": [str(excluded.id)]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        matching.refresh_from_db()
+        excluded.refresh_from_db()
+        other.refresh_from_db()
+        assert matching.deleted is True
+        assert excluded.deleted is False
+        assert other.deleted is False
+
     def test_bulk_delete_select_all_and_ids_returns_400(self, authenticated_client):
         """Test that providing both select_all and ids returns 400."""
         url = reverse("graph-bulk-delete")
