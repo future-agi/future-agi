@@ -90,7 +90,9 @@ class TestLangfuseCompatProjectsEndpoint:
 
         assert response.status_code == 200, response.content
         assert response.json() == {
-            "data": [{"id": str(own_project.id), "name": "Observe Alpha"}]
+            "data": [
+                {"id": str(own_project.id), "name": "Observe Alpha", "metadata": {}}
+            ]
         }
 
     def test_accepts_api_key_headers(self, api_client, organization, workspace):
@@ -113,7 +115,24 @@ class TestLangfuseCompatProjectsEndpoint:
         assert {
             "id": str(own_project.id),
             "name": "Header Auth Project",
+            "metadata": {},
         } in response.json()["data"]
+
+    def test_empty_workspace_returns_default_project_for_auth_check(
+        self, api_client, organization, workspace
+    ):
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        response = api_client.get(PROJECTS_URL)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert len(body["data"]) == 1
+        assert body["data"][0]["id"] == str(workspace.id)
+        assert body["data"][0]["name"] == "Langfuse Ingest"
 
 
 class TestLangfuseDropInIngestion:
@@ -297,3 +316,105 @@ class TestLangfuseDropInIngestion:
         assert len(body["errors"]) == 1
         assert body["errors"][0]["id"] == "evt-noproj"
         assert body["errors"][0]["status"] == 500
+
+    def test_real_langfuse_sdk_auth_check_and_ingestion_persists_rows(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        """Drive the real Langfuse Python SDK over httpx against Django:
+        auth_check() on an empty workspace plus batch trace+generation ingestion
+        persists real rows in Postgres without mocking ingestion or storage."""
+        import httpx
+        from langfuse import Langfuse
+        from langfuse.api.resources.ingestion.types import (
+            CreateGenerationBody,
+            IngestionEvent_GenerationCreate,
+            IngestionEvent_TraceCreate,
+            TraceBody,
+        )
+
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+
+        key = _create_org_key(organization, workspace)
+
+        def _dispatch(request: httpx.Request) -> httpx.Response:
+            path = request.url.raw_path.decode("ascii")
+            extra = {}
+            for hdr_name, hdr_val in request.headers.items():
+                key_upper = hdr_name.upper().replace("-", "_")
+                if key_upper not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
+                    extra[f"HTTP_{key_upper}"] = hdr_val
+            dj_resp = api_client.generic(
+                request.method,
+                path,
+                data=request.content,
+                content_type=request.headers.get("content-type", "application/json"),
+                **extra,
+            )
+            return httpx.Response(
+                status_code=dj_resp.status_code,
+                headers=dict(dj_resp.items()),
+                content=dj_resp.content,
+                request=request,
+            )
+
+        http_client = httpx.Client(
+            transport=httpx.MockTransport(_dispatch),
+            base_url="http://testserver",
+        )
+        lf = Langfuse(
+            public_key=key.api_key,
+            secret_key=key.secret_key,
+            host="http://testserver",
+            httpx_client=http_client,
+            tracing_enabled=False,
+        )
+        try:
+            # AC2: auth_check() succeeds even on a fresh workspace with 0 projects.
+            assert lf.auth_check() is True
+
+            # AC1/AC4: ingest a trace + generation through the SDK ingestion client.
+            trace_id = f"lf-sdk-trace-{uuid.uuid4().hex[:8]}"
+            gen_id = f"lf-sdk-gen-{uuid.uuid4().hex[:8]}"
+            result = lf.api.ingestion.batch(
+                batch=[
+                    IngestionEvent_TraceCreate(
+                        id=f"evt-t-{uuid.uuid4().hex[:6]}",
+                        timestamp="2026-06-15T10:00:00Z",
+                        body=TraceBody(
+                            id=trace_id,
+                            name="sdk-dropin-trace",
+                            input={"prompt": "ping"},
+                            output={"answer": "pong"},
+                        ),
+                    ),
+                    IngestionEvent_GenerationCreate(
+                        id=f"evt-g-{uuid.uuid4().hex[:6]}",
+                        timestamp="2026-06-15T10:00:01Z",
+                        body=CreateGenerationBody(
+                            id=gen_id,
+                            trace_id=trace_id,
+                            name="sdk-dropin-gen",
+                            model="gpt-4o-mini",
+                            input=[{"role": "user", "content": "ping"}],
+                            output={"role": "assistant", "content": "pong"},
+                        ),
+                    ),
+                ],
+                metadata={"sdk_name": "python", "sdk_integration": "default"},
+            )
+        finally:
+            http_client.close()
+
+        assert result.errors == []
+        assert len(result.successes) == 2
+
+        project = Project.no_workspace_objects.filter(
+            organization=organization, workspace=workspace, deleted=False
+        ).first()
+        assert project is not None
+        assert Trace.no_workspace_objects.filter(project=project).exists()
+        assert ObservationSpan.no_workspace_objects.filter(project=project).exists()

@@ -167268,6 +167268,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+        },
       },
     },
     LangfuseTracesMeta: {

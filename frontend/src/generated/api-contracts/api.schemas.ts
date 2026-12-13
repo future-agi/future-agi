@@ -5639,11 +5639,14 @@ export interface LangfuseIngestionResponseApi {
   errors: LangfuseIngestionErrorApi[];
 }
 
+export type LangfuseProjectItemApiMetadata = { [key: string]: string };
+
 export interface LangfuseProjectItemApi {
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
   name: string;
+  metadata?: LangfuseProjectItemApiMetadata;
 }
 
 export interface LangfuseProjectsResponseApi {

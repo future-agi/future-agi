@@ -87,6 +87,17 @@ export function accessCount(list, noun) {
 // Keys that can still call the gateway come first (active, pending or failed),
 // then expired keys, then revoked ones. Each group keeps the order the API
 // sent, nothing is left out, and a column sort still reorders the list.
+export function effectiveKeyStatus(key) {
+  if (!key) return "unknown";
+  if (key.status === "revoked" || key.status === "expired") return key.status;
+  const expiresAt = key.expiresAt ?? key.expires_at;
+  if (expiresAt) {
+    const ts = Date.parse(expiresAt);
+    if (!Number.isNaN(ts) && ts <= Date.now()) return "expired";
+  }
+  return key.status || "unknown";
+}
+
 const STATUS_RANK = {
   active: 0,
   pending: 0,
@@ -96,7 +107,7 @@ const STATUS_RANK = {
 };
 
 export function liveKeysFirst(keys) {
-  const rank = (key) => STATUS_RANK[key.status] ?? 1;
+  const rank = (key) => STATUS_RANK[effectiveKeyStatus(key)] ?? 1;
   return [...keys].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -114,7 +125,7 @@ export function keyCountSummary(keys, shown) {
   if (shown !== total) return `${shown} of ${total} ${noun} · ${zone}`;
   const counts = new Map(STATUS_ORDER.map((status) => [status, 0]));
   keys.forEach((key) => {
-    const status = key.status || "unknown";
+    const status = effectiveKeyStatus(key);
     counts.set(status, (counts.get(status) || 0) + 1);
   });
   const byStatus = [...counts]

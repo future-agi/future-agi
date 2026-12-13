@@ -79,6 +79,7 @@ import {
   KEY_TIME_COLUMN_MIN_WIDTH,
   accessCount,
   accessLabel,
+  effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
   keyPrefixLabel,
@@ -163,13 +164,17 @@ NameCell.propTypes = {
 };
 
 function StatusCell({ data }) {
-  const status = KEY_STATUS[data.status];
+  const effectiveStatus = effectiveKeyStatus(data);
+  const status = KEY_STATUS[effectiveStatus];
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       {status ? (
         <GatewayStatusChip tone={status.tone} label={status.label} />
-      ) : data.status ? (
-        <GatewayStatusChip tone="neutral" label={sentenceCase(data.status)} />
+      ) : effectiveStatus && effectiveStatus !== "unknown" ? (
+        <GatewayStatusChip
+          tone="neutral"
+          label={sentenceCase(effectiveStatus)}
+        />
       ) : null}
     </Box>
   );
@@ -308,7 +313,8 @@ DetailsOnlyActions.propTypes = {
 // Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
-  if (!["active", "pending", "failed"].includes(data.status)) {
+  const effectiveStatus = effectiveKeyStatus(data);
+  if (!["active", "pending", "failed"].includes(effectiveStatus)) {
     return <DetailsOnlyActions data={data} context={context} />;
   }
   const canRevoke = context.canRevoke(data);
@@ -350,7 +356,7 @@ function ActionsCell({ data, context }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        {data.status === "active" && (
+        {effectiveStatus === "active" && (
           <MenuItem
             disabled={!context.canWrite}
             onClick={run(context.canWrite, context.onEdit)}
@@ -529,7 +535,7 @@ export default function KeyManagementSection() {
     return liveKeysFirst(
       keys.filter(
         (key) =>
-          (!statusFilter || key.status === statusFilter) &&
+          (!statusFilter || effectiveKeyStatus(key) === statusFilter) &&
           matchesKeySearch(key, search),
       ),
     );

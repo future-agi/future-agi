@@ -140,3 +140,123 @@ def test_connector_catalog_returns_empty_200_when_bundle_absent(tmp_path, monkey
     assert resp.status_code == 200
     assert resp.data["count"] == 0
     assert resp.data["results"] == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("app_id", "app_name", "tenant_label"),
+    [
+        ("okta", "Okta", "Okta domain URL"),
+        ("jira", "Jira", "Jira site URL"),
+        ("confluence", "Confluence", "Confluence site URL"),
+    ],
+)
+def test_ome1791_rest_connectors_report_runtime_reason_and_unlock_with_env(
+    tmp_path, monkeypatch, app_id, app_name, tenant_label
+):
+    bundle_file = tmp_path / "catalog-runtime.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.13",
+                "sha256": "abc123",
+                "sourceCommit": "deadbeef",
+                "apps": [
+                    {
+                        "id": app_id,
+                        "name": app_name,
+                        "category": "productivity",
+                        "tier": "verified",
+                        "description": f"{app_name} REST connector",
+                    },
+                    {
+                        "id": "local-stdio-app",
+                        "name": "Local Stdio App",
+                        "category": "developer-tools",
+                        "tier": "listed",
+                        "description": "Runs locally via stdio",
+                    },
+                ],
+                "providers": [
+                    {
+                        "id": "futureagi-rest",
+                        "app": app_id,
+                        "kind": "rest",
+                        "auth": {
+                            "kind": "api_key",
+                            "credentialParts": [
+                                {"kind": "host_selector", "label": tenant_label},
+                                {"kind": "secret", "label": "API token"},
+                            ],
+                        },
+                        "transport": {
+                            "kind": "http",
+                            "url": f"https://{{connectorsHost}}/{app_id}/mcp",
+                        },
+                    },
+                    {
+                        "id": "local-stdio",
+                        "app": "local-stdio-app",
+                        "kind": "vendor_local",
+                        "transport": {"kind": "stdio"},
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-runtime")
+
+    # 1. With AGENTCC_CONNECTORS_RUNTIME_URL unset: held with rest_runtime_not_configured.
+    monkeypatch.delenv("AGENTCC_CONNECTORS_RUNTIME_URL", raising=False)
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert detail_resp.status_code == 200
+        res = detail_resp.data["result"]
+        assert res["status"] == "coming_soon"
+        assert res["unavailable_reason"] == "rest_runtime_not_configured"
+        assert res.get("local_only") is not True
+
+        list_resp = ConnectorCatalogListView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/?q={app_id}", org=org)
+        )
+        assert list_resp.status_code == 200
+        assert list_resp.data["results"][0]["status"] == "coming_soon"
+        assert (
+            list_resp.data["results"][0]["unavailable_reason"]
+            == "rest_runtime_not_configured"
+        )
+
+        # Truly local/stdio app carries local_only=True and transport="stdio".
+        local_resp = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/local-stdio-app/", org=org),
+            app_id="local-stdio-app",
+        )
+        assert local_resp.status_code == 200
+        assert local_resp.data["result"]["local_only"] is True
+        assert local_resp.data["result"]["transport"] == "stdio"
+
+    # 2. With AGENTCC_CONNECTORS_RUNTIME_URL set: connectable with tenant URL fields.
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        unlocked_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert unlocked_resp.status_code == 200
+        unlocked = unlocked_resp.data["result"]
+        assert unlocked.get("status") != "coming_soon"
+        assert unlocked.get("unavailable_reason") is None
+        assert unlocked["default_provider"] == "futureagi-rest"
+        parts = unlocked["providers"][0]["auth"]["credentialParts"]
+        assert any(part.get("label") == tenant_label for part in parts)

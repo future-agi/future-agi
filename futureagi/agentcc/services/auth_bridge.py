@@ -76,6 +76,7 @@ def gateway_key_payload(key):
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
         )
     )
+    created_at = getattr(key, "created_at", None)
     return {
         "id": key.gateway_key_id,
         "name": key.name,
@@ -87,6 +88,7 @@ def gateway_key_payload(key):
         "allowed_ips": key_allowed_ips(key.metadata),
         "metadata": metadata,
         "metadata_enforcement": key.metadata_enforcement,
+        "created_at": created_at.isoformat() if created_at else None,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
 
