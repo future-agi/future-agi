@@ -1050,6 +1050,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
+            gateway_operator_guardrails = []
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -1064,6 +1065,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if isinstance(health, dict):
                     probe_sources.append(health)
                 for src in probe_sources:
+                    if not gateway_operator_guardrails:
+                        gp_info = src.get("guardrail_pipeline")
+                        if isinstance(gp_info, dict) and isinstance(
+                            gp_info.get("operator_checks"), list
+                        ):
+                            gateway_operator_guardrails = [
+                                c
+                                for c in gp_info["operator_checks"]
+                                if isinstance(c, dict)
+                            ]
                     enforced = src.get("org_sections_enforced")
                     if gateway_org_sections_enforced is None and isinstance(
                         enforced, list
@@ -1094,6 +1105,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+            if gateway_operator_guardrails:
+                gateway_info["operator_guardrails"] = gateway_operator_guardrails
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -1133,9 +1146,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         """Patch one or more JSON fields on the org's active config and push."""
         try:
             org = self._current_org(request)
-            config_patch = request.validated_data
-            if not config_patch or not isinstance(config_patch, dict):
+            raw_patch = request.validated_data
+            if not raw_patch or not isinstance(raw_patch, dict):
                 return self._gm.bad_request("Config patch must be a JSON object")
+            config_patch = dict(raw_patch)
+            raw_change_desc = config_patch.pop("change_description", "")
+            change_description = (
+                raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
+            )
+            if not config_patch:
+                return self._gm.bad_request(
+                    "Config patch must include at least one section"
+                )
 
             allowed_fields = {
                 "guardrails",
@@ -1267,7 +1289,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org,
                 updater,
                 user=request.user,
-                desc="Config update",
+                desc=change_description or "Config update",
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if not synced:

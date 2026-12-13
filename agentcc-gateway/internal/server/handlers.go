@@ -1556,6 +1556,13 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
 		return
 	}
+	if req.N != nil && *req.N > 1 && providerRejectsMultipleChoices(rc.Provider) {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, models.ErrBadRequest(
+			"unsupported_parameter",
+			fmt.Sprintf("provider %q does not support n > 1", rc.Provider),
+		)))
+		return
+	}
 	if apiErr := h.checkRoutedRequest(rc); apiErr != nil { // Managed routing fields and allowlist
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -2196,4 +2203,16 @@ func NotImplemented(w http.ResponseWriter, r *http.Request) {
 		Code:    "not_implemented",
 		Message: "This endpoint is not available in this release",
 	})
+}
+
+// providerRejectsMultipleChoices reports whether a provider is known to ignore
+// chat completions n > 1 and return only a single choice.
+func providerRejectsMultipleChoices(providerID string) bool {
+	switch strings.ToLower(strings.TrimSpace(providerID)) {
+	case "openrouter", "anthropic", "bedrock", "cohere", "mistral", "groq",
+		"perplexity", "deepseek", "xai", "together", "fireworks", "huggingface", "ollama":
+		return true
+	default:
+		return false
+	}
 }
