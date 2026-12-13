@@ -1,15 +1,23 @@
 // The posthog-flags mock (e2e/stack/posthog-flags/server.mjs) answers the
 // requests posthog-js 1.360.2 sends in the form it reads them, its control API
-// fails closed, and the stack starts it without giving the frontend a key.
+// fails closed, and only the one Skills cohort with PostHog on starts it and
+// gives its frontend a key and a same-origin /ingest/ route to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { createFlagsHandler, REMOTE_CONFIG } from '../stack/posthog-flags/server.mjs';
 
 const APP = 'http://localhost:3100';
 const KEY = 'phc_e2e_flags_mock';
+const COHORT = 'campaign-installation-only';
+const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
 async function mock(t) {
   const server = createServer(createFlagsHandler());
@@ -41,6 +49,13 @@ async function sdkValues(response) {
 const control = (origin, path, body, { method = 'POST', type = 'application/json' } = {}) => fetch(origin + path, {
   method, headers: body === undefined ? {} : { 'Content-Type': type },
   ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+
+// The status, with the body read so the connection is free again.
+async function statusOf(pending) {
+  const response = await pending;
+  await response.arrayBuffer();
+  return response.status;
+}
 
 test('a posthog-js flag request gets the flags set, in the shape the SDK reads', async (t) => {
   const origin = await mock(t);
@@ -117,6 +132,21 @@ test('reset clears one target, or every flag and the request log', async (t) => 
   assert.deepEqual(await sdkValues(await sdkFlags(origin, { distinctId: 'user-1', groups })), {});
 });
 
+// lib/posthog-flags.ts waitForFlags reads `seq` and `groups.organization` from
+// this log, and lastFlagsRequest the newest `seq`.
+test('the request log numbers flag requests in order, and a full reset does not restart the count', async (t) => {
+  const origin = await mock(t);
+  const groups = { organization: 'org-1' };
+  await sdkValues(await sdkFlags(origin, { distinctId: 'anon-1' }));
+  await sdkValues(await sdkFlags(origin, { distinctId: 'user-1', groups }));
+  let { requests } = await (await control(origin, '/__e2e/state')).json();
+  assert.deepEqual(requests.map((row) => [row.seq, row.groups.organization ?? null]), [[1, null], [2, 'org-1']]);
+  await control(origin, '/__e2e/reset', {});
+  await sdkValues(await sdkFlags(origin, { distinctId: 'user-1', groups }));
+  ({ requests } = await (await control(origin, '/__e2e/state')).json());
+  assert.deepEqual(requests.map((row) => [row.seq, row.groups.organization]), [[3, 'org-1']]);
+});
+
 test('the routes the SDK calls never fail: config, scripts, events, preflight and undecodable bodies', async (t) => {
   const origin = await mock(t);
   const config = await fetch(`${origin}/array/${KEY}/config?_=1&ver=1.360.2`, { headers: { Origin: APP } });
@@ -166,6 +196,75 @@ test('the routes the SDK calls never fail: config, scripts, events, preflight an
   assert.equal((await fetch(`${origin}/unknown`)).status, 200);
 });
 
+// A flag request whose base64 has a '+'. Base64 writes the low six bits of
+// every third byte as one character, and '~' (0x7E) gives 62, '+': of three
+// alignments of a '~' in the id, one puts it there.
+function plusPayload() {
+  for (let pad = 0; pad < 3; pad += 1) {
+    const payload = { token: KEY, distinct_id: `user-${'x'.repeat(pad)}~`, groups: { organization: 'org-plus' } };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+    if (encoded.includes('+')) return { payload, encoded };
+  }
+  throw new Error("no payload with a '+' in its base64");
+}
+
+test("a bare '+' in a form body's base64, read by the form parser as a space, decodes as '+'", async (t) => {
+  const origin = await mock(t);
+  await control(origin, '/__e2e/flags', { target: { organization: 'org-plus' }, flags: { a: true } });
+  const { payload, encoded } = plusPayload();
+  // Not URI-encoded, so URLSearchParams reads the '+' as a space.
+  assert.equal(new URLSearchParams(`data=${encoded}`).get('data').includes(' '), true);
+  const response = await fetch(`${origin}/flags/?v=2`, { method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encoded}` });
+  assert.deepEqual(await sdkValues(response), { a: true });
+  const { requests } = await (await control(origin, '/__e2e/state')).json();
+  assert.deepEqual(requests.map((row) => [row.decoded, row.distinctId, row.groups]),
+    [[true, payload.distinct_id, { organization: 'org-plus' }]]);
+});
+
+test('an oversized control body gets 413 and stores nothing; an oversized SDK body still gets an answer', async (t) => {
+  const origin = await mock(t);
+  // Over the 64 KiB control limit, otherwise a valid request.
+  const oversized = JSON.stringify({ target: 'default', flags: { a: true }, padding: 'x'.repeat(64 * 1024) });
+  const refused = await control(origin, '/__e2e/flags', oversized);
+  assert.equal(refused.status, 413);
+  assert.deepEqual(await refused.json(), { error: 'control body too large' });
+  assert.deepEqual((await (await control(origin, '/__e2e/state')).json()).defaults, {});
+
+  // Over the 1 MiB SDK limit: the page still gets the default flags, never an error.
+  await control(origin, '/__e2e/flags', { target: 'default', flags: { a: true } });
+  const response = await fetch(`${origin}/flags/?v=2`, { method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + 'A'.repeat(1024 * 1024) });
+  assert.deepEqual(await sdkValues(response), { a: true });
+  const { requests } = await (await control(origin, '/__e2e/state')).json();
+  assert.deepEqual(requests.map((row) => [row.decoded, row.distinctId]), [[false, null]]);
+});
+
+// The mock has no rate limit; 429 is its cap on distinct ids and organizations together.
+test('at 1024 distinct ids and organizations a new target gets 429 until one is removed', async (t) => {
+  const origin = await mock(t);
+  const set = (target, flags = { a: true }) => control(origin, '/__e2e/flags', { target, flags });
+  for (let start = 0; start < 1024; start += 64) {
+    const statuses = await Promise.all(Array.from({ length: 64 }, (_, index) => {
+      const i = start + index;
+      return statusOf(set(i % 2 ? { organization: `org-${i}` } : { distinctId: `user-${i}` }));
+    }));
+    assert.ok(statuses.every((status) => status === 200), `targets ${start}-${start + 63}`);
+  }
+  const refused = await set({ organization: 'org-new' });
+  assert.equal(refused.status, 429);
+  assert.match((await refused.json()).error, /at most 1024 distinct ids and organizations/);
+  assert.equal(await statusOf(set({ distinctId: 'user-new' })), 429);
+  // A target already held can change, and the default is not one of them.
+  assert.equal(await statusOf(set({ organization: 'org-1' }, { b: true })), 200);
+  assert.equal(await statusOf(set('default')), 200);
+  // Removing one frees its place.
+  assert.equal(await statusOf(set({ organization: 'org-1' }, {})), 200);
+  assert.equal(await statusOf(set({ organization: 'org-new' })), 200);
+  const state = await (await control(origin, '/__e2e/state')).json();
+  assert.equal(Object.keys(state.organizations).length + Object.keys(state.distinctIds).length, 1024);
+});
+
 test('the control API fails closed and is not readable from a page', async (t) => {
   const origin = await mock(t);
   const status = async (...args) => (await control(origin, ...args)).status;
@@ -203,25 +302,128 @@ test('the control API fails closed and is not readable from a page', async (t) =
   assert.equal(preflight.headers.get('access-control-allow-origin'), null);
 });
 
-test('both stacks start the mock on its port; the frontend gets no PostHog key from the stack', () => {
-  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
-  for (const [file, frontend] of [
-    ['../stack/docker-compose.e2e.yml', 'frontend'],
-    ['../stack/docker-compose.standalone-e2e.yml', 'app'],
+test('only the PostHog cohort gets a key, a same-origin /ingest/ route and the mock', () => {
+  const distributed = parse(read('../stack/docker-compose.e2e.yml'), { logLevel: 'silent' }).services;
+  const standalone = parse(read('../stack/docker-compose.standalone-e2e.yml'), { logLevel: 'silent' }).services;
+  // Defined for the Distributed stack (so every bin/e2e command knows it), its
+  // control API published on loopback only; Standalone has no PostHog cohort.
+  const service = distributed['posthog-flags'];
+  assert.equal(service.image, 'node:22-alpine');
+  assert.deepEqual(service.command, ['node', '/srv/server.mjs']);
+  assert.deepEqual(service.volumes, ['./e2e/stack/posthog-flags/server.mjs:/srv/server.mjs:ro']);
+  assert.deepEqual(service.ports, ['127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}:8080']);
+  assert.equal(standalone['posthog-flags'], undefined);
+  // No other leg's frontend gets a PostHog setting, not even a ${...} one a
+  // shell could fill with a real key.
+  for (const [file, env] of [
+    ['docker-compose.e2e.yml', distributed.frontend.environment ?? {}],
+    ['docker-compose.standalone-e2e.yml', standalone.app.environment ?? {}],
   ]) {
-    const services = parse(read(file), { logLevel: 'silent' }).services;
-    const service = services['posthog-flags'];
-    assert.equal(service.image, 'node:22-alpine', file);
-    assert.deepEqual(service.command, ['node', '/srv/server.mjs'], file);
-    assert.deepEqual(service.volumes, ['./e2e/stack/posthog-flags/server.mjs:/srv/server.mjs:ro'], file);
-    assert.deepEqual(service.ports, ['127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}:8080'], file);
-    const env = services[frontend].environment ?? {};
-    assert.equal('VITE_POSTHOG_KEY' in env, false, file);
-    assert.equal('VITE_POSTHOG_HOST' in env, false, file);
+    for (const name of ['VITE_POSTHOG_KEY', 'VITE_POSTHOG_HOST']) assert.equal(name in env, false, `${file}: ${name}`);
   }
+  for (const file of ['../../docker-compose.yml', '../../docker-compose.distributed.yml']) {
+    assert.doesNotMatch(read(file), /VITE_POSTHOG_(?:KEY|HOST)/, file);
+  }
+
+  // The cohort's overlay: literal values, the /ingest/ route, the mock started first.
+  const overlay = parse(read('../stack/docker-compose.posthog-e2e.yml')).services;
+  assert.deepEqual(Object.keys(overlay), ['frontend']);
+  assert.deepEqual(Object.keys(overlay.frontend).sort(), ['depends_on', 'environment', 'volumes']);
+  assert.deepEqual(overlay.frontend.environment, { VITE_POSTHOG_KEY: KEY, VITE_POSTHOG_HOST: '/ingest' });
+  assert.match(read('../lib/posthog-flags.ts'), new RegExp(`^export const POSTHOG_FLAGS_KEY = '${KEY}';$`, 'm'));
+  assert.deepEqual(overlay.frontend.depends_on, ['posthog-flags']);
+  assert.equal(overlay.frontend.volumes.length, 1);
+  const [source, target, mode, ...rest] = overlay.frontend.volumes[0].split(':');
+  assert.deepEqual([source, mode, rest], ['./e2e/stack/posthog-flags/nginx-ingest.conf', 'ro', []]);
+
+  // frontend/nginx.conf's server block includes every file this glob matches,
+  // and the entrypoint writes listen.conf there: the route is a file beside it.
+  const nginx = read('../../frontend/nginx.conf');
+  assert.match(nginx.slice(nginx.indexOf('\nserver {')), /^ {4}include \/tmp\/futureagi-nginx\/listen\*\.conf;$/m);
+  assert.match(target, /^\/tmp\/futureagi-nginx\/listen[^/]*\.conf$/);
+  assert.notEqual(target, '/tmp/futureagi-nginx/listen.conf');
+
+  // Exactly two locations and nothing else: the control API refused, the rest
+  // proxied with the prefix removed. ^~ keeps the static-file regex locations
+  // from taking /ingest/.../*.js. No header of its own, so the server block's
+  // security headers apply.
+  const snippet = read('../stack/posthog-flags/nginx-ingest.conf').replace(/#.*$/gm, '');
+  const location = /location\s+(\S+)\s+(\S+)\s*\{([^{}]*)\}/g;
+  assert.deepEqual([...snippet.matchAll(location)].map(([, modifier, prefix, body]) => [modifier, prefix, body.trim()]), [
+    ['^~', '/ingest/__e2e', 'return 404;'],
+    ['^~', '/ingest/', 'proxy_pass http://posthog-flags:8080/;'],
+  ]);
+  assert.equal(snippet.replace(location, '').trim(), '');
+
+  // The cohort runs on the Distributed stack, in the Skills job, whose env
+  // leaves VITE_INSIGHTS_HUB unset (PostHog decides insightsHub there) and sets
+  // VITE_SKILL_TRACES=on (which wins over the skillTraces flag).
   const runner = read('../../bin/e2e');
+  assert.equal(runner.match(/^POSTHOG_COHORT=(\S+)$/m)?.[1], COHORT);
+  const manifest = JSON.parse(read('./skills-coverage.json'));
+  assert.ok(manifest[COHORT]?.length > 0, COHORT);
+  const skills = parse(read('../../.github/workflows/e2e-ci.yml')).jobs.skills;
+  assert.deepEqual(skills.strategy.matrix.include.find((row) => row.cohort === COHORT), { cohort: COHORT, stack: 'distributed' });
+  assert.equal(skills.env.VITE_INSIGHTS_HUB, undefined);
+  assert.equal(skills.env.VITE_SKILL_TRACES, 'on');
+  // Neither stack's literal service list starts the mock.
   const lists = [...runner.matchAll(/SERVICES=\(([^)]*)\)/g)].map((match) => match[1].split(/\s+/).filter(Boolean));
   assert.equal(lists.length, 2);
-  for (const list of lists) assert.ok(list.includes('posthog-flags'), list.join(' '));
-  assert.match(read('../lib/posthog-flags.ts'), /POSTHOG_FLAGS_KEY = 'phc_e2e_flags_mock'/);
+  for (const list of lists) assert.equal(list.includes('posthog-flags'), false, list.join(' '));
+});
+
+// bin/e2e up with a stand-in docker that records its arguments and fails, so
+// nothing after the Compose call runs. No daemon, network or stack.
+async function upArgs(t, env) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'posthog-cohort-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = path.join(dir, 'calls.jsonl');
+  await writeFile(log, '');
+  await writeFile(path.join(dir, 'docker'), `#!${process.execPath}
+require('node:fs').appendFileSync(process.env.CALL_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.exit(43);
+`, { mode: 0o755 });
+  const result = spawnSync('/bin/bash', [fileURLToPath(new URL('../../bin/e2e', import.meta.url)), 'up'], {
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CALL_LOG: log,
+      E2E_HOST_UPDATE_STATUS_DIR: path.join(dir, 'host-update'),
+      // Set, so bin/e2e writes no stack secret under $HOME.
+      AGENTCC_ADMIN_TOKEN: 'a'.repeat(64), AGENTCC_INTERNAL_API_KEY: 'b'.repeat(64),
+      E2E_STACK: undefined, E2E_STANDALONE_NETWORK: undefined, SKILLS_COHORT: undefined, ...env },
+    encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 43, result.stderr);
+  const calls = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(calls.length, 1);
+  const args = calls[0];
+  const files = args.flatMap((arg, i) => (args[i - 1] === '-f' ? [path.basename(arg)] : []));
+  return { files, services: args.slice(args.indexOf('up') + 5) };
+}
+
+test('bin/e2e adds the PostHog overlay and starts the mock for that cohort on Distributed only', async (t) => {
+  for (const env of [{ SKILLS_COHORT: COHORT }, { SKILLS_COHORT: COHORT, E2E_STACK: 'distributed' }]) {
+    const { files, services } = await upArgs(t, env);
+    assert.deepEqual(files, ['docker-compose.distributed.yml', 'docker-compose.e2e.yml', 'docker-compose.posthog-e2e.yml'],
+      JSON.stringify(env));
+    assert.equal(services.at(-1), 'posthog-flags');
+    assert.equal(services.filter((name) => name === 'posthog-flags').length, 1);
+  }
+  for (const env of [{}, { SKILLS_COHORT: 'ordinary' }, { SKILLS_COHORT: 'host' }, { SKILLS_COHORT: 'campaign-cold' },
+    { SKILLS_COHORT: COHORT, E2E_STACK: 'standalone' }]) {
+    const { files, services } = await upArgs(t, env);
+    assert.ok(!files.includes('docker-compose.posthog-e2e.yml'), JSON.stringify(env));
+    assert.ok(!services.includes('posthog-flags'), JSON.stringify(env));
+  }
+});
+
+test('the helpers talk to the mock from the test process, never to the browser', () => {
+  const lib = read('../lib/posthog-flags.ts');
+  assert.doesNotMatch(lib, /@playwright\/test/);
+  for (const call of [/\baddInitScript\b/, /\.route\(/, /\broute\.fetch\b/, /\bevaluate\(/, /\bwaitForResponse\b/, /\busePostHogFlags\b/]) {
+    assert.doesNotMatch(lib, call);
+  }
+  for (const name of ['setFlags', 'resetFlags', 'flagsState', 'lastFlagsRequest', 'waitForFlags']) {
+    assert.match(lib, new RegExp(`^export async function ${name}\\(`, 'm'));
+  }
 });

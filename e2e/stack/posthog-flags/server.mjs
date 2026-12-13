@@ -1,5 +1,8 @@
 // Test-only stand-in for the PostHog endpoints posthog-js calls from the
 // browser (e2e/lib/posthog-flags.ts; e2e/README.md, "PostHog feature flags").
+// Pages reach it only in the one Skills cohort that runs with PostHog on,
+// through the frontend's same-origin /ingest/ route
+// (e2e/stack/posthog-flags/nginx-ingest.conf), which strips the prefix.
 // It answers the SDK's flag requests with the flags a flow set through the
 // control API, accepts and drops events, and keeps every value in memory.
 // Nothing is forwarded to PostHog.
@@ -18,8 +21,10 @@
 //
 // The routes the SDK calls never answer 4xx or 5xx: a page sees "no flags
 // set", never an SDK error. Control routes live under /__e2e/, accept JSON
-// only, carry no CORS headers (a page can neither read nor preflight them)
-// and fail closed.
+// only, carry no CORS headers (a page on another origin can neither read nor
+// preflight them) and fail closed. The frontend's /ingest/ route answers
+// /ingest/__e2e with 404 itself, so a page on the app's origin cannot reach
+// them either.
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -370,6 +375,12 @@ export function createFlagsHandler() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Every interface inside its container, the control API included. That
+  // reaches no further than the stack's internal Compose network (the
+  // frontend's /ingest/ route refuses /ingest/__e2e) and the port
+  // docker-compose.e2e.yml publishes on 127.0.0.1 only, for the test process.
+  // Run by hand (`PORT=28086 node server.mjs`), it listens on all of the
+  // host's interfaces: do that only on a machine nothing else can reach.
   createServer(createFlagsHandler()).listen(Number(process.env.PORT ?? 8080));
   // PID 1 in its container: without this, `docker compose down` waits 10 s.
   process.on('SIGTERM', () => process.exit(0));

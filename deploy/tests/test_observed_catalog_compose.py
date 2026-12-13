@@ -438,7 +438,6 @@ class ComposeContractTests(unittest.TestCase):
                 "mock-daytona",
                 "mock-google",
                 "skills-fakes",
-                "posthog-flags",
                 "peerdb-server",
                 "peerdb-flow-worker",
                 "peerdb-flow-snapshot-worker",
