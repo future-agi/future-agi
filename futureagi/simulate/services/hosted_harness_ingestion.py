@@ -354,7 +354,9 @@ def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> boo
     call = getattr(allocation, "call_execution", None)
     if call is None:
         return False
-    return call.simulation_call_type != _resolve_scenario_modality(allocation.job, body)
+    return bool(
+        call.simulation_call_type != _resolve_scenario_modality(allocation.job, body)
+    )
 
 
 def ingest_result_receipt(
@@ -364,7 +366,7 @@ def ingest_result_receipt(
     digest_body: dict[str, Any] | None = None,
     recovered_artifact_ids: list[str] | None = None,
     replay_usage: bool = True,
-    repair_existing: bool = False,
+    repair_existing: bool = True,
 ) -> tuple[HostedHarnessReceipt, bool]:
     from simulate.services.harness_usage import replay_harness_usage
 

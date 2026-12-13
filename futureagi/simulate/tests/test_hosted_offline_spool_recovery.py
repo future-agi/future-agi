@@ -188,7 +188,9 @@ def test_same_digest_receipt_replay_skips_reapply_unless_repair_requested(
     monkeypatch.setattr(ingestion, "_apply_receipt_to_call", spy_apply)
     monkeypatch.setattr(ingestion, "update_execution_counts", spy_counts)
 
-    second, created_again = ingest_result_receipt(attempt, receipt, replay_usage=False)
+    second, created_again = ingest_result_receipt(
+        attempt, receipt, replay_usage=False, repair_existing=False
+    )
     assert created_again is False
     assert second.id == first.id
     assert apply_calls == 0
@@ -279,6 +281,7 @@ def test_offline_spool_cursor_resumes_chunked_replay_without_replaying_earlier_e
     )
 
     def _rec(_attempt, receipt, **kwargs):
+        assert kwargs.get("repair_existing") is False
         seen.append(("receipt", receipt["digest"]))
         recovered_for_receipts[receipt["digest"]] = list(
             kwargs.get("recovered_artifact_ids") or []

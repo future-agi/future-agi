@@ -8028,6 +8028,7 @@ class HostedHarnessGateway:
                         receipt.get("scenario_key"), []
                     ),
                     replay_usage=False,
+                    repair_existing=False,
                 )
                 cursor["last_receipt"] = name
                 mark_progress("receipts", entry=name)
