@@ -95,7 +95,7 @@ env:
   # Metrics has one test with a 20.5-minute floor (test_duration_floors.json),
   # so more than 20 Metrics legs cannot shorten its slowest leg. 20 and 20
   # keep the job count and bring the slowest leg near that floor.
-  SPLITS: "20"
+  SPLITS: "24"
   METRICS_SPLITS: "20"
   # Agentic eval runs as its own suite; two measured legs keep collection and
   # execution below the 30-minute cap.

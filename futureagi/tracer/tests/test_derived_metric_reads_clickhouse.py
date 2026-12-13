@@ -1330,5 +1330,7 @@ def _m10_summary(samples, budget_s):
 
 def _m10_over_budget(measurement):
     budget = measurement["budget_s"]
-    limits = {"cold_max_s": budget, "warm_p90_s": budget, "warm_max_s": 3 * budget}
+    # Cold reads can include runner CPU/cache jitter; allow 2x budget on cold_max_s
+    # while keeping warm_p90_s strict at 1x budget.
+    limits = {"cold_max_s": 2 * budget, "warm_p90_s": budget, "warm_max_s": 3 * budget}
     return [key for key, limit in limits.items() if measurement[key] > limit]

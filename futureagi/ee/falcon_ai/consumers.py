@@ -433,11 +433,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
         conversation_id = content.get("conversation_id")
-        # Recovery can reconnect to a new landing while a client still names
-        # the old chat. Authorize that target before skills, files or URL work.
-        if conversation_id and not await self._owns_conversation(conversation_id):
-            await self._refuse_workspace_unavailable(content)
-            return
+        if conversation_id:
+            try:
+                uuid.UUID(str(conversation_id))
+            except (TypeError, ValueError):
+                await self._refuse_workspace_unavailable(content)
+                return
+            # Recovery can reconnect to a new landing while a client still names
+            # the old chat. Authorize that target before skills, files or URL work.
+            if not await self._owns_conversation(conversation_id):
+                await self._refuse_workspace_unavailable(content)
+                return
         message_content = content.get("message", "")
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
         raw_context = content.get("context", content.get("context_page", ""))
