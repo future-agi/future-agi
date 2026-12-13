@@ -22,6 +22,9 @@ import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const InviteJoinPage = lazyWithRetry(
+  () => import("src/sections/auth/jwt/invite-join"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
@@ -122,6 +125,19 @@ export default function Router() {
           <AuthGuard>
             <Suspense fallback={<SplashScreen />}>
               <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
+
+      // Joining an organization from the invite email (standalone, requires
+      // auth: a signed-out visit signs in, then comes back here)
+      {
+        path: "/invite/join/:inviteId/:token",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <InviteJoinPage />
             </Suspense>
           </AuthGuard>
         ),

@@ -131,9 +131,13 @@ function Container({ children }) {
     // Skip redirect logic for standalone pages (e.g. MCP OAuth consent) and
     // the org-setup onboarding wizard so reloading on the org-name step does
     // not bounce owners to the dashboard before they submit their org name.
+    // An invite link is followed as it is, also by someone who is in no
+    // organization yet: joining from it is how they get one.
     const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
+    const inviteJoinPrefix = paths.inviteJoinPrefix || "/invite/join/";
     if (
       window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname.startsWith(inviteJoinPrefix) ||
       window.location.pathname === setupOrgPath
     ) {
       return;
