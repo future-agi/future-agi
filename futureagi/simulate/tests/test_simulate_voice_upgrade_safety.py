@@ -1,4 +1,4 @@
-"""Upgrade-safety regression tests for legacy Twilio provider payloads and call metadata key scrubbing."""
+"""Upgrade-safety tests for legacy Twilio payloads and call metadata key scrubbing."""
 
 from __future__ import annotations
 
@@ -26,11 +26,17 @@ def test_payload_provider_reads_legacy_refiled_twilio_shape():
         }
     }
     legacy_empty = {"livekit": {"twilio": {}}}
-    mixed_reingested = {"livekit": {"twilio": {"sid": "CA0000"}}, "twilio": {"sid": "CA0000"}}
+    mixed_reingested = {
+        "livekit": {"twilio": {"sid": "CA0000"}},
+        "twilio": {"sid": "CA0000"},
+    }
     genuine_livekit = {"livekit": {"room_name": "room-1", "egress_id": "eg-1"}}
 
     assert _payload_provider(legacy_inbound) == ProviderChoices.TWILIO.value
     assert _payload_provider(legacy_empty) == ProviderChoices.TWILIO.value
     assert _payload_provider(mixed_reingested) == ProviderChoices.TWILIO.value
     assert _payload_provider(genuine_livekit) == ProviderChoices.LIVEKIT.value
-    assert _payload_provider({"twilio": {"sid": "CA1111"}}) == ProviderChoices.TWILIO.value
+    assert (
+        _payload_provider({"twilio": {"sid": "CA1111"}})
+        == ProviderChoices.TWILIO.value
+    )

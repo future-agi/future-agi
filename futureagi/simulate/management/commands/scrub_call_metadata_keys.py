@@ -1,16 +1,21 @@
-"""Idempotently scrub legacy plaintext `user_api_key` values from simulate call metadata."""
+"""Idempotently scrub legacy plaintext  values from simulate call metadata."""
 
 from __future__ import annotations
 
 from django.core.management.base import BaseCommand
-from simulate.models import CallExecution, CreateCallExecution
+from simulate.models.run_test import CreateCallExecution
+from simulate.models import CallExecution
 
 
-def scrub_legacy_user_api_keys(*, batch_size: int = 500, dry_run: bool = False) -> dict[str, int]:
-    """Remove legacy `user_api_key` entries from call metadata without touching `updated_at`."""
+def scrub_legacy_user_api_keys(
+    *, batch_size: int = 500, dry_run: bool = False
+) -> dict[str, int]:
+    """Remove legacy  entries without touching ."""
     counts = {"create_call_execution": 0, "call_execution": 0}
 
-    queue_qs = CreateCallExecution._base_manager.filter(metadata__has_key="user_api_key").only("pk", "metadata")
+    queue_qs = CreateCallExecution._base_manager.filter(
+        metadata__has_key="user_api_key"
+    ).only("pk", "metadata")
     for row in queue_qs.iterator(chunk_size=batch_size):
         meta = dict(row.metadata or {})
         if "user_api_key" not in meta:
@@ -20,7 +25,9 @@ def scrub_legacy_user_api_keys(*, batch_size: int = 500, dry_run: bool = False) 
             meta.pop("user_api_key", None)
             CreateCallExecution._base_manager.filter(pk=row.pk).update(metadata=meta)
 
-    call_qs = CallExecution._base_manager.filter(call_metadata__has_key="user_api_key").only("pk", "call_metadata")
+    call_qs = CallExecution._base_manager.filter(
+        call_metadata__has_key="user_api_key"
+    ).only("pk", "call_metadata")
     for row in call_qs.iterator(chunk_size=batch_size):
         meta = dict(row.call_metadata or {})
         if "user_api_key" not in meta:
@@ -34,7 +41,7 @@ def scrub_legacy_user_api_keys(*, batch_size: int = 500, dry_run: bool = False) 
 
 
 class Command(BaseCommand):
-    help = "Idempotently remove legacy user_api_key entries from simulate call metadata tables."
+    help = "Idempotently remove legacy user_api_key entries from simulate call metadata."
 
     def add_arguments(self, parser):
         parser.add_argument("--batch-size", type=int, default=500)

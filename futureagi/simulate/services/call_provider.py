@@ -220,7 +220,11 @@ def _resolved_provider(empty: Value) -> Coalesce:
             # Genuine LiveKit payloads carry room_name/egress_id/usage/tool_calls.
             When(
                 Q(provider_call_data__livekit__has_key=ProviderChoices.TWILIO.value)
-                & ~Q(provider_call_data__livekit__has_any_keys=list(_GENUINE_LIVEKIT_KEYS)),
+                & ~Q(
+                    provider_call_data__livekit__has_any_keys=list(
+                        _GENUINE_LIVEKIT_KEYS
+                    )
+                ),
                 then=Value(ProviderChoices.TWILIO.value),
             ),
             *(
