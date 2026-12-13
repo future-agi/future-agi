@@ -67,7 +67,7 @@ export type RunFromCodeTab = TabBase &
 export const CLIENT_NEEDS = Object.freeze({
   python: "the futureagi Python SDK release after 0.8.1",
   node: "the @future-agi/sdk release after 0.3.1",
-  cli: "@future-agi/cli 0.3.0 or later",
+  cli: "@future-agi/cli 0.3.1 or later",
 });
 
 export const RUN_FROM_CODE_COPY = Object.freeze({
@@ -111,8 +111,6 @@ export function cliSteps({
   trials,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeStep[] {
-  const maxCreditsFlag =
-    maxCredits != null ? ` --max-credits ${maxCredits}` : "";
   return [
     {
       title: "Install and sign in",
@@ -120,22 +118,19 @@ export function cliSteps({
       cmd: "npm install -g @future-agi/cli && fagi auth login",
     },
     {
-      title: "Preview and estimate cost",
-      body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
+      title: "Preview what would run",
+      body: "Prints the scenarios and versions that would run without starting a run. Use the web launch form or SDK for pre-run cost estimates.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
       hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
     },
     {
       title: "Run this environment",
-      body:
-        maxCredits != null
-          ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
-      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
+      body: "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --wait`,
       hint:
         maxCredits != null
-          ? "--max-credits cannot exceed the workspace maximum set in Settings → Usage Summary."
-          : "Omit --max-credits to inherit the workspace maximum if one is configured.",
+          ? `Per-run credit caps (${maxCredits} credits) are enforced via the workspace maximum in Settings → Usage Summary, the web launch form, or the Python/Node SDKs (max_credits).`
+          : "Configure a workspace credit maximum in Settings → Usage Summary, or pass max_credits in the Python/Node SDKs.",
     },
     {
       title: "Read the results",

@@ -175,7 +175,7 @@ describe("Run from code", () => {
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
   });
 
-  it("shows CLI dry-run estimate with required --suite and includes --max-credits when a limit is configured", async () => {
+  it("omits unsupported --max-credits from CLI commands while keeping required --suite (OME-2209)", async () => {
     policyState.data.max_run_credits = 1300;
     renderMenu();
     const { panel } = await openPanel();
@@ -193,13 +193,14 @@ describe("Run from code", () => {
     expect(
       getCommand(
         panel,
-        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --max-credits 1300 --wait",
+        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --wait",
       ),
     ).toBeVisible();
+    expect(within(panel).queryByText(/--max-credits/)).toBeNull();
     expect(within(panel).queryByText(/--estimate/)).toBeNull();
   });
 
-  it("omits --max-credits when no limit is set and always requires --suite", () => {
+  it("never emits --max-credits in fagi 0.3.1 CLI commands while keeping SDK max_credits", () => {
     const steps = cliSteps({
       envId: "env-1",
       trials: 2,
@@ -219,8 +220,9 @@ describe("Run from code", () => {
       maxCredits: 500,
     });
     expect(withCap[2].cmd).toBe(
-      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --max-credits 500 --wait",
+      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --wait",
     );
+    expect(withCap[2].cmd).not.toContain("--max-credits");
     expect(
       pythonBlocks({
         envId: "env-1",
@@ -290,7 +292,7 @@ describe("Run from code", () => {
       ),
     ).toBeVisible();
     expect(
-      within(panel).getByText(/Needs @future-agi\/cli 0\.3\.0 or later/),
+      within(panel).getByText(/Needs @future-agi\/cli 0\.3\.1 or later/),
     ).toBeVisible();
   });
 
