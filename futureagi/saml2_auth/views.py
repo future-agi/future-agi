@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponseRedirect
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 from drf_yasg import openapi
@@ -36,7 +36,9 @@ from accounts.models.auth_token import (
 )
 from accounts.models.user import User
 from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.services.handoff_exchange import KIND_SAML, KIND_SSO
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
+from accounts.views.handoff_exchange import login_handoff_redirect
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -592,8 +594,14 @@ class CompleteView(APIView):
                 org_id=str(idp.organization_id),
                 user_id=str(user.id),
             )
-            response = HttpResponseRedirect(
-                f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
+            # The token reaches the app only through a one-time code in the
+            # fragment, redeemed by this browser; the SAML binder cookie is
+            # still cleared on this response below.
+            response = login_handoff_redirect(
+                default_next_url,
+                KIND_SAML,
+                token,
+                extra={"next": attempt.next_path, "auth": "saml"},
             )
         except SamlDenied as exc:
             if claimed_attempt_id:
@@ -1268,15 +1276,17 @@ class Auth0CallbackView(APIView):
                     timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
                 )
 
-                next_url += (
-                    f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
-                )
+                # The token reaches the app only through a one-time code in
+                # the fragment, which this browser alone can redeem.
                 login_next_url = request.session.get("login_next_url", None)
                 if login_next_url:
-                    next_url += f"&next={login_next_url}"
                     del request.session["login_next_url"]
-                response = HttpResponse(status=302)
-                response["Location"] = next_url
+                response = login_handoff_redirect(
+                    next_url,
+                    KIND_SSO,
+                    str(access_token_encrypted),
+                    extra={"is_new_user": new_org, "next": login_next_url or None},
+                )
                 response["new_org"] = new_org
                 return response
 
@@ -1425,15 +1435,17 @@ class GithubCallbackView(APIView):
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
-            next_url += (
-                f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
-            )
+            # The token reaches the app only through a one-time code in the
+            # fragment, which this browser alone can redeem.
             login_next_url = request.session.get("login_next_url", None)
             if login_next_url:
-                next_url += f"&next={login_next_url}"
                 del request.session["login_next_url"]
-            response = HttpResponse(status=302)
-            response["Location"] = next_url
+            response = login_handoff_redirect(
+                next_url,
+                KIND_SSO,
+                str(access_token_encrypted),
+                extra={"is_new_user": new_org, "next": login_next_url or None},
+            )
             response["new_org"] = new_org
             return response
 
@@ -1811,15 +1823,17 @@ class MicrosoftCallbackView(APIView):
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
-            next_url += (
-                f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
-            )
+            # The token reaches the app only through a one-time code in the
+            # fragment, which this browser alone can redeem.
             login_next_url = request.session.get("login_next_url", None)
             if login_next_url:
-                next_url += f"&next={login_next_url}"
                 del request.session["login_next_url"]
-            response = HttpResponse(status=302)
-            response["Location"] = next_url
+            response = login_handoff_redirect(
+                next_url,
+                KIND_SSO,
+                str(access_token_encrypted),
+                extra={"is_new_user": new_org, "next": login_next_url or None},
+            )
             response["new_org"] = new_org
             return response
 
