@@ -54746,9 +54746,14 @@ export const Saml2AuthIdpUploadsDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const saml2AuthLoginListQuerySelectAccountDefault = false;
+
 export const Saml2AuthLoginListQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod
+    .boolean()
+    .default(saml2AuthLoginListQuerySelectAccountDefault),
 });
 
 export const Saml2AuthLoginListResponse = zod.object({
@@ -54762,9 +54767,12 @@ export const Saml2AuthReadParams = zod.object({
   format: zod.string(),
 });
 
+export const saml2AuthReadQuerySelectAccountDefault = false;
+
 export const Saml2AuthReadQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod.boolean().default(saml2AuthReadQuerySelectAccountDefault),
 });
 
 export const Saml2AuthReadResponse = zod.object({

@@ -66962,6 +66962,7 @@ export type Saml2AuthIdpUploadsUpdateBodyTwo = {
 export type Saml2AuthLoginListParams = {
   provider: Saml2AuthLoginListProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthLoginListProvider =
@@ -66976,6 +66977,7 @@ export const Saml2AuthLoginListProvider = {
 export type Saml2AuthReadParams = {
   provider: Saml2AuthReadProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthReadProvider =
