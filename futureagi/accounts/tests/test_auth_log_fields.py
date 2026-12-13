@@ -384,13 +384,6 @@ class TestInviteMailFailureResponses:
 
     def test_user_resend_answers_with_fixed_text(self, auth_client, user, organization):
         invitee = _invitee(organization, user)
-        OrganizationInvite.objects.create(
-            organization=organization,
-            target_email=INVITEE,
-            level=Level.MEMBER,
-            invited_by=user,
-            status=InviteStatus.PENDING,
-        )
         sent: dict = {}
         with (
             patch(
