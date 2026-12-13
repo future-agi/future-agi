@@ -8,7 +8,10 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0001_initial"),
-        ("simulate", "0178_hostedharnessattempt_failure_attribution"),
+        (
+            "simulate",
+            "0180_merge_0173_hostedharnessattempt_uploaded_artifact_bytes_and_0179",
+        ),
     ]
 
     operations = [

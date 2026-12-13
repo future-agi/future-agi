@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0179_sandbox_slot_and_waiting_state"),
+        ("simulate", "0181_sandbox_slot_and_waiting_state"),
     ]
 
     operations = [
