@@ -21,6 +21,7 @@ from integrations.models import (
 from integrations.services.credentials import CredentialManager
 from integrations.views.integration_connection import (
     HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE,
+    HOST_URL_CHANGE_RECONNECT_MESSAGE,
 )
 from tfc.utils import ssrf_guard
 
@@ -325,7 +326,8 @@ class TestIntegrationHostUrlCredentialReentry:
             )
 
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST, resp.data
-        assert HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE in _error_message(resp)
+        assert HOST_URL_CHANGE_RECONNECT_MESSAGE in _error_message(resp)
+        assert HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE not in _error_message(resp)
         mock_outbound.assert_not_called()
 
         posthog_conn.refresh_from_db()

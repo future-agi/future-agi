@@ -97,6 +97,7 @@ def _resolve_host_url(service, host_url) -> str:
 HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE = (
     "Re-enter the connection credentials to change the host URL."
 )
+HOST_URL_CHANGE_RECONNECT_MESSAGE = "Reconnect this integration to change its host URL."
 
 _UPDATE_CREDENTIAL_FIELDS = ("public_key", "secret_key")
 
@@ -591,6 +592,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         for key, value in current_creds.items()
                         if value is not None and str(value).strip() != ""
                     }
+                    if not stored_keys.issubset(_UPDATE_CREDENTIAL_FIELDS):
+                        return _error_response(HOST_URL_CHANGE_RECONNECT_MESSAGE)
                     provided_creds = {
                         field: data[field]
                         for field in _UPDATE_CREDENTIAL_FIELDS
