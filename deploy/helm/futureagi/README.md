@@ -553,11 +553,12 @@ links: agent code under `agent-fix/`, `harness-sources/`, `code-archives/`,
 `harness-releases/` and `harness-diagnostics/`; environment source files and
 design documents under `environment-source-imports/`,
 `environment-source-snapshots/` and `harness-design-documents/`; trial
-screenshots and replay videos under `harness-trial-media/`; and knowledge base
-files under `knowledge-base/`. Those stay private to the app's own
-credentials: models read knowledge base files through short-lived signed
-links, and users download them through the app. Nobody can list or write
-without the app's keys.
+screenshots and replay videos under `harness-trial-media/`; knowledge base
+files under `knowledge-base/`; and RL session logs and reviewed environment
+contracts under `rl-logs/` and `environment-contracts/`. Those stay private to
+the app's own credentials: models read knowledge base files through
+short-lived signed links, and users download them through the app. Nobody can
+list or write without the app's keys.
 
 With `objectStorage.mode=bundled`, the app also keeps the policy of an
 existing bucket current. Each backend and worker process checks it once, on
@@ -596,7 +597,9 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/environment-source-snapshots/*",
     "arn:aws:s3:::futureagi/harness-design-documents/*",
     "arn:aws:s3:::futureagi/harness-trial-media/*",
-    "arn:aws:s3:::futureagi/knowledge-base/*"
+    "arn:aws:s3:::futureagi/knowledge-base/*",
+    "arn:aws:s3:::futureagi/rl-logs/*",
+    "arn:aws:s3:::futureagi/environment-contracts/*"
   ],
   "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
 }

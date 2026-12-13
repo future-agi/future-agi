@@ -32,6 +32,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pcae"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -958,7 +959,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// A2A protocol.
 	if cfg.A2A.Enabled {
-		a2aRegistry := configA2ARegistry(cfg.A2A)
+		a2aRegistry := configA2ARegistry(cfg.A2A, cfg.MCP.Egress.PrivateAllow)
 		// A task's chat request passes the RequestID middleware, as every
 		// request the HTTP server receives does: its run gets a request id of
 		// its own, and carries the trace id of the A2A request that started
@@ -2254,11 +2255,18 @@ func (s *Server) releaseRegistries() {
 }
 
 // configA2ARegistry is the registry of the A2A agents the operator's config
-// file names. Like the config-file guardrail rules, they are the operator's own
-// and keep a plain client: an in-cluster http:// or private agent is reached,
-// and a task may run for the client's full 120 s. No production path sets
-// Registry.SetEgress: org configs do not add agents to this registry.
-func configA2ARegistry(cfg config.A2AConfig) *a2a.Registry {
+// file names. They dial through the MCP egress guard, as every other upstream
+// does: a private, loopback or plaintext http:// agent is reached only when
+// mcp.egress.private_allow lists it, and link-local and metadata addresses
+// never are. A task may still run for the client's full 120 s. If the guard
+// cannot be built, the registry holds no agents.
+func configA2ARegistry(cfg config.A2AConfig, privateAllow []string) *a2a.Registry {
+	guard, err := egress.New(egress.Options{PrivateAllow: privateAllow})
+	if err != nil {
+		slog.Error("a2a: config-file agents are not loaded: mcp.egress.private_allow",
+			"error", err)
+		return a2a.NewRegistry(nil)
+	}
 	agentConfigs := make(map[string]a2a.AgentConfig, len(cfg.Agents))
 	for name, agentCfg := range cfg.Agents {
 		skills := make([]a2a.Skill, 0, len(agentCfg.Skills))
@@ -2279,5 +2287,7 @@ func configA2ARegistry(cfg config.A2AConfig) *a2a.Registry {
 			Skills:      skills,
 		}
 	}
-	return a2a.NewRegistry(agentConfigs)
+	reg := a2a.NewRegistry(agentConfigs)
+	reg.SetEgress(guard)
+	return reg
 }

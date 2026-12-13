@@ -21,7 +21,10 @@ from django.utils.http import urlsafe_base64_decode
 from rest_framework import status
 
 from accounts.admin import CustomUserAdmin
-from accounts.invite_tokens import invite_token_generator
+from accounts.invite_tokens import (
+    invite_join_token_generator,
+    invite_token_generator,
+)
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -3056,8 +3059,9 @@ class TestAcceptedInviteRecordsTheAccount:
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == former_member.id
 
-    def test_signing_in_records_the_account(self, org, default_ws):
-        # Signing in accepts a pending invite to another organization.
+    def test_joining_from_the_invite_link_records_the_account(self, org, default_ws):
+        # Signing in leaves a pending invite to another organization pending;
+        # following the invite email's link while signed in accepts it.
         member = _make_user(
             org, "signin_accept@test.com", "Member", Level.MEMBER, default_ws
         )
@@ -3071,6 +3075,17 @@ class TestAcceptedInviteRecordsTheAccount:
         resp = _sign_in(member)
 
         assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+
+        token = invite_join_token_generator.make_join_token(invite, member)
+        session = _anonymous()
+        session.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+        joined = session.post(
+            f"/accounts/organization/invite/join/{invite.id}/{token}/"
+        )
+
+        assert joined.status_code == status.HTTP_200_OK, joined.content
         invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id
@@ -3098,8 +3113,8 @@ class TestAcceptedInviteRecordsTheAccount:
     def test_inviting_back_a_removed_member_records_the_account(
         self, owner_client, org, default_ws
     ):
-        # An active account whose membership here was turned off is let back
-        # in at once, and its invite is marked accepted for it.
+        # An active account whose membership here was turned off gets an
+        # invite bound to it, pending until it follows the invite's link.
         email = "returning_member@test.com"
         member = _make_user(org, email, "Member", Level.MEMBER, default_ws)
         OrganizationMembership.all_objects.filter(user=member, organization=org).update(
@@ -3114,6 +3129,14 @@ class TestAcceptedInviteRecordsTheAccount:
         assert resp.status_code == status.HTTP_200_OK, resp.content
         assert resp.data["result"]["invited"] == [email]
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id == member.id
+        assert not _has_active_membership(member, org)
+
+        # Following the link accepts the invite, as the link's POST does.
+        invite.accept(member)
+
+        invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id
         assert _has_active_membership(member, org)

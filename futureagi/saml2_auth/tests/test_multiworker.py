@@ -26,7 +26,9 @@ from django.db import close_old_connections, connection, transaction
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.services.handoff_exchange import KIND_SAML
 from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
+from saml2_auth.tests.oauth_helpers import TOKEN_QUERY_KEYS
 from saml2_auth.tests.saml_fixtures import signed_response
 
 pytestmark = [
@@ -106,6 +108,45 @@ def _complete(url: str, attempt: LiveAttempt) -> requests.Response:
         allow_redirects=False,
         timeout=30,
     )
+
+
+def _handoff_code(response: requests.Response) -> str | None:
+    """The one-time code a completion's redirect carries in its fragment.
+
+    The query never holds a token. Returns None when no code was issued.
+    """
+    location = urlparse(response.headers.get("Location", ""))
+    assert not TOKEN_QUERY_KEYS & set(parse_qs(location.query))
+    codes = parse_qs(location.fragment).get("handoff", [])
+    assert len(codes) <= 1
+    if not codes:
+        return None
+    assert len(codes[0]) == 43
+    return codes[0]
+
+
+def _redeem_access(
+    url: str, session: requests.Session, response: requests.Response
+) -> str | None:
+    """Redeem a completion's code as the app does, or None when none was issued.
+
+    The workers run tfc.settings.test, whose cache is per process, so the code
+    is redeemed on the worker that issued it. ``session`` holds the binder
+    cookie that worker set, and the Origin is that worker's APP_BASE_URL.
+    """
+    code = _handoff_code(response)
+    if code is None:
+        return None
+    redeemed = session.post(
+        f"{url}/accounts/handoff/redeem/",
+        json={"code": code, "kind": KIND_SAML},
+        headers={"Origin": url},
+        timeout=15,
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    access = redeemed.json()["access"]
+    assert isinstance(access, str) and access
+    return access
 
 
 def _wait_for_advisory_wait(timeout: float = 10) -> None:
@@ -203,7 +244,7 @@ def test_attempt_store_shared_across_workers(saml_tenants, idp_a, idp_keypairs):
     response = _complete(urls[0], attempt)
 
     assert response.status_code == 302
-    assert "sso_token=" in response.headers["Location"]
+    assert _handoff_code(response) is not None
     assert SamlLoginAttempt.objects.get(relay_key=attempt.relay_key).state == "consumed"
     assert (
         AuthToken.no_workspace_objects.filter(
@@ -264,9 +305,7 @@ def test_concurrent_duplicate_post_single_issuance(saml_tenants, idp_a, idp_keyp
             )
         )
 
-    assert (
-        sum("sso_token=" in item.headers.get("Location", "") for item in outcomes) == 1
-    )
+    assert sum(_handoff_code(item) is not None for item in outcomes) == 1
     attempt = SamlLoginAttempt.objects.get(relay_key=relay_key)
     assert attempt.state == "consumed"
     assert attempt.claimed_at is not None
@@ -339,9 +378,8 @@ def test_tx_b_interleavings_leave_no_usable_credential(
 
     assert len(complete_result) == 1
     token_response = complete_result[0]
-    token = parse_qs(urlparse(token_response.headers["Location"]).query).get(
-        "sso_token", [None]
-    )[0]
+    # Redeemed on the worker that completed; the bearer is checked on the other.
+    token = _redeem_access(urls[0], attempt.session, token_response)
     if token:
         checked = requests.get(
             f"{urls[1]}/accounts/user-info/",

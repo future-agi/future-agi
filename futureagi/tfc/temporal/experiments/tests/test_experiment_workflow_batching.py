@@ -104,6 +104,10 @@ def test_v2_prompt_workflow_batches_evals_per_batch_and_continues_as_new():
             "tfc.temporal.experiments.workflows.workflow.info",
             return_value=info_mock,
         ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.patched",
+            return_value=True,
+        ),
     ):
         with pytest.raises(_ContinueAsNewRaised) as hop1:
             asyncio.run(wf.run(first_input))
@@ -201,6 +205,10 @@ def test_v1_prompt_workflow_continues_as_new_when_suggested():
             "tfc.temporal.experiments.workflows.workflow.info",
             return_value=info_mock,
         ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.patched",
+            return_value=True,
+        ),
     ):
         with pytest.raises(_ContinueAsNewRaised) as hop:
             asyncio.run(wf.run(inp))
@@ -251,6 +259,10 @@ def test_v2_parent_workflow_cleans_up_running_cells_on_child_failure():
         mock.patch(
             "tfc.temporal.experiments.workflows.workflow.start_child_workflow",
             side_effect=fake_start_child_workflow,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.patched",
+            return_value=True,
         ),
     ):
         out = asyncio.run(wf.run(RunExperimentInput(experiment_id="exp-fail")))

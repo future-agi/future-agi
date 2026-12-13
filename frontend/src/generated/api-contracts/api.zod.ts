@@ -511,7 +511,7 @@ export const AccountsGetUserProfileDetailsListResponse = zod.object({
 });
 
 /**
- * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SSO or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
  */
 
 export const AccountsHandoffRedeemCreateBody = zod.object({
@@ -795,6 +795,40 @@ export const AccountsOrganization2faPolicyUpdateResponse = zod.object({
 });
 
 /**
+ * Lists the organization's usable personal API keys whose user has no second
+factor (no confirmed authenticator app and no passkey), with that user.
+Once the grace period ends these keys get ``2fa_required`` on the REST API
+and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+whether or not the policy is on, so admins can preview it. Organization
+admins and owners only, from an organization-wide caller: a workspace-bound
+key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+ */
+
+export const AccountsOrganization2faPolicyAffectedKeysListResponse = zod.object(
+  {
+    require_2fa: zod.boolean(),
+    status: zod.enum(["off", "grace", "enforced"]),
+    grace_ends_at: zod.string().datetime({ offset: true }),
+    keys: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        name: zod.string(),
+        type: zod.string().min(1),
+        api_key: zod.string().min(1).describe("The key's public part, masked."),
+        workspace_id: zod.string().uuid(),
+        workspace_name: zod.string(),
+        created_at: zod.string().datetime({ offset: true }),
+        expires_at: zod.string().datetime({ offset: true }),
+        user_id: zod.string().uuid(),
+        user_name: zod.string(),
+        user_email: zod.string().min(1),
+      }),
+    ),
+  },
+);
+
+/**
  * Create invites for one or more email addresses.
 Also dual-writes to legacy User/membership records for backward compat.
  * @summary POST /accounts/organization/invite/
@@ -864,6 +898,64 @@ export const AccountsOrganizationInviteCancelDeleteResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     message: zod.string().min(1),
+  }),
+});
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const AccountsOrganizationInviteJoinReadParams = zod.object({
+  invite_id: zod.string(),
+  token: zod.string(),
+});
+
+export const AccountsOrganizationInviteJoinReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    organization_name: zod.string().min(1),
+    org_level: zod.number(),
+    org_role: zod.string().min(1),
+    invited_by: zod.string(),
+  }),
+});
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const AccountsOrganizationInviteJoinCreateParams = zod.object({
+  invite_id: zod.string(),
+  token: zod.string(),
+});
+
+export const AccountsOrganizationInviteJoinCreateBody = zod.object({});
+
+export const AccountsOrganizationInviteJoinCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    organization_id: zod.string().uuid(),
+    organization_name: zod.string().min(1),
   }),
 });
 
@@ -5079,6 +5171,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       key_prefix: zod.string(),
       models: zod.array(zod.string().min(1)),
       providers: zod.array(zod.string().min(1)),
+      allowed_ips: zod.array(zod.string().min(1)).optional(),
       metadata: zod.record(zod.string(), zod.string()),
       metadata_enforcement: zod
         .enum(["off", "log_only", "reject"])

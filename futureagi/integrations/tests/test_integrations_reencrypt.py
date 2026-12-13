@@ -1145,7 +1145,7 @@ def test_real_db_reencrypt_rotates_project_otlp_forwarding_headers(
     assert pre["undecryptable"][col_key] == 0
 
     out = StringIO()
-    call_command("integrations_reencrypt", stdout=out)
+    call_command("integrations_reencrypt", CONFIRM, stdout=out)
     assert "remaining 0; undecryptable 0" in out.getvalue()
 
     _configure_keys(settings, "keys_list", key_b)

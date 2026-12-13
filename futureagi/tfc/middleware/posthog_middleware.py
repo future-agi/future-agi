@@ -38,6 +38,8 @@ import time
 import structlog
 from django.http import HttpRequest, HttpResponse
 
+from tfc.utils.path_redaction import redact_token_path
+
 logger = structlog.get_logger(__name__)
 
 # Paths to exclude from tracking (health checks, static, admin, docs, etc.)
@@ -254,7 +256,8 @@ class PostHogMiddleware:
         # Build properties
         properties = {
             "method": request.method,
-            "path": request.path,
+            # A link token in the path (invite join, shared trace) is replaced.
+            "path": redact_token_path(request.path),
             "status_code": response.status_code,
             "duration_ms": duration_ms,
             "content_type": response.get("Content-Type", ""),

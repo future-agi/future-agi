@@ -756,6 +756,42 @@ export interface OrgTwoFactorPolicyApi {
   require_2fa_grace_period_days?: number;
 }
 
+export type OrgTwoFactorAffectedKeysResponseApiStatus =
+  (typeof OrgTwoFactorAffectedKeysResponseApiStatus)[keyof typeof OrgTwoFactorAffectedKeysResponseApiStatus];
+
+export const OrgTwoFactorAffectedKeysResponseApiStatus = {
+  off: "off",
+  grace: "grace",
+  enforced: "enforced",
+} as const;
+
+export interface OrgTwoFactorAffectedKeyApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  workspace_id: string;
+  workspace_name: string;
+  created_at: string;
+  expires_at: string;
+  user_id: string;
+  user_name: string;
+  /** @minLength 1 */
+  user_email: string;
+}
+
+export interface OrgTwoFactorAffectedKeysResponseApi {
+  require_2fa: boolean;
+  status: OrgTwoFactorAffectedKeysResponseApiStatus;
+  grace_ends_at: string;
+  keys: OrgTwoFactorAffectedKeyApi[];
+}
+
 /**
  * Integer org level to grant (Owner=15, Admin=8, Member=3, Viewer=1).
  */
@@ -832,6 +868,31 @@ export interface RBACMessageResultApi {
 export interface RBACMessageResponseApi {
   status: boolean;
   result: RBACMessageResultApi;
+}
+
+export interface InviteJoinPreviewResultApi {
+  /** @minLength 1 */
+  organization_name: string;
+  org_level: number;
+  /** @minLength 1 */
+  org_role: string;
+  invited_by: string;
+}
+
+export interface InviteJoinPreviewResponseApi {
+  status: boolean;
+  result: InviteJoinPreviewResultApi;
+}
+
+export interface InviteJoinResultApi {
+  organization_id: string;
+  /** @minLength 1 */
+  organization_name: string;
+}
+
+export interface InviteJoinResponseApi {
+  status: boolean;
+  result: InviteJoinResultApi;
 }
 
 export type InviteResendApiOrgLevel =
@@ -2848,6 +2909,7 @@ export interface APIKeyBulkItemApi {
   key_prefix: string;
   models: string[];
   providers: string[];
+  allowed_ips?: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   expires_at: string | null;

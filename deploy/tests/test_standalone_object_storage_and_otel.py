@@ -42,7 +42,9 @@ LEGACY_TREE_MESSAGE = (
 )
 # Stand-ins for VersityGW and sleep: each records its argv (VersityGW its
 # pid first) to the file named by an environment variable.
-STUB_VERSITYGW = '#!/bin/sh\nprintf "%s\\n" "$$" "$@" > "$OBJECTS_STORE_TEST_EXEC"\n'
+STUB_VERSITYGW = (
+    '#!/bin/sh\nprintf "%s\\n" "$$" "${0##*/}" "$@" > "$OBJECTS_STORE_TEST_EXEC"\n'
+)
 STUB_SLEEP = '#!/bin/sh\nprintf "%s\\n" "$@" > "$OBJECTS_STORE_TEST_SLEEP"\n'
 # Stand-ins for id, chown, chmod and find in bin/start's preparation of the
 # object store's directories. id answers as the image's users do (`objects`
@@ -63,7 +65,7 @@ STUB_RECORD = """#!/bin/sh
 # then FI_OBJECTS_LEGACY_MINIO as a child process sees it.
 START_PROBE = (
     'source "$1"; prepare_object_store_dirs "$2"; '
-    "sh -c 'printf \"%s\\n\" \"${FI_OBJECTS_LEGACY_MINIO-unset}\"'"
+    'sh -c \'printf "%s\\n" "${FI_OBJECTS_LEGACY_MINIO-unset}"\''
 )
 
 
@@ -107,10 +109,15 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         nginx = (ROOT / "deploy" / "standalone" / "nginx-objects.conf").read_text(
             encoding="utf-8"
         )
-        self.assertIn("listen 127.0.0.1:9005;", nginx)
-        self.assertNotIn("listen 9005;", nginx)
-        self.assertIn("allow 127.0.0.1;", nginx)
-        self.assertIn("deny all;", nginx)
+        # A published port reaches the container's own address, not its
+        # loopback, and a request through it never comes from 127.0.0.1: the
+        # listener takes every interface and admits every source. The host
+        # side publishes the port on 127.0.0.1 only.
+        self.assertRegex(nginx, r"(?m)^\s*listen 9005;$")
+        self.assertNotIn("listen 127.0.0.1:9005;", nginx)
+        self.assertNotIn("deny all;", nginx)
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn('"127.0.0.1:${MINIO_API_PORT:-9005}:9005"', compose)
         self.assertIn("proxy_pass http://127.0.0.1:9007;", nginx)
         self.assertIn("STREAMING-UNSIGNED-PAYLOAD-TRAILER", nginx)
         self.assertIn("$http_x_amz_meta_snowball_auto_extract", nginx)
@@ -127,6 +134,17 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIn("chmod 0755 /usr/local/bin/versitygw", dockerfile)
         self.assertIn("chmod u-s,g-s /usr/local/bin/versitygw", dockerfile)
         self.assertIn("STORAGE_BACKEND=s3", dockerfile)
+
+    def test_standalone_image_names_its_bundled_object_storage(self):
+        # tfc/utils/storage_client.py writes the bucket policy in the form
+        # VersityGW accepts only when the image says that is what it bundles.
+        dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(dockerfile, r"(?m)^ENV STORAGE_BUNDLED_SERVER=versitygw$")
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn('STORAGE_BUNDLED: "true"', compose)
+        self.assertNotIn("STORAGE_BUNDLED_SERVER", compose)
 
     def test_gateway_otel_example_and_compose_forward_project_and_fi_keys(self):
         example = (ROOT / "agentcc-gateway" / "config.example.yaml").read_text(
@@ -322,6 +340,7 @@ class StandaloneObjectsStoreWrapperTests(unittest.TestCase):
     def test_a_missing_command_line_is_a_usage_error(self):
         proc = subprocess.run(
             ["bash", str(OBJECTS_STORE)],
+            check=False,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -492,7 +511,7 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
             main.index('exec "$@"'), main.index("prepare_object_store_dirs /data\n")
         )
         self.assertIsNone(
-            re.search(r"^\s*(chown|chmod|find)\b.*/data/objects", main, re.M)
+            re.search(r"^\s*(chown|chmod|find)\b.*/data/objects", main, re.MULTILINE)
         )
 
 
