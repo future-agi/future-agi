@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "adjust-mmp"
+version: "1.0.0"
+name: "Adjust"
+description: "Mobile app measurement, campaign tracker links, and Datascape ROI reporting."
+vendor:
+  name: "Adjust"
+  domains:
+    - "adjust.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "mobile-attribution"
+  - "mmp"
+  - "fraud-prevention"
+tags:
+  - "adjust"
+  - "mmp"
+  - "trackers"
+  - "attribution"
+docsUrl: "https://dev.adjust.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.adjust.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

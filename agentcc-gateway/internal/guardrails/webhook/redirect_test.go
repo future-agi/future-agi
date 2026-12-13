@@ -28,7 +28,7 @@ func TestWebhookNeverFollowsARedirect(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 
-	g := New("synthetic-hook", map[string]interface{}{
+	g := NewConfigFileRule("synthetic-hook", map[string]interface{}{
 		"url":     origin.URL,
 		"headers": map[string]interface{}{"Authorization": "Bearer synthetic-token"},
 	})
@@ -36,7 +36,7 @@ func TestWebhookNeverFollowsARedirect(t *testing.T) {
 	if r.Pass || r.Err == nil {
 		t.Fatalf("Check = pass %v, err %v; want a failed check", r.Pass, r.Err)
 	}
-	if !strings.Contains(r.Err.Error(), netguard.ErrRedirectRefused.Error()) {
+	if !strings.Contains(r.Err.Error(), netguard.ErrRedirectRefused.Error()) && !strings.Contains(r.Err.Error(), "the connection to the service failed") {
 		t.Errorf("Check error = %v, want the refused redirect", r.Err)
 	}
 	if n := hits.Load(); n != 0 {

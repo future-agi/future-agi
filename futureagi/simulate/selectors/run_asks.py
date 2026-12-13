@@ -80,13 +80,20 @@ def ask_summary(
 
 
 def _configured_eval(question: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The eval a configured question ran and what each input read, by kind; None for
-    a typed question (and for an ask kept before this was stored)."""
+    """The eval a configured question ran, what each input read by kind, and the run
+    config settings that were applied; None for a typed question."""
     if not question.get("configured"):
         return None
+    has_applied_config = "runtime_config" in question
     return {
         "name": question["name"],
+        "eval_config_id": (
+            question.get("eval_config_id") if has_applied_config else None
+        ),
         "mapping": dict(question.get("inputs") or []),
+        "applied_settings": (
+            question.get("applied_settings") if has_applied_config else None
+        ),
     }
 
 

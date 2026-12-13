@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "malbek"
+version: "1.0.0"
+name: "Malbek CLM"
+description: "Modern enterprise CLM featuring Bek AI contract insights, dynamic clause assembly, and CRM sync."
+vendor:
+  name: "Malbek"
+  domains:
+    - "malbek.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "legal-ops"
+tags:
+  - "malbek"
+  - "bek-ai"
+  - "clauses"
+  - "approvals"
+docsUrl: "https://developers.malbek.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.malbek.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

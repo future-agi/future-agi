@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "incident-io-mcp"
+version: "1.0.0"
+name: "incident.io MCP Server"
+description: "Remote MCP server for incident.io live incident timelines, catalog ownership, and follow-ups."
+vendor:
+  name: "incident.io"
+  domains:
+    - "incident.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "sre"
+  - "mcp"
+tags:
+  - "incident-io"
+  - "postmortems"
+  - "catalog"
+  - "mcp"
+docsUrl: "https://api-docs.incident.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.incident.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "helicone"
+version: "1.0.0"
+name: "Helicone"
+description: "Open-source LLM observability for request traces, sessions, prompts, and costs."
+vendor:
+  name: "Helicone"
+  domains:
+    - "helicone.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-observability"
+  - "ai-gateway"
+  - "prompt-analytics"
+tags:
+  - "helicone"
+  - "llm-logs"
+  - "caching"
+  - "sessions"
+docsUrl: "https://docs.helicone.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.helicone.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

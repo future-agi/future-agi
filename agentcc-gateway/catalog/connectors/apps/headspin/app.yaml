@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "headspin"
+version: "1.0.0"
+name: "HeadSpin"
+description: "Automate HeadSpin global real-device sessions, perf waterfalls, Appium locks, and app installs."
+vendor:
+  name: "HeadSpin"
+  domains:
+    - "headspin.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-testing"
+  - "performance-testing"
+  - "qa-testing"
+tags:
+  - "headspin"
+  - "real-devices"
+  - "waterfall"
+  - "audio-video"
+docsUrl: "https://ui-dev.headspin.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ui-dev.headspin.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

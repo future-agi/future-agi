@@ -72,6 +72,28 @@ def test_parent_only_usage_without_summary_profile_is_not_discarded():
     assert normalize_attributes(attrs) == attrs
 
 
+def test_generic_otel_conversation_id_falls_back_to_session_id():
+    attrs = normalize_attributes(
+        {"gen_ai.conversation.id": "conv-abc"},
+        scope={"name": "embabel", "version": "0.1.0"},
+    )
+    assert attrs["session.id"] == "conv-abc"
+    assert attrs["gen_ai.conversation.id"] == "conv-abc"
+    assert "fi.normalization.profile" not in attrs
+
+    explicit = normalize_attributes(
+        {"session.id": "explicit-id", "gen_ai.conversation.id": "conv-abc"},
+        scope={"name": "agentscope", "version": "1.0.0"},
+    )
+    assert explicit["session.id"] == "explicit-id"
+
+    oversized = normalize_attributes(
+        {"gen_ai.conversation.id": "x" * 4097},
+        scope={"name": "eve", "version": "1.0.0"},
+    )
+    assert "session.id" not in oversized
+
+
 def test_parse_normalize_convert_preserves_scope_session_and_accounting():
     def kv(key, value):
         return {

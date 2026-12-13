@@ -78,7 +78,28 @@ def test_any_other_evaluator_is_billed_as_before():
     event = emit.call_args.args[0]
     assert event.org_id == "org-1"
     assert event.event_type != "jev_evaluator"
+    assert event.amount == 1
+    assert event.properties["unit"] == "run"
+    assert event.properties["count_is_runs"] is True
     assert event.properties["source_id"] == "dataset-1"
+
+
+def test_code_evaluator_cell_emits_unit_count_not_credits(billing_config):
+    billing_config.calculate_ai_credits.side_effect = lambda _usd: 50.0
+    instance, log, row = cell()
+    run = _configured("jev-latest", ORDINARY, eval_type="code")
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        run._emit_cell_usage(instance, log, row)
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.event_type == "code_evaluator"
+    assert event.amount == 1
+    assert event.properties["unit"] == "check"
+    assert event.properties["count_is_runs"] is True
+    assert event.properties["legacy_credits"] == "50.0"
 
 
 def test_a_failed_emit_is_logged_and_never_fails_the_cell():

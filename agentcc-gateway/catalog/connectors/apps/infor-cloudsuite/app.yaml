@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "infor-cloudsuite"
+version: "1.0.0"
+name: "Infor CloudSuite"
+description: "Industry-specialized enterprise ERP accessed via Infor ION API for financials, AP, and sourcing."
+vendor:
+  name: "Infor"
+  domains:
+    - "infor.com"
+    - "inforcloudsuite.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "enterprise"
+  - "accounting"
+tags:
+  - "infor"
+  - "ion-api"
+  - "cloudsuite"
+  - "procurement"
+docsUrl: "https://developer.infor.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.infor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

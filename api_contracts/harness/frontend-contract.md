@@ -206,6 +206,7 @@ where the frontend uses them.
 |---|---|---|
 | `GET harness-releases/` | §7.6 | Prebuilt environments page: released-environment gallery at the top (`pages/dashboard/harness/ReleaseGallery.jsx` in `PrebuiltEnvironmentsBrowse.jsx`) |
 | `POST harness-releases/fit/` | §7.6 | "Use with my agent" dialog: the pairing table and the cases it measures (`buildDrawer/starts/WorldFitReport.jsx`) |
+| `GET harness-releases/fit/progress/{progress_id}/` | §7.6 | "Use with my agent": the adapting steps while the fit runs (`buildDrawer/starts/AdaptProgress.jsx`) |
 | `POST harness-adaptations/` | §7.6 | Same dialog, with the pairing and the mode (`review` or `run`); the returned job is followed like any harness job |
 | `GET harness-adaptations/{id}/design/`, `POST harness-adaptations/{id}/approve/` | §7.6 | Review the design (`workspace/adaptation/ReviewTheDesign.jsx`); approve answers `{id}` |
 | `POST harness-hosted-agents/` | §7.6 | Our own agent on a release; navigates to the composed environment |

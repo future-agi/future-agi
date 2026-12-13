@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.deepl.com",
+    "sha256": "b7bad3339c6817068c0ce6d13c6425299f65993b62419dcd76e1f5a1fd089307"
+  },
+  "tools": [
+    {
+      "name": "list_deepl_glossaries",
+      "title": "List DeepL deepl glossaries",
+      "description": "Retrieve a paginated list of deepl glossaries from DeepL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/glossaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deepl glossaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deepl_glossary",
+      "title": "Get DeepL deepl glossary",
+      "description": "Fetch full details for one DeepL deepl glossary by deepl_glossary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/glossaries/{deepl_glossary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deepl_glossary_id": {
+            "type": "string",
+            "description": "DeepL deepl glossary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "deepl_glossary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deepl_glossary",
+      "title": "Create DeepL deepl glossary",
+      "description": "Create a new deepl glossary record in DeepL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/glossaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Glossary name"
+          },
+          "source_lang": {
+            "type": "string",
+            "description": "Source ISO code"
+          },
+          "target_lang": {
+            "type": "string",
+            "description": "Target ISO code"
+          },
+          "entries": {
+            "type": "string",
+            "description": "TSV term pairs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "name",
+          "source_lang",
+          "target_lang",
+          "entries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deepl_glossary",
+      "title": "Update DeepL deepl glossary",
+      "description": "Update fields on an existing DeepL deepl glossary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/glossaries/{deepl_glossary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deepl_glossary_id": {
+            "type": "string",
+            "description": "DeepL deepl glossary identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Glossary name"
+          },
+          "source_lang": {
+            "type": "string",
+            "description": "Source ISO code"
+          },
+          "target_lang": {
+            "type": "string",
+            "description": "Target ISO code"
+          },
+          "entries": {
+            "type": "string",
+            "description": "TSV term pairs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "deepl_glossary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_deepl_glossary",
+      "title": "Delete DeepL deepl glossary",
+      "description": "Permanently delete a deepl glossary from DeepL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/glossaries/{deepl_glossary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deepl_glossary_id": {
+            "type": "string",
+            "description": "DeepL deepl glossary identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "deepl_glossary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doc_translations",
+      "title": "List DeepL doc translations",
+      "description": "Retrieve a paginated list of doc translations from DeepL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doc translations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doc_translation",
+      "title": "Get DeepL doc translation",
+      "description": "Fetch full details for one DeepL doc translation by doc_translation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/document/{doc_translation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_translation_id": {
+            "type": "string",
+            "description": "DeepL doc translation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "doc_translation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doc_translation",
+      "title": "Create DeepL doc translation",
+      "description": "Create a new doc translation record in DeepL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_lang": {
+            "type": "string",
+            "description": "Target ISO language"
+          },
+          "source_lang": {
+            "type": "string",
+            "description": "Optional source language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "target_lang"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_supported_languages",
+      "title": "List DeepL supported languages",
+      "description": "Retrieve a paginated list of supported languages from DeepL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/languages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "source or target"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum supported languages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_supported_language",
+      "title": "Get DeepL supported language",
+      "description": "Fetch full details for one DeepL supported language by supported_language_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/languages/{supported_language_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "source or target"
+          },
+          "supported_language_id": {
+            "type": "string",
+            "description": "DeepL supported language identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "supported_language_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_supported_languages",
+      "title": "Search DeepL supported languages",
+      "description": "Search and filter DeepL supported languages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/languages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "source or target"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for supported languages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_glossary_pairs",
+      "title": "List DeepL glossary pairs",
+      "description": "Retrieve a paginated list of glossary pairs from DeepL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/glossary-language-pairs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum glossary pairs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_glossary_pair",
+      "title": "Get DeepL glossary pair",
+      "description": "Fetch full details for one DeepL glossary pair by glossary_pair_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/glossary-language-pairs/{glossary_pair_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glossary_pair_id": {
+            "type": "string",
+            "description": "DeepL glossary pair identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "glossary_pair_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_glossary_pairs",
+      "title": "Search DeepL glossary pairs",
+      "description": "Search and filter DeepL glossary pairs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/glossary-language-pairs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for glossary pairs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "translate_deepl_text",
+      "title": "Translate text with DeepL",
+      "description": "Translate one or more text segments with formality and glossary controls.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/translate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "array",
+            "description": "Strings to translate",
+            "items": {
+              "type": "string"
+            }
+          },
+          "target_lang": {
+            "type": "string",
+            "description": "Target ISO code (DE, FR, JA)"
+          },
+          "formality": {
+            "type": "string",
+            "description": "default, more, or less"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "text",
+          "target_lang"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rephrase_deepl_write",
+      "title": "Improve writing with DeepL Write",
+      "description": "Rephrase and polish business prose using DeepL Write AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/write/rephrase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "array",
+            "description": "Text passages to improve",
+            "items": {
+              "type": "string"
+            }
+          },
+          "writing_style": {
+            "type": "string",
+            "description": "business, academic, or casual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deepl_usage",
+      "title": "Get DeepL character usage",
+      "description": "Check monthly translated character consumption and account quota.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.deepl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

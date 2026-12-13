@@ -12,7 +12,7 @@ import asyncio
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from evaluations.engine.refusals import input_too_large_refusal
+from evaluations.engine.refusals import MODEL_CALL_FAILED, input_too_large_refusal
 from tfc.utils.evaluation_denials import EvaluationDenied
 
 import structlog
@@ -28,8 +28,57 @@ from model_hub.utils.scoring import score_eval_output
 logger = structlog.get_logger(__name__)
 
 
+class ExecutionModelCallFailed(Exception):
+    """The execution model call failed, so there is no output to grade.
+
+    Not an ``EvaluationDenied``: a provider outage, rate limit or missing key
+    may pass on a retry, so the run activity is left to retry it.
+    """
+
+    code = MODEL_CALL_FAILED
+
+
 def _not_measured_reason(entry: dict[str, Any]) -> str:
     return f"Not measured: {entry['eval']} ({entry['reason']})"
+
+
+def run_member(member: Any, organization: Any) -> Any:
+    """The member a run's agent evaluators act as.
+
+    That is the member recorded on the run, while an active user and an active
+    member of the run's organization. Otherwise there is none, and the
+    evaluators' member-scoped tools do not load.
+    """
+    if member is None or organization is None:
+        return None
+    if not getattr(member, "is_active", False):
+        return None
+    if member.get_membership_level(organization) is None:
+        return None
+    return member
+
+
+def scope_agent_evaluator(
+    config: dict[str, Any],
+    eval_template: Any,
+    member: Any,
+    organization: Any,
+    workspace: Any,
+) -> None:
+    """Set an agent evaluator's tool scope from the run.
+
+    The tools act as the run's member, in the run's organization and workspace,
+    then the template's (its workspace only within the same organization).
+    Values in a stored or request configuration never set the scope.
+    """
+    from evaluations.engine.instance import _resolve_eval_tenant_ids
+
+    config["user_id"] = str(member.id) if member is not None else None
+    config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+        eval_template,
+        getattr(organization, "id", None),
+        getattr(workspace, "id", None),
+    )
 
 
 def _run_async(coro):
@@ -82,12 +131,15 @@ class DirectEvaluator:
         eval_source: str = "dataset_optimization",
         template_variables: Optional[Set[str]] = None,
         max_parallel_evals: int = 5,
+        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
         self.initial_agent_prompt = initial_agent_prompt
         self.organization = organization
         self.workspace = workspace
+        # The run's own member; agent evaluators' tools act as them.
+        self.member = run_member(member, organization)
         self.eval_source = eval_source
         self.template_variables = template_variables
         self.max_parallel_evals = max_parallel_evals
@@ -213,7 +265,10 @@ class DirectEvaluator:
                 if filled_prompt
                 else "(empty)",
             )
-            llm_output = await self._call_llm_async(filled_prompt)
+            try:
+                llm_output = await self._call_llm_async(filled_prompt)
+            except ExecutionModelCallFailed as failed:
+                return self._row_not_measured(input_data, failed)
 
             loop = asyncio.get_event_loop()
             # One (score, reason) pair per eval config, in order: the stored
@@ -277,16 +332,15 @@ class DirectEvaluator:
                     "; ".join(reasons) if reasons else "Evaluated successfully"
                 )
             else:
-                if llm_output and not llm_output.startswith("Error:"):
+                # A failed model call is not measured and never gets here.
+                if llm_output:
                     final_score = 0.5
                     reason_text = (
                         "No evals configured - LLM output generated successfully"
                     )
                 else:
                     final_score = 0.0
-                    reason_text = (
-                        f"No evals configured and LLM call failed: {llm_output}"
-                    )
+                    reason_text = "No evals configured and the model returned nothing"
 
             logger.info(
                 f"Evaluation complete for input {idx}",
@@ -311,7 +365,12 @@ class DirectEvaluator:
             return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
 
     def _row_not_measured(self, input_data, refused) -> EvaluationResult:
-        """A row refused as a whole: every eval keeps its place, unmeasured."""
+        """A row not measured as a whole: every eval keeps its place, unmeasured.
+
+        ``refused`` is a refusal before anything was sent, or the failed model
+        call. Its code is kept, so a baseline that measured nothing stops for
+        the right reason.
+        """
         not_measured = [
             {
                 "eval": self._eval_name(eval_config),
@@ -328,6 +387,8 @@ class DirectEvaluator:
                 "input": input_data.get("input", {}),
                 "individual_scores": [(None, reason) for reason in reasons],
                 "not_measured": not_measured,
+                # On the row, not the entries: with no evals there are none.
+                "not_measured_code": refused.code,
             },
             measured=False,
         )
@@ -396,6 +457,8 @@ class DirectEvaluator:
                 seed=47,
                 model=self.execution_model,
                 messages=[{"role": "user", "content": prompt}],
+                # Reasoning models reject a fixed temperature or seed.
+                drop_params=True,
             )
             output = response.choices[0].message.content
             logger.info(
@@ -403,9 +466,14 @@ class DirectEvaluator:
                 output_len=len(output) if output else 0,
             )
             return output
+        except EvaluationDenied:
+            raise
         except Exception as e:
             logger.error(f"LLM call failed: {e}", exc_info=True)
-            return f"Error: {e}"
+            # Error text must never be graded as if the model had said it.
+            raise ExecutionModelCallFailed(
+                f"model call failed: {type(e).__name__}: {e}"
+            ) from e
 
     def _run_eval_with_config(
         self,
@@ -545,6 +613,7 @@ class DirectEvaluator:
                 model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                user=getattr(self, "member", None),
                 **run_kwargs,
             )
 
@@ -609,6 +678,17 @@ class DirectEvaluator:
             config = template_config.copy()
             # An ordinary evaluator is never given a decision model.
             refuse_decision_model(config.get("model"))
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                scope_agent_evaluator(
+                    config,
+                    eval_template,
+                    getattr(self, "member", None),
+                    getattr(self, "organization", None),
+                    getattr(self, "workspace", None),
+                )
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

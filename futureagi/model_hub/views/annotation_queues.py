@@ -31,7 +31,6 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
@@ -133,6 +132,8 @@ from model_hub.services.bulk_selection import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     CollectorSourceCache,
+    SourceRecordingGate,
+    SourceRecordingsUnavailable,
     assign_items_to_all_annotators,
     auto_assign_items,
     calculate_agreement,
@@ -1486,37 +1487,247 @@ def _item_note_rows(item):
     )
 
 
-def _span_note_rows(span):
-    """Return SpanNotes for the given span.
+def _user_exclusively_in_org(user, organization) -> bool:
+    """True when *user* belongs exclusively to *organization* (no membership
+    in any other organization and no differing legacy ``user.organization_id``).
+
+    Multi-org users persist and clear queue-scoped ``QueueItemNote`` rows
+    without overwriting or deleting the unscoped legacy ``SpanNotes`` mirror
+    keyed on ``(span_id, user)``.
+
+    Every membership row in another organization counts, including removed,
+    inactive and not-yet-accepted ones: ``SpanNotes`` has no organization
+    column, so a user who belongs, or belonged, to any other organization is
+    not mirrored.
+    """
+    user_id = getattr(user, "pk", None)
+    org_id = getattr(organization, "pk", None) or organization
+    if user_id is None or org_id is None:
+        return False
+    user_org_id = getattr(user, "organization_id", None)
+    if user_org_id is not None and str(user_org_id) != str(org_id):
+        return False
+    from accounts.models.organization_membership import OrganizationMembership
+
+    has_other_org = (
+        OrganizationMembership._base_manager.filter(user_id=user_id)
+        .exclude(organization_id=org_id)
+        .exists()
+    )
+    return not has_other_org
+
+
+def _proven_org_span_notes(
+    span_id,
+    organization,
+    *,
+    workspace=None,
+    pinned_project_ids=None,
+):
+    """Return legacy ``SpanNotes`` rows on *span_id* whose tenant ownership can
+    be proven for *organization* (and *workspace* when provided).
+
+    ``SpanNotes`` carries no organization, workspace, or project column and the
+    same ``span_id`` can exist across multiple tenants and projects. A legacy
+    row is returned only when its author has positive membership evidence in
+    *organization* (active membership, legacy primary org, or accepted invite)
+    and has never held a membership in any other organization (failing closed
+    on foreign or multi-org authors). When *workspace* is given, non-admin
+    authors with workspace memberships must be exclusively compatible with
+    *workspace*.
+
+    Legacy notes are shown only when their author belongs, or belonged, to
+    the caller's organization alone: membership rows in other organizations
+    count whether they are active, removed or still waiting on an invite.
+    """
+    org_id = getattr(organization, "pk", None) or organization
+    if not span_id or org_id is None:
+        return SpanNotes.objects.none()
+    if pinned_project_ids is not None and not pinned_project_ids:
+        return SpanNotes.objects.none()
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import (
+        OrganizationMembership,
+        org_admin_q,
+    )
+
+    accepted_invite = OrganizationInvite._base_manager.filter(
+        organization_id=OuterRef("organization_id"),
+        accepted_by_id=OuterRef("user_id"),
+        status=InviteStatus.ACCEPTED,
+        deleted=False,
+    )
+    in_org_membership = Exists(
+        OrganizationMembership.no_workspace_objects.filter(
+            Q(is_active=True)
+            | Q(user__organization_id=org_id)
+            | Q(Exists(accepted_invite)),
+            user_id=OuterRef("created_by_user_id"),
+            organization_id=org_id,
+            deleted=False,
+        )
+    )
+    any_membership = Exists(
+        OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("created_by_user_id"),
+        )
+    )
+    other_org_membership = Exists(
+        OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("created_by_user_id"),
+        ).exclude(organization_id=org_id)
+    )
+    qs = SpanNotes.objects.filter(
+        Q(in_org_membership)
+        | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership)),
+        Q(created_by_user__organization_id__isnull=True)
+        | Q(created_by_user__organization_id=org_id),
+        ~Q(other_org_membership),
+        span_id=span_id,
+    )
+
+    if workspace is not None:
+        from accounts.models.workspace import WorkspaceMembership
+
+        is_org_admin = Exists(
+            OrganizationMembership.no_workspace_objects.filter(
+                org_admin_q(),
+                user_id=OuterRef("created_by_user_id"),
+                organization_id=org_id,
+                is_active=True,
+                deleted=False,
+            )
+        )
+        any_ws_membership = Exists(
+            WorkspaceMembership._base_manager.filter(
+                user_id=OuterRef("created_by_user_id"),
+                workspace__organization_id=org_id,
+            )
+        )
+        if getattr(workspace, "is_default", False):
+            in_target_ws = Exists(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                    workspace__is_default=True,
+                    deleted=False,
+                )
+            )
+            in_other_ws = Exists(
+                WorkspaceMembership._base_manager.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                    workspace__is_default=False,
+                )
+            )
+        else:
+            in_target_ws = Exists(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace_id=workspace.pk,
+                    deleted=False,
+                )
+            )
+            in_other_ws = Exists(
+                WorkspaceMembership._base_manager.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                ).exclude(workspace_id=workspace.pk)
+            )
+        qs = qs.filter(
+            Q(is_org_admin)
+            | ~Q(any_ws_membership)
+            | (Q(in_target_ws) & ~Q(in_other_ws))
+        )
+
+    return qs
+
+
+def _other_project_note_author_ids(
+    organization_id,
+    span_id,
+    *,
+    trace_id=None,
+    allowed_project_ids=None,
+):
+    """Annotator IDs who wrote a ``QueueItemNote`` on this span/trace in a
+    project outside *allowed_project_ids*, so their mirrored ``SpanNotes`` row
+    does not surface on another project's copy of the same span ID.
+    """
+    if organization_id is None or not allowed_project_ids:
+        return set()
+    source_q = Q(queue_item__observation_span_id=str(span_id))
+    if trace_id:
+        source_q |= Q(queue_item__trace_id=str(trace_id))
+    other_item_project = Q(queue_item__project_id__isnull=False)
+    other_item_project &= ~Q(queue_item__project_id__in=allowed_project_ids)
+    other_queue_project = Q(
+        queue_item__project_id__isnull=True,
+        queue_item__queue__project_id__isnull=False,
+    )
+    other_queue_project &= ~Q(queue_item__queue__project_id__in=allowed_project_ids)
+    project_q = other_item_project | other_queue_project
+    return set(
+        QueueItemNote.no_workspace_objects.filter(
+            source_q,
+            project_q,
+            organization_id=organization_id,
+            queue_item__organization_id=organization_id,
+            queue_item__deleted=False,
+            deleted=False,
+            annotator_id__isnull=False,
+        ).values_list("annotator_id", flat=True)
+    )
+
+
+def _span_note_rows(span, *, organization=None, workspace=None):
+    """Return proven-tenant SpanNotes for the given span.
 
     *span* is a ``CHSpan`` resolved from CH via
     ``_span_notes_target_for_queue_item`` (or a Django ``ObservationSpan`` on the
     legacy path); both expose a string ``.id`` that the ``SpanNotes.span`` FK
     accepts as a ``span_id=`` filter value.
     """
-    if span is None:
+    if span is None or organization is None:
         return []
     return list(
-        SpanNotes.objects.filter(span_id=span.id)
+        _proven_org_span_notes(span.id, organization, workspace=workspace)
         .select_related("created_by_user")
         .order_by("-created_at")
     )
 
 
 def _item_note_payloads(item, span_notes_target=None, viewer_user_id=None):
-    """Return whole-item notes from queue storage plus legacy span notes.
+    """Return whole-item notes from queue storage plus proven legacy span notes.
 
     When ``viewer_user_id`` is provided, the requester's own SpanNote is
     filtered out — they shouldn't see "their" note in a read-only list
     when the editable field above it is per-queue and empty (the
     SpanNote was written via another queue or the legacy inline endpoint
     and is not associated with this queue). Other annotators' SpanNotes
-    remain visible as cross-queue historical context.
+    remain visible only when their author belongs exclusively to this
+    item's organization (and compatible workspace) and has no queue note
+    on another project's copy of the same span.
     """
     queue_notes = _item_note_rows(item)
     seen_user_ids = {note.annotator_id for note in queue_notes if note.annotator_id}
     payloads = [_serialize_queue_item_note(note) for note in queue_notes]
-    for span_note in _span_note_rows(span_notes_target):
+    reading_org_id = item.queue.organization_id or item.organization_id
+    reading_workspace = item.workspace or item.queue.workspace
+    target_project_id = item.project_id or item.queue.project_id
+    if span_notes_target is not None and target_project_id is not None:
+        seen_user_ids |= _other_project_note_author_ids(
+            reading_org_id,
+            span_notes_target.id,
+            trace_id=item.trace_id,
+            allowed_project_ids=[str(target_project_id)],
+        )
+    for span_note in _span_note_rows(
+        span_notes_target,
+        organization=reading_org_id,
+        workspace=reading_workspace,
+    ):
         if span_note.created_by_user_id in seen_user_ids:
             continue
         if viewer_user_id and span_note.created_by_user_id == viewer_user_id:
@@ -1780,12 +1991,18 @@ def _serialize_score_for_export(score):
     }
 
 
-def _serialize_item_review(item):
+def _serialize_item_review(item, recording_gate=None):
+    """The review of ``item`` as an export writes it; with ``recording_gate``,
+    its notes (free text that may quote the item's content) are served as the
+    item's content is (``SourceRecordingGate.served_text``)."""
     reviewer = getattr(item, "reviewed_by", None)
+    notes = item.review_notes
+    if recording_gate is not None:
+        notes = recording_gate.served_text(item, notes)
     return {
         "requires_review": bool(getattr(item.queue, "requires_review", False)),
         "status": item.review_status,
-        "notes": item.review_notes,
+        "notes": notes,
         "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
         "reviewed_by_id": str(item.reviewed_by_id) if item.reviewed_by_id else None,
         "reviewed_by_name": reviewer.name if reviewer else None,
@@ -2294,7 +2511,9 @@ def _base_export_field_defs():
     ]
 
 
-def _build_annotation_queue_export_fields(queue, sample_items=None):
+def _build_annotation_queue_export_fields(
+    queue, sample_items=None, recording_gate=None
+):
     fields = []
     used_columns = set()
 
@@ -2442,8 +2661,20 @@ def _build_annotation_queue_export_fields(queue, sample_items=None):
         "customer_latency_metrics",
     )
     ch_cache = CollectorSourceCache.for_items(sample_items)
+    # The samples only name the attribute paths: an item whose recording verdict
+    # is not reached is read withheld, so the field list is still built.
+    if recording_gate is None:
+        recording_gate = SourceRecordingGate(unavailable="withhold")
+        # The samples' traces are read once for the samples, not per sample.
+        recording_gate.prime(sample_items, ch_cache)
     sample_contents = [
-        (item, resolve_source_content(item, ch_cache=ch_cache)) for item in sample_items
+        (
+            item,
+            resolve_source_content(
+                item, ch_cache=ch_cache, recording_gate=recording_gate
+            ),
+        )
+        for item in sample_items
     ]
     source_types = {
         content.get("type") or item.source_type
@@ -2541,21 +2772,32 @@ def _build_annotation_queue_export_fields(queue, sample_items=None):
     }
 
 
-def _infer_attribute_field_data_type(field_id, sample_items, ch_cache=None):
+def _infer_attribute_field_data_type(
+    field_id, sample_items, ch_cache=None, recording_gate=None
+):
     source_type, path = _parse_attribute_field_id(field_id)
     if not path:
         return DataTypeChoices.TEXT.value
 
+    if recording_gate is None:
+        recording_gate = SourceRecordingGate(unavailable="withhold")
     for item in sample_items or []:
         if source_type and item.source_type != source_type:
             continue
-        value = _nested_get(resolve_source_content(item, ch_cache=ch_cache), path)
+        value = _nested_get(
+            resolve_source_content(
+                item, ch_cache=ch_cache, recording_gate=recording_gate
+            ),
+            path,
+        )
         if value not in (None, ""):
             return _infer_dataset_type(value)
     return DataTypeChoices.TEXT.value
 
 
-def _custom_attribute_export_field(field_id, sample_items=None, ch_cache=None):
+def _custom_attribute_export_field(
+    field_id, sample_items=None, ch_cache=None, recording_gate=None
+):
     if not field_id.startswith("attr:"):
         return None
     source_type, path = _parse_attribute_field_id(field_id)
@@ -2565,7 +2807,9 @@ def _custom_attribute_export_field(field_id, sample_items=None, ch_cache=None):
         field_id,
         path.replace("_", " "),
         path,
-        _infer_attribute_field_data_type(field_id, sample_items, ch_cache=ch_cache),
+        _infer_attribute_field_data_type(
+            field_id, sample_items, ch_cache=ch_cache, recording_gate=recording_gate
+        ),
         f"From {_source_export_label(source_type)}" if source_type else "Attributes",
         False,
         path=path,
@@ -2604,6 +2848,8 @@ def _resolve_export_field_value(item, content, runtime, mapping):
         return content.get("duration_seconds")
     if field_id == "item_notes":
         return runtime["item_notes"]
+    if field_id == "review_notes":
+        return runtime["review_notes"]
     if field_id == "queue_requires_review":
         return bool(getattr(item.queue, "requires_review", False))
     if field_id == "review_status":
@@ -2618,8 +2864,6 @@ def _resolve_export_field_value(item, content, runtime, mapping):
         return str(item.reviewed_by_id) if item.reviewed_by_id else ""
     if field_id == "reviewed_at":
         return item.reviewed_at
-    if field_id == "review_notes":
-        return item.review_notes or ""
     if field_id == "annotation_metrics":
         return _annotation_metrics_for_scores(runtime["scores"])
     if field_id == "eval_metrics":
@@ -3384,6 +3628,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 auto_assign_items(instance, unassigned)
                 QueueItem.objects.bulk_update(unassigned, ["assigned_to"])
 
+    @swagger_auto_schema(
+        responses={200: QueueStatusResponseSerializer, **ERROR_RESPONSES},
+    )
     def destroy(self, request, *args, **kwargs):
         """Archive a queue (soft delete).
 
@@ -3599,6 +3846,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         responses={
             200: QueueExportAnnotationsResponseSerializer,
             413: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
             **ERROR_RESPONSES,
         },
     )
@@ -3653,17 +3901,36 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
         ch_source_cache = CollectorSourceCache.for_items(items_list)
         cell_cache = dataset_cells_by_row(items_list)
+        # The evidence of the traces the items name is read once, not per item.
+        recording_gate = SourceRecordingGate()
+        recording_gate.prime(items_list, ch_source_cache)
 
         result = []
         for item in items_list:
-            content = resolve_source_content(
-                item, ch_cache=ch_source_cache, cell_cache=cell_cache
+            try:
+                content = resolve_source_content(
+                    item,
+                    ch_cache=ch_source_cache,
+                    cell_cache=cell_cache,
+                    recording_gate=recording_gate,
+                )
+            except SourceRecordingsUnavailable:
+                # No recording verdict was reached for an item's span or trace:
+                # the export is unavailable, as the span export is, never
+                # served with that item's recordings.
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Export is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+            # The scores' notes and values, the item notes and the review notes
+            # quote what the annotator read, as eval text does: served as the
+            # item's content is.
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
+            annotations = [_serialize_score_for_export(score) for score in scores]
+            evals = recording_gate.evals(
+                item, _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
             )
-            annotations = [
-                _serialize_score_for_export(score)
-                for score in scores_by_item.get(item.id, [])
-            ]
-            evals = _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
             result.append(
                 {
                     "item_id": str(item.id),
@@ -3671,12 +3938,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "source_id": _source_id_for_queue_item(item),
                     "status": item.status,
                     "order": item.order,
-                    "review": _serialize_item_review(item),
-                    "item_notes": item_notes_by_id.get(item.id, ""),
-                    "annotations": annotations,
-                    "annotation_metrics": _annotation_metrics_for_scores(
-                        scores_by_item.get(item.id, [])
+                    "review": _serialize_item_review(item, recording_gate),
+                    "item_notes": recording_gate.served_text(
+                        item, item_notes_by_id.get(item.id, "")
                     ),
+                    "annotations": annotations,
+                    "annotation_metrics": _annotation_metrics_for_scores(scores),
                     "evals": evals,
                     "source": content,
                 }
@@ -3956,9 +4223,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         items_list = list(items_qs.order_by("order", "created_at"))
         ch_source_cache = CollectorSourceCache.for_items(items_list)
         cell_cache = dataset_cells_by_row(items_list)
+        # The dataset and its columns are written before the items are read, so
+        # an item whose recording verdict is not reached is exported withheld
+        # rather than stopping the export half way.
+        recording_gate = SourceRecordingGate(unavailable="withhold")
+        recording_gate.prime(items_list, ch_source_cache)
 
         export_field_defs = _build_annotation_queue_export_fields(
-            queue, sample_items=items_list[:100]
+            queue, sample_items=items_list[:100], recording_gate=recording_gate
         )
         fields_by_id = {field["id"]: field for field in export_field_defs["fields"]}
         requested_mapping = data.get("column_mapping") or []
@@ -3972,7 +4244,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 continue
             field_id = entry.get("field") or entry.get("id")
             field_def = fields_by_id.get(field_id) or _custom_attribute_export_field(
-                field_id or "", items_list[:100], ch_cache=ch_source_cache
+                field_id or "",
+                items_list[:100],
+                ch_cache=ch_source_cache,
+                recording_gate=recording_gate,
             )
             if not field_def:
                 continue
@@ -4062,9 +4337,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
         for i, item in enumerate(items_list):
             content = resolve_source_content(
-                item, ch_cache=ch_source_cache, cell_cache=cell_cache
+                item,
+                ch_cache=ch_source_cache,
+                cell_cache=cell_cache,
+                recording_gate=recording_gate,
             )
-            scores = scores_by_item.get(item.id, [])
+            # The scores' notes and values, the item notes and the review notes
+            # quote what the annotator read, as eval text does: written as the
+            # item's content is.
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
             annotations_metadata = {}
             for score in scores:
                 label_id = str(score.label_id)
@@ -4082,15 +4363,23 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         "source_type": item.source_type,
                         "source_id": _source_id_for_queue_item(item),
                         "annotations": annotations_metadata,
-                        "review": _serialize_item_review(item),
+                        "review": _serialize_item_review(item, recording_gate),
                     },
                 )
             )
             item_runtime[item.id] = {
                 "content": content,
                 "scores": scores,
-                "item_notes": item_notes_by_id.get(item.id, ""),
-                "eval_metrics": eval_metrics_by_item.get(item.id, {}),
+                "item_notes": recording_gate.served_text(
+                    item, item_notes_by_id.get(item.id, "")
+                ),
+                "review_notes": recording_gate.served_text(
+                    item, item.review_notes or ""
+                ),
+                # Eval text quotes what it read: written as the content is.
+                "eval_metrics": recording_gate.evals(
+                    item, eval_metrics_by_item.get(item.id, {})
+                ),
             }
 
         if rows_to_create:
@@ -4513,6 +4802,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "observation_span",
                     span_notes_source_id,
                     organization=request.organization,
+                    workspace=getattr(request, "workspace", None),
+                    project_id=query_params.get("project_id"),
                 )
                 if not span_notes_source:
                     return self._gm.not_found(
@@ -4683,16 +4974,43 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 else span_notes_source_id
             )
             if span_notes_lookup_id:
+                source_pin = pinned_by_type.get(source_type_for_scores)
+                entry_workspace = queue.workspace or getattr(request, "workspace", None)
                 db_notes = list(
-                    SpanNotes.objects.filter(span_id=span_notes_lookup_id)
+                    _proven_org_span_notes(
+                        span_notes_lookup_id,
+                        queue.organization_id,
+                        workspace=entry_workspace,
+                        pinned_project_ids=source_pin,
+                    )
                     .select_related("created_by_user")
                     .order_by("-created_at")
                 )
                 seen_user_ids = {
                     note.annotator_id for note in queue_note_rows if note.annotator_id
                 }
+                item_project_id = item.project_id if item is not None else None
+                entry_project_id = item_project_id or queue.project_id
+                allowed_projects = (
+                    [str(entry_project_id)]
+                    if entry_project_id is not None
+                    else source_pin
+                )
+                item_trace_id = item.trace_id if item is not None else None
+                entry_trace_id = (
+                    source_id_for_scores
+                    if source_type_for_scores == "trace"
+                    else item_trace_id
+                )
+                if allowed_projects:
+                    seen_user_ids |= _other_project_note_author_ids(
+                        queue.organization_id,
+                        span_notes_lookup_id,
+                        trace_id=entry_trace_id,
+                        allowed_project_ids=allowed_projects,
+                    )
                 # SpanNotes is span-level, independent of any queue. We
-                # surface them as read-only context but:
+                # surface proven-tenant notes as read-only context but:
                 #   1. Don't prefill the editable existing_notes box —
                 #      that previously leaked a note written via Queue A
                 #      into every other queue containing the same span.
@@ -5776,7 +6094,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         is_review_mode = is_reviewer and (
             review_status == "pending_review" or review_view
         )
-        if user and is_review_mode:
+        if user and is_review_mode and not include_completed:
             requester_scores = Score.objects.filter(
                 queue_item_id=OuterRef("pk"),
                 annotator=user,
@@ -6158,7 +6476,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     deleted=False,
                 ).update(deleted=True, deleted_at=now, updated_at=now)
 
-        if span_notes_target is not None and item_notes is not None:
+        if (
+            span_notes_target is not None
+            and item_notes is not None
+            and _user_exclusively_in_org(request.user, request.organization)
+        ):
             # `span_notes_target` is a Django ObservationSpan (span-source items)
             # or a CHSpan (trace-source items, root loaded from CH); both expose a
             # string `.id`. SpanNotes.span is a db_constraint=False soft FK, so the
@@ -6516,7 +6838,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
     @validated_request(
         query_serializer=QueueItemAnnotateDetailQuerySerializer,
-        responses={200: QueueAnnotateDetailResponseSerializer, **ERROR_RESPONSES},
+        responses={
+            200: QueueAnnotateDetailResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
     )
     @action(detail=True, methods=["get"], url_path="annotate-detail")
     def annotate_detail(self, request, queue_id=None, pk=None):
@@ -6789,9 +7115,24 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         }
 
         serializer = AnnotateDetailSerializer(
-            data, context={"request": request, "ch_source_cache": ch_cache}
+            data,
+            context={
+                "request": request,
+                "ch_source_cache": ch_cache,
+                "recording_gate": SourceRecordingGate(),
+            },
         )
-        return self._gm.success_response(serializer.data)
+        try:
+            payload = serializer.data
+        except SourceRecordingsUnavailable:
+            # No recording verdict was reached for the item's span or trace:
+            # it is unavailable, not served without one.
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Item details are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        return self._gm.success_response(payload)
 
     @validated_request(
         request_serializer=AssignItemsSerializer,
@@ -8161,32 +8502,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     "Only queue managers can import annotations for another annotator."
                 )
             try:
-                workspace = getattr(request, "workspace", None)
-                user_qs = User.objects.filter(pk=annotator_id)
-                if workspace:
-                    # A workspace row counts only alongside an active membership
-                    # of the workspace's organization.
-                    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
-                        organization_id=workspace.organization_id,
-                        is_active=True,
-                    ).values("user_id")
-                    user_qs = user_qs.filter(
-                        pk__in=org_member_ids,
-                        workspace_memberships__workspace=workspace,
-                        workspace_memberships__is_active=True,
-                        workspace_memberships__deleted=False,
-                    )
-                else:
-                    # Without a workspace an active membership of the
-                    # organization is required; ``User.organization`` alone
-                    # does not count.
-                    user_qs = user_qs.filter(
-                        pk__in=OrganizationMembership.no_workspace_objects.filter(
-                            organization=request.organization,
-                            is_active=True,
-                        ).values("user_id")
-                    )
-                annotator = user_qs.distinct().get()
+                # Same scope rule as the other queue paths, which includes
+                # organization admins with global workspace access.
+                annotator = annotation_queue_scope_users(item.queue).get(
+                    pk=annotator_id
+                )
             except User.DoesNotExist:
                 return self._gm.bad_request("Annotator not found in this workspace.")
             if not _has_queue_role(

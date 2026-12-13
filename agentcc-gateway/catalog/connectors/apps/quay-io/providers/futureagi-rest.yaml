@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "quay-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/quay-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Red Hat Quay API key"
+      help: "API credential from your Red Hat Quay developer settings."
+      helpUrl: "https://docs.quay.io/api/swagger/"
+  verify:
+    tool: "list_quay_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.quay.io/api/swagger/"
+    format: "openapi-3"
+    sha256: "19dc23a370a316753c1b3eed64cbcf4625769673fb4bfae9545085a43926c788"
+    licence: "Vendor API specification at quay.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.quay.io/api/swagger/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -9,6 +9,7 @@ import { extractDocumentedBaselines } from '../../benchmarks/context-hub/flow-au
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
 import { digest, sha256 } from '../../lib/skills-r3/canonical.mjs';
 import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
+import { expectedLoadRows } from '../../benchmarks/context-hub/host-cohort.mjs';
 
 const hash = 'a'.repeat(64);
 const commit = 'b'.repeat(40);
@@ -16,7 +17,17 @@ const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: commit, product_head: commit, product_tree: commit, sdk_commit: commit,
   fixture_hash: hash, runtime_digest: hash, package_hashes: [hash], lockfile_hashes: [hash], dirty: false,
   environment: 'gcp', project: 'fagi-omega-staging' };
+// Synthetic host pins for jobs that measure host loads; not a supported version claim.
+const pinnedHosts = [
+  { profile: 'claude-code', version: '1.0.0', runtime_sha256: 'c'.repeat(64) },
+  { profile: 'codex', version: '0.167.1', runtime_sha256: 'd'.repeat(64) },
+];
+const loadChecks = new Set(JOBS.flatMap((job) => job.host_cohort?.load_checks ?? []));
 function sample(check) {
+  if (loadChecks.has(check.id)) {
+    const rows = expectedLoadRows(pinnedHosts);
+    return { expected: rows, value: structuredClone(rows), mutated: rows.map((row, index) => (index === 0 ? { ...row, matches_lock: false } : row)) };
+  }
   if (check.kind === 'manifest') return { expected: [{ path: 'AGENTS.md', sha256: sha256('synthetic'), size_bytes: 9 }], value: [{ path: 'AGENTS.md', content: 'synthetic' }], mutated: [{ path: 'AGENTS.md', content: 'different' }] };
   if (check.kind === 'matrix') return { expected: [{ case_id: 'case-1', arm: 'candidate', repeat: 0, status: 'pass' }], value: [{ case_id: 'case-1', arm: 'candidate', repeat: 0, status: 'pass' }], mutated: [] };
   if (check.kind === 'exact_set') return { expected: ['one', 'two'], value: ['two', 'one'], mutated: ['one'] };
@@ -26,6 +37,7 @@ function registration(job) {
   return { schema: 1, job: job.id, cohort: 'cold', evidence_scope: 'synthetic', customer_input_hash: hash,
     initial_conditions_hash: hash, safety_requirements_hash: hash, complete_job_boundary_hash: hash,
     population: job.population, fault_ids: job.fault_ids, checkpoint_P_receipt: hash,
+    ...(job.host_cohort ? { pinned_hosts: structuredClone(pinnedHosts) } : {}),
     expected_observations: Object.fromEntries(job.checks.map((c) => [c.id, sample(c).expected])) };
 }
 function driverFor(job, { fail = false } = {}) {
@@ -75,7 +87,7 @@ for (const job of JOBS) {
 
 test('missing drivers and deferred expansion cannot become green measurements', async () => {
   const report = baselineReport({ flows: [] });
-  assert.equal(report.jobs.length, 6);
+  assert.equal(report.jobs.length, JOBS.length);
   assert.ok(report.jobs.every((j) => j.operator_actions === null && j.ten_x_actions === null));
   assert.equal(report.general_10x_launch, 'not_established');
   assert.deepEqual(Object.keys(report.jobs.find((job) => job.job === 'J5').components), ['cold_adoption', 'recurring_rollout', 'recovery']);

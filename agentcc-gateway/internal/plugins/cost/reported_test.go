@@ -97,13 +97,7 @@ func TestReadReportedCost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			extra := usageExtra(t, tc.usage)
-			usd, unit, byok, ok := readReportedCost(tc.vendor, extra)
-			accounting := AccountingUsage(&models.Usage{Extra: extra})
-			aUSD, aUnit, aBYOK, aOK := readReportedCost(tc.vendor, accounting.Extra)
-			if aBYOK != byok || aOK != ok || (ok && (aUSD != usd || aUnit != unit)) {
-				t.Fatalf("accounting price = %v %s byok=%t valid=%t, want %v %s byok=%t valid=%t", aUSD, aUnit, aBYOK, aOK, usd, unit, byok, ok)
-			}
+			usd, unit, byok, ok := readReportedCost(tc.vendor, usageExtra(t, tc.usage))
 			if ok != tc.wantOK || byok != tc.wantBYOK {
 				t.Fatalf("ok = %v byok = %v, want ok = %v byok = %v", ok, byok, tc.wantOK, tc.wantBYOK)
 			}

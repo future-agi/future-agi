@@ -37,19 +37,21 @@ export const PREFLIGHT_CONNECTOR = {
   VAPI: "vapi",
   RETELL: "retell",
   RETELL_CHAT: "retell_chat",
+  CHAT_ENDPOINT: "http",
   LIVEKIT: "livekit",
   PHONE: "phone",
   CUA_ENDPOINT: "cua_endpoint",
 };
 
 // The roster providers that exist in the HarnessAgent.connector enum. `retell`
-// is the voice connector; `retell_chat` is the only real chat connector.
-// "Others" is an agent that answers a phone number: the platform dials it and
-// the pasted system prompt stands in for source code.
+// is the voice connector; `retell_chat` and `http` (`others` chat endpoint) are
+// the chat connectors. "other" (phone) is an agent that answers a phone number.
 export const PROVIDER_TO_CONNECTOR = {
   vapi: PREFLIGHT_CONNECTOR.VAPI,
   retell: PREFLIGHT_CONNECTOR.RETELL,
   retell_chat: PREFLIGHT_CONNECTOR.RETELL_CHAT,
+  chat_endpoint: PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
+  others: PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
   livekit: PREFLIGHT_CONNECTOR.LIVEKIT,
   other: PREFLIGHT_CONNECTOR.PHONE,
 };
@@ -117,11 +119,18 @@ export function environmentNameFor(draft) {
       return "cua-endpoint";
     }
   }
+  if (draft.kind === "website") {
+    try {
+      return new URL(String(draft.url || "").trim()).hostname || "website";
+    } catch {
+      return "website";
+    }
+  }
   return "agent";
 }
 
-const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-const SUBFOLDER_MAX_LENGTH = 512;
+export const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+export const SUBFOLDER_MAX_LENGTH = 512;
 
 export const normalizeSubfolder = (value) =>
   String(value || "").trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
@@ -199,6 +208,13 @@ function envelope(draft, name) {
   return payload;
 }
 
+function codeEnvelope(draft, name) {
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+  return base;
+}
+
 function repoPayload(draft, name) {
   const parsed = parseGitHubInput(draft.value);
   if (!parsed) return { skipped: "Repository must be owner/repo" };
@@ -219,9 +235,7 @@ function repoPayload(draft, name) {
     source.installation_id = String(draft.installationId).trim();
   }
 
-  const base = envelope(draft, name);
-  const entry = String(draft.entry || "").trim();
-  if (entry) base.metadata.agent_entry = entry;
+  const base = codeEnvelope(draft, name);
 
   return {
     payload: {
@@ -316,9 +330,10 @@ function uploadPayload(draft, name) {
   if (!draft.archive_artifact_id) {
     return { skipped: "Code upload preflight needs the uploaded archive" };
   }
+  const base = codeEnvelope(draft, name);
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
       // Source detection uses these refs to report credential readiness.
       agent: {
@@ -328,41 +343,6 @@ function uploadPayload(draft, name) {
       },
     },
   };
-}
-
-// The auto connector launches from the source (or its subfolder on GitHub), not
-// a single file. Only rely on auto-detection when a complete scan of that
-// immutable source shows the picked agent is the only one inside its folder.
-const isAgentInFolder = (agent, folder) => {
-  if (!folder) return true;
-  const agentFolder = normalizeSubfolder(agent?.subfolder);
-  if (agentFolder === folder || agentFolder.startsWith(`${folder}/`)) return true;
-  const agentEntry = normalizeSubfolder(agent?.entry);
-  return agentEntry.startsWith(`${folder}/`);
-};
-
-export function soleScannedEntry(scan, picked, kind) {
-  if (scan?.status !== "found" || scan.truncated || !scan.agents?.length) return null;
-  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
-  if (!picked?.entry) return null;
-  const pickedFolder = kind === "github" ? normalizeSubfolder(picked.subfolder) : "";
-  if (pickedFolder && !isValidSubfolder(pickedFolder)) return null;
-  const inScope = scan.agents.filter((agent) => isAgentInFolder(agent, pickedFolder));
-  if (inScope.length !== 1) return null;
-  const [agent] = inScope;
-  return agent.entry === picked.entry &&
-    normalizeSubfolder(agent.subfolder) === normalizeSubfolder(picked.subfolder)
-    ? agent.entry
-    : null;
-}
-
-export function codeSelectionError({ entry, scannedEntry, standalone }) {
-  // The standalone connector already sends its selected entry to the connect API;
-  // preflight must not impose the build drawer's single-agent gate.
-  if (standalone || !entry) return null;
-  return entry === scannedEntry
-    ? null
-    : "Code builds need a single agent. Isolate its code and run Find agents again.";
 }
 
 function cuaEndpointPayload(draft, name) {
@@ -411,16 +391,84 @@ function cuaEndpointPayload(draft, name) {
   };
 }
 
+const WEBSITE_MODES = new Set(["auto", "replay", "hybrid", "clone"]);
+
+function websitePayload(draft, name) {
+  const url = String(draft.url || "").trim();
+  if (!url) {
+    return { skipped: "Website capture needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { skipped: "Website URL must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Website URL must use https://" };
+  }
+  if (draft.authorizationAttested !== true) {
+    return {
+      skipped: "Confirm that you own or are authorized to test this website",
+    };
+  }
+
+  const mode = WEBSITE_MODES.has(draft.mode) ? draft.mode : "auto";
+  const authSecretAlias = String(draft.authSecretAlias || "").trim();
+  const openapiSpec = String(draft.openapiSpec || "").trim();
+  const extraOrigins = Array.isArray(draft.extraOrigins)
+    ? draft.extraOrigins
+        .map((origin) => String(origin || "").trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+  const parsedMaxStates = Number.parseInt(String(draft.maxStates ?? ""), 10);
+  const maxStates = Number.isFinite(parsedMaxStates)
+    ? Math.min(50, Math.max(5, parsedMaxStates))
+    : 50;
+  const targetIsTestTenant = Boolean(
+    authSecretAlias && draft.targetIsTestTenant === true,
+  );
+  const captureWritePolicy =
+    targetIsTestTenant && draft.captureWritePolicy === "sandbox_tenant"
+      ? "sandbox_tenant"
+      : "block";
+
+  const website = {
+    url,
+    mode,
+    ...(authSecretAlias ? { auth_secret_alias: authSecretAlias } : {}),
+    ...(openapiSpec ? { openapi_spec: openapiSpec } : {}),
+    ...(extraOrigins.length ? { extra_origins: extraOrigins } : {}),
+    max_states: maxStates,
+    capture_write_policy: captureWritePolicy,
+    authorization_attested: true,
+    target_is_test_tenant: targetIsTestTenant,
+  };
+
+  return {
+    payload: {
+      ...envelope(draft, name),
+      source: {
+        kind: "website",
+        website,
+      },
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.AUTO,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
+}
+
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
-  if (draft.kind === "repo" || draft.kind === "upload") {
-    const skipped = codeSelectionError(draft);
-    if (skipped) return { skipped };
-  }
   const name = environmentNameFor(draft);
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);
   if (draft.kind === "upload") return uploadPayload(draft, name);
   if (draft.kind === "cua_endpoint") return cuaEndpointPayload(draft, name);
+  if (draft.kind === "website") return websitePayload(draft, name);
   return { skipped: `\`${draft.kind}\` is not a preflightable source` };
 }

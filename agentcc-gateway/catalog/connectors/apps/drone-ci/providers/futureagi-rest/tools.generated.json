@@ -1,0 +1,803 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.drone.io/api/overview/",
+    "sha256": "38cf3168d63bb53b1948aa1d0c3beae4b6234579919fe85a8d9efefe480594f0"
+  },
+  "tools": [
+    {
+      "name": "list_drone_builds",
+      "title": "List Drone CI drone builds",
+      "description": "Retrieve a paginated list of drone builds from Drone CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{owner}/{repo}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drone builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drone_build",
+      "title": "Get Drone CI drone build",
+      "description": "Fetch full details for one Drone CI drone build by build_num.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{owner}/{repo}/builds/{build_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "build_num": {
+            "type": "string",
+            "description": "Drone CI drone build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "build_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drone_build",
+      "title": "Create Drone CI drone build",
+      "description": "Create a new drone build record in Drone CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{owner}/{repo}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Target Git branch"
+          },
+          "commit": {
+            "type": "string",
+            "description": "Optional commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drone_build",
+      "title": "Delete Drone CI drone build",
+      "description": "Permanently delete a drone build from Drone CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{owner}/{repo}/builds/{build_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "build_num": {
+            "type": "string",
+            "description": "Drone CI drone build identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "build_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drone_secrets",
+      "title": "List Drone CI drone secrets",
+      "description": "Retrieve a paginated list of drone secrets from Drone CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{owner}/{repo}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drone secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drone_secret",
+      "title": "Get Drone CI drone secret",
+      "description": "Fetch full details for one Drone CI drone secret by secret_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{owner}/{repo}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Drone CI drone secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drone_secret",
+      "title": "Create Drone CI drone secret",
+      "description": "Create a new drone secret record in Drone CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{owner}/{repo}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret key name"
+          },
+          "data": {
+            "type": "string",
+            "description": "Secret value"
+          },
+          "pull_request": {
+            "type": "boolean",
+            "description": "Expose to PR builds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "name",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drone_secret",
+      "title": "Update Drone CI drone secret",
+      "description": "Update fields on an existing Drone CI drone secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/repos/{owner}/{repo}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Drone CI drone secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret key name"
+          },
+          "data": {
+            "type": "string",
+            "description": "Secret value"
+          },
+          "pull_request": {
+            "type": "boolean",
+            "description": "Expose to PR builds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drone_secret",
+      "title": "Delete Drone CI drone secret",
+      "description": "Permanently delete a drone secret from Drone CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{owner}/{repo}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Drone CI drone secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drone_crons",
+      "title": "List Drone CI drone crons",
+      "description": "Retrieve a paginated list of drone crons from Drone CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{owner}/{repo}/cron"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drone crons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drone_cron",
+      "title": "Get Drone CI drone cron",
+      "description": "Fetch full details for one Drone CI drone cron by cron_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{owner}/{repo}/cron/{cron_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "cron_name": {
+            "type": "string",
+            "description": "Drone CI drone cron identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "cron_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drone_cron",
+      "title": "Create Drone CI drone cron",
+      "description": "Create a new drone cron record in Drone CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{owner}/{repo}/cron"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cron job name"
+          },
+          "expr": {
+            "type": "string",
+            "description": "Cron schedule expression"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Target branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "name",
+          "expr",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drone_cron",
+      "title": "Delete Drone CI drone cron",
+      "description": "Permanently delete a drone cron from Drone CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{owner}/{repo}/cron/{cron_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "cron_name": {
+            "type": "string",
+            "description": "Drone CI drone cron identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "cron_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drone_repos",
+      "title": "List Drone CI drone repos",
+      "description": "Retrieve a paginated list of drone repos from Drone CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/user/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drone repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drone_repo",
+      "title": "Get Drone CI drone repo",
+      "description": "Fetch full details for one Drone CI drone repo by repo_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/user/repos/{repo_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "Drone CI drone repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drone_repo",
+      "title": "Update Drone CI drone repo",
+      "description": "Update fields on an existing Drone CI drone repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/user/repos/{repo_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_slug": {
+            "type": "string",
+            "description": "Drone CI drone repo identifier"
+          },
+          "protected": {
+            "type": "boolean",
+            "description": "Require build approval"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Build timeout minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_drone_build",
+      "title": "Promote Drone CI build",
+      "description": "Deploy a verified Drone build to a target environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{owner}/{repo}/builds/{build_num}/promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "build_num": {
+            "type": "integer",
+            "description": "Build number"
+          },
+          "target": {
+            "type": "string",
+            "description": "Target environment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "build_num",
+          "target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_drone_build",
+      "title": "Approve blocked Drone build",
+      "description": "Authorize execution of a protected Drone CI build awaiting review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{owner}/{repo}/builds/{build_num}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "build_num": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.drone.io",
+        "required": [
+          "owner",
+          "repo",
+          "build_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

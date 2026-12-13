@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: virustotal
+version: 1.0.1
+name: VirusTotal
+description: "Look up file, URL, domain and IP reports and submit files and URLs for analysis in VirusTotal."
+vendor:
+  name: VirusTotal
+  domains: [virustotal.com]
+  githubOrgs: [VirusTotal]
+eeCategory: developer
+group: other
+categories: [developer, security]
+tags: [malware, threat-intelligence, reports]
+docsUrl: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/hosted-clients.md
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#394EFF" d="M10.87 12L0 22.68h24V1.32H0zm10.73 8.52H5.28l8.637-8.448L5.28 3.48H21.6z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M10.87 12L0 22.68h24V1.32H0zm10.73 8.52H5.28l8.637-8.448L5.28 3.48H21.6z"/></svg>'
+  color: '#394EFF'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/virustotal.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/hosted-clients.md
+    fetchedAt: 2026-11-19
+  - fact: vendor.githubOrgs
+    url: https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/hosted-clients.md
+    fetchedAt: 2026-11-19

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-playwright-mcp"
+version: "1.0.0"
+name: "Playwright Local MCP"
+description: "Official Microsoft stdio MCP server for accessibility-tree browser automation and E2E testing."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "playwright.dev"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "browser-testing"
+  - "e2e-testing"
+  - "mcp"
+tags:
+  - "playwright"
+  - "browser"
+  - "qa"
+  - "stdio"
+docsUrl: "https://github.com/microsoft/playwright-mcp"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/microsoft/playwright-mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

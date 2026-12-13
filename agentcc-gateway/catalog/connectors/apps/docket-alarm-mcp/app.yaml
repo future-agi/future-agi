@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "docket-alarm-mcp"
+version: "1.0.0"
+name: "Docket Alarm MCP"
+description: "Track PACER, PTAB patent trials, ITC, and state court litigation filings via Docket Alarm MCP."
+vendor:
+  name: "vLex Fastcase"
+  domains:
+    - "docketalarm.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "court-dockets"
+  - "litigation"
+  - "mcp"
+tags:
+  - "docket-alarm"
+  - "pacer"
+  - "ptab"
+  - "mcp"
+docsUrl: "https://www.docketalarm.com/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.docketalarm.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

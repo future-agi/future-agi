@@ -172,9 +172,35 @@ def test_only_a_cloud_region_turns_on_cloud_defaults(
         RECAPTCHA_ENABLED="",
         RECAPTCHA_SECRET_KEY="",
         CHANNEL_LAYER_BACKEND="",
+        REDIS_URL="",
+        CHANNEL_REDIS_URL="",
     )
     assert loaded.returncode == 0, loaded.stderr
     assert loaded.stdout.splitlines()[-1] == f"{recaptcha} {channel_layer}"
+
+
+def test_auto_channel_layer_picks_redis_when_redis_url_configured():
+    loaded_redis = _load_settings(
+        ["CHANNEL_LAYER_BACKEND"],
+        CLOUD_DEPLOYMENT="",
+        ENV_TYPE="production",
+        SECRET_KEY="settings-env-test-" + "k" * 40,
+        CHANNEL_LAYER_BACKEND="",
+        REDIS_URL="redis://localhost:6379/0",
+    )
+    assert loaded_redis.returncode == 0, loaded_redis.stderr
+    assert loaded_redis.stdout.splitlines()[-1] == "redis"
+
+    loaded_memory = _load_settings(
+        ["CHANNEL_LAYER_BACKEND"],
+        CLOUD_DEPLOYMENT="",
+        ENV_TYPE="production",
+        SECRET_KEY="settings-env-test-" + "k" * 40,
+        CHANNEL_LAYER_BACKEND="memory",
+        REDIS_URL="redis://localhost:6379/0",
+    )
+    assert loaded_memory.returncode == 0, loaded_memory.stderr
+    assert loaded_memory.stdout.splitlines()[-1] == "memory"
 
 
 # Celery beat schedules a daily celery.backend_cleanup task while results expire

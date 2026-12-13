@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "drift"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/drift/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Drift API key"
+      help: "API credential from your Drift developer settings."
+      helpUrl: "https://devdocs.drift.com/docs"
+  verify:
+    tool: "list_drift_conversations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://devdocs.drift.com/docs"
+    format: "openapi-3"
+    sha256: "daa8dc5cd7704909119c5f0a40cdcadf2f08a3473a762b67a5fe42abef44b4b0"
+    licence: "Vendor API specification at drift.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://devdocs.drift.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

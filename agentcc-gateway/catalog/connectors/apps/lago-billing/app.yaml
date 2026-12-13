@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lago-billing"
+version: "1.0.0"
+name: "Lago"
+description: "Open-source metering and usage-based billing API with prepaid wallets, coupons, and add-ons."
+vendor:
+  name: "Lago"
+  domains:
+    - "getlago.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "billing"
+  - "usage-billing"
+  - "open-source"
+tags:
+  - "lago"
+  - "metering"
+  - "wallets"
+  - "invoices"
+docsUrl: "https://doc.getlago.com/api-reference/intro"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://doc.getlago.com/api-reference/intro"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

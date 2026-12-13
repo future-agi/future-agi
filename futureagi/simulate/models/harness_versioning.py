@@ -342,6 +342,14 @@ class HarnessLockedVersion(BaseModel):
     suite_version = models.ForeignKey(
         HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
     )
+    # Agent version pinned when locked; null on older locks where it wasn't recorded.
+    agent_version = models.ForeignKey(
+        "simulate.AgentVersion",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     source_release_lock = models.ForeignKey(
         "simulate.HarnessReleaseLock",
         on_delete=models.PROTECT,
@@ -383,6 +391,9 @@ class HarnessLockedVersion(BaseModel):
         related_name="+",
     )
     comparable_with_ready = models.BooleanField(null=True, blank=True)
+    # Live-reported unserved scenarios for this lock (keyed by bundle_digest), written
+    # on sandbox boot so list_environments and POST /tasks reflect live sandbox answers.
+    rl_unserved = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_locked_version"
@@ -526,6 +537,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     credential_names = models.JSONField(default=list, blank=True)
     # NULL means unknown (pre-versioning agents); checks skip it.
     required_variable_names = models.JSONField(null=True, blank=True)
+    required_variable_choices = models.JSONField(null=True, blank=True)
     preflight_status = models.CharField(
         max_length=16,
         choices=PreflightStatus.choices,
@@ -742,6 +754,9 @@ class HarnessAssembledBundle(BaseModel):
     # so readiness never reads the archive for them.
     certification_files = models.JSONField(null=True, blank=True)
     warnings = models.JSONField(default=list, blank=True)
+    # Unserved scenario map and published tools from sealed rl-serve.json, read once from
+    # memory at seed/fill time so lock_version() and RL discovery never read archives.
+    rl_certify_data = models.JSONField(null=True, blank=True)
     built_by_attempt = models.ForeignKey(
         "simulate.HostedHarnessAttempt",
         on_delete=models.SET_NULL,

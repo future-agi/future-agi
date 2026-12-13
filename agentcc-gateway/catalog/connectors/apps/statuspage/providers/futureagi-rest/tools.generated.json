@@ -1,0 +1,183 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.statuspage.io/",
+    "sha256": "95a9caa1e310bb50d56c4906512539cfc6c023019aa2ad721bc5f46ad044e5ba"
+  },
+  "tools": [
+    {
+      "name": "list_pages",
+      "title": "List Statuspage pages",
+      "description": "List status pages owned by the organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.statuspage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_components",
+      "title": "List Statuspage components",
+      "description": "List service components and operational status for a status page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "page_id"
+        ],
+        "x-origin": "https://api.statuspage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_incidents",
+      "title": "List Statuspage incidents",
+      "description": "List open and historical incidents published on a status page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{page_id}/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "page_id"
+        ],
+        "x-origin": "https://api.statuspage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_incident",
+      "title": "Create Statuspage incident",
+      "description": "Publish a new incident update on a status page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pages/{page_id}/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "incident": {
+            "type": "object",
+            "description": "Incident payload with name, status, body, component_ids",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "page_id",
+          "incident"
+        ],
+        "x-origin": "https://api.statuspage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_incident",
+      "title": "Update Statuspage incident",
+      "description": "Post a follow-up or resolution update to an existing Statuspage incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pages/{page_id}/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          },
+          "incident": {
+            "type": "object",
+            "description": "Updated status and body",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "page_id",
+          "incident_id",
+          "incident"
+        ],
+        "x-origin": "https://api.statuspage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

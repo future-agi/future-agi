@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gcp-firestore"
+version: "1.0.0"
+name: "Google Cloud Firestore"
+description: "Manage Google Cloud Firestore databases, document collections, composite indexes, and backups."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "document-db"
+  - "nosql"
+  - "gcp"
+tags:
+  - "gcp"
+  - "firestore"
+  - "firebase"
+  - "documents"
+docsUrl: "https://cloud.google.com/firestore/docs/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/firestore/docs/reference/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

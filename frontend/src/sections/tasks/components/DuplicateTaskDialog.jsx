@@ -1,9 +1,9 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -22,6 +22,7 @@ export default function DuplicateTaskDialog({
   defaultName = "",
   onSubmit,
   isSubmitting = false,
+  note,
 }) {
   const theme = useTheme();
 
@@ -67,7 +68,7 @@ export default function DuplicateTaskDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle
         id="duplicate-task-dialog-title"
         sx={{
@@ -115,6 +116,16 @@ export default function DuplicateTaskDialog({
             Create a new task by duplicating the current configuration
           </Typography>
         </Box>
+        {note && (
+          <Typography
+            variant="s2"
+            component="p"
+            color="text.secondary"
+            sx={{ mt: -2, mb: 3 }}
+          >
+            {note}
+          </Typography>
+        )}
 
         <Controller
           name="taskName"
@@ -177,7 +188,7 @@ export default function DuplicateTaskDialog({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -187,4 +198,5 @@ DuplicateTaskDialog.propTypes = {
   defaultName: PropTypes.string,
   onSubmit: PropTypes.func.isRequired,
   isSubmitting: PropTypes.bool,
+  note: PropTypes.string,
 };

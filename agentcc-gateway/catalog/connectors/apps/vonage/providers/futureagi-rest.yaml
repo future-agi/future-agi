@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "vonage"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vonage/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Vonage API key"
+      help: "API credential from your Vonage developer settings."
+      helpUrl: "https://developer.vonage.com/en/documentation"
+  verify:
+    tool: "list_vonage_calls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.vonage.com/en/documentation"
+    format: "openapi-3"
+    sha256: "50f7fae34e4691b911c7d89e20c4d011a8fdea7de156c207d6565ef88e61857b"
+    licence: "Vendor API specification at vonage.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.vonage.com/en/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

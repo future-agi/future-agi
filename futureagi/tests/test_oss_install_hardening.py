@@ -43,7 +43,7 @@ def _installer_text(installer: Path) -> str:
     return "\n".join(_read(path) for path in _installer_files(installer))
 
 
-def _compose_config() -> dict[str, object]:
+def _compose_config(*overlays: Path, **variables: str) -> dict[str, object]:
     if shutil.which("docker") is None:
         pytest.skip("docker CLI is unavailable")
     environment = {
@@ -70,12 +70,14 @@ def _compose_config() -> dict[str, object]:
             os.devnull,
             "-f",
             str(COMPOSE_FILE),
+            *(arg for path in overlays for arg in ("-f", str(path))),
             "config",
+            "--no-env-resolution",
             "--format",
             "json",
         ],
         cwd=ROOT,
-        env=environment,
+        env={**environment, **variables},
         check=False,
         capture_output=True,
         text=True,
@@ -237,10 +239,52 @@ def test_shell_installer_parses(script: Path) -> None:
 def test_dev_api_proxy_re_resolves_recreated_compose_services() -> None:
     proxy = _read(ROOT / "deploy/dev-api-proxy/default.conf.template")
     assert "resolver 127.0.0.11" in proxy
-    assert "server backend:80 resolve;" in proxy
+    assert "server ${DEV_API_PROXY_BACKEND_HOST}:80 resolve;" in proxy
+    assert "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;" in proxy
     assert "server fi-collector:4318 resolve;" in proxy
     assert "proxy_pass http://dev_backend;" in proxy
     assert "proxy_pass http://dev_fi_collector;" in proxy
+
+
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {},
+        {
+            "DEV_API_PROXY_SUBNET": "10.239.0.0/24",
+            "DEV_API_PROXY_IP_RANGE": "10.239.0.128/25",
+            "DEV_API_PROXY_IP_ADDRESS": "10.239.0.10",
+        },
+        {"AUTH_TRUSTED_PROXY_CIDRS": "10.238.0.10/32,192.0.2.10/32"},
+    ],
+    ids=["default", "relocated", "explicit-trust"],
+)
+def test_distributed_dev_backend_trusts_its_proxy(variables: dict[str, str]) -> None:
+    config = _compose_config(ROOT / "docker-compose.distributed.dev.yml", **variables)
+    services = config["services"]
+    backend = services["backend"]
+    proxy = services["dev-api-proxy"]
+    network = "dev_api_proxy"
+    assert {
+        name for name, service in services.items() if network in service["networks"]
+    } == {"backend", "dev-api-proxy"}
+    assert {"default", "executor"} <= set(backend["networks"])
+    assert "default" in proxy["networks"]
+    assert not config["networks"]["default"].get("ipam")
+
+    # The alias exists only on the API path, so nginx connects from its fixed IP.
+    assert proxy["environment"]["DEV_API_PROXY_BACKEND_HOST"] == "dev-backend"
+    assert backend["networks"][network]["aliases"] == ["dev-backend"]
+    address = variables.get("DEV_API_PROXY_IP_ADDRESS", "10.238.0.10")
+    assert proxy["networks"][network]["ipv4_address"] == address
+    assert config["networks"][network]["ipam"]["config"] == [
+        {
+            "subnet": variables.get("DEV_API_PROXY_SUBNET", "10.238.0.0/24"),
+            "ip_range": variables.get("DEV_API_PROXY_IP_RANGE", "10.238.0.128/25"),
+        }
+    ]
+    expected = variables.get("AUTH_TRUSTED_PROXY_CIDRS", f"{address}/32")
+    assert backend["environment"]["AUTH_TRUSTED_PROXY_CIDRS"] == expected
 
 
 def test_retired_lifecycle_management_commands_are_not_discoverable() -> None:
@@ -445,7 +489,10 @@ if [ "$1" = "compose" ]; then
       exit 0 ;;
     logs)
       [ "$3" = "2000" ] || exit 0
-      polls=$(bump migration_polls)
+      # Start with one attempt and advance once per health poll. Bootstrap
+      # and migration checks can read the same log more than once per poll.
+      polls=$(cat "$state/health_polls" 2>/dev/null || echo 0)
+      polls=$((polls + 1))
       if [ "$FAGI_STUB_MIGRATIONS" = "climbing" ]; then
         line=1
         while [ "$line" -le "$polls" ]; do
@@ -496,7 +543,7 @@ case "$1" in
     case "${last_arg#cid-}" in
       property-catalog-kafka)
         printf 'running|0|0|%s|%s\n' "$FAGI_STUB_KAFKA_HEALTH" "$started" ;;
-      fi-collector|fi-property-catalog-consumer)
+      backend|fi-collector|fi-property-catalog-consumer)
         printf 'running|0|0|none|%s\n' "$started" ;;
       app)
         restarts=0
@@ -578,13 +625,13 @@ case "$url" in
   http://localhost:*/) [ "$FAGI_STUB_UI" = "ok" ] && exit 0; exit 1 ;;
   *) exit 1 ;;
 esac
+file="$FAGI_STUB_STATE/health_polls"
+polls=$(cat "$file" 2>/dev/null || echo 0)
+polls=$((polls + 1))
+printf '%s\n' "$polls" > "$file"
 case "$FAGI_STUB_HEALTH" in
   ok) exit 0 ;;
   after:*)
-    file="$FAGI_STUB_STATE/health_polls"
-    polls=$(cat "$file" 2>/dev/null || echo 0)
-    polls=$((polls + 1))
-    printf '%s\n' "$polls" > "$file"
     [ "$polls" -gt "${FAGI_STUB_HEALTH#after:}" ] && exit 0
     exit 1 ;;
 esac
@@ -2462,7 +2509,7 @@ def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -
 def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     tmp_path: Path,
 ) -> None:
-    """The first account's email is part of the registration."""
+    """Telemetry status is shown before the first account's email is asked."""
     script, environment, _ = _installer_sandbox(tmp_path)
 
     # A blank email skips the account; "n" declines the automatic-update opt-in.
@@ -2471,15 +2518,12 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     )
 
     assert code == 0, stderr
-    notice = stdout.index("this install registers with api.futureagi.com")
+    notice = stdout.index("Off by default (nothing is sent).")
     assert notice < stdout.index("Email    : ")
     # Worded as the telemetry page (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
     for fact in (
-        "instance id, version, deployment type, and the emails and domains of owners,",
-        "admins and staff/superuser accounts",
-        "usage counts every 6 h",
-        "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
-        "registration remains: instance id, version, deployment type, timestamp.",
+        "Set FUTURE_AGI_ANALYTICS=true in .env to opt in.",
+        "Details: https://docs.futureagi.com/docs/self-hosting/configuration/telemetry",
     ):
         assert fact in stdout
 
@@ -2494,13 +2538,16 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert code == 0, stderr
     env_at_up = _read(state / "env_at_up").splitlines()
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in env_at_up
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-    assert "instance id, version, deployment type, timestamp" in stdout
+    assert "Off by default (nothing is sent)." in stdout
+    assert "Set FUTURE_AGI_ANALYTICS=true in .env to opt in." in stdout
 
     # .env keeps it: a later run without the flag stays opted out.
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
+    assert (
+        "FUTURE_AGI_TELEMETRY_DISABLED=true" in _read(state / "env_at_up").splitlines()
+    )
+    assert "Off by default (nothing is sent)." in stdout
 
 
 @pytest.mark.parametrize(
@@ -2508,7 +2555,8 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     [
         ("DO_NOT_TRACK", "1", True),
         ("FUTURE_AGI_ANALYTICS", "off", True),
-        ("DO_NOT_TRACK", "0", False),
+        # Opt-in by default: DO_NOT_TRACK=0 alone does not enable telemetry.
+        ("DO_NOT_TRACK", "0", True),
         ("FUTURE_AGI_ANALYTICS", "on", False),
     ],
 )
@@ -2521,8 +2569,15 @@ def test_the_telemetry_notice_honours_every_off_switch(
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert ("Off (" in stdout) is off
-    assert ("this install registers with" in stdout) is not off
+    assert ("Off by default (nothing is sent)." in stdout) is off
+    assert ("Opted in (FUTURE_AGI_ANALYTICS=true)." in stdout) is not off
+    if not off:
+        assert "Sends pseudonymous usage counts every 6 h" in stdout
+        assert "to api.futureagi.com; never traces, prompts or other content." in stdout
+        assert (
+            "Opt out: unset FUTURE_AGI_ANALYTICS or set FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
+            in stdout
+        )
 
 
 @pytest.mark.parametrize("configured, passed", [(None, "2"), ("10", "10")])

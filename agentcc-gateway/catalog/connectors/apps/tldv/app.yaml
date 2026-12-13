@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: tldv
+version: 1.0.0
+name: tl;dv
+description: "Read meeting recordings, notes and transcripts in tl;dv (read-only)."
+vendor:
+  name: tl;dv
+  domains: [tldv.io]
+eeCategory: productivity
+group: other
+categories: [meetings, productivity]
+tags: [transcripts, meeting-notes]
+docsUrl: https://tldv.io/blog/how-to-connect-meeting-notes-to-claude-with-mcp/
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://tldv.io/blog/how-to-connect-meeting-notes-to-claude-with-mcp/
+    fetchedAt: 2026-11-20

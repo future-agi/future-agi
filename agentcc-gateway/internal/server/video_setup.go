@@ -38,8 +38,6 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 	if err := secrets.ResolveVideoSecrets(s.cfg); err != nil {
 		return fmt.Errorf("video secrets unavailable")
 	}
-	// The resolved video credentials are removed from every error text the
-	// gateway records, as the provider credentials are at startup.
 	models.AddConfigSecrets(s.cfg.VideoCredentials()...)
 	cfg = s.cfg.Video
 	var blobs artifacts.Store

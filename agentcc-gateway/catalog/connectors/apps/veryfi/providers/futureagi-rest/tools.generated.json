@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.veryfi.com",
+    "sha256": "c78450d9fc04762575ebbc14b1785c992d4cd62f938ccf78c6d601dd2ba0ff5b"
+  },
+  "tools": [
+    {
+      "name": "list_veryfi_documents",
+      "title": "List Veryfi veryfi documents",
+      "description": "Retrieve a paginated list of veryfi documents from Veryfi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veryfi documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veryfi_document",
+      "title": "Get Veryfi veryfi document",
+      "description": "Fetch full details for one Veryfi veryfi document by veryfi_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/documents/{veryfi_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "veryfi_document_id": {
+            "type": "string",
+            "description": "Veryfi veryfi document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "veryfi_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_veryfi_document",
+      "title": "Create Veryfi veryfi document",
+      "description": "Create a new veryfi document record in Veryfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v8/partner/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_url": {
+            "type": "string",
+            "description": "Document file URL"
+          },
+          "categories": {
+            "type": "array",
+            "description": "Allowed expense categories",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auto_delete": {
+            "type": "boolean",
+            "description": "Zero-retention flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_veryfi_document",
+      "title": "Update Veryfi veryfi document",
+      "description": "Update fields on an existing Veryfi veryfi document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v8/partner/documents/{veryfi_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "veryfi_document_id": {
+            "type": "string",
+            "description": "Veryfi veryfi document identifier"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Document file URL"
+          },
+          "categories": {
+            "type": "array",
+            "description": "Allowed expense categories",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auto_delete": {
+            "type": "boolean",
+            "description": "Zero-retention flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "veryfi_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_veryfi_document",
+      "title": "Delete Veryfi veryfi document",
+      "description": "Permanently delete a veryfi document from Veryfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v8/partner/documents/{veryfi_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "veryfi_document_id": {
+            "type": "string",
+            "description": "Veryfi veryfi document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "veryfi_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_veryfi_line_items",
+      "title": "List Veryfi veryfi line items",
+      "description": "Retrieve a paginated list of veryfi line items from Veryfi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/documents/{document_id}/line-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "description": "Document ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veryfi line items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veryfi_line_item",
+      "title": "Get Veryfi veryfi line item",
+      "description": "Fetch full details for one Veryfi veryfi line item by veryfi_line_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/documents/{document_id}/line-items/{veryfi_line_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "description": "Document ID"
+          },
+          "veryfi_line_item_id": {
+            "type": "string",
+            "description": "Veryfi veryfi line item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "document_id",
+          "veryfi_line_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_veryfi_line_item",
+      "title": "Create Veryfi veryfi line item",
+      "description": "Create a new veryfi line item record in Veryfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v8/partner/documents/{document_id}/line-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "description": "Document ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Line item description"
+          },
+          "total": {
+            "type": "number",
+            "description": "Line total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "document_id",
+          "description",
+          "total"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_veryfi_line_item",
+      "title": "Update Veryfi veryfi line item",
+      "description": "Update fields on an existing Veryfi veryfi line item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v8/partner/documents/{document_id}/line-items/{veryfi_line_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "description": "Document ID"
+          },
+          "veryfi_line_item_id": {
+            "type": "string",
+            "description": "Veryfi veryfi line item identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Line item description"
+          },
+          "total": {
+            "type": "number",
+            "description": "Line total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "document_id",
+          "veryfi_line_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_veryfi_line_item",
+      "title": "Delete Veryfi veryfi line item",
+      "description": "Permanently delete a veryfi line item from Veryfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v8/partner/documents/{document_id}/line-items/{veryfi_line_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "description": "Document ID"
+          },
+          "veryfi_line_item_id": {
+            "type": "string",
+            "description": "Veryfi veryfi line item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "document_id",
+          "veryfi_line_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_veryfi_tags",
+      "title": "List Veryfi veryfi tags",
+      "description": "Retrieve a paginated list of veryfi tags from Veryfi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veryfi tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veryfi_tag",
+      "title": "Get Veryfi veryfi tag",
+      "description": "Fetch full details for one Veryfi veryfi tag by veryfi_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/tags/{veryfi_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "veryfi_tag_id": {
+            "type": "string",
+            "description": "Veryfi veryfi tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "veryfi_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_veryfi_tag",
+      "title": "Create Veryfi veryfi tag",
+      "description": "Create a new veryfi tag record in Veryfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v8/partner/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Document tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_w2_extractions",
+      "title": "List Veryfi w2 extractions",
+      "description": "Retrieve a paginated list of w2 extractions from Veryfi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/w2s"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum w2 extractions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_w2_extraction",
+      "title": "Get Veryfi w2 extraction",
+      "description": "Fetch full details for one Veryfi w2 extraction by w2_extraction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v8/partner/w2s/{w2_extraction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "w2_extraction_id": {
+            "type": "string",
+            "description": "Veryfi w2 extraction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "w2_extraction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_w2_extraction",
+      "title": "Create Veryfi w2 extraction",
+      "description": "Create a new w2 extraction record in Veryfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v8/partner/w2s"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_url": {
+            "type": "string",
+            "description": "W-2 form image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_bank_statement",
+      "title": "Extract Veryfi bank statement",
+      "description": "Parse transactions, balances, and account metadata from bank PDFs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v8/partner/bank-statements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_url": {
+            "type": "string",
+            "description": "Bank statement PDF URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_check_data",
+      "title": "Extract Veryfi check fields",
+      "description": "Parse payee, routing number, MICR line, and amount from checks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v8/partner/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_url": {
+            "type": "string",
+            "description": "Check image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veryfi.com",
+        "required": [
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

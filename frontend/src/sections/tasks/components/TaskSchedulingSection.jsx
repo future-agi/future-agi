@@ -1,10 +1,10 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -18,7 +18,8 @@ import { alpha } from "@mui/material/styles";
 import { useController, useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import DateTimeRangePicker from "src/sections/projects/DateTimeRangePicker";
-import { formatTimeWindow } from "src/sections/projects/timeWindowPresets";
+import { toValidDate } from "src/utils/format-time";
+import { formatUtcWindow } from "./sampling_selection_summary";
 import {
   isSimpleSamplingPolicy,
   pickNames,
@@ -26,6 +27,67 @@ import {
   rowNames,
   samplingWindowInvalid,
 } from "./simpleSamplingPolicy";
+
+// ───────────────────────────────────────────────────────────────
+// Time window chips
+// ───────────────────────────────────────────────────────────────
+// The shared picker draws its ten chips in one 28 px row with a 556 px floor.
+// The task form column is narrower than that (412 px at a 1024 px window,
+// 553 px at 1280), so the row ran past the column: 3M, 6M and 12M were cut
+// off at 1024 and 12M lost its right edge at 1280. In this form the row wraps
+// its chips onto another line inside the column instead. The two `div` levels
+// are the picker's root and its chip row; the date popover portals out of it.
+const TIME_WINDOW_CHIPS_WRAP_SX = {
+  "& > div > div": {
+    flexWrap: "wrap",
+    minWidth: 0,
+    maxWidth: "100%",
+    height: "auto",
+  },
+};
+
+// The time window chips in words, one unit style ("30 min", "7 days"). The
+// picker still reports each choice by its preset title.
+const TIME_WINDOW_LABELS = {
+  "30 mins": "30 min",
+  "1 hr": "1 hour",
+  "6 hrs": "6 hours",
+  "7D": "7 days",
+  "30D": "30 days",
+  "3M": "3 months",
+  "6M": "6 months",
+  "12M": "12 months",
+};
+const timeWindowLabel = (title) => TIME_WINDOW_LABELS[title] ?? title;
+
+function TaskTimeWindowPicker({ dateFilter, onChange, preset, isEdit }) {
+  const initialized = useRef(false);
+  return (
+    <Box sx={TIME_WINDOW_CHIPS_WRAP_SX}>
+      <DateTimeRangePicker
+        setParentDateFilter={(dates) => {
+          // The picker supplies a default on mount when no valid bounds were
+          // passed. Keep that default in the picker without saving it to the form.
+          const isInitialValue = !initialized.current;
+          initialized.current = true;
+          if (isInitialValue && !dateFilter) return;
+          if (dates?.length === 2) onChange(dates);
+        }}
+        dateOption={preset.value}
+        setDateOption={preset.onChange}
+        dateFilter={dateFilter}
+        isEdit={isEdit}
+        optionLabel={timeWindowLabel}
+      />
+    </Box>
+  );
+}
+TaskTimeWindowPicker.propTypes = {
+  dateFilter: PropTypes.array,
+  onChange: PropTypes.func.isRequired,
+  preset: PropTypes.object.isRequired,
+  isEdit: PropTypes.bool.isRequired,
+};
 
 // Retain the Task editor's existing scheduling cards and date picker. The row
 // percentage and processing limit now live only in Data to evaluate.
@@ -59,13 +121,32 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
       setPendingLive(true);
     else runType.onChange(next);
   };
-  const { field: start } = useController({ control, name: "startDate" });
-  const { field: end } = useController({ control, name: "endDate" });
-  const { field: preset } = useController({ control, name: "datePreset" });
-  const [policy, rowType] = useWatch({
+  const {
+    field: start,
+    fieldState: { isDirty: startEdited },
+  } = useController({ control, name: "startDate" });
+  const {
+    field: end,
+    fieldState: { isDirty: endEdited },
+  } = useController({ control, name: "endDate" });
+  const {
+    field: preset,
+    fieldState: { isDirty: presetEdited },
+  } = useController({ control, name: "datePreset" });
+  const [policy, rowType, savedHistoricalWindow] = useWatch({
     control,
-    name: ["samplingPolicy", "rowType"],
+    name: ["samplingPolicy", "rowType", "savedHistoricalWindow"],
   });
+  const startDate = toValidDate(start.value);
+  const endDate = toValidDate(end.value);
+  const hasValidBounds = startDate !== null && endDate !== null;
+  const windowEdited = startEdited || endEdited || presetEdited;
+  const [labelStart, labelEnd] =
+    savedHistoricalWindow && !windowEdited
+      ? savedHistoricalWindow.map(toValidDate)
+      : [startDate, endDate];
+  const showWindow =
+    labelStart !== null && labelEnd !== null && labelEnd >= labelStart;
   const rows = rowNames(rowType);
   const modes = [
     {
@@ -164,9 +245,7 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
       </RadioGroup>
       {policy?.mode === "closed" && runType.value === "continuous" && (
         <Typography variant="caption" color="text.secondary">
-          Continue evaluating late rows from picked{" "}
-          {pickNames(policy.sampling_unit)}. New groups are not admitted after
-          membership freezes at first execution.
+          {`Late rows from the picked ${pickNames(policy.sampling_unit)} are still evaluated. Groups that first appear after the task's first run are not added.`}
         </Typography>
       )}
       {policy?.mode === "live" && (
@@ -190,29 +269,27 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
                 mb: 0.75,
               }}
             >
-              Time window{" "}
-              {start.value && end.value && (
-                <Box
+              Time window{showWindow && " "}
+              {showWindow && (
+                <Typography
                   component="span"
-                  sx={{ fontSize: "12px", fontWeight: 500, ml: 0.5 }}
-                >{`(${formatTimeWindow(start.value, end.value, { isCustom: preset.value === "Custom" })})`}</Box>
+                  variant="s1"
+                  sx={{ fontWeight: 500, ml: 0.5, overflowWrap: "anywhere" }}
+                >{`(${formatUtcWindow(labelStart, labelEnd)} UTC)`}</Typography>
               )}
             </Typography>
-            <DateTimeRangePicker
-              setParentDateFilter={(dates) => {
-                if (dates?.length === 2) {
-                  start.onChange(dates[0]);
-                  end.onChange(dates[1]);
-                }
+            <TaskTimeWindowPicker
+              onChange={([nextStart, nextEnd]) => {
+                start.onChange(nextStart);
+                end.onChange(nextEnd);
               }}
-              dateOption={preset.value}
-              setDateOption={preset.onChange}
-              dateFilter={[start.value, end.value]}
+              dateFilter={hasValidBounds ? [start.value, end.value] : undefined}
+              preset={preset}
               isEdit={isEdit}
             />
           </Box>
         ))}
-      <Dialog
+      <ClosableDialog
         open={pendingLive}
         onClose={() => setPendingLive(false)}
         maxWidth="sm"
@@ -256,8 +333,8 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
             Use percentages
           </Button>
         </DialogActions>
-      </Dialog>
-      <Dialog
+      </ClosableDialog>
+      <ClosableDialog
         open={Boolean(pendingHistorical)}
         onClose={() => setPendingHistorical(null)}
         maxWidth="sm"
@@ -273,10 +350,10 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
           >
             <Typography variant="body2">
               Reset each group and All other{" "}
-              {pickNames(pendingHistorical?.sampling_unit)} to 100, bounded by
-              what exists. Adjust the counts after switching. Choose a past
-              window of at most 31 days. Cancel keeps your shares and New
-              incoming data schedule.
+              {pickNames(pendingHistorical?.sampling_unit)} to 100, or all of
+              them if the window has fewer. You can change the counts after
+              switching. Choose a past window of up to 31 days. Cancel keeps
+              your shares and the New incoming data schedule.
             </Typography>
             {["start", "end"].map((bound) => (
               <TextField
@@ -323,7 +400,7 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
             Use historical counts
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </Box>
   );
 }

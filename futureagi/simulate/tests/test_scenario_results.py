@@ -21,6 +21,7 @@ from simulate.models import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.run_reliability_v3 import (
+    majority_passed,
     scenario_result,
     scenario_scores,
     scenario_trials,
@@ -117,6 +118,33 @@ def _scenarios(client, run, **params: Any) -> dict[str, Any]:
 )
 def test_scenario_result(outcomes, expected):
     assert scenario_result(outcomes) == expected
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "expected"),
+    [
+        # Most of three: two passes decide it, one lucky pass never does.
+        (["passed", "failed", "passed"], True),
+        (["failed", "passed", "failed"], False),
+        (["passed", "passed", None], True),
+        (["failed", "failed", "passed"], False),
+        # An undecided trial that could still tip it leaves the scenario undecided.
+        (["passed", "failed", None], None),
+        (["passed", None, None], None),
+        (["failed", "error", "no_score"], None),
+        # An even count needs a strict majority.
+        (["passed", "failed"], False),
+        (["passed", "passed", "failed", "failed"], False),
+        (["passed", "passed", "passed", "failed"], True),
+        # One trial reads as it always has.
+        (["passed"], True),
+        (["failed"], False),
+        ([None], None),
+        ([], None),
+    ],
+)
+def test_majority_passed(outcomes, expected):
+    assert majority_passed(outcomes) is expected
 
 
 def test_a_call_without_a_trial_index_is_trial_one_in_start_order():
@@ -642,8 +670,78 @@ def test_a_pass_fail_eval_counts_the_trials_that_passed_and_failed():
         "total": 3,
         "score_mean": pytest.approx(0.6667),
         "status": "succeeded",
+        "reason": "",
+        "subject_kind": "task",
         "values": {},
     }
+
+
+def test_scenario_eval_picks_first_failing_reason_then_scored_then_unscored():
+    failed_wins = _only(
+        _rows(
+            [_eval(passed=True, score=1.0, reason="Passed in trial 1.")],
+            [_eval(passed=False, score=0.0, reason="Missed due date in trial 2.")],
+            [_eval(passed=False, score=0.0, reason="Missed due date in trial 3.")],
+        )
+    )
+    assert failed_wins["reason"] == "Missed due date in trial 2."
+
+    passed_fallback = _only(
+        _rows(
+            [_eval(passed=True, score=1.0, reason="")],
+            [_eval(passed=True, score=1.0, reason="Confirmed date in trial 2.")],
+        )
+    )
+    assert passed_fallback["reason"] == "Confirmed date in trial 2."
+
+    unscored_fallback = _only(
+        _rows(
+            [_eval(status="skipped", reason="No transcript available.")],
+            [_eval(status="skipped", reason="")],
+        )
+    )
+    assert unscored_fallback["reason"] == "No transcript available."
+
+    truncated = _only(_rows([_eval(passed=False, score=0.0, reason="z" * 650)]))
+    assert len(truncated["reason"]) == 500
+    assert truncated["reason"] == "z" * 500
+
+
+def test_scenario_eval_preserves_worker_subject_kind_and_worker_id():
+    worker_eval = _only(
+        _rows(
+            [
+                _eval(
+                    id="worker-ro",
+                    name="read_only",
+                    passed=False,
+                    score=0.0,
+                    subject_kind="worker",
+                    subject="worker:order_lookup",
+                    worker_id="order_lookup",
+                )
+            ],
+            [
+                _eval(
+                    id="worker-ro",
+                    name="read_only",
+                    passed=True,
+                    score=1.0,
+                    subject_kind="worker",
+                    subject="worker:order_lookup",
+                    worker_id="order_lookup",
+                )
+            ],
+        )
+    )
+    assert worker_eval["subject_kind"] == "worker"
+    assert worker_eval["subject"] == "worker:order_lookup"
+    assert worker_eval["worker_id"] == "order_lookup"
+
+    task_eval = _only(_rows([_eval(id="task-ro", name="read_only", passed=True)]))
+    assert task_eval["subject_kind"] == "task"
+    assert "subject" not in task_eval
+    assert "worker_id" not in task_eval
 
 
 def test_a_numeric_eval_with_a_threshold_reads_its_verdicts_and_mean():

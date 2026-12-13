@@ -46,6 +46,11 @@ SESSION_ROLLUP_RESULT_COLUMNS = [
     "total_cost_sum",
 ]
 
+# The session graph view passes the request's organization and workspace; a
+# direct dispatcher call that reads or schedules a snapshot passes both too.
+GRAPH_ORGANIZATION_ID = str(uuid.uuid4())
+GRAPH_WORKSPACE_ID = str(uuid.uuid4())
+
 
 def _create_session_with_span(project, name, created_at=None):
     """Helper to create a session with a trace and span so get_session_navigation can find it."""
@@ -786,6 +791,8 @@ class TestTraceSessionGraphAPI:
                 filters=filters,
                 interval="day",
                 req_data_config={"id": "cost", "type": "SYSTEM_METRIC"},
+                organization_id=GRAPH_ORGANIZATION_ID,
+                workspace_id=GRAPH_WORKSPACE_ID,
             )
 
         assert graph == {**exact_graph, "metric_statistic": "mean"}
@@ -800,6 +807,8 @@ class TestTraceSessionGraphAPI:
             # retires those read with whole-second window bounds; 5 retires
             # root-only session cost and token sums.
             "payload_version": 5,
+            "organization_id": GRAPH_ORGANIZATION_ID,
+            "workspace_id": GRAPH_WORKSPACE_ID,
         }
         assert exact_read.call_args.kwargs["refresh"] is False
         pending = exact_read.call_args.kwargs["pending_payload"]
@@ -894,6 +903,8 @@ class TestTraceSessionGraphAPI:
                 filters=[],
                 interval="day",
                 req_data_config={"id": "latency", "type": "SYSTEM_METRIC"},
+                organization_id=GRAPH_ORGANIZATION_ID,
+                workspace_id=GRAPH_WORKSPACE_ID,
             )
 
         analytics.execute_ch_query.assert_not_called()
@@ -933,6 +944,8 @@ class TestTraceSessionGraphAPI:
                 filters=[],
                 interval="day",
                 req_data_config={"id": metric_id, "type": "SYSTEM_METRIC"},
+                organization_id=GRAPH_ORGANIZATION_ID,
+                workspace_id=GRAPH_WORKSPACE_ID,
             )
 
         analytics.execute_ch_query.assert_not_called()
@@ -1248,6 +1261,8 @@ class TestTraceSessionGraphAPI:
                 interval="day",
                 req_data_config={"id": "session_count", "type": "SYSTEM_METRIC"},
                 refresh=True,
+                organization_id=GRAPH_ORGANIZATION_ID,
+                workspace_id=GRAPH_WORKSPACE_ID,
             )
 
         assert graph == {**pending, "metric_statistic": "count"}

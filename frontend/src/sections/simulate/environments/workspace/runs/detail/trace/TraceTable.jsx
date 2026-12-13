@@ -110,6 +110,8 @@ export default function TraceTable({
   runActive = false,
   renderEvalHeaderAction = null,
   selection = null,
+  chatRun = false,
+  isBenchmark = false,
 }) {
   // A parent that unmounts this table (a filter's loading or empty state)
   // passes the open/closed groups in, so they survive the remount. Without
@@ -136,15 +138,22 @@ export default function TraceTable({
     zIndex: 4,
   };
   const showSubGoalEvals = show("subGoalEvals");
-  const scoredColumns = [...(showSubGoalEvals ? subGoalEvals : []), ...evals];
+  const scoredColumns = [
+    ...(showSubGoalEvals
+      ? subGoalEvals.map((column) => ({ ...column, kind: "sub_goal" }))
+      : []),
+    ...evals,
+  ];
   // The band above the head row: one segment per run of columns sharing a
   // group, in column order, then the scored columns under their own names.
   const bandSegments = TRACE_COLUMNS.filter(
     (c) => c.key !== "subGoalEvals" && show(c.key),
   ).reduce((acc, c) => {
+    const groupName =
+      isBenchmark && c.group === "Scenario details" ? "Task details" : c.group;
     const last = acc[acc.length - 1];
-    if (last && last.name === c.group) last.span += 1;
-    else acc.push({ name: c.group, span: 1, pinned: c.key === "callDetails" });
+    if (last && last.name === groupName) last.span += 1;
+    else acc.push({ name: groupName, span: 1, pinned: c.key === "callDetails" });
     return acc;
   }, []);
   if (showSubGoalEvals && subGoalEvals.length)
@@ -265,6 +274,8 @@ export default function TraceTable({
             task={t}
             onOpen={onOpen}
             cellSx={key === "callDetails" ? callDetailsCellSx : null}
+            chatRun={chatRun}
+            isBenchmark={isBenchmark}
           />
         ))}
         {scoredColumns.map((e) => (
@@ -339,22 +350,30 @@ export default function TraceTable({
                   />
                 </TableCell>
               )}
-              {TRACE_CELL_KEYS.filter(show).map((key) => (
-                <TableCell
-                  key={key}
-                  sx={{
-                    ...headSx,
-                    width: TRACE_HEAD_WIDTH[key],
-                    ...(key === "callDetails" && pinnedCallDetailsHeadSx),
-                  }}
-                >
-                  {key === "callDetails" ? (
-                    <Box sx={callDetailsHeadInnerSx}>{firstColumnLabel}</Box>
-                  ) : (
-                    TRACE_COLUMNS.find((c) => c.key === key).label
-                  )}
-                </TableCell>
-              ))}
+              {TRACE_CELL_KEYS.filter(show).map((key) => {
+                const colLabel =
+                  key === "callDetails"
+                    ? firstColumnLabel
+                    : isBenchmark && key === "scenario"
+                      ? "Task"
+                      : TRACE_COLUMNS.find((c) => c.key === key).label;
+                return (
+                  <TableCell
+                    key={key}
+                    sx={{
+                      ...headSx,
+                      width: TRACE_HEAD_WIDTH[key],
+                      ...(key === "callDetails" && pinnedCallDetailsHeadSx),
+                    }}
+                  >
+                    {key === "callDetails" ? (
+                      <Box sx={callDetailsHeadInnerSx}>{colLabel}</Box>
+                    ) : (
+                      colLabel
+                    )}
+                  </TableCell>
+                );
+              })}
               {scoredColumns.map((e) => {
                 // Sub-goal columns share this row but aren't evals, so only
                 // an eval's own column gets the action.
@@ -411,6 +430,8 @@ export default function TraceTable({
                           onChange: () => selection.onToggleGroup(g),
                         }
                       }
+                      chatRun={chatRun}
+                      isBenchmark={isBenchmark}
                     />
                     {g.rows.map((t) => (
                       <Fade
@@ -466,4 +487,6 @@ TraceTable.propTypes = {
     pageIndeterminate: PropTypes.bool,
     pageSelectable: PropTypes.bool,
   }),
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };

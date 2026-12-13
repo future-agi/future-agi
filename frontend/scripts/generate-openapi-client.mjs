@@ -57,15 +57,19 @@ function collectDefinitionRefs(obj, refs = new Set()) {
   return refs;
 }
 
-function resolveTransitiveDefinitions(allDefinitions, refs) {
+export function resolveTransitiveDefinitions(allDefinitions, refs) {
   const allRefs = new Set(refs);
+  const missingRefs = new Set();
   let changed = true;
   while (changed) {
     changed = false;
     for (const ref of [...allRefs]) {
       const name = ref.replace("#/definitions/", "");
       const definition = allDefinitions[name];
-      if (!definition) continue;
+      if (!definition) {
+        missingRefs.add(ref);
+        continue;
+      }
       const nestedRefs = collectDefinitionRefs(definition);
       for (const nestedRef of nestedRefs) {
         if (!allRefs.has(nestedRef)) {
@@ -74,6 +78,12 @@ function resolveTransitiveDefinitions(allDefinitions, refs) {
         }
       }
     }
+  }
+  if (missingRefs.size > 0) {
+    const missingList = [...missingRefs].sort().join(", ");
+    throw new Error(
+      `Dangling OpenAPI $ref definition(s) in swagger.json: ${missingList}`,
+    );
   }
   return allRefs;
 }
@@ -187,6 +197,8 @@ const EPOCH_NULLABLE_REFS = [
   "checked_version",
   "current_agent_version",
   "closed_by",
+  "variations_progress",
+  "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -208,8 +220,11 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
     "variations_blocked",
     "agent",
     "ship",
+    "quotas",
     "must_pass_summary",
   ],
+  // Unlimited monthly spend sends remaining_spend_credits as null.
+  AgentFixOrgQuotas: [],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
@@ -227,6 +242,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
   AgentFixCheckRun: [],
+  AgentFixVariationsProgress: [],
   AgentFixBaselineRun: [],
   AgentFixCheckedVersion: [],
   AgentFixVerifyChangeSpec: [],
@@ -240,6 +256,9 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixContinue: [],
+  AgentFixEngineReport: ["plan", "diagnosis", "failure", "stopped_at_budget"],
+  AgentFixQueue: [],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
 // as is the ready release of a lock that takes no ready release's split.
@@ -320,6 +339,10 @@ const NULLABLE_FIELDS_ONLY = {
   ExecuteRunTest: ["max_credits"],
   RunTestExecutionResponse: ["max_credits"],
   CallExecutionRerun: ["max_credits"],
+  // A binding may have no name, and reports no average when nothing is graded.
+  EvalBindingSummary: ["name", "avg_score"],
+  // A template reports no total when none of its bindings has anything graded.
+  EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
 };
 const NULLABLE_REFS = {
   // A checking or paused adaptation has no final proof, failure, or composition yet.
@@ -525,6 +548,10 @@ function normalizeManagementSpec(spec) {
           // Only an agent whose model is set by a setting has one, so most send null;
           // a setting found with no line sends null path and line.
           name === "StoredModelSource" ||
+          // Only source agents carry tool-binding verdicts, and entries without a
+          // source location send null path and line.
+          name === "StoredToolBinding" ||
+          name === "StoredToolBindingEntry" ||
           // Every non-ready source state sends kind and the ids as explicit null.
           name === "EvalLogSourceNavigation" ||
           // A log row sends explicit null for ids its source does not have.

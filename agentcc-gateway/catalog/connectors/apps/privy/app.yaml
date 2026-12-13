@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "privy"
+version: "1.0.0"
+name: "Privy"
+description: "Small-brand ecommerce marketing suite combining onsite popups, welcome emails, and SMS alerts."
+vendor:
+  name: "Attentive"
+  domains:
+    - "privy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-marketing"
+  - "popups"
+  - "email-sms"
+tags:
+  - "popups"
+  - "spin-to-win"
+  - "email"
+  - "shopify"
+docsUrl: "https://developers.privy.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.privy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

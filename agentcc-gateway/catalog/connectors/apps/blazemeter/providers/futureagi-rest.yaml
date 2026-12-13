@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "blazemeter"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/blazemeter/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Perforce BlazeMeter API key"
+      help: "API credential from your Perforce BlazeMeter developer settings."
+      helpUrl: "https://guide.blazemeter.com/hc/en-us/sections/200315235-BlazeMeter-API"
+  verify:
+    tool: "list_bm_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://guide.blazemeter.com/hc/en-us/sections/200315235-BlazeMeter-API"
+    format: "openapi-3"
+    sha256: "8707ed25aef21b87050ebccb063c76bc1239ac8e9ff54fe5e9289fbfb247f912"
+    licence: "Vendor API specification at blazemeter.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://guide.blazemeter.com/hc/en-us/sections/200315235-BlazeMeter-API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

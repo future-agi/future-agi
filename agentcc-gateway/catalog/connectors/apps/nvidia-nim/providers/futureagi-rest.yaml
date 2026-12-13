@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nvidia-nim"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nvidia-nim/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "NVIDIA NIM API key"
+      help: "API credential from your NVIDIA NIM developer settings."
+      helpUrl: "https://docs.api.nvidia.com"
+  verify:
+    tool: "list_nim_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.api.nvidia.com"
+    format: "openapi-3"
+    sha256: "555b927ba8271f87d5da100f06d147142b408662a86855530a6d1e855a916f57"
+    licence: "Vendor API specification at build.nvidia.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.api.nvidia.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

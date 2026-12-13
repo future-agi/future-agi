@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.daily.co/reference/rest-api",
+    "sha256": "2389a3b687b61b52eaba89df909782103ededbec51543df8013fd7ff1b37e98c"
+  },
+  "tools": [
+    {
+      "name": "list_daily_rooms",
+      "title": "List Daily daily rooms",
+      "description": "Retrieve a paginated list of daily rooms from Daily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daily rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daily_room",
+      "title": "Get Daily daily room",
+      "description": "Fetch full details for one Daily daily room by room_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Daily daily room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_daily_room",
+      "title": "Create Daily daily room",
+      "description": "Create a new daily room record in Daily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Video room slug"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Expiry, recording, and knock settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_daily_room",
+      "title": "Update Daily daily room",
+      "description": "Update fields on an existing Daily daily room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Daily daily room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Video room slug"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Expiry, recording, and knock settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daily_room",
+      "title": "Delete Daily daily room",
+      "description": "Permanently delete a daily room from Daily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/rooms/{room_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Daily daily room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "room_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daily_recordings",
+      "title": "List Daily daily recordings",
+      "description": "Retrieve a paginated list of daily recordings from Daily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daily recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daily_recording",
+      "title": "Get Daily daily recording",
+      "description": "Fetch full details for one Daily daily recording by recording_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Daily daily recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_daily_recordings",
+      "title": "Search Daily daily recordings",
+      "description": "Search and filter Daily daily recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for daily recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daily_recording",
+      "title": "Delete Daily daily recording",
+      "description": "Permanently delete a daily recording from Daily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Daily daily recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daily_transcripts",
+      "title": "List Daily daily transcripts",
+      "description": "Retrieve a paginated list of daily transcripts from Daily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daily transcripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daily_transcript",
+      "title": "Get Daily daily transcript",
+      "description": "Fetch full details for one Daily daily transcript by transcript_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transcript/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transcript_id": {
+            "type": "string",
+            "description": "Daily daily transcript identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_daily_transcripts",
+      "title": "Search Daily daily transcripts",
+      "description": "Search and filter Daily daily transcripts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transcript/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for daily transcripts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daily_transcript",
+      "title": "Delete Daily daily transcript",
+      "description": "Permanently delete a daily transcript from Daily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/transcript/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transcript_id": {
+            "type": "string",
+            "description": "Daily daily transcript identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meeting_tokens",
+      "title": "List Daily meeting tokens",
+      "description": "Retrieve a paginated list of meeting tokens from Daily.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meeting-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meeting tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meeting_token",
+      "title": "Get Daily meeting token",
+      "description": "Fetch full details for one Daily meeting token by token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meeting-tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "type": "string",
+            "description": "Daily meeting token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meeting_token",
+      "title": "Create Daily meeting token",
+      "description": "Create a new meeting token record in Daily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meeting-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "properties": {
+            "type": "object",
+            "description": "room_name, is_owner, and exp claims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_meeting_token",
+      "title": "Delete Daily meeting token",
+      "description": "Permanently delete a meeting token from Daily.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/meeting-tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "type": "string",
+            "description": "Daily meeting token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daily_recording_link",
+      "title": "Get Daily recording access link",
+      "description": "Mint a signed temporary MP4 download URL for a completed Daily cloud recording.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recordings/{recording_id}/access-link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Recording ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "eject_daily_participants",
+      "title": "Eject participants from Daily room",
+      "description": "Immediately remove specified user sessions from an active Daily video call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rooms/{room_name}/eject"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Room name"
+          },
+          "ids": {
+            "type": "array",
+            "description": "Session IDs to eject",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.daily.co",
+        "required": [
+          "room_name",
+          "ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

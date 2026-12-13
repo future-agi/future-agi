@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sinch"
+version: "1.0.0"
+name: "Sinch"
+description: "Global CPaaS API powering carrier-grade SMS batches, Conversation API, Voice, and Verification."
+vendor:
+  name: "Sinch AB"
+  domains:
+    - "sinch.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cpaas"
+  - "sms"
+  - "voice-api"
+tags:
+  - "sms-batches"
+  - "cpaas"
+  - "conversation-api"
+  - "numbers"
+docsUrl: "https://developers.sinch.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.sinch.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "truelayer"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/truelayer/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "TrueLayer API key"
+      help: "API credential from your TrueLayer developer settings."
+      helpUrl: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"
+  verify:
+    tool: "list_tl_payments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"
+    format: "openapi-3"
+    sha256: "751cf64cf666d09643e121d2ab17672319eac28f7cca00e08ace5f5ef6bc67f6"
+    licence: "Vendor API specification at truelayer.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

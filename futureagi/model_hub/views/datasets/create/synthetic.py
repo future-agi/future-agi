@@ -36,6 +36,7 @@ from rest_framework.views import APIView
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -59,7 +60,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -92,10 +94,18 @@ def _knowledge_base_refusal(gm, request, validated_data):
     kb_id = validated_data.get("kb_id")
     if not kb_id:
         return None
+    from model_hub.services.knowledge_base_scope import (
+        knowledge_base_has_indexed_content,
+    )
+
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
     return None
 
 

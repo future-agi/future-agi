@@ -82,7 +82,7 @@ describe("DevKeysView", () => {
     renderView();
     await screen.findByText("ci key");
 
-    fireEvent.click(screen.getByRole("button", { name: "Add API Key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create API key" }));
 
     expect(
       await screen.findByRole("dialog", {}, { timeout: 5000 }),

@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.document360.com",
+    "sha256": "908db351fe49e0d0e4cbe107aff0338bf1e69900f89a981c15a66f20af0df5e9"
+  },
+  "tools": [
+    {
+      "name": "list_d360_articles",
+      "title": "List Document360 d360 articles",
+      "description": "Retrieve a paginated list of d360 articles from Document360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d360 articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d360_article",
+      "title": "Get Document360 d360 article",
+      "description": "Fetch full details for one Document360 d360 article by d360_article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Articles/{d360_article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d360_article_id": {
+            "type": "string",
+            "description": "Document360 d360 article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "d360_article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d360_article",
+      "title": "Create Document360 d360 article",
+      "description": "Create a new d360 article record in Document360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Article title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown or HTML body"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Category UUID"
+          },
+          "project_version_id": {
+            "type": "string",
+            "description": "Version UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "title",
+          "content",
+          "category_id",
+          "project_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_d360_article",
+      "title": "Update Document360 d360 article",
+      "description": "Update fields on an existing Document360 d360 article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/Articles/{d360_article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d360_article_id": {
+            "type": "string",
+            "description": "Document360 d360 article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Article title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown or HTML body"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Category UUID"
+          },
+          "project_version_id": {
+            "type": "string",
+            "description": "Version UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "d360_article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d360_article",
+      "title": "Delete Document360 d360 article",
+      "description": "Permanently delete a d360 article from Document360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/Articles/{d360_article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d360_article_id": {
+            "type": "string",
+            "description": "Document360 d360 article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "d360_article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d360_categories",
+      "title": "List Document360 d360 categories",
+      "description": "Retrieve a paginated list of d360 categories from Document360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d360 categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d360_category",
+      "title": "Get Document360 d360 category",
+      "description": "Fetch full details for one Document360 d360 category by d360_category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Categories/{d360_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d360_category_id": {
+            "type": "string",
+            "description": "Document360 d360 category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "d360_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d360_category",
+      "title": "Create Document360 d360 category",
+      "description": "Create a new d360 category record in Document360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Category title"
+          },
+          "project_version_id": {
+            "type": "string",
+            "description": "Version UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "name",
+          "project_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_d360_category",
+      "title": "Update Document360 d360 category",
+      "description": "Update fields on an existing Document360 d360 category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/Categories/{d360_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d360_category_id": {
+            "type": "string",
+            "description": "Document360 d360 category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Category title"
+          },
+          "project_version_id": {
+            "type": "string",
+            "description": "Version UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "d360_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_project_versions",
+      "title": "List Document360 project versions",
+      "description": "Retrieve a paginated list of project versions from Document360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/ProjectVersions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum project versions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_project_version",
+      "title": "Get Document360 project version",
+      "description": "Fetch full details for one Document360 project version by project_version_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/ProjectVersions/{project_version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_version_id": {
+            "type": "string",
+            "description": "Document360 project version identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "project_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_project_version",
+      "title": "Create Document360 project version",
+      "description": "Create a new project version record in Document360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/ProjectVersions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version_code_name": {
+            "type": "string",
+            "description": "Docs version label"
+          },
+          "is_main_version": {
+            "type": "boolean",
+            "description": "Default version flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "version_code_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_project_version",
+      "title": "Update Document360 project version",
+      "description": "Update fields on an existing Document360 project version.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/ProjectVersions/{project_version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_version_id": {
+            "type": "string",
+            "description": "Document360 project version identifier"
+          },
+          "version_code_name": {
+            "type": "string",
+            "description": "Docs version label"
+          },
+          "is_main_version": {
+            "type": "boolean",
+            "description": "Default version flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "project_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drive_folders",
+      "title": "List Document360 drive folders",
+      "description": "Retrieve a paginated list of drive folders from Document360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Drive/Folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drive folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drive_folder",
+      "title": "Get Document360 drive folder",
+      "description": "Fetch full details for one Document360 drive folder by drive_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Drive/Folders/{drive_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "drive_folder_id": {
+            "type": "string",
+            "description": "Document360 drive folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "drive_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drive_folder",
+      "title": "Create Document360 drive folder",
+      "description": "Create a new drive folder record in Document360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Drive/Folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Media folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_d360_article",
+      "title": "Publish Document360 article",
+      "description": "Publish a draft knowledge base article version live to readers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Articles/{article_id}/{lang_code}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Article UUID"
+          },
+          "lang_code": {
+            "type": "string",
+            "description": "Language code (en)"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Publisher ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "article_id",
+          "lang_code",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_d360_kb",
+      "title": "Search Document360 portal",
+      "description": "Search published articles inside a specific Document360 version.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/ProjectVersions/{version_id}/articles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "description": "Project version UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search terms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apihub.document360.io",
+        "required": [
+          "version_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

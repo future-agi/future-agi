@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "samcart"
+version: "1.0.0"
+name: "SamCart"
+description: "Direct-to-consumer checkout platform optimizing conversion with order bumps and 1-click upsells."
+vendor:
+  name: "SamCart"
+  domains:
+    - "samcart.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "checkout-platform"
+  - "dtc"
+  - "ecommerce"
+tags:
+  - "one-page-checkout"
+  - "order-bumps"
+  - "upsells"
+  - "dtc"
+docsUrl: "https://developer.samcart.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.samcart.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://community.sambanova.ai",
+    "sha256": "c071f2c556abaa58e8f068860105e636874054922e60cabb2e57bbc3e7de52c0"
+  },
+  "tools": [
+    {
+      "name": "list_sn_models",
+      "title": "List SambaNova Cloud sn models",
+      "description": "Retrieve a paginated list of sn models from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_model",
+      "title": "Get SambaNova Cloud sn model",
+      "description": "Fetch full details for one SambaNova Cloud sn model by sn_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{sn_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_model_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sn_models",
+      "title": "Search SambaNova Cloud sn models",
+      "description": "Search and filter SambaNova Cloud sn models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sn models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sn_bundles",
+      "title": "List SambaNova Cloud sn bundles",
+      "description": "Retrieve a paginated list of sn bundles from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn bundles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_bundle",
+      "title": "Get SambaNova Cloud sn bundle",
+      "description": "Fetch full details for one SambaNova Cloud sn bundle by sn_bundle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bundles/{sn_bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_bundle_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn bundle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_bundle",
+      "title": "Create SambaNova Cloud sn bundle",
+      "description": "Create a new sn bundle record in SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Composite model bundle name"
+          },
+          "models": {
+            "type": "array",
+            "description": "Included model checkpoints",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "name",
+          "models"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sn_bundle",
+      "title": "Update SambaNova Cloud sn bundle",
+      "description": "Update fields on an existing SambaNova Cloud sn bundle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/bundles/{sn_bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_bundle_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn bundle identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Composite model bundle name"
+          },
+          "models": {
+            "type": "array",
+            "description": "Included model checkpoints",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sn_bundle",
+      "title": "Delete SambaNova Cloud sn bundle",
+      "description": "Permanently delete a sn bundle from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/bundles/{sn_bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_bundle_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn bundle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sn_batch_tasks",
+      "title": "List SambaNova Cloud sn batch tasks",
+      "description": "Retrieve a paginated list of sn batch tasks from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn batch tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_batch_task",
+      "title": "Get SambaNova Cloud sn batch task",
+      "description": "Fetch full details for one SambaNova Cloud sn batch task by sn_batch_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{sn_batch_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_batch_task_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn batch task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_batch_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_batch_task",
+      "title": "Create SambaNova Cloud sn batch task",
+      "description": "Create a new sn batch task record in SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_file_id": {
+            "type": "string",
+            "description": "Batch input file ID"
+          },
+          "model": {
+            "type": "string",
+            "description": "Target RDU model ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "input_file_id",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sn_batch_task",
+      "title": "Delete SambaNova Cloud sn batch task",
+      "description": "Permanently delete a sn batch task from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/batches/{sn_batch_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_batch_task_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn batch task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_batch_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sn_files",
+      "title": "List SambaNova Cloud sn files",
+      "description": "Retrieve a paginated list of sn files from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_file",
+      "title": "Get SambaNova Cloud sn file",
+      "description": "Fetch full details for one SambaNova Cloud sn file by sn_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{sn_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_file_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_file",
+      "title": "Create SambaNova Cloud sn file",
+      "description": "Create a new sn file record in SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Uploaded file name"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "batch or fine-tune"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "filename",
+          "purpose"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sn_file",
+      "title": "Delete SambaNova Cloud sn file",
+      "description": "Permanently delete a sn file from SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{sn_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_file_id": {
+            "type": "string",
+            "description": "SambaNova Cloud sn file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "sn_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_sambanova_chat",
+      "title": "Invoke SambaNova chat model",
+      "description": "Send a high-throughput chat completion request to SambaNova Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Conversation turns",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stream": {
+            "type": "boolean",
+            "description": "Enable token streaming"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transcribe_sambanova_audio",
+      "title": "Transcribe audio on SambaNova",
+      "description": "Run Whisper speech transcription accelerated on SambaNova RDUs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/audio/transcriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Whisper model ID"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Audio file URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sambanova.ai",
+        "required": [
+          "model",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

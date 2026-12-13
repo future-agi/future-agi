@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "conductor-seo"
+version: "1.0.0"
+name: "Conductor"
+description: "Enterprise organic marketing and SEO platform monitoring rankings, site health, and search demand."
+vendor:
+  name: "Conductor"
+  domains:
+    - "conductor.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-seo"
+  - "organic-marketing"
+  - "search-marketing"
+tags:
+  - "enterprise-seo"
+  - "rankings"
+  - "content-guidance"
+  - "organic"
+docsUrl: "https://developers.conductor.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.conductor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -22,6 +22,7 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     HealthCheckResponseSerializer,
     LangfuseHealthResponseSerializer,
+    LangfuseProjectsResponseSerializer,
     LangfuseTracesResponseSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
@@ -243,3 +244,47 @@ class LangfuseCompatTracesView(APIView):
                 },
             },
         )
+
+
+class LangfuseCompatProjectsView(APIView):
+    """Langfuse-compatible ``GET /api/public/projects``.
+
+    The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from
+    ``auth_check()`` to verify credentials before emitting traces. Returns
+    the authenticated caller's observe projects scoped to their organization
+    (and workspace when bound by the credential).
+    """
+
+    authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={
+            200: LangfuseProjectsResponseSerializer,
+            401: ApiDetailErrorResponseSerializer,
+            403: ApiDetailErrorResponseSerializer,
+            500: ApiTextErrorResponseSerializer,
+        }
+    )
+    def get(self, request, *args, **kwargs):
+        from tracer.models.project import Project
+
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is None:
+            return Response({"data": []})
+
+        workspace = getattr(request, "workspace", None)
+        qs = Project.no_workspace_objects.filter(
+            organization=org,
+            deleted=False,
+        )
+        if workspace is not None:
+            qs = qs.filter(workspace=workspace)
+
+        projects = [
+            {"id": str(project_id), "name": name}
+            for project_id, name in qs.order_by("name").values_list("id", "name")[:100]
+        ]
+        return Response({"data": projects})

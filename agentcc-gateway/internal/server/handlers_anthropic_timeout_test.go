@@ -113,8 +113,13 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 			if got := capture.status.Load(); got != http.StatusGatewayTimeout {
 				t.Errorf("request recorded as %d, want 504", got)
 			}
-			if capture.usage.Load() == nil || !capture.estimated.Load() {
-				t.Errorf("usage = %v, estimated = %v; want the output already sent priced, estimated",
+			// Public 8eff1485 ("price a stream cut before its usage
+			// arrives"), now kept: a cut stream's output sent so far is
+			// priced as an estimate for every key, not only a managed or
+			// budgeted one (TestStreamCutShortIsPricedFromItsOutput pins the
+			// counts).
+			if !capture.estimated.Load() || capture.usage.Load() == nil {
+				t.Errorf("usage = %v, estimated %v; want the cut stream priced on an estimate",
 					capture.usage.Load(), capture.estimated.Load())
 			}
 		})
@@ -142,17 +147,17 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 
 // Errors that are not timeouts keep the types they had.
 func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
-	// An upstream 429, per route, as dev already answers it: a native response
-	// is forwarded as the upstream sent it; a native stream that cannot start
-	// is the gateway's 502; a translated request is the gateway's 429.
+	// Native responses report provider refusals in the gateway's own words.
+	// A stream refused at startup reports the provider's status, as a
+	// non-streaming request does.
 	rejections := []struct {
 		route      streamRoute
 		wantStatus int
 		wantType   string
-		wantBody   string // the whole body, when it must pass through untouched
+		wantCode   string
 	}{
-		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", anthropicUpstreamRejection},
-		{nativeRoute, http.StatusBadGateway, "api_error", ""},
+		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
+		{nativeRoute, http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
 		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", ""},
 		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", ""},
 	}
@@ -169,8 +174,10 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 			if payload := decodeAnthropicError(t, body); payload.Error.Type != tc.wantType {
 				t.Errorf("error.type = %q, want %q\n%s", payload.Error.Type, tc.wantType, body)
 			}
-			if tc.wantBody != "" && body != tc.wantBody {
-				t.Errorf("body = %s, want the upstream's own %s", body, tc.wantBody)
+			if tc.wantCode != "" {
+				if payload := decodeAnthropicError(t, body); payload.Error.Code == nil || *payload.Error.Code != tc.wantCode {
+					t.Errorf("error.code = %v, want %s\n%s", payload.Error.Code, tc.wantCode, body)
+				}
 			}
 		})
 	}

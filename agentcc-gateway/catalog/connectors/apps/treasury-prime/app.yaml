@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "treasury-prime"
+version: "1.0.0"
+name: "Treasury Prime"
+description: "Multi-bank embedded banking API connecting fintechs directly to bank cores for ACH, wires, and FBO."
+vendor:
+  name: "Treasury Prime"
+  domains:
+    - "treasuryprime.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "baas"
+  - "banking"
+  - "fintech"
+tags:
+  - "treasury-prime"
+  - "multi-bank"
+  - "ach"
+  - "wires"
+  - "fbo"
+docsUrl: "https://developers.treasuryprime.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.treasuryprime.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

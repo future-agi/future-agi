@@ -6,10 +6,12 @@ class LangfuseIngestionEventSerializer(serializers.Serializer):
     type = serializers.CharField()
     body = serializers.JSONField(required=False, allow_null=True)
     timestamp = serializers.CharField(required=False, allow_blank=True)
+    metadata = serializers.JSONField(required=False, allow_null=True)
 
 
 class LangfuseIngestionRequestSerializer(serializers.Serializer):
     batch = LangfuseIngestionEventSerializer(many=True)
+    metadata = serializers.JSONField(required=False, allow_null=True)
 
 
 class LangfuseIngestionSuccessSerializer(serializers.Serializer):

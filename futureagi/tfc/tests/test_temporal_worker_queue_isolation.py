@@ -181,3 +181,58 @@ def test_disabling_is_a_no_op_without_litellm_logging_worker(
 
     assert dict(vars(logging_worker.LoggingWorker)) == before
     assert not set(_PATCHED) & set(vars(logging_worker.GLOBAL_LOGGING_WORKER))
+
+
+@pytest.mark.unit
+def test_generic_all_queue_worker_excludes_split_runner_queues():
+    registered = [
+        "default",
+        "simulation_runner",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+        "trace_ingestion",
+    ]
+
+    assert _generic_all_queues(registered) == [
+        "default",
+        "simulation_runner",
+        "trace_ingestion",
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "queue_name", ["simulation_runner_launch", "simulation_runner_poll"]
+)
+def test_split_runner_queues_get_their_own_thread(queue_name):
+    interceptors = _activity_thread_kwargs(queue_name)["interceptors"]
+
+    assert [type(one) for one in interceptors] == [OwnThreadActivityInterceptor]
+
+
+@pytest.mark.unit
+def test_simulation_runner_routing_setting_validation():
+    from tfc.settings.settings import _validated_queue_setting
+
+    assert (
+        _validated_queue_setting(
+            "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+            "simulation_runner_launch",
+            {"simulation_runner", "simulation_runner_launch"},
+        )
+        == "simulation_runner_launch"
+    )
+    assert (
+        _validated_queue_setting(
+            "SIMULATION_RUNNER_POLL_TASK_QUEUE",
+            "simulation_runner_poll",
+            {"simulation_runner", "simulation_runner_poll"},
+        )
+        == "simulation_runner_poll"
+    )
+    with pytest.raises(ValueError, match="SIMULATION_RUNNER_LAUNCH_TASK_QUEUE"):
+        _validated_queue_setting(
+            "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+            "unknown_queue",
+            {"simulation_runner", "simulation_runner_launch"},
+        )

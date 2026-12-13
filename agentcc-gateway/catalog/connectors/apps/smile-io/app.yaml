@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "smile-io"
+version: "1.0.0"
+name: "Smile.io"
+description: "Ecommerce loyalty, points, VIP tier, and referral rewards platform for online brands."
+vendor:
+  name: "Smile.io"
+  domains:
+    - "smile.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "loyalty-programs"
+  - "referrals"
+  - "ecommerce"
+tags:
+  - "points"
+  - "vip"
+  - "referrals"
+  - "dtc"
+docsUrl: "https://docs.smile.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.smile.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shufti-pro"
+version: "1.0.0"
+name: "Shufti Pro"
+description: "Global AI identity verification covering 240+ territories for KYC, KYB, AML, and biometrics."
+vendor:
+  name: "Shufti Pro"
+  domains:
+    - "shuftipro.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "kyb"
+  - "identity-verification"
+tags:
+  - "shufti-pro"
+  - "biometrics"
+  - "aml"
+  - "document-check"
+docsUrl: "https://api.shuftipro.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.shuftipro.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -198,6 +198,34 @@ def test_observe_bulk_create_estimates_only_missing_cost(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("cost", [-1, -0.5, "-1"])
+def test_observe_bulk_create_ignores_negative_reported_cost(
+    auth_client, observe_project, session_trace, custom_rate, cost
+):
+    span = {
+        "project": str(observe_project.pk),
+        "trace": str(session_trace.pk),
+        "observation_type": "llm",
+        "model": custom_rate.user_model_id,
+        "prompt_tokens": 1_000_000,
+    }
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {
+            "spans": [
+                {**span, "name": "reported negative", "cost": cost},
+                {**span, "name": "reported zero", "cost": 0},
+            ]
+        },
+        format="json",
+    )
+    assert response.status_code == 200
+    assert dict(
+        ObservationSpan.objects.filter(trace=session_trace).values_list("name", "cost")
+    ) == {"reported negative": 2.50, "reported zero": 0}
+
+
+@pytest.mark.django_db
 def test_observe_bulk_prices_dotted_claude(
     auth_client, observe_project, session_trace, custom_rate, monkeypatch
 ):

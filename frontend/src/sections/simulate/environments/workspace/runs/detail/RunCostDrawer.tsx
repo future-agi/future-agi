@@ -157,7 +157,7 @@ export default function RunCostDrawer({
       }`,
     );
   }
-  metaParts.push("at list rates");
+  metaParts.push("standard rates");
 
   return (
     <SideDrawer open={open} onClose={onClose} width={560}>
@@ -205,7 +205,7 @@ export default function RunCostDrawer({
                 {metaParts.join(" · ")}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                Credits used at list rates, before your monthly free tier.{" "}
+                Credits used at standard rates, before included plan allowances.{" "}
                 <Link
                   component={RouterLink}
                   to={paths.dashboard.settings.usageSummary}
@@ -235,7 +235,7 @@ export default function RunCostDrawer({
               >
                 <Typography sx={{ typography: "m3" }}>By action</Typography>
                 <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  List rates
+                  Standard rates
                 </Typography>
               </Stack>
 
@@ -371,7 +371,7 @@ export default function RunCostDrawer({
                           <Typography
                             sx={{ typography: "s1", fontWeight: 600 }}
                           >
-                            Total (at list rates)
+                            Total (standard rates)
                           </Typography>
                         </TableCell>
                         <TableCell

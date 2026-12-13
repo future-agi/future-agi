@@ -1,0 +1,169 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.search.brave.com/app/documentation/web-search/get-started",
+    "sha256": "1c181c8f3f70a8b61ede7157d4349ed8f5f4810aa90931c103e41963cf105cc2"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "title": "Run Brave Web Search",
+      "description": "Search Brave's independent web index with freshness and country filters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/res/v1/web/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "freshness": {
+            "type": "string",
+            "description": "Optional freshness (pd, pw, pm, py)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://api.search.brave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "news_search",
+      "title": "Run Brave News Search",
+      "description": "Search recent news articles via Brave News Search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/res/v1/news/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "News query"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://api.search.brave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "image_search",
+      "title": "Run Brave Image Search",
+      "description": "Search web images via Brave Image Search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/res/v1/images/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Image query"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://api.search.brave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "video_search",
+      "title": "Run Brave Video Search",
+      "description": "Search web videos via Brave Video Search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/res/v1/videos/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Video query"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://api.search.brave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

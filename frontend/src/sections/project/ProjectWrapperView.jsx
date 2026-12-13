@@ -160,7 +160,7 @@ const ProjectWrapperView = () => {
     onError: (error) => {
       enqueueSnackbar(
         error?.message ||
-          "An unexpected error occurred while deleting monitors.",
+          "An unexpected error occurred while deleting projects.",
         {
           variant: "error",
         },
@@ -239,15 +239,20 @@ const ProjectWrapperView = () => {
           <Box
             sx={{
               display: "flex",
+              flexWrap: "wrap",
               justifyContent: hideListControls ? "flex-end" : "space-between",
               alignItems: "center",
+              gap: 1,
             }}
           >
             <Box
               sx={{
                 display: hideListControls ? "none" : "flex",
+                flexWrap: "wrap",
                 alignItems: "center",
                 gap: 1,
+                minWidth: 0,
+                maxWidth: "100%",
               }}
             >
               <FormSearchField
@@ -256,7 +261,9 @@ const ProjectWrapperView = () => {
                 searchQuery={searchQuery}
                 onChange={handleSearchChange}
                 sx={{
-                  minWidth: "250px",
+                  minWidth: { xs: 0, sm: "250px" },
+                  flex: { xs: "1 1 160px", sm: "0 0 auto" },
+                  maxWidth: "100%",
                   "& .MuiOutlinedInput-root": { height: "30px" },
                 }}
               />
@@ -344,12 +351,39 @@ const ProjectWrapperView = () => {
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={
-              <Typography color="text.secondary">
-                Are you sure you want to delete{" "}
-                {selectedRowsData.length === 1
-                  ? "this project?"
-                  : `these ${selectedRowsData.length} projects?`}
-              </Typography>
+              <Box>
+                <Typography color="text.secondary">
+                  Are you sure you want to delete{" "}
+                  {selectedRowsData.length === 1
+                    ? `project "${selectedRowsData[0]?.name || "this project"}"?`
+                    : `these ${selectedRowsData.length} projects?`}
+                </Typography>
+                {selectedRowsData.length > 1 && (
+                  <Box
+                    component="ul"
+                    sx={{ mt: 1, mb: 1, pl: 2.5, color: "text.primary" }}
+                  >
+                    {selectedRowsData.slice(0, 10).map((row, idx) => (
+                      <li key={row?.id || idx}>
+                        <Typography variant="body2" component="span">
+                          {row?.name || row?.id}
+                        </Typography>
+                      </li>
+                    ))}
+                    {selectedRowsData.length > 10 && (
+                      <li>
+                        <Typography variant="body2" color="text.secondary" component="span">
+                          +{selectedRowsData.length - 10} more
+                        </Typography>
+                      </li>
+                    )}
+                  </Box>
+                )}
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+                  All traces, spans, evaluations, and scores in the selected{" "}
+                  {selectedRowsData.length === 1 ? "project" : "projects"} will be permanently removed.
+                </Typography>
+              </Box>
             }
             action={
               <LoadingButton

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "things-network"
+version: "1.0.0"
+name: "The Things Stack"
+description: "Provision LoRaWAN end devices, gateways, payload formatters, and downlinks on The Things Stack."
+vendor:
+  name: "The Things Industries"
+  domains:
+    - "thethingsindustries.com"
+    - "thethings.network"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "lorawan"
+  - "lpwan"
+tags:
+  - "ttn"
+  - "lorawan"
+  - "gateways"
+  - "downlinks"
+docsUrl: "https://www.thethingsindustries.com/docs/reference/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.thethingsindustries.com/docs/reference/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -59,14 +59,14 @@ def test_extraction(trace_id: str):
     print(f"  LLM model: {data.llm_model_name}")
     print(f"  Audio URL: {VoiceSummaryBuilder.get_best_audio_url(data)}")
 
-    print(f"\n--- Formatted transcript (first 500 chars) ---")
+    print("\n--- Formatted transcript (first 500 chars) ---")
     transcript = VoiceSummaryBuilder.format_transcript_for_prompt(data)
     print(transcript[:500])
 
-    print(f"\n--- Formatted metrics ---")
+    print("\n--- Formatted metrics ---")
     print(VoiceSummaryBuilder.format_metrics_for_prompt(data))
 
-    print(f"\n--- Formatted metadata ---")
+    print("\n--- Formatted metadata ---")
     print(VoiceSummaryBuilder.format_call_metadata_for_prompt(data))
 
     return data
@@ -111,7 +111,7 @@ def test_full_pipeline(trace_id: str):
     # Token usage
     token_usage = result.get("token_usage", {})
     if token_usage:
-        print(f"\n--- Token Usage ---")
+        print("\n--- Token Usage ---")
         grand_total = 0
         for stage, usage in token_usage.items():
             total = usage.get("total_tokens", 0)

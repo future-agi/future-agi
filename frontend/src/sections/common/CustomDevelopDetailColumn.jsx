@@ -62,11 +62,11 @@ export const CustomDevelopDetailColumn = (props) => {
     } else if (col.originType === "extracted_entities") {
       return <Iconify icon="material-symbols:chip-extraction" sx={iconStyle} />;
     } else if (col.originType === "extracted_json") {
-      return <Iconify icon="mdi:code-json" sx={iconStyle} />;
+      return <Iconify icon="solar:code-square-linear" sx={iconStyle} />;
     } else if (col.originType === "python_code") {
-      return <Iconify icon="mdi:code" sx={iconStyle} />;
+      return <Iconify icon="solar:code-linear" sx={iconStyle} />;
     } else if (col.originType === "classification") {
-      return <Iconify icon="mingcute:classify-2-line" sx={iconStyle} />;
+      return <Iconify icon="solar:tag-linear" sx={iconStyle} />;
     } else if (col.originType === "api_call") {
       return <Iconify icon="hugeicons:api" sx={iconStyle} />;
     } else if (col.originType === "conditional") {

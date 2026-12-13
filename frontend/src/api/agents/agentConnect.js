@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -22,10 +23,15 @@ export const mapScan = (raw) => ({
     name: a.name,
     subfolder: a.subfolder ?? "",
     entry: a.entry,
+    entryOptions: Array.isArray(a.entry_options) ? a.entry_options : [],
     framework: a.framework ?? null,
     confidence: a.confidence,
     evidence: a.evidence ?? [],
     envNames: a.env_names ?? [],
+    requiredEnvNames: a.required_env_names ?? [],
+    requiredEnvChoices: Array.isArray(a.required_env_choices)
+      ? a.required_env_choices
+      : [],
     estimates: a.estimates ?? null,
     connectedAgentId: a.connected_agent_id ?? null,
   })),
@@ -62,6 +68,40 @@ export function useAgentScan(scanId) {
   });
 }
 
+export function useStopScan() {
+  const queryClient = useQueryClient();
+  const stop = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (scanId) =>
+      unwrap(
+        (await axios.post(endpoints.agentDefinitions.scanStop(scanId), {}))
+          .data,
+      ),
+  });
+  const stopRef = useRef(stop.mutate);
+  stopRef.current = stop.mutate;
+  return useCallback(
+    (scanId) => {
+      if (!scanId) return;
+      const known = queryClient.getQueryData(["agents", "scan", scanId]);
+      if (known && !scanOpen(known)) return;
+      stopRef.current(scanId);
+    },
+    [queryClient],
+  );
+}
+
+export function useStopReplacedScan(scanId) {
+  const stopScan = useStopScan();
+  const previous = useRef(scanId);
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = scanId;
+    if (old && old !== scanId) stopScan(old);
+  }, [scanId, stopScan]);
+  return stopScan;
+}
+
 // The connected agent a Vapi, Retell or LiveKit build would run on, with its key
 // names as references; null when there is none.
 export function useConnectedAgent(query) {
@@ -95,7 +135,16 @@ export function useConnectAvailability() {
       unwrap(
         (await axios.get(endpoints.agentDefinitions.connectAvailability)).data,
       ),
-    select: (raw) => ({ readingEnabled: raw?.reading_enabled === true }),
+    select: (raw) => ({
+      readingEnabled: raw?.reading_enabled === true,
+      hostedRunnerReady:
+        raw?.hosted_runner_ready === undefined
+          ? true
+          : raw.hosted_runner_ready === true,
+      hostedRunnerBlockers: Array.isArray(raw?.hosted_runner_blockers)
+        ? raw.hosted_runner_blockers
+        : [],
+    }),
     staleTime: Infinity,
   });
 }

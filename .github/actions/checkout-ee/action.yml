@@ -16,10 +16,35 @@ inputs:
   release-pointer:
     description: >-
       For a release-please pull request into main only, the release train's
-      release/dev-<sha9> pointer (.github/scripts/release-pointer.py); empty
-      otherwise. EE is then paired with that pointer and nothing else.
+      release/dev-<sha9> pointer or release/vX.Y release line
+      (.github/scripts/release-pointer.py); empty otherwise. EE is then paired
+      with that pointer and nothing else.
     required: false
     default: ""
+  sha:
+    description: >-
+      Optional explicit EE commit SHA pin (40-char or abbreviated hex). When
+      set (or provided via EE_SHA / EE_REPO_SHA), checks out that exact commit
+      and fails closed if unavailable instead of falling back to dev/main.
+    required: false
+    default: ""
+  allow-fallback:
+    description: >-
+      Whether to allow falling back to EE base-ref/dev/main when branch does not
+      exist in EE. Ignored (always false) when sha, require-sha, or
+      release-pointer is set, or when branch is a release/* branch.
+    required: false
+    default: "true"
+  require-sha:
+    description: >-
+      When true, require an explicit EE commit SHA pin (sha input or EE_SHA /
+      EE_REPO_SHA env) and fail closed with zero branch/base/dev/main fallback.
+    required: false
+    default: "false"
+outputs:
+  resolved-sha:
+    description: Full 40-character SHA of the checked-out EE commit.
+    value: ${{ steps.resolve-ee.outputs.resolved-sha }}
 runs:
   using: composite
   steps:
@@ -33,30 +58,65 @@ runs:
         fetch-depth: 1
 
     - name: Resolve the EE branch to test against
+      id: resolve-ee
       shell: bash
       working-directory: futureagi/ee/cloud
       env:
         EE_REPO_BRANCH: ${{ inputs.branch }}
         EE_BASE_REF: ${{ inputs.base-ref }}
         EE_RELEASE_POINTER: ${{ inputs.release-pointer }}
+        EE_INPUT_SHA: ${{ inputs.sha }}
+        EE_ALLOW_FALLBACK: ${{ inputs.allow-fallback }}
+        EE_REQUIRE_SHA: ${{ inputs.require-sha }}
         EE_API_TOKEN: ${{ inputs.token }}
       run: |
         use() {
           git fetch --depth=1 origin "$1"
           git checkout --detach FETCH_HEAD
-          echo "::notice::Using EE $2"
+          resolved_sha="$(git rev-parse HEAD)"
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            echo "resolved-sha=${resolved_sha}" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "::notice::Using EE $2 (${resolved_sha})"
           exit 0
         }
         # release-please opens its version pull request from this head in
         # every repository, so EE may have its own branch of that name.
         is_release_head() { [[ $1 == release-please--* ]]; }
+        is_release_branch() { [[ $1 == release/* ]]; }
         release_into_main=false
         if is_release_head "${EE_REPO_BRANCH}" && [ "${EE_BASE_REF}" = main ]; then
           release_into_main=true
         fi
 
+        # Explicit SHA pin takes precedence over branch fallback and always
+        # fails closed when unavailable so release builds never pair mismatched
+        # EE backends.
+        EE_PIN_SHA="${EE_INPUT_SHA:-${EE_SHA:-${EE_REPO_SHA:-}}}"
+        if [ "${EE_REQUIRE_SHA:-false}" = "true" ] && [ -z "${EE_PIN_SHA}" ]; then
+          echo "::error::Explicit EE SHA pin is required (require-sha=true); refusing branch/base/dev/main fallback"
+          exit 1
+        fi
+        if [ -n "${EE_PIN_SHA}" ]; then
+          if ! [[ ${EE_PIN_SHA} =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "::error::Invalid EE SHA pin: ${EE_PIN_SHA}"
+            exit 1
+          fi
+          if git fetch --depth=1 origin "${EE_PIN_SHA}" >/dev/null 2>&1; then
+            git checkout --detach FETCH_HEAD
+            resolved_sha="$(git rev-parse HEAD)"
+            if [ -n "${GITHUB_OUTPUT:-}" ]; then
+              echo "resolved-sha=${resolved_sha}" >> "${GITHUB_OUTPUT}"
+            fi
+            echo "::notice::Using pinned EE commit ${resolved_sha}"
+            exit 0
+          fi
+          echo "::error::Pinned EE commit ${EE_PIN_SHA} could not be fetched from future-agi/ee; refusing to fall back to dev/main"
+          exit 1
+        fi
+
         if [ -n "${EE_RELEASE_POINTER}" ]; then
-          if ! [[ ${EE_RELEASE_POINTER} =~ ^release/dev-[0-9a-f]{9}$ ]]; then
+          if ! [[ ${EE_RELEASE_POINTER} =~ ^(release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+)$ ]]; then
             echo "::error::Invalid release pointer"
             exit 1
           fi
@@ -100,8 +160,25 @@ runs:
         fi
 
         # EE's default branch trails its own dev, so never settle for whatever
-        # the checkout landed on: walk the same candidate chain the SDK
-        # compatibility workflow uses and take the first branch that exists.
+        # the checkout landed on. Release/* branches (head or base) and
+        # allow-fallback=false runs never fall back to dev or main: they only
+        # accept an explicit SHA pin (handled above) or an exact matching EE branch.
+        if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}" || is_release_branch "${EE_BASE_REF}"; then
+          if [ -n "${EE_REPO_BRANCH}" ] && ! is_release_head "${EE_REPO_BRANCH}"; then
+            if git ls-remote --exit-code --heads origin "${EE_REPO_BRANCH}" >/dev/null 2>&1; then
+              use "refs/heads/${EE_REPO_BRANCH}" "branch ${EE_REPO_BRANCH}"
+            fi
+          fi
+          if is_release_branch "${EE_BASE_REF}" && ! is_release_branch "${EE_REPO_BRANCH}" && [ "${EE_ALLOW_FALLBACK:-true}" = "true" ]; then
+            if git ls-remote --exit-code --heads origin "${EE_BASE_REF}" >/dev/null 2>&1; then
+              use "refs/heads/${EE_BASE_REF}" "branch ${EE_BASE_REF}"
+            fi
+          fi
+          echo "::error::No matching EE branch or SHA pin found (branch=${EE_REPO_BRANCH}, base=${EE_BASE_REF}, allow-fallback=${EE_ALLOW_FALLBACK:-true}); refusing fallback to dev/main"
+          exit 1
+        fi
+        # Walk the candidate chain the SDK compatibility workflow uses and take
+        # the first branch that exists.
         for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}" dev main; do
           if [ -z "${candidate}" ] || is_release_head "${candidate}"; then
             continue

@@ -12,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
@@ -323,7 +324,7 @@ func TestScheduledRoutesApplyKeyAllowedIPs(t *testing.T) {
 	r := asyncCallerRequest(http.MethodGet, "unknown", key)
 	r.RemoteAddr = f.remoteAddr
 	ref := httptest.NewRecorder()
-	f.h.GetAsyncJob(ref, r)
+	middleware.KeyAuth(f.h.keyStore, true, nil)(http.HandlerFunc(f.h.GetAsyncJob)).ServeHTTP(ref, r)
 	if ref.Code != http.StatusForbidden {
 		t.Fatalf("async GET from outside allowed IPs: status %d, want 403", ref.Code)
 	}
