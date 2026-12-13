@@ -3,9 +3,10 @@ import posthog from "posthog-js";
 import { isTopicsTabEnabled, useTopicsTabEnabled } from "../topicsTabFlag";
 
 // The `topicsCloseLoop` UI flag: the fix plan card and its Fix plan button on
-// a topic page, which also need the topicsTab flag. On with the build env
-// VITE_TOPICS_CLOSE_LOOP=on, or the PostHog flag `topicsCloseLoop` (per
-// organization). Tests use the override.
+// a topic page, which also need the topicsTab flag. On with the runtime
+// setting VITE_TOPICS_CLOSE_LOOP=on (window.__FUTURE_AGI_CONFIG__, written at
+// container start), the build env of the same name, or the PostHog flag
+// `topicsCloseLoop` (per organization). Tests use the override.
 
 export const TOPICS_CLOSE_LOOP_FLAG = "topicsCloseLoop";
 let override = null;
@@ -14,8 +15,11 @@ const listeners = new Set();
 function ownSetting() {
   if (override !== null) return override;
   try {
+    const runtime =
+      globalThis.window?.__FUTURE_AGI_CONFIG__?.VITE_TOPICS_CLOSE_LOOP;
     const env = String(
-      import.meta.env.VITE_TOPICS_CLOSE_LOOP ?? "",
+      String(runtime ?? "").trim() ||
+        (import.meta.env.VITE_TOPICS_CLOSE_LOOP ?? ""),
     ).toLowerCase();
     if (["on", "true", "1"].includes(env.trim())) return true;
     return Boolean(

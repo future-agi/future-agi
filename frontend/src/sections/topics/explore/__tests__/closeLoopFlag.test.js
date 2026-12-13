@@ -25,6 +25,16 @@ describe("topicsCloseLoop flag", () => {
     expect(isTopicsCloseLoopEnabled()).toBe(true);
   });
 
+  it("is on with the runtime setting written at container start", () => {
+    setTopicsTabOverride(true);
+    window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_CLOSE_LOOP: "on" };
+    try {
+      expect(isTopicsCloseLoopEnabled()).toBe(true);
+    } finally {
+      delete window.__FUTURE_AGI_CONFIG__;
+    }
+  });
+
   it("stays off while the Topics flag is off", () => {
     vi.stubEnv("VITE_TOPICS_CLOSE_LOOP", "on");
     expect(isTopicsCloseLoopEnabled()).toBe(false);
