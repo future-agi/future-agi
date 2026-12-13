@@ -36,15 +36,26 @@ ENVIRONMENTS = "/simulate/api/harness-environments"
 
 
 def _template(name, required_keys, *, tags=("Conversation",), **extra):
-    return EvalTemplate.objects.create(
+    owner = extra.pop("owner", OwnerChoices.SYSTEM.value)
+    template = EvalTemplate.objects.create(
         name=name,
         description=f"{name} description",
         config={"required_keys": list(required_keys)},
         eval_tags=list(tags),
-        owner=extra.pop("owner", OwnerChoices.SYSTEM.value),
+        owner=owner,
         eval_id=extra.pop("eval_id", 0),
         **extra,
     )
+    if (
+        owner == OwnerChoices.SYSTEM.value
+        and "organization" not in extra
+        and "workspace" not in extra
+    ):
+        EvalTemplate._base_manager.filter(pk=template.pk).update(
+            organization=None, workspace=None
+        )
+        template.refresh_from_db()
+    return template
 
 
 def _assert_catalog_key(name: str, *, listed: bool) -> None:

@@ -175,6 +175,8 @@ def _agent_and_scenario(organization, workspace, suffix):
 def _post_create(client, agent, scenario, evaluations_config, *, workspace=None):
     extra = {}
     if workspace is not None:
+        if hasattr(client, "set_workspace"):
+            client.set_workspace(workspace)
         extra["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
     return client.post(
         "/simulate/run-tests/create/",
@@ -222,6 +224,8 @@ def _make_run_test_with_config(organization, workspace, template):
 def _get_structure(client, run_test_id, eval_config_id, *, workspace=None):
     extra = {}
     if workspace is not None:
+        if hasattr(client, "set_workspace"):
+            client.set_workspace(workspace)
         extra["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
     url = (
         f"/simulate/run-tests/{run_test_id}"
