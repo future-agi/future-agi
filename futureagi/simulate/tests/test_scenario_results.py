@@ -21,6 +21,7 @@ from simulate.models import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.run_reliability_v3 import (
+    majority_passed,
     scenario_result,
     scenario_scores,
     scenario_trials,
@@ -117,6 +118,33 @@ def _scenarios(client, run, **params: Any) -> dict[str, Any]:
 )
 def test_scenario_result(outcomes, expected):
     assert scenario_result(outcomes) == expected
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "expected"),
+    [
+        # Most of three: two passes decide it, one lucky pass never does.
+        (["passed", "failed", "passed"], True),
+        (["failed", "passed", "failed"], False),
+        (["passed", "passed", None], True),
+        (["failed", "failed", "passed"], False),
+        # An undecided trial that could still tip it leaves the scenario undecided.
+        (["passed", "failed", None], None),
+        (["passed", None, None], None),
+        (["failed", "error", "no_score"], None),
+        # An even count needs a strict majority.
+        (["passed", "failed"], False),
+        (["passed", "passed", "failed", "failed"], False),
+        (["passed", "passed", "passed", "failed"], True),
+        # One trial reads as it always has.
+        (["passed"], True),
+        (["failed"], False),
+        ([None], None),
+        ([], None),
+    ],
+)
+def test_majority_passed(outcomes, expected):
+    assert majority_passed(outcomes) is expected
 
 
 def test_a_call_without_a_trial_index_is_trial_one_in_start_order():
