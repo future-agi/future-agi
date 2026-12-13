@@ -519,7 +519,7 @@ def guardrail_check_config_error(
     Inspects every collection in ``guardrails`` — ``checks`` (dict or list),
     ``rules`` (list, including when ``checks`` is also present), and inline
     ``key_policies`` / ``keyPolicies`` — so non-object configs such as
-    ``[[key, value]]`` pairs lists cannot bypass validation or encryption.
+    ``[[key, value]]`` pairs lists cannot skip validation or encryption.
     """
     if isinstance(guardrails, list):
         return _collection_config_error(guardrails, path)
